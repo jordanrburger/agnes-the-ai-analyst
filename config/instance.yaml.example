@@ -107,12 +107,6 @@ instance:
   #                                  # where to ask for help. HTML in, HTML out (same `| safe`
   #                                  # filter as overview). Empty/unset = block hidden.
   #                                  # Env override: AGNES_INSTANCE_SUPPORT.
-  # hide_login_features: [mcp]       # Feature-cards to hide on the /login left panel.
-  #                                  # Accepts a YAML list ([mcp, memory]) or a comma-
-  #                                  # separated string ("mcp,memory"). Valid keys:
-  #                                  # data, marketplace, mcp, memory, anywhere. Empty/
-  #                                  # unset hides nothing (default). Env override:
-  #                                  # AGNES_INSTANCE_HIDE_LOGIN_FEATURES.
   # custom_preamble: |               # Plain-text block injected at the TOP of the `agnes init`
   #   Trust note: {instance_brand} is operated internally.
   #                                  # install prompt (above "Set up the … CLI"). {instance_brand}
@@ -516,6 +510,32 @@ auth:
 #                          # applies and the tighter of the two wins.
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
+#   sensitivity:
+#     enabled: false
+#     provider: builtin
+#     http:
+#       url: ""
+#       timeout_s: 120
+#       retries: 5
+#     actions:
+#       mnpi: restrict
+#       personal: erase
+#       pii_high: erase
+#     erase_hold_days: 7
+#     owner_reads_restricted: true
+#     triggers:
+#       seal_chars: 8000
+#       tail_after_minutes: 60
+#       quiet_minutes: 30
+#       min_tail_chars: 500
+#     error_after_attempts: 24
+#     concurrency: 8
+#     builtin:
+#       questions_version: 1
+#       categories:
+#         mnpi: {threshold: 70, aggregate: max}
+#         personal: {threshold: 30, aggregate: share}
+#         pii_high: {threshold: 90, aggregate: max}
 #   clustering:               # leaf topics over facet embeddings (increment 2)
 #     enabled: true
 #     target_topic_size: 20
@@ -1455,18 +1475,6 @@ chat:
   #                               accept either model-id spelling
   #                               (claude-…-YYYYMMDD or claude-…@YYYYMMDD) —
   #                               they compare canonically.
-  #   gateway                     an Anthropic-compatible gateway you run
-  #                               (LiteLLM, a corporate AI gateway), behind the
-  #                               chat_llm_gateway switch. Every chat completion
-  #                               and token count goes to gateway.base_url, the
-  #                               address before /v1/messages, whose host must be
-  #                               on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Its key
-  #                               is the vault row chat/llm_gateway/api_key
-  #                               (`agnes admin ai-key set --chat-gateway`),
-  #                               never this file. Replaces the deprecated
-  #                               LLM_DISPATCHER_URL, which it ignores; boot
-  #                               refuses it next to llm.auth=
-  #                               workload_identity. See docs/llm-routing.md.
   # llm:
   #   auth: api_key
   #   provider: anthropic         # anthropic (default) | vertex | gateway
@@ -1530,6 +1538,12 @@ data_apps:
   default_mem_limit: 1g
   default_cpus: 1.0
   max_apps_per_user: 3
+  # Code tab limits, read on every call.
+  code_open_max_bytes: 524288          # largest file the Code tab opens as text
+  code_tree_max_entries: 5000          # files listed before the tree says it was cut
+  code_upload_max_file_bytes: 5242880  # largest single uploaded file
+  code_upload_max_bytes: 26214400      # total size of one upload
+  code_upload_max_files: 500           # files in one upload
   # Container-hardening posture, instance-wide (not per-app overridable).
   # `cap_drop: ALL` and `no-new-privileges` are always applied and have no
   # knob. Only these two are configurable:
@@ -1623,6 +1637,7 @@ graph:
   single_valued_edges: ["owned_by", "for_client"]
   library_read_timeout_s: 20
   exact_answers: false
+  typed_values: false
   document_status: false
   document_status_attributes: ["document_status", "doc_status", "status"]
   provisional_document_statuses: ["draft", "proposed", "superseded"]
@@ -1774,6 +1789,7 @@ extraction:
   # lease is derived from this value plus a margin.
   timeout_s: 3600
   folder_reindex_timeout_s: 900
+  retry_replay_budget_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
@@ -2639,6 +2655,13 @@ studio:
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts
+#   readable_link:                    # slowdown of readable links (/a/<words>) and their API
+#                                     # lookup; editable in /admin/server-config, read per call
+#     burst: 100                      # lookups per client address and per account at once
+#     refill_seconds: 2               # then one more every this many seconds
+#     max_wait_seconds: 2             # a slowed-down lookup waits this long, then 429
+#     max_waiters: 200                # most waiting lookups in one app process
+#     idle_ttl_seconds: 600           # an unused allowance is forgotten after this
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time

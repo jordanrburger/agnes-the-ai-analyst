@@ -43,6 +43,7 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.read_scope import get_read_scope
 from scripts.ontology.import_ontology import translate_ontology
+from src.facts.ontology_attrs import format_attribute, resolve_vocabulary_refs
 from src.repositories import ontology_drafts_repo
 from src.semantic.document_validation import validate_document
 from src.sharepoint_access.scope import ReadScope
@@ -214,11 +215,12 @@ def import_ontology_text(draft_id: str, body: OntologyImportRequest, user: dict 
     except Exception as exc:  # noqa: BLE001 - surfaced to the admin, not swallowed
         raise HTTPException(status_code=422, detail={"error": "translation_failed", "message": str(exc)}) from exc
 
+    resolved, _, _ = resolve_vocabulary_refs(parsed)
     updated = ontology_drafts_repo().update(
         draft_id,
         name=parsed.get("name") or row["name"],
-        node_types=parsed.get("node_types") or {},
-        edge_types=parsed.get("edge_types") or {},
+        node_types=resolved.get("node_types") or {},
+        edge_types=resolved.get("edge_types") or {},
         leftover_report=report.render(),
     )
     return {"draft": updated, "report": report.render()}
@@ -329,7 +331,24 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: 
     return "\n\n".join(p for p in parts if p)
 
 
-def _dry_run_system_prompt(node_types: Dict[str, Any], edge_types: Dict[str, Any]) -> str:
+def _dry_run_attribute_lines(attrs: Any) -> List[str]:
+    if not isinstance(attrs, dict):
+        return []
+    lines = []
+    for attr_name in sorted(attrs):
+        spec = attrs.get(attr_name) if isinstance(attrs.get(attr_name), dict) else {}
+        lines.append(
+            "    - "
+            + format_attribute(
+                attr_name, spec.get("type"), spec.get("enum"), spec.get("description"), is_list=spec.get("list") is True
+            )
+        )
+    return lines
+
+
+def _dry_run_system_prompt(
+    node_types: Dict[str, Any], edge_types: Dict[str, Any], *, attribute_detail: bool = False
+) -> str:
     lines = [
         "You are extracting a fact graph from ONE document, strictly per the ontology below. "
         "Only produce facts and edges whose type is listed here -- never invent a type. "
@@ -344,6 +363,10 @@ def _dry_run_system_prompt(node_types: Dict[str, Any], edge_types: Dict[str, Any
     for name in sorted(node_types):
         spec = node_types.get(name) or {}
         desc = (spec.get("description") or "").strip()
+        if attribute_detail:
+            lines.append(f"- {name}" + (f": {desc}" if desc else ""))
+            lines.extend(_dry_run_attribute_lines(spec.get("attrs")))
+            continue
         attrs = ", ".join(sorted((spec.get("attrs") or {}).keys()))
         line = f"- {name}"
         if desc:
@@ -360,6 +383,8 @@ def _dry_run_system_prompt(node_types: Dict[str, Any], edge_types: Dict[str, Any
         if desc:
             line += f" -- {desc}"
         lines.append(line)
+        if attribute_detail:
+            lines.extend(_dry_run_attribute_lines(spec.get("attrs")))
     return "\n".join(lines)
 
 
@@ -454,7 +479,11 @@ async def ontology_dry_run(
         raise HTTPException(status_code=422, detail={"error": "document_has_no_text"})
     text = text[:_DRY_RUN_CHAR_BUDGET]
 
-    system_prompt = _dry_run_system_prompt(body.node_types, body.edge_types)
+    from connectors.sharepoint.facts_prompt import attribute_detail_enabled
+
+    system_prompt = _dry_run_system_prompt(
+        body.node_types, body.edge_types, attribute_detail=attribute_detail_enabled()
+    )
     sentinel = secrets.token_hex(8)
     fenced = f"{_FENCE_BEGIN} {sentinel}>>>\n{text}\n{_FENCE_END} {sentinel}>>>"
     prompt = f"{_UNTRUSTED_DATA_NOTICE}\n\n{fenced}"

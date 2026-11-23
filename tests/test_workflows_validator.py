@@ -723,15 +723,17 @@ def test_every_shipped_example_validates_without_warnings(monkeypatch):
 def test_every_gallery_template_validates_without_warnings_in_a_known_department(monkeypatch):
     monkeypatch.setattr(
         "app.switches.switch_value",
-        lambda name: name
-        in {
-            "agent_workflows",
-            "workflow_data_reads",
-            "workflow_jira_actions",
-            "workflow_email_send",
-            "workflow_rework_loops",
-            "workflow_web_reads",
-        },
+        lambda name: (
+            name
+            in {
+                "agent_workflows",
+                "workflow_data_reads",
+                "workflow_jira_actions",
+                "workflow_email_send",
+                "workflow_rework_loops",
+                "workflow_web_reads",
+            }
+        ),
     )
     monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True, raising=False)
     from src.workflows.templates import DEPARTMENTS, TEMPLATE_ID, templates_dir
@@ -939,18 +941,19 @@ def test_readiness_is_red_when_a_step_bound_cannot_fit_the_run_budget():
     assert run.checks == []
 
 
-def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
+def _email_check_statuses(monkeypatch, *, reads_replies: bool, template: str) -> dict[str, list[str]]:
     from app.auth import _common
     from src.workflows import definition_view as view
     from src.workflows import readiness, rights
     from src.workflows import reply_mailbox as rm
     from src.workflows import sender_identity as si
 
-    monkeypatch.setattr(view, "used_contracts", lambda d: {si.SEND_CONTRACT, si.REPLIES_CONTRACT})
+    used = {si.SEND_CONTRACT, si.REPLIES_CONTRACT} if reads_replies else {si.SEND_CONTRACT}
+    monkeypatch.setattr(view, "used_contracts", lambda d: used)
     monkeypatch.setattr("app.switches.switch_value", lambda s: True)
     monkeypatch.setattr(_common, "smtp_configured", lambda: True)
     monkeypatch.setattr(_common, "smtp_settings", lambda: type("S", (), {"insecure_login": False})())
-    monkeypatch.setattr(rm, "reply_address_template", lambda: "replies@example.com")
+    monkeypatch.setattr(rm, "reply_address_template", lambda: template)
     monkeypatch.setattr(rm, "trusted_authserv_id", lambda: "mx")
     monkeypatch.setattr(rm, "load_secret", lambda: None)
     monkeypatch.setattr(si, "sender_email", lambda d: "gone@example.com")
@@ -958,9 +961,33 @@ def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
     monkeypatch.setattr(rights, "user_is_active", lambda u: False)
     run = readiness._Run("art", None)
     readiness._email_checks(run, readiness.ReadinessReport("art", 1, None, False, None), {}, "owner", None, False)
-    reds = [c.code for c in run.checks if c.status == "red"]
+    statuses: dict[str, list[str]] = {}
+    for check in run.checks:
+        statuses.setdefault(check.status, []).append(check.code)
+    return statuses
+
+
+def test_an_inactive_sender_still_reports_the_reply_template_once(monkeypatch):
+    reds = _email_check_statuses(monkeypatch, reads_replies=True, template="replies@example.com")["red"]
     assert reds.count("replies_template_invalid") == 1
     assert "sender_inactive" in reds
+
+
+@pytest.mark.parametrize(
+    ("reads_replies", "template", "status", "code"),
+    [
+        (False, "", "ok", "replies_not_received"),
+        (False, "replies@example.com", "red", "replies_template_invalid"),
+        (True, "", "red", "replies_template_invalid"),
+    ],
+)
+def test_an_unset_reply_template_blocks_only_a_workflow_that_reads_replies(
+    monkeypatch, reads_replies, template, status, code
+):
+    statuses = _email_check_statuses(monkeypatch, reads_replies=reads_replies, template=template)
+    assert code in statuses.get(status, [])
+    if status == "ok":
+        assert not any(c.startswith("replies_") for c in statuses.get("red", []))
 
 
 def test_a_raised_agent_budget_above_the_run_budget_is_red():
@@ -1076,3 +1103,152 @@ def test_the_jira_event_trigger_validates_and_refuses_a_bad_site_or_project():
         {"jira": "issue_created", "site": "acme.atlassian.net"},
     ):
         assert _codes({**_base(), "trigger": {"event": bad}}) != [], bad
+
+
+def _with_role_human(address: str) -> dict:
+    raw = _base()
+    raw["bindings"]["lead"] = {"role": address}
+    raw["do"].append({"sign_off": {"human": "$bindings.lead", "task": "Is the plan fine?"}})
+    return raw
+
+
+def test_a_role_binding_may_stand_where_a_person_answers_a_human_step(monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    ok = validate_definition(_with_role_human("lead:Finance / Controlling"))
+    assert ok.valid, [i.public() for i in ok.errors]
+    assert _codes(_with_role_human("boss:Finance")) == ["invalid_binding"]
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: False)
+    assert _codes(_with_role_human("lead:Finance")) == ["invalid_binding"]
+
+
+def _post(text: str) -> dict:
+    return {
+        "post": {
+            "call": "slack.post_message",
+            "input": {"channel": "$bindings.channel", "text": text},
+            "approval": "none",
+        }
+    }
+
+
+def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_on):
+    raw = _base()
+    _notify(raw)["approval"] = "agent($bindings.reviewer)"
+    issues = validate_definition(raw).errors
+    assert [i.code for i in issues] == ["outside_write_needs_person"]
+    assert "Linear issues and comments" in issues[0].message
+    assert "could tell an agent what to do" in issues[0].message
+
+    phone = _phone_definition()
+    phone["bindings"]["channel"] = {"slack_channel": "#branches"}
+    phone["do"].append(_post("The branch was called"))
+    assert _codes(phone) == ["outside_write_needs_person"]
+
+    hook = {
+        "workflow": "hook-post",
+        "goal": "Post each order that arrives",
+        "trigger": {"webhook": True},
+        "bindings": {"channel": {"slack_channel": "#orders"}},
+        "do": [_post("New order: $run.input.order")],
+    }
+    assert _codes(hook) == ["outside_write_needs_person"]
+    hook["do"] = [_post("A new order arrived")]
+    assert _codes(hook) == []
+
+
+def _title_every_step(steps: list, kinds: set) -> None:
+    for item in steps:
+        ((name, body),) = item.items()
+        kinds.update(k for k in ("agent", "call", "action", "by", "switch", "for") if k in body)
+        body["title"] = f"Step {name}"
+        if "switch" in body:
+            for case in body["switch"]:
+                if isinstance(case.get("do"), list):
+                    _title_every_step(case["do"], kinds)
+        if "for" in body:
+            _title_every_step(body["for"]["do"], kinds)
+
+
+def test_a_title_is_accepted_on_every_kind_and_kept_in_the_normalized_form():
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"max_iterations": 2, "in": "$assess.output.quotes", "do": [{"x": {"by": "$item"}}]}}}
+    )
+    kinds: set = set()
+    _title_every_step(raw["do"], kinds)
+    assert {"agent", "action", "by", "switch", "for"} <= kinds
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["do"][0]["read"]["title"] == "Step read"
+    assert result.normalized["do"][3]["route"]["title"] == "Step route"
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 81])
+def test_a_blank_or_long_title_is_refused(title):
+    raw = _base()
+    raw["do"][0]["read"]["title"] = title
+    assert _codes(raw) == ["step_title_invalid"]
+
+
+def test_a_definition_without_titles_keeps_its_digest():
+    plain = validate_definition(_base())
+    titled = _base()
+    titled["do"][0]["read"]["title"] = "Read comments"
+    assert "title" not in plain.normalized["do"][0]["read"]
+    assert validate_definition(titled).digest != plain.digest
+
+
+def test_an_empty_required_field_is_named_in_plain_words():
+    result = validate_definition(
+        {"workflow": "w", "goal": "g", "trigger": "manual", "do": [{"ask": {"human": "", "task": ""}}]}
+    )
+    messages = {issue.path: issue.message for issue in result.errors}
+    assert messages == {
+        "do[0].ask.human": "Pick the person who answers this step",
+        "do[0].ask.task": "Say what this step does",
+    }
+
+
+@pytest.mark.parametrize(
+    ("trigger", "path", "message"),
+    [
+        ({"schedule": ""}, "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"),
+        (
+            {"schedule": "every 3h " + "x" * 100},
+            "trigger.schedule",
+            "Write when it runs in at most 100 characters, for example every 3h",
+        ),
+        ({"webhook": False}, "trigger.webhook", "A webhook start is written as webhook: true"),
+        ({"manual": 1}, "trigger.manual", "A manual start is written as manual: true"),
+        (
+            {"event": {"jira": "issue_created"}},
+            "trigger.event",
+            "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+        ),
+        (
+            {"form": {"fields": {}}},
+            "trigger.form",
+            "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+        ),
+        (
+            {},
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            "weekly",
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            {"schedule": "every 3h", "webhook": True},
+            "trigger",
+            "A run starts one way: keep one of schedule and webhook",
+        ),
+    ],
+)
+def test_a_trigger_of_the_wrong_shape_is_named_in_plain_words(trigger, path, message):
+    raw = _base()
+    raw["trigger"] = trigger
+    messages = {issue.path: issue.message for issue in validate_definition(raw).errors}
+    assert messages == {path: message}

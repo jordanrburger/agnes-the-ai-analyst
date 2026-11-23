@@ -105,6 +105,7 @@ function AdminTokensRoute() {
         />
       }
       cards={{ card: tokenCard, storageKey: 'admin-tokens', defaultView: 'cards' }}
+      renderStep={200}
       body={{
         columns: TOKEN_COLUMNS,
         rowKey: (t) => t.id,

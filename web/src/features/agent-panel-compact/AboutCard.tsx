@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Button } from '@keboola/design'
 import { AppLink, ReadMore, StateView } from '../../patterns'
@@ -22,9 +22,10 @@ export function AboutCard({
 }) {
   const canEdit = !isRecipient(agent) && agent.editable && !agent.is_default
   const [revision, setRevision] = useState(0)
+  const queryClient = useQueryClient()
   const settings = useQuery({
     queryKey: settingsKey(agent.id),
-    queryFn: () => api.settings(agent.id),
+    queryFn: () => api.settings(agent.id, queryClient),
     retry: false,
   })
   const save = useSettingsSave(api, agent.id, () => setRevision((n) => n + 1))

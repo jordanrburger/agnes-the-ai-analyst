@@ -2,9 +2,9 @@ import { Badge } from '@keboola/design'
 import { InfoTip, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { AudienceHintNote } from './AudienceHintNote'
 import { DomainCell } from './DomainCell'
-import { checkState, skillChecked } from './check-state'
+import { skillChecked } from './check-state'
 import { CheckMark } from './CheckMark'
-import { ACTION_LABELS, domainLabel, label, proposalChange, TARGET_LABELS, whyText } from './format'
+import { proposalChange, whyText } from './format'
 import { NextStepCell } from './NextStepCell'
 import { ReachCell } from './ReachCell'
 import { STATUS_GROUP_LABELS, statusGroup } from './review-status'
@@ -33,16 +33,6 @@ export function proposalStatement(row: ProposalSummary): string {
   return row.semantic ? row.semantic.new_text : row.statement
 }
 
-export function proposalSearchText(row: ProposalSummary): string[] {
-  return [row.title, row.statement, row.subject, row.semantic?.new_text ?? '']
-}
-
-const CHECK_FACET: Facet<ProposalSummary> = {
-  key: 'check',
-  label: 'Check',
-  values: (row) => [checkState(row).label],
-}
-
 export const STATUS_FACET: Facet<ProposalSummary> = {
   key: 'status',
   label: 'Status',
@@ -50,40 +40,6 @@ export const STATUS_FACET: Facet<ProposalSummary> = {
 }
 
 export type StateFacet = 'check' | 'status' | 'none'
-
-const STATE_FACETS: Record<StateFacet, Facet<ProposalSummary>[]> = {
-  check: [CHECK_FACET],
-  status: [STATUS_FACET],
-  none: [],
-}
-
-export function proposalFacets(
-  domains: Domain[],
-  showTarget: boolean,
-  state: StateFacet = 'check',
-): Facet<ProposalSummary>[] {
-  const facets: Facet<ProposalSummary>[] = [
-    {
-      key: 'action',
-      label: 'Action',
-      values: (row) => [label(ACTION_LABELS, row.action)],
-    },
-    ...STATE_FACETS[state],
-    {
-      key: 'domain',
-      label: 'Domain',
-      multi: true,
-      values: (row) => row.domain_ids.map((id) => domainLabel(domains, id)),
-    },
-  ]
-  if (showTarget)
-    facets.unshift({
-      key: 'target',
-      label: 'Target',
-      values: (row) => [label(TARGET_LABELS, row.target_kind)],
-    })
-  return facets
-}
 
 const TOPIC_COLUMN: Column<ProposalSummary> = {
   id: 'topic',

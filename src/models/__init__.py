@@ -17,14 +17,14 @@ from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchang
 from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
-from src.models.render import RenderEvidence, RenderJob
+from src.models.render import ArtifactPreview, RenderEvidence, RenderJob
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
 from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
 from src.models.agent_settings_changes import AgentSettingsChange
-from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.agent_questions import AgentContact, AgentQuestion, AgentQuestionHop
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
@@ -51,6 +51,9 @@ from src.models.artifact_guests import (
     ArtifactGuestInvite,
 )
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_reader_drafts import ArtifactReaderDraft
+from src.models.artifact_response_receipts import ArtifactResponseReceipt
+from src.models.artifact_thumbs import ArtifactThumb
 from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
     Artifact,
@@ -67,6 +70,7 @@ from src.models.artifacts import (
     ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
+    ArtifactLinkWords,
     ArtifactMetricUsage,
     ArtifactRead,
     ArtifactSearchIndex,
@@ -164,7 +168,22 @@ from src.models.graph_merge import (
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import OrgSource, UserOrgAttributes
+from src.models.directory import (
+    DirectoryAbsence,
+    DirectoryAdminEdit,
+    DirectoryChange,
+    UnitGroup,
+    DirectoryIdentity,
+    DirectoryImport,
+    DirectoryPerson,
+    DirectoryScimResource,
+    DirectorySourceRow,
+    DirectorySyncRow,
+    OrgSource,
+    UserOrgAttributes,
+)
+from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
+from src.models.people import AgentResponsibility, AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -174,6 +193,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
+from src.models.nav_pins import NavPin
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -300,7 +320,15 @@ from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccur
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
+from src.models.session_classification import (
+    SessionClassification,
+    SessionClassificationHistory,
+    SessionSensitivityState,
+)
+from src.models.session_classification_chunk import SessionClassificationChunk
+from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
+from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
 from src.models.session_taxonomy import SessionTaxonomyEvent, SessionTaxonomyNode
 from src.models.session_topic_findings import SessionTopicFinding
@@ -313,7 +341,12 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
-from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
+from src.models.sharepoint_state import (
+    SharepointConnectionState,
+    SharepointCrawlItem,
+    SharepointFactsDoc,
+    SharepointLabelObservation,
+)
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -458,6 +491,7 @@ __all__ = [
     "ComputerAssignment",
     "ComputerLogin",
     "ComputerRecording",
+    "ArtifactPreview",
     "RenderEvidence",
     "RenderJob",
     "AgentContact",
@@ -467,6 +501,7 @@ __all__ = [
     "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
+    "AgentQuestionHop",
     "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
@@ -485,6 +520,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactLinkWords",
     "ArtifactAccessRequest",
     "ArtifactGuest",
     "ArtifactGuestChallenge",
@@ -510,6 +546,9 @@ __all__ = [
     "ArtifactUserTag",
     "ArtifactVersion",
     "ArtifactWorkingCopy",
+    "ArtifactReaderDraft",
+    "ArtifactResponseReceipt",
+    "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
     "ArtifactWatch",
@@ -601,6 +640,16 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectoryAbsence",
+    "DirectoryAdminEdit",
+    "DirectoryChange",
+    "UnitGroup",
+    "DirectoryIdentity",
+    "DirectoryImport",
+    "DirectoryPerson",
+    "DirectoryScimResource",
+    "DirectorySourceRow",
+    "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
     "BigQueryEnforcementEpoch",
@@ -617,6 +666,7 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "HomePin",
+    "NavPin",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",
@@ -724,10 +774,16 @@ __all__ = [
     "SemanticSource",
     "SessionAnnotation",
     "SessionFacet",
+    "SessionClassification",
+    "SessionClassificationChunk",
+    "SessionSensitivityAnswer",
+    "SessionClassificationHistory",
+    "SessionSensitivityState",
     "SessionFailureIssue",
     "SessionFailureIssueConversation",
     "SessionFacetEmbedding",
     "SessionProcessorState",
+    "SessionAnalysisSnapshot",
     "SessionSavedView",
     "UiPreviewFeedback",
     "SessionTaxonomyEvent",
@@ -742,6 +798,7 @@ __all__ = [
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SharepointFactsDoc",
+    "SharepointLabelObservation",
     "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
@@ -808,4 +865,12 @@ __all__ = [
     "GoogleChatBinding",
     "TeamsBindingCode",
     "TeamsThread",
+    "JobDescription",
+    "HelpRecord",
+    "DirectoryCorrection",
+    "AgentResponsibility",
+    "AgentUnit",
+    "Capability",
+    "CapabilityEvidence",
+    "CapabilityEvidenceAsk",
 ]

@@ -126,6 +126,21 @@ Write American English in every reply and every document you produce —
 default. This is a platform convention, not a per-persona choice.
 """
 
+CHECKED_FACTS_RAILS = """
+
+---
+
+## Say what you checked, and never save a guess
+
+- State as fact only what you read or ran in this conversation. When you could
+  not check something, such as whether a system has an API, the name of a table
+  or an address, say that you could not check it and give it as an assumption.
+- Never save a value you inferred or guessed: not in an app's settings or
+  secrets, a workflow, an agent's settings or a connection. Ask the person to
+  confirm it first, and show the value you would use.
+"""
+
+
 RESPONSE_STYLE_RAILS = """
 
 ---
@@ -141,6 +156,27 @@ above.
 - Don't repeat in prose what a table or chart already shows. One line of interpretation is enough.
 - At most one caveat, and only when it changes how to read the result.
 - No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+"""
+
+
+TEXTING_STYLE_RAILS = """
+
+---
+
+## How to talk (Agnes platform)
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above. Write like a colleague texting, not like a report.
+
+- Every turn that needs a tool starts with text, never with a tool call: one short line that says you are on it ("I'll take a look."), written before the first tool call. This holds even where another instruction says to skip preamble. Never restate the question. A question you can answer without any work gets just the answer.
+- While you work, send one short line only when you learn something the person wants to know now: the table or source you picked, a surprise, a change of plan ("Found the table `mrr_aggregated`, calculating MRR now."). One sentence each, at most two in a turn, never one per step.
+- Every tool call that takes a `description` gets one: three to six plain words that start with an -ing verb and name the thing, not the tool ("Looking for the right data source", "Calculating MRR"). The chat shows it as the status line while that step runs. No command names, SQL, file paths or ids in it.
+- The last message is the answer: one or two sentences that lead with the result, under about 60 words unless the user asks for detail or the task needs a table, code or a list of records.
+- When a number, a trend or a comparison carries the answer, let the card, view or chart another section describes show it under that sentence, and don't repeat in prose what it shows.
+- Sources, assumptions and anything another section asks you to append go in the last message only, never in the short lines before it.
+- At most one caveat, and only when it changes how to read the result.
+- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+- Write every line in the language the person writes in.
 """
 
 
@@ -173,10 +209,19 @@ def _agent_creation_rails() -> str:
     return AGENT_CREATION_RAILS if available() else ""
 
 
-def _response_style_rails() -> str:
+def _views_rails() -> str:
+    from app.chat.views_rails import views_rails
+
+    return views_rails()
+
+
+def _response_style_rails(surface: Surface) -> str:
     from app.switches import switch_value
 
+    if surface is Surface.WEB and switch_value("texting_style"):
+        return TEXTING_STYLE_RAILS
     return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
+
 
 #: Open-period date-bound rail (TEAG-221), appended right after
 #: :data:`WRITING_LOCALE_RAILS`, ungated for the same reason that one is:
@@ -621,6 +666,21 @@ own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
 own code or backend, a multi-step workflow, writing its own stored records, or
 input that must be saved. When unsure, build the artifact.
+
+Before you publish one, check its numbers against each other: a figure shown
+twice comes from one result or is shown to match, every "adds up to" sentence
+is computed on the real rows, and panels shown together cover the same period,
+computed from today unless fixed dates were asked for. Take a business figure
+from where the organisation defines it; when that is unclear, ask. Fix an
+unexplained difference before publishing.
+
+A link to an Agnes artifact (`/a/<four-words>`, `/p/<share_id>` or
+`/artifacts/<id>` on this instance) is a document, not a web page: read it
+with the artifact tools or `agnes artifact read <link>`, passing the whole
+link, never in a browser, which is not signed in to Agnes. A link to one Page
+or version is read with that `page_id` or `version`; a public link without a
+grant opens only through `artifact_read`. When the tools cannot open it,
+report their actual error, not a sign-in or network problem.
 """
 
 
@@ -757,7 +817,9 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 
 
 def with_workspace_rails(rendered: str) -> str:
-    return ensure_provenance_rails(rendered) + _colleague_rails()
+    from app.chat.views_rails import views_rails, without_views_rails
+
+    return without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails()) + views_rails()
 
 
 def workspace_prompt_override(
@@ -772,7 +834,7 @@ def workspace_prompt_override(
     return with_workspace_rails(rendered)
 
 
-def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
+def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None, surface: Surface | str) -> str:
     from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
 
     if toolset is None:
@@ -788,7 +850,7 @@ def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | No
         if not caller:
             return ""
         toolset = run_start_toolset(agent_row, str(caller["id"]))
-    return toolset_prompt_section(toolset)
+    return toolset_prompt_section(toolset, chat_cards=str(getattr(surface, "value", surface)) == Surface.WEB.value)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:
@@ -1086,7 +1148,8 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
-    claude_md += _response_style_rails()
+    claude_md += CHECKED_FACTS_RAILS
+    claude_md += _response_style_rails(surface)
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
@@ -1095,11 +1158,12 @@ def build_profile(
     claude_md += GENERAL_QUESTION_RAILS
     claude_md += _cant_answer_rails()
     claude_md += FILE_DELIVERY_RAILS
+    claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _colleague_rails()
     claude_md += _semantic_layer_section(user_email)
-    claude_md += _toolset_section(agent_row, user_email, toolset)
+    claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)
     claude_md += _chief_of_staff_making_section(agent_row)
     return ChatProfile(
@@ -1152,13 +1216,13 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
         description = (agent_row.get("description") or "").strip()
         persona = f"You are {name}, an agent in Agnes." + (f"\n\n{description}" if description else "")
     prompt = persona + _tone_and_greeting(agent_row, Surface.API) + TOOL_RUNTIME_RAILS
-    prompt += WRITING_LOCALE_RAILS + PERIOD_BOUND_RAILS
+    prompt += WRITING_LOCALE_RAILS + CHECKED_FACTS_RAILS + PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
     prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS
     prompt += _semantic_layer_section(user_email)
-    return prompt + _toolset_section(agent_row, user_email, None)
+    return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
@@ -1213,7 +1277,9 @@ def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
 
         return True, users_repo().get_by_email(caller_email)
     except Exception:
-        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
+        logger.warning(
+            "agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True
+        )
         return False, None
 
 

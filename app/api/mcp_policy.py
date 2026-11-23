@@ -81,15 +81,41 @@ def check_mutating(
         return
     if is_admin:
         return
-    if group_ids:
-        from src.repositories import tool_registry_repo
-
-        if tool_registry_repo().is_mutating_granted_to_groups(str(tool.get("tool_id")), list(group_ids)):
-            return
+    if group_ids and _mutating_granted_to_groups(str(tool.get("tool_id")), list(group_ids)):
+        return
     raise MutatingNotAllowed(
         f"tool {tool.get('tool_id')!r} is marked mutating; it requires an admin caller "
         f"or a group grant with allow_mutating=TRUE"
     )
+
+
+def _granted_to_groups(tool_id: Any, group_ids: List[str]) -> bool:
+    from src import request_memo
+    from src.repositories import tool_registry_repo
+
+    if not group_ids:
+        return False
+    if not request_memo.active():
+        return tool_registry_repo().is_granted_to_groups(tool_id, group_ids)
+    ordered = sorted(group_ids)
+    granted = request_memo.memoized(
+        ("granted_tool_ids", tuple(ordered)), lambda: tool_registry_repo().granted_tool_ids_for_groups(ordered)
+    )
+    return tool_id in granted
+
+
+def _mutating_granted_to_groups(tool_id: str, group_ids: List[str]) -> bool:
+    from src import request_memo
+    from src.repositories import tool_registry_repo
+
+    if not request_memo.active():
+        return tool_registry_repo().is_mutating_granted_to_groups(tool_id, group_ids)
+    ordered = sorted(group_ids)
+    granted = request_memo.memoized(
+        ("mutating_granted_tool_ids", tuple(ordered)),
+        lambda: tool_registry_repo().mutating_granted_tool_ids_for_groups(ordered),
+    )
+    return tool_id in granted
 
 
 # ---------------------------------------------------------------------------
@@ -516,13 +542,12 @@ def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, i
 
 def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     from app.auth.access import tool_grant_group_ids
-    from src.repositories import tool_registry_repo
 
     tool_id = tool.get("tool_id")
     group_ids: List[str] = []
     if not authority.is_admin:
         group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
-        if not tool_registry_repo().is_granted_to_groups(tool_id, group_ids):
+        if not _granted_to_groups(tool_id, group_ids):
             raise GrantDenied(f"no grant on tool {tool_id!r} for your groups")
         if not mcp_source_is_visible_to(authority.user_id, tool.get("source_id")):
             raise SourceNotGranted(
@@ -786,9 +811,16 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
         return False
     if not agent_id or (source.get("auth_method") or "").lower() == "oauth":
         return True
-    from src.agent_credentials import agent_mcp_credential
+    return not _agent_holds_mcp_credential(agent_id, source.get("id"))
 
-    return not agent_mcp_credential(agent_id, source.get("id"))
+
+def _agent_holds_mcp_credential(agent_id: str, source_id: Optional[str]) -> bool:
+    from src.agent_credentials import agent_mcp_credential
+    from src.request_memo import memoized
+
+    return memoized(
+        ("agent_mcp_credential_held", agent_id, source_id), lambda: bool(agent_mcp_credential(agent_id, source_id))
+    )
 
 
 def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
@@ -910,8 +942,12 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
     outright in the client's refresh path.
     """
     from src.repositories import mcp_user_oauth_tokens_repo
+    from src.request_memo import memoized
 
-    row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    row = memoized(
+        ("mcp_user_oauth_token", source_id, caller_user_id),
+        lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
+    )
     if row is None:
         return True
     expires_at = row.get("expires_at")
@@ -986,9 +1022,7 @@ def enforce_per_user_credential(
         return
     is_oauth = (source.get("auth_method") or "").lower() == "oauth"
     if agent_id and not is_oauth:
-        from src.agent_credentials import agent_mcp_credential
-
-        if agent_mcp_credential(agent_id, source.get("id")):
+        if _agent_holds_mcp_credential(agent_id, source.get("id")):
             return
     if is_oauth:
         if _read_or_refuse(source, lambda: _oauth_credential_missing(source["id"], caller_user_id)):
@@ -1000,8 +1034,15 @@ def enforce_per_user_credential(
         return
 
     from src.repositories import per_user_secrets_repo
+    from src.request_memo import memoized
 
-    if not _read_or_refuse(source, lambda: per_user_secrets_repo().get(source["id"], caller_user_id)):
+    if not _read_or_refuse(
+        source,
+        lambda: memoized(
+            ("per_user_secret_held", source["id"], caller_user_id),
+            lambda: bool(per_user_secrets_repo().get(source["id"], caller_user_id)),
+        ),
+    ):
         raise PerUserCredentialMissing(
             source_label=source.get("name") or source["id"],
             source_id=source["id"],
@@ -1135,6 +1176,9 @@ def passthrough_forward_verdict(
     try:
         enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
+        person = authority.driver_user_id if authority.driven_by_non_owner else None
+        if person and forward_user_id != person:
+            return Refusal("owner_credential_missing", exc)
         return Refusal("credential_missing", exc)
     except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
         return Refusal("sign_in_unavailable", exc)

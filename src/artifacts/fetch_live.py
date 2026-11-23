@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
 import math
 import threading
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -228,27 +227,6 @@ def _without_memo(fn: Callable[[], Any]) -> Any:
 
     with without_request_memo():
         return fn()
-
-
-def _run_async(coro: Coroutine[Any, Any, Any]) -> Any:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    box: dict[str, Any] = {}
-
-    def target() -> None:
-        try:
-            box["value"] = asyncio.run(coro)
-        except BaseException as exc:
-            box["error"] = exc
-
-    thread = threading.Thread(target=target, name="artifact-fetch-run")
-    thread.start()
-    thread.join()
-    if "error" in box:
-        raise box["error"]
-    return box["value"]
 
 
 def _json_cell(value: Any) -> Any:
@@ -507,11 +485,12 @@ def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict
 
 def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
     from src.artifacts.mcp_fetch import run_fetches
+    from src.run_async import run_async
 
     ctx.progress = _recorder(ctx, lease)
     recorder = ctx.progress
     run = _without_memo(
-        lambda: _run_async(
+        lambda: run_async(
             run_fetches(
                 _fetch_dicts(ctx.manifest),
                 ctx.viewer,
@@ -882,5 +861,7 @@ def manifest_fetches(manifest: Any) -> list[dict[str, Any]]:
             entry["paging"] = dict(fetch.paging)
         if fetch.missing_rows_are_empty:
             entry["missing_rows_are_empty"] = True
+        if fetch.key_column is not None:
+            entry["key_column"] = fetch.key_column
         out.append(entry)
     return out

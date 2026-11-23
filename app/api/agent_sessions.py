@@ -85,7 +85,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
@@ -1045,6 +1045,9 @@ def _answer_response(result: Delivery) -> dict:
     is still parked on that request (spec Decision 4). `reason` appears only
     when the outcome carries one (`unknown_request`).
 
+    `reason: "already_answered"` means another answer to the same card was
+    delivered first, from this or another surface; this one was not sent.
+
     `outcome: "failed"` means NOT CONFIRMED, not "nothing happened": it covers
     both a destination that rejected the id outright (`reason:
     "unknown_request"`) and a write/publish this server could not confirm
@@ -1054,10 +1057,20 @@ def _answer_response(result: Delivery) -> dict:
     `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` event arrives on the SSE stream;
     do not re-POST the same decision on a `failed` outcome.
     """
+    if result.reason == "idempotency_key_reused":
+        raise HTTPException(status_code=409, detail={"code": "idempotency_key_reused"})
     body = {"delivered": result.delivered, "outcome": result.outcome.value}
     if result.reason is not None:
         body["reason"] = result.reason
     return body
+
+
+_IDEMPOTENCY_KEY = Header(
+    default=None,
+    max_length=200,
+    description="A key you choose per answer. Resending with the same key and body returns the first result; "
+    "the same key with a different body is refused with 409.",
+)
 
 
 @router.post("/sessions/{session_id}/approvals/{request_id}", status_code=202)
@@ -1067,15 +1080,20 @@ async def answer_session_approval(
     body: ApprovalDecisionBody,
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
+    idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
     """Answer one pending approval card raised during an interactive turn.
 
     `request_id` is the card's OWN opaque id (the native runner's `appr-…` or
     the engine's toolCallId), never the SSE envelope's `id:` line. Auth is the
     same `require_session_principal` every `/api/v1/sessions/{id}/*` route
-    uses, and it re-checks the CHAT grant on every call. No `409`: while the card is
-    still open a second answer is a no-op at the gate (the future is gone) and
-    still reports `delivered: true`. An id the session is NOT holding — already
+    uses, and it re-checks the CHAT grant on every call. The first answer to a
+    card wins: a later one while the card is still open, from any surface, is
+    not sent and reports `outcome: "failed", reason: "already_answered"`. With an
+    `Idempotency-Key` header, a resend of the same answer returns the first
+    result while this server still remembers the card (not after a restart),
+    and the same key with a different answer is a `409
+    idempotency_key_reused`. An id the session is NOT holding — already
     resolved, never raised, or a question id sent to this route — reports
     `outcome: "failed", reason: "unknown_request"`, on the native runner and
     the embedded engine alike (`ChatManager._card_is_open`) — see
@@ -1102,6 +1120,7 @@ async def answer_session_approval(
             sender_email=principal.user["email"],
             by_person=is_person_credential(request, principal.user),
             by_agent=is_agent_credential(request, principal.user),
+            idempotency_key=idempotency_key or None,
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor
@@ -1128,6 +1147,7 @@ async def answer_session_question(
     request_id: str,
     body: QuestionAnswerBody,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
+    idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
     """Answer (or dismiss) one pending AskUserQuestion card.
 
@@ -1143,7 +1163,8 @@ async def answer_session_question(
     mode the no-silent-defaults convention exists to prevent. `dismissed:
     true` remains the only way to actually decline the question.
 
-    Same unknown-id posture as the approval route: an engine question id the
+    Same first-answer-wins and `Idempotency-Key` rules as the approval route,
+    and the same unknown-id posture: an engine question id the
     handle no longer holds is reported as `outcome: "failed", reason:
     "unknown_request"`, never `accepted_local` for an answer the engine is
     about to drop (Devin review round 2).
@@ -1172,6 +1193,7 @@ async def answer_session_question(
             answers=clean_answers,
             dismissed=wants_dismiss,
             sender_email=principal.user["email"],
+            idempotency_key=idempotency_key or None,
         )
     except SessionNotFound:
         # Defensive only — see the matching comment in answer_session_approval.
@@ -1187,8 +1209,31 @@ async def answer_session_question(
     return _answer_response(result)
 
 
+def _created_by_reader(session: Any, user: dict) -> bool:
+    from app.auth.session_sensitivity import real_actor
+
+    email = str(real_actor(user).get("email") or "")
+    return bool(email) and str(session.user_email or "").lower() == email.lower()
+
+
+def _sensitivity_shown(user: dict, session: Any, msgs: list) -> tuple[list, dict[str, Any]]:
+    from app.auth.session_sensitivity import sensitivity_on, visible_chat
+
+    if not sensitivity_on() or _created_by_reader(session, user):
+        return msgs, {}
+    vis, shown = visible_chat(user, session.id, via="agent_session")
+    if vis.whole:
+        return msgs, {}
+    if vis.kind == "none":
+        return [], {"content_hidden": True}
+    by_id = {message.id: message for message in shown}
+    kept = [by_id[message.id] for message in msgs if message.id in by_id]
+    return kept, {"content_hidden_after": vis.through_key} if vis.kind == "partial" else {}
+
+
 @router.get("/sessions/{session_id}")
 async def get_session(
+    request: Request,
     cursor: str | None = Query(None),
     direction: Literal["forward", "backward"] = Query("forward"),
     limit: int | None = Query(None, ge=1, le=MAX_PAGE_SIZE),
@@ -1226,6 +1271,9 @@ async def get_session(
         rows = chat_message_repo().list_messages(session.id, limit=HISTORY_ROW_LIMIT + 1)
         reaches_newest = len(rows) <= HISTORY_ROW_LIMIT
         msgs = rows[:HISTORY_ROW_LIMIT]
+    if agent_id_from_request(request) is None:
+        msgs, hidden = await asyncio.to_thread(_sensitivity_shown, principal.user, session, list(msgs))
+        body.update(hidden)
     if reaches_newest:
         body["agent_post_seq"] = agent_post_seq
     body["messages"] = [

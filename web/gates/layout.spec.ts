@@ -52,6 +52,35 @@ test.describe('layout: detection', () => {
     expect(defects.map((d) => d.kind)).toEqual(['stacked-padding'])
   })
 
+  test('heading-typography: a subtitle whose margin class an inline margin overrides is reported', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<style>.mt-2{margin-top:8px}</style><div id="agnes-spa"><div style="width:420px"><h1 style="font-size:28px;line-height:1.2;margin:0">Sign in to Agnes</h1><p class="mt-2" style="font-size:15px;line-height:1.5;margin:0">Use your work account.</p></div></div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['heading-gap'])
+  })
+
+  test('heading-typography: a search field or an image glued under a heading is reported', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="width:420px"><h2 style="font-size:16px;line-height:1.3;margin:0">Configure your AI tool</h2><input placeholder="Search tools" style="margin:2px 0 0;border:1px solid #ccc;width:300px"><h2 style="font-size:16px;line-height:1.3;margin:24px 0 0">Preview</h2><img alt="" width="200" height="80" style="display:block;margin:0;background:#ddd" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></div>`,
+    )
+    const defects = await findLayoutDefects(page)
+    expect(defects.map((d) => d.kind)).toEqual(['heading-gap', 'heading-gap'])
+  })
+
+  test('heading-typography: a heading set apart from its text, with actions beside it, is clean', async ({
+    page,
+  }) => {
+    await page.setContent(
+      `<div id="agnes-spa"><div style="width:600px;position:relative"><div style="display:flex;justify-content:space-between;align-items:center"><h1 style="font-size:28px;line-height:1.2;margin:0">Sign in to Agnes</h1><button style="margin:0">Help</button></div><p style="font-size:15px;line-height:1.5;margin:12px 0 0">Use your work account.</p><h2 style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);margin:0">Options</h2><p style="margin:0">Pick one.</p></div></div>`,
+    )
+    expect(await findLayoutDefects(page)).toEqual([])
+  })
+
   test('a card with one layer of padding, a styled link and a borderless table is clean', async ({
     page,
   }) => {

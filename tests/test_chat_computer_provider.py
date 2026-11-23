@@ -108,6 +108,8 @@ def test_spawn_execs_runner_inside_the_computer(wired):
 
     handle, line = asyncio.run(run())
     up = next(c for c in client.calls if c[0] == "up")
+    clear = ("exec", "agnes-c-1", ["rm", "-rf", "--", "/work/s1/tmp"])
+    assert client.calls.index(clear) < client.calls.index(up)
     assert up[1:3] == ("agnes-c-1", "s1")
     assert up[3] == [
         "/bin/sh",
@@ -537,10 +539,9 @@ def test_kill_removes_the_session_directory_and_a_failure_is_not_raised(wired):
     def refuse(name, cmd, timeout=60):
         raise ComputersRunnerError(500, "boom")
 
-    client.exec = refuse
-
     async def run():
         handle = await _spawn(provider, tmp)
+        client.exec = refuse
         await handle.kill()
 
     asyncio.run(run())

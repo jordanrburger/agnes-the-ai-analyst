@@ -921,7 +921,10 @@ def test_artifacts_page_data_reads_the_instance_settings(
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200
     assert response.json()["space_reader_enabled"] is reader_on
-    assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+    dashboard = next(route for route in spa.SPA_ROUTES if route.path == "/dashboard")
+    bootstrap = spa.build_bootstrap(PLAIN_USER, "tok", dashboard, [dashboard])
+    assert "artifacts" not in bootstrap
+    assert bootstrap["switches"]["artifact_space_reader"] is reader_on
 
 
 @pytest.mark.parametrize("switch_on", [True, False], ids=["on", "off"])

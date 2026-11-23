@@ -62,12 +62,6 @@ def memory_review_reachable(user: dict) -> bool:
     return delivery_enabled() and memory_reviewer_visible(user)
 
 
-def curator_tools_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("memory_curator_tools"))
-
-
 def approval_item_ids(proposal: Mapping[str, Any]) -> list[str]:
     target = proposal.get("target_id")
     if not target:

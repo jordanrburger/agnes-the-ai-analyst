@@ -1,0 +1,4 @@
+### Changed
+- **People now says when someone is no longer active or no longer reported.** A deactivated person stays in People marked "No longer active" and loses their Responsibilities; a person whose identity provider stopped reporting them shows "Not reported by Okta since 2 Nov 2026". Both come as one `status` field (with `not_reported_by` and `not_reported_since`) on cards, search rows, unit members and Reporting lines nodes in REST, the CLI and MCP.
+- **The Units tree counts only the agents you may run.** The unit header no longer says "1 agent" over a list that shows none; an admin with admin rights active sees all, and a person's card keeps its private agent count.
+- **The Directory page describes the real rule between sources.** A source that names a person replaces all their fields; the column is called "Order".

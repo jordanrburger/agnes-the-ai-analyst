@@ -456,7 +456,7 @@ function ClassicInboxRow({
           radius={8}
           dimmed={handled}
         />
-        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+        <span className="tw:flex tw:flex-col tw:min-w-0 tw:pl-3">
           <span
             style={{
               display: 'flex',
@@ -485,7 +485,7 @@ function ClassicInboxRow({
               </span>
             ) : null}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
             <span
               style={{
                 flex: '1 1 auto',
@@ -600,7 +600,7 @@ function ClassicBacklogRow({
           radius={8}
           badge={count === null ? undefined : `+${cappedCount(count)}`}
         />
-        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+        <span className="tw:flex tw:flex-col tw:min-w-0 tw:pl-3">
           <span
             style={{
               fontSize: 13,
@@ -612,7 +612,7 @@ function ClassicBacklogRow({
           >
             {olderLabel(group.key, count)}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
             <span
               style={{
                 flex: '1 1 auto',

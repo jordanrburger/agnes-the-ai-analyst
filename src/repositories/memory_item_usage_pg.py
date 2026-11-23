@@ -16,6 +16,7 @@ RETRIEVED = "retrieved"
 USAGE_KINDS = (DELIVERED, RETRIEVED)
 _CHUNK = 500
 _THREAD_LOCK_NAMESPACE = 4330
+SOURCES_TIMEOUT_MS = 15_000
 
 
 class MemoryItemUsagePgRepository:
@@ -116,6 +117,57 @@ class MemoryItemUsagePgRepository:
                 for source, thread_id, item_id in conn.execute(stmt):
                     found.setdefault((source, thread_id), set()).add(item_id)
         return found
+
+    def kinds_by_conversation(
+        self, keys: Sequence[tuple[str, str]], *, reader: MemoryReader
+    ) -> dict[tuple[str, str], dict[str, set[str]]]:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        usage = self._usage
+        found: dict[tuple[str, str], dict[str, set[str]]] = {}
+        with self._engine.connect() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                stmt = (
+                    sa.select(usage.c.source, usage.c.thread_id, usage.c.item_id, usage.c.kind)
+                    .where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk), self._visible_item(reader))
+                    .distinct()
+                )
+                for source, thread_id, item_id, kind in conn.execute(stmt):
+                    found.setdefault((source, thread_id), {}).setdefault(item_id, set()).add(kind)
+        return found
+
+    def cited_in_threads(
+        self, thread_ids: Sequence[str], *, reader: MemoryReader, timeout_ms: int = SOURCES_TIMEOUT_MS
+    ) -> dict[str, set[str]]:
+        reader.require_organisation()
+        from app.chat.sources import extract_block, parse_claims
+        from src.memory_rules import SAFE_ITEM_ID_RE
+
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        named: dict[str, set[str]] = {}
+        stmt = sa.text(
+            "SELECT session_id, content FROM chat_messages "
+            "WHERE session_id = ANY(:ids) AND role = 'assistant' AND content ILIKE '%```sources%'"
+        )
+        for start in range(0, len(wanted), _CHUNK):
+            with self._engine.begin() as conn:
+                conn.execute(sa.text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(timeout_ms)})
+                for session_id, content in conn.execute(stmt, {"ids": wanted[start : start + _CHUNK]}):
+                    for claim in parse_claims(extract_block(content or "") or ""):
+                        words = claim.ref.split()
+                        ref = words[0].strip("`") if words else ""
+                        if claim.kind == "memory" and SAFE_ITEM_ID_RE.match(ref):
+                            named.setdefault(session_id, set()).add(ref)
+        ids = sorted(set().union(*named.values())) if named else []
+        if not ids:
+            return {}
+        items = self._items
+        with self._engine.connect() as conn:
+            visible = {
+                row[0]
+                for row in conn.execute(sa.select(items.c.id).where(items.c.id.in_(ids), reader.item_clause(items)))
+            }
+        return {thread: kept for thread, found in named.items() if (kept := found & visible)}
 
     def recent_use_counts(
         self,

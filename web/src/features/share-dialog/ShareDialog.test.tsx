@@ -309,7 +309,7 @@ describe('artifact sharing panels', () => {
     )
     expect(dialog.getByText(/Public links are turned off here/)).toBeInTheDocument()
     expect(dialog.queryByRole('checkbox', { name: /Require a password/ })).toBeNull()
-    expect(dialog.getByText('No changes yet.')).toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'Done' })).toBeInTheDocument()
     await chooseAccess(dialog, /^Everyone$/)
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(settingsCalls).toEqual([{ instance_audience: 'everyone' }]))
@@ -383,7 +383,7 @@ describe('ShareDialog on a draft agent', () => {
   it('says saving marks it ready, and cancelling changes nothing', async () => {
     const { onClose } = mount(true)
     expect(await screen.findByText('Saving shares it and marks it ready.')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(onClose).toHaveBeenCalled()
     expect(calls).toEqual([])
   })
@@ -474,7 +474,7 @@ describe('ShareDialog Got it on a declined group', () => {
     expect(calls).toEqual([])
     await userEvent.click(screen.getByRole('button', { name: 'Undo Finance' }))
     expect(screen.getByRole('button', { name: 'Ask again Finance' })).toBeInTheDocument()
-    expect(screen.getByText('No changes yet.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
   })
 
   it('discards the clear on Cancel', async () => {
@@ -656,7 +656,7 @@ describe('ShareDialog on an artifact that edits its own people', () => {
   it('counts added people and role changes as changes and saves them in one request', async () => {
     const { onSaved } = mountArtifact()
     await screen.findByText('Ana as contribute')
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Add Bo' }))
     await userEvent.click(screen.getByRole('button', { name: 'Make Bo a commenter' }))
     expect(screen.getByText('Saving adds 1 person.')).toBeInTheDocument()

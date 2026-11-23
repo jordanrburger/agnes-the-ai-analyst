@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from fastapi.routing import APIRoute
 
 from src.corporate_memory.scope import MemoryReader
@@ -413,6 +414,7 @@ def _argument(name, world, conn):
         "before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
         "waiting_reason": "budget_exhausted",
+        "exclude_reason": "budget_exhausted",
         "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
@@ -447,6 +449,9 @@ def _argument(name, world, conn):
         "k": "missing",
         "domain_id": None,
         "id": "n_personal",
+        "signal_id": conn.execute(
+            sa.text("SELECT id FROM memory_signals WHERE owner_user_id IS NOT NULL OR agent_id IS NOT NULL LIMIT 1")
+        ).scalar(),
         "session_ids": ["t-secret"],
         "filters": ItemFilter(),
     }

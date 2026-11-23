@@ -182,7 +182,7 @@ class _FakeService:
     def reader_urls(self, row):
         return {}
 
-    def cover_view(self, row):
+    def cover_view(self, row, *, audience=None):
         return {}
 
     def trash(self, **kw):

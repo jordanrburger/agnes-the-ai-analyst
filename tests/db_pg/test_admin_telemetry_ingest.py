@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -356,6 +357,74 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
             sa.text("select resource from audit_log where action = 'telemetry.identity.claims_read'")
         ).scalars()
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
+
+
+_READS_BATCHES = re.compile(r"\bfrom\s+telemetry_batches\b", re.IGNORECASE)
+_BY_RECEIVED_ON = re.compile(r"\breceived_on\s*(>?=)\s*%\(day\)s", re.IGNORECASE)
+
+
+def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_client, hints_on):
+    now = datetime.now(UTC)
+    _shared_prompt("s1", account="acct-1", email="oldest@personal.example", received_at=now - timedelta(days=5))
+    _shared_prompt("s2", account="acct-1", email="older@personal.example", received_at=now - timedelta(days=2))
+    _shared_prompt("s3", account="acct-1", email="newest@personal.example", received_at=now)
+    url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
+    emails = [b["user_emails"] for b in admin_client.get(url).json()["batches"]]
+    assert emails == [["newest@personal.example"], ["older@personal.example"], ["oldest@personal.example"]]
+    days_read: list = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if _READS_BATCHES.search(statement):
+            pruned = _BY_RECEIVED_ON.search(statement)
+            days_read.append(
+                (pruned.group(1), parameters.get("day")) if pruned and isinstance(parameters, dict) else None
+            )
+
+    engine = client_sessions_repo().engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        before = datetime.now(UTC).date()
+        two = admin_client.get(url, params={"limit": 2}).json()["batches"]
+        after = datetime.now(UTC).date()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
+    assert None not in days_read
+    operators, days = [op for op, _ in days_read], [day for _, day in days_read]
+    assert operators == [">="] + ["="] * (len(days) - 1)
+    assert before <= days[0] <= after
+    assert days == [days[0] - timedelta(days=back) for back in range(len(days))]
+    assert days[-1] == (now - timedelta(days=2)).date()
+
+
+def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):
+    _shared_prompt("s1", account="acct-1", email="someone@personal.example")
+    url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
+    limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 25}
+    saved = admin_client.post("/api/admin/server-config", json={"sections": {"session_telemetry": limits}})
+    assert saved.status_code == 200, saved.text
+    budgets: list = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if _READS_BATCHES.search(statement):
+            with cursor.connection.cursor() as probe:
+                probe.execute("select current_setting('statement_timeout'), current_setting('lock_timeout')")
+                timeouts = probe.fetchone()
+            budgets.append(timeouts)
+            assert timeouts == ("1s", "1s"), timeouts
+
+    engine = client_sessions_repo().engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        with engine.connect() as holder:
+            holder.execute(sa.text("lock table telemetry_batches in access exclusive mode"))
+            r = admin_client.get(url)
+            holder.rollback()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "identity_claims_timeout"
+    assert budgets and all(timeouts == ("1s", "1s") for timeouts in budgets)
 
 
 @pytest.fixture

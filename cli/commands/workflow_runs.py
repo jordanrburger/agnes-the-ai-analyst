@@ -40,6 +40,12 @@ def _read_input(text: str) -> dict[str, Any]:
     return value
 
 
+def _started(body: dict[str, Any], what: str) -> str:
+    if body.get("created") is False:
+        return f"Already started with this key: {what} {body['id']} ({body['state']})"
+    return f"Started {what} {body['id']} ({body['state']})"
+
+
 def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -51,14 +57,20 @@ def _show(body: dict[str, Any], as_json: bool, line: str) -> None:
 def workflow_run(
     artifact_id: str = _WORKFLOW,
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
+    expect_activation: str | None = typer.Option(
+        None, "--expect-activation", help="Refuse if the active activation is another one."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Start a live run of the active version (the owner)."""
-    resp = api_post(f"/api/workflows/{artifact_id}/runs", json={"idempotency_key": key} if key else {})
+    payload = {"idempotency_key": key} if key else {}
+    if expect_activation is not None:
+        payload["expected_activation_id"] = expect_activation
+    resp = api_post(f"/api/workflows/{artifact_id}/runs", json=payload)
     if resp.status_code != 201:
         _fail(resp)
     body = resp.json()
-    _show(body, as_json, f"Started run {body['id']} ({body['state']})")
+    _show(body, as_json, _started(body, "run"))
 
 
 @workflow_app.command("test-run", rich_help_panel="Run and own")
@@ -70,7 +82,9 @@ def workflow_test_run(
         None, "--replay", help="An earlier run: the active version runs over its input and event context."
     ),
     expect_activation: str | None = typer.Option(
-        None, "--expect-activation", help="With --replay: refuse if the active activation is another one."
+        None,
+        "--expect-activation",
+        help="Refuse if the active activation is another one (not with --from-step or --version).",
     ),
     key: str | None = typer.Option(None, "--key", help="The same key again returns the same run."),
     input_text: str | None = typer.Option(
@@ -93,18 +107,19 @@ def workflow_test_run(
             "seed_run_id": seed_run,
             "idempotency_key": key,
             "replay_run_id": replay,
-            "expected_activation_id": expect_activation,
             "version": version,
         }.items()
         if v
     }
+    if expect_activation is not None:
+        payload["expected_activation_id"] = expect_activation
     if input_text is not None:
         payload["input"] = _read_input(input_text)
     resp = api_post(f"/api/workflows/{artifact_id}/test-runs", json=payload)
     if resp.status_code != 201:
         _fail(resp)
     body = resp.json()
-    _show(body, as_json, f"Started test run {body['id']} ({body['state']})")
+    _show(body, as_json, _started(body, "test run"))
 
 
 def _filter_params(since: str | None, until: str | None, status: list[str] | None, mode: str | None) -> list[tuple]:
@@ -219,6 +234,24 @@ def workflow_cancel(run_id: str = typer.Argument(..., metavar="RUN"), as_json: b
         _fail(resp)
     body = resp.json()
     _show(body, as_json, "Already finished." if body["already_finished"] else f"Cancelling run {body['run_id']}")
+
+
+@workflow_app.command("rerun", rich_help_panel="Run and own")
+def workflow_rerun(run_id: str = typer.Argument(..., metavar="RUN"), as_json: bool = typer.Option(False, "--json")):
+    """Run a failed live run again from its failed step.
+
+    The owner or an active deputy, once per run. The new run takes over every step that succeeded, without running
+    or approving it again, and runs the rest.
+    """
+    resp = api_post(f"/api/workflow-runs/{run_id}/rerun", json={})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    taken = [step["step_path"] for step in body.get("takes_over") or []]
+    line = f"Started run {body['id']} ({body['state']}), running {run_id} again from its failed step"
+    if taken:
+        line += f"; takes over {len(taken)} {'step' if len(taken) == 1 else 'steps'}: {', '.join(taken)}"
+    _show(body, as_json, line)
 
 
 @workflow_app.command("reconcile", rich_help_panel="Run and own")

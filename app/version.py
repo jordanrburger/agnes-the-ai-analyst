@@ -47,6 +47,7 @@ CAPABILITY_SWITCHES = (
     ("agnes_private_everywhere", "agnes-private-everywhere"),
     ("grok_bot_skills", "grok-bot-skills"),
     ("telemetry_honours_content_export", "telemetry-honours-content-export"),
+    ("telemetry_opt_in", "telemetry-opt-in"),
 )
 
 

@@ -29,6 +29,10 @@ def cant_answer(
     detail: str = typer.Option("", "--detail", help="Where you looked and why it did not do"),
     table: list[str] = typer.Option([], "--table", help="A table you looked at that lacks the data (repeatable)"),
     connector: str = typer.Option("", "--connector", help='The source system that has the data, e.g. "Stripe"'),
+    source_system: str = typer.Option("", "--source-system", help="Where the person said the data lives: the system"),
+    source_location: str = typer.Option("", "--source-location", help="The schema or table the person named"),
+    source_report: str = typer.Option("", "--source-report", help="A report or dashboard the person said uses it"),
+    source_quote: str = typer.Option("", "--source-quote", help="The person's own words saying where it lives"),
     session: str | None = typer.Option(None, "--session", help="The Claude Code or Codex session id (detected when omitted)"),
     client: str | None = typer.Option(None, "--client", help="claude-code or codex, with --session"),
     as_json: bool = typer.Option(False, "--json", help="Print the outcome as JSON"),
@@ -44,6 +48,9 @@ def cant_answer(
         body["table_ids"] = table
     if connector:
         body["connector"] = connector
+    hint = {"system": source_system, "location": source_location, "report": source_report, "quote": source_quote}
+    if any(hint.values()):
+        body["source_hint"] = hint
     body.update(_source(session, client))
     resp = api_post("/api/cant-answer-reports", json=body, headers={"X-Agnes-Client": "cli"})
     if resp.status_code not in (200, 201):

@@ -30,6 +30,7 @@ Authorization:
 from __future__ import annotations
 
 import logging
+import zlib
 
 from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -47,8 +48,9 @@ from app.marketplace_server.git_router import (
     token_from_basic_auth,
 )
 from app.resource_types import ResourceType
-from src.data_apps.git_repos import repo_path
+from src.data_apps.git_repos import LIVE_REF, repo_path
 from src.data_apps.identity import service_account_of
+from src.knowledge_repository import receive
 from src.repositories import data_apps_repo
 
 logger = logging.getLogger(__name__)
@@ -106,6 +108,67 @@ def _can_author(user: dict) -> bool:
     router used to carry its own copy, and a second copy of an authorization
     rule diverges eventually."""
     return has_resource_access(user, ResourceType.DATA_APP_AUTHORING, "data_app_authoring")
+
+
+_PARSE_LIMIT = 1024 * 1024
+_LIVE_REFUSAL = "live moves only through a deploy"
+
+
+def _is_receive_pack_post(request: Request, path: str) -> bool:
+    return request.method == "POST" and path.rstrip("/").endswith("git-receive-pack")
+
+
+def _command_section(request: Request, body: bytes) -> bytes:
+    if (request.headers.get("content-encoding") or "").lower() not in ("gzip", "x-gzip"):
+        return body
+    try:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(body, _PARSE_LIMIT)
+    except zlib.error:
+        return b""
+
+
+def _live_refusal(request: Request, body: bytes) -> Response | None:
+    try:
+        push = receive.parse(_command_section(request, body))
+    except receive.MalformedPush:
+        return Response(
+            content=b"push could not be read\n",
+            status_code=403,
+            media_type="text/plain; charset=utf-8",
+        )
+    if not any(c.ref.lower() == LIVE_REF.lower() for c in push.commands):
+        return None
+    if not receive.accepts_report(push.capabilities):
+        return Response(
+            content=f"{LIVE_REF}: {_LIVE_REFUSAL}\n".encode(),
+            status_code=403,
+            media_type="text/plain; charset=utf-8",
+        )
+    verdict = receive.Verdict(code="", detail=_LIVE_REFUSAL, refs=[LIVE_REF])
+    return Response(
+        content=receive.report_status(verdict, push.capabilities),
+        status_code=200,
+        media_type="application/x-git-receive-pack-result",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+def _reload_pushed_drafts(slug: str, body: bytes, actor_id: str) -> None:
+    try:
+        from app.chat.data_app_edit_notes import landed_branches
+        from app.services.data_app_code import reload_draft
+
+        landed = landed_branches(slug, body)
+        if not landed:
+            return
+        parent = data_apps_repo().get_by_slug(slug)
+        if parent is None:
+            return
+        for draft in data_apps_repo().list_drafts(parent["id"]):
+            if draft.get("draft_branch") in landed and draft.get("trashed_at") is None:
+                reload_draft(draft, actor_id=actor_id)
+    except Exception:
+        logger.exception("could not reload the drafts pushed to data app %r", slug)
 
 
 async def _data_apps_git(slug: str, path: str, request: Request):
@@ -221,6 +284,11 @@ async def _data_apps_git(slug: str, path: str, request: Request):
         return _not_found()
 
     body = await request.body()
+    is_push_post = _is_receive_pack_post(request, path)
+    if is_push_post:
+        refusal = _live_refusal(request, body)
+        if refusal is not None:
+            return refusal
     remote_user = user.get("email") or user.get("id")
     env = _build_cgi_env(request, path, repo_dir, remote_user, len(body))
 
@@ -233,7 +301,13 @@ async def _data_apps_git(slug: str, path: str, request: Request):
         logger.exception("git http-backend failed for data app %r", slug)
         return _server_error()
 
-    return StreamingResponse(stream, status_code=status_code, headers=dict(headers))
+    if not is_push_post:
+        return StreamingResponse(stream, status_code=status_code, headers=dict(headers))
+
+    content = b"".join([chunk async for chunk in stream])
+    if status_code == 200:
+        await run_in_threadpool(_reload_pushed_drafts, slug, body, str(user.get("id")))
+    return Response(content=content, status_code=status_code, headers=dict(headers))
 
 
 # Registered as two distinct routes (not one `methods=["GET", "POST"]` route)

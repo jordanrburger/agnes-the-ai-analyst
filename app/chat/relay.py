@@ -463,6 +463,9 @@ class Relay:
         budget_refusal = resp.headers.get("x-agnes-budget-refusal")
         if budget_refusal in {"budget_exhausted", "run_budget_exhausted"}:
             writer.write(f"x-agnes-budget-refusal: {budget_refusal}\r\n".encode())
+        run_refusal = resp.headers.get("x-agnes-run-refusal")
+        if run_refusal == "task_yielded":
+            writer.write(f"x-agnes-run-refusal: {run_refusal}\r\n".encode())
         writer.write(f"Content-Length: {len(content)}\r\nConnection: close\r\n\r\n".encode())
         writer.write(content)
         await writer.drain()

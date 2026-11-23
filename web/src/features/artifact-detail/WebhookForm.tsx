@@ -65,7 +65,7 @@ export function WebhookForm({
       <p className="tw:m-0 tw:text-sm tw:font-semibold">Add a webhook</p>
       <FormGroup>
         <Label htmlFor={ids.url}>Receiver URL</Label>
-        <div className="tw:grid tw:gap-2" style={{ gridTemplateColumns: '1fr auto' }}>
+        <div className="tw:grid tw:gap-2 tw:grid-cols-[1fr_auto]">
           <TextInput
             id={ids.url}
             type="url"

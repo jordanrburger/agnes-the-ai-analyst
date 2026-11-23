@@ -1,5 +1,9 @@
 {
   "list-quick-filter": {
+    "features/admin-directory/DirectorySettings.tsx": {
+      "kind": "bounded",
+      "reason": "Three short lists of fixed rows: the two People settings, three facts about agents in the directory and the four directory switches, so no section holds more than four rows."
+    },
     "features/improvement/HelpingSections.tsx": {
       "kind": "bounded",
       "reason": "Is it helping holds the one row of impact facts; the themes, categories and topics table in the same file has its own search."
@@ -232,10 +236,6 @@
       "kind": "not-a-draft",
       "reason": "A search box (role=search); a query is not a draft."
     },
-    "features/login/LogoutPage.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A single Log out button posting to the server; nothing is typed."
-    },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
       "reason": "A single Link my Slack button; nothing is typed."
@@ -243,6 +243,10 @@
     "features/wallet/reconciliation/PeriodPicker.tsx": {
       "kind": "not-a-draft",
       "reason": "A custom date range filter for the report; a filter is not a draft."
+    },
+    "features/login/LogoutForm.tsx": {
+      "kind": "not-a-draft",
+      "reason": "A single Log out button posting to the server; nothing is typed."
     }
   },
   "numbers": {},
@@ -779,11 +783,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/agents-list/ConversationPane.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/agents-list/NewAgentGallery.tsx": {
       "kind": "debt",
       "count": 1,
@@ -825,11 +824,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "features/catalog-table-detail/SamplePreviewModal.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "features/chat/AppPreviewPane.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1020,11 +1014,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "features/workflows/DefinitionTab.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "features/workflows/DesignerChat.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1496,16 +1485,6 @@
       "count": 3,
       "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
     },
-    "features/login/EmailLoginPage.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
-    "features/login/PasswordLoginPage.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a design-system Link or a hand-made new-tab link with no mark."
-    },
     "features/marketplace-detail/quarantine.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1547,6 +1526,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/admin-directory/CorrectionsPanel.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits in the Correction reports side panel on Admin → Directory and in its Inbox pane; it ends with the panel, like any panel search."
     },
     "features/admin-prompts/repository.tsx": {
       "kind": "debt",
@@ -1729,6 +1712,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/data-app-detail/AgentAccess.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits in the More info dialog of one app's agent description; it ends with the dialog, like any dialog search."
     },
     "features/data-package-builder/GroupPicker.tsx": {
       "kind": "not-a-page",
@@ -1928,6 +1915,10 @@
     "features/agent-panel-compact/HandoffPickerDialog.tsx": {
       "kind": "not-a-page",
       "reason": "A search inside the Let … hand off to dialog; it ends when an agent is picked or the dialog closes."
+    },
+    "features/chat/genui/ChatViewBlock.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits inside a table or list an answer drew in the chat; it belongs to that one answer in the transcript, not to a page, and ends when the person leaves the chat."
     }
   },
   "truncated-text-can-be-read": {

@@ -209,7 +209,7 @@ export function DataSection({
               </RadioGroup.Item>
               <RadioGroup.Item
                 value="shared"
-                description="Runs under a technical account an admin set up. Everyone who can open the artifact sees the same numbers."
+                description="Runs under a shared account an admin set up. Everyone who can open the artifact sees the same numbers."
               >
                 Same data for everyone
               </RadioGroup.Item>
@@ -227,7 +227,7 @@ export function DataSection({
           (ctx.backing_accounts.length > 0 ? (
             <SelectRow
               layout="stacked"
-              label="Technical account"
+              label="Shared account"
               description={
                 <>
                   {account
@@ -257,11 +257,11 @@ export function DataSection({
             />
           ) : (
             <SettingRow
-              label="Technical account"
+              label="Shared account"
               description={
                 <>
-                  No technical account is available for artifacts yet. Ask an admin to allow one;
-                  they choose which groups it may serve. {accountsLink}
+                  No shared account is available for artifacts yet. Ask an admin to allow one; they
+                  choose which groups it may serve. {accountsLink}
                 </>
               }
               control={() => null}

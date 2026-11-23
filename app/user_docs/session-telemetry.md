@@ -73,6 +73,52 @@ server is never sent to another: when `agnes update` points Claude Code at the
 new server, it removes the header file until a token for that server is
 stored.
 
+## Choose where it is sent
+
+When your administrator has turned this on, you can keep session telemetry off
+until you switch it on where you want it:
+
+```bash
+agnes telemetry enable --mode opt-in
+cd ~/work/my-project
+agnes telemetry on
+```
+
+`agnes telemetry on` writes `AGNES_TELEMETRY=on` into that folder's
+`.claude/settings.local.json`, so Claude Code sessions started in that folder
+are sent and sessions anywhere else are not. `agnes telemetry on --everywhere`
+writes it into your Claude Code user settings instead, so every session is
+sent. A setting in a folder wins over the one in your user settings. A
+repository can also carry `AGNES_TELEMETRY` in its committed
+`.claude/settings.json`; `agnes telemetry status` shows it, and your own
+`agnes telemetry on` / `off` in that folder wins over it.
+
+In the default mode every session is sent, and `agnes telemetry off` in a
+folder keeps the sessions started there out.
+
+`agnes telemetry status` tells you whether sessions started in the folder you
+run it from are sent. When no settings file sets `AGNES_TELEMETRY`, it also
+reads the variable from the environment you run it in. The value is read
+without regard to case, so `OFF` works like `off`. A change applies to
+sessions you start after it.
+
+Limits:
+
+- **If your group must send session telemetry,** every session is sent from
+  every folder: opt-in is not available, `AGNES_TELEMETRY` is ignored, and
+  `agnes telemetry on` / `off` refuse. When the server cannot tell whether your
+  group must send, opt-in and `agnes telemetry off` refuse too; try again when
+  it answers. If your group is made to send after you chose opt-in or turned a
+  folder off, your next `agnes update` (or `agnes telemetry on` / `off`) moves
+  you over, and from then every session is sent.
+- **If your administrator turns the choice off,** your next `agnes update`
+  sends every session from every folder again and tells you so; run
+  `agnes telemetry disable` to stop it.
+- **Codex has no per-folder switch.** In opt-in mode Codex sessions are not
+  sent; `agnes telemetry enable --mode always` sends every Codex and Claude Code
+  session again.
+- **Only sessions started in the folder itself** follow that folder's setting.
+
 ## Without it: what your Activity counts
 
 Without session telemetry, {{ brand }} gets only what `agnes push` uploads
@@ -150,6 +196,16 @@ telemetry*, a session started in a workspace whose
 Content sent in the seconds before the mark is erased by it, not prevented. This
 covers only that workspace, and sessions in other folders are unaffected:
 `agnes telemetry status` says what applies in the folder you run it from.
+
+### Cowork
+
+Claude Cowork has no `agnes telemetry enable`. When your Claude organization's
+administrator turns on Cowork monitoring and your {{ brand }} administrator
+accepts it, your Cowork conversations arrive the same way, attributed to the
+{{ brand }} account with your Claude account's e-mail. Whether prompts, answers
+and tool inputs are included is set on your device by your organization, not
+by you. Cowork has no `/agnes-private` command, so a Cowork session cannot be
+marked private from inside it.
 
 ## Who can read it
 

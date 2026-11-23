@@ -167,6 +167,37 @@ describe('AdminTokensPage', () => {
     expect(screen.getByText('Pulled token')).toBeInTheDocument()
   })
 
+  it('counts and finds a token older than the newest 1000', async () => {
+    const newest = Array.from({ length: 1000 }, (_, i) => ({
+      ...ACTIVE,
+      id: `bulk-${i}`,
+      name: `Bulk token ${i}`,
+      created_at: new Date(NOW - i * 60_000).toISOString(),
+    }))
+    const oldest = {
+      ...ACTIVE,
+      id: 'old-1',
+      name: 'Oldest token',
+      user_id: 'u-zoe',
+      user_email: 'zoe@example.com',
+      created_at: new Date(NOW - 400 * 86_400_000).toISOString(),
+    }
+    const inventory = [...newest, oldest]
+    mount(
+      {
+        'GET /auth/admin/tokens': (req) => {
+          const query = new URL(req.url).searchParams
+          const limit = Number(query.get('limit') ?? 1000)
+          const offset = Number(query.get('offset') ?? 0)
+          return json(inventory.slice(offset, offset + limit))
+        },
+      },
+      `${PILOT}?user=zoe%40example.com`,
+    )
+    expect(await screen.findByText('Oldest token')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '1001 Total' })).toBeInTheDocument()
+  })
+
   it('never disables the currently active status chip', async () => {
     mount({ 'GET /auth/admin/tokens': () => json([REVOKED]) })
     await screen.findByText('Pulled token')

@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0610_artifact_thumbs",
+    "0611_workflow_live_rerun",
+    "0612_artifact_previews"
+  ],
+  "stamp": "0614_agent_responsibilities"
+}

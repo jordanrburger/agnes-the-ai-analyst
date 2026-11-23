@@ -21,7 +21,7 @@ from typing import Any
 
 import duckdb
 
-from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionProcessor
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled, SessionProcessor
 from services.session_pipeline.lib import compute_file_hash
 from src.repositories import (
     session_processor_state_repo,
@@ -448,6 +448,10 @@ def run_processor(
                 conn,
                 user_id=resolved_uid,
             )
+        except SessionNotSettled:
+            stats["skipped"] += 1
+            attempts -= 1
+            continue
         except Exception as e:
             logger.exception(
                 "Processor %s failed on %s — leaving state unwritten for retry",

@@ -153,9 +153,7 @@ class FilteredRuns:
 
     def _require_enabled(self, artifact: dict, name: str) -> None:
         query = self.live.manifest(artifact).get(name)
-        if query is not None and query.parameters:
-            reader_params.require_enabled(404)
-        else:
+        if query is None or not query.parameters:
             require_governance()
 
     def plan(
@@ -247,7 +245,6 @@ class FilteredRuns:
     ) -> Plan:
         from app.instance_config import artifacts_config
 
-        reader_params.require_enabled(404)
         if raw_filters or raw_range:
             raise ArtifactError(
                 "filters_not_allowed",
@@ -332,10 +329,7 @@ class FilteredRuns:
             return "the data settings of this report changed after these numbers were computed"
         if query is None or manifest.hash != entry.get("manifest_hash"):
             return "a newer version of this report replaced the query these numbers came from"
-        if entry.get("kind") == "params":
-            if not reader_params.enabled():
-                return "reader parameters are turned off on this instance"
-        else:
+        if entry.get("kind") != "params":
             if check_approval:
                 approval, metric = verified_metrics.load_pinned(query)
                 if verified_metrics.lapse_reason(query, approval, metric) is not None:
@@ -876,9 +870,7 @@ class FilteredRuns:
         ):
             return None
         try:
-            if entry.get("kind") == "params":
-                reader_params.require_enabled(404)
-            else:
+            if entry.get("kind") != "params":
                 require_governance()
             self._gate(artifact, reader)
             principal, _budget = self._principal(artifact, reader)

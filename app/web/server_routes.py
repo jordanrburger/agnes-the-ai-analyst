@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from typing import Any
 from urllib.parse import quote, urlencode
 
 import duckdb
@@ -21,6 +22,7 @@ from app.instance_config import (
 )
 from app.library_page import facet_values
 from app.library_page import facts_repo_if_available as _facts_repo_if_available
+from app.artifacts import readable_link
 from app.web.csrf import get_or_mint_web_csrf, refresh_web_csrf_cookie, web_csrf_ok
 from app.web.shell_templates import _is_debug
 from src.repositories import (
@@ -774,6 +776,10 @@ def profile_session_download(
         except ValueError:
             raise HTTPException(status_code=404, detail="Not found")
         if target.is_file():
+            if _viewed_as_with_sensitivity(user):
+                from services.session_pipeline.lib import parse_jsonl
+
+                return _viewed_session(user, parse_jsonl(target), filename, headers)
             return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
     session = None
@@ -781,7 +787,26 @@ def profile_session_download(
         session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Not found")
+    if _viewed_as_with_sensitivity(user):
+        return _viewed_session(user, stored_session_turns(session), filename, headers)
     payload = "".join(json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
+    return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
+
+
+def _viewed_as_with_sensitivity(user: dict) -> bool:
+    from app.auth.session_sensitivity import sensitivity_on
+    from src.source_access.principal import is_view_as
+
+    return sensitivity_on() and is_view_as(user)
+
+
+def _viewed_session(user: dict, turns: list[dict], filename: str, headers: dict) -> Response:
+    from app.auth.session_sensitivity import visible_turns
+
+    vis, shown = visible_turns(user, turns, owner_id=str(user["id"]), via="profile_session", name=filename)
+    if vis.kind == "none":
+        raise HTTPException(status_code=404, detail="Not found")
+    payload = "".join(json.dumps(turn, ensure_ascii=False) + "\n" for turn in shown)
     return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
 
 
@@ -948,8 +973,7 @@ def artifacts_open(
     user: dict | None = Depends(get_optional_user),
 ):
     from app.artifacts import viewer_links
-    from app.artifacts.access import effective_level
-    from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
+    from app.instance_config import artifacts_config
     from src.repositories import artifacts_repo
 
     config = artifacts_config()
@@ -965,21 +989,75 @@ def artifacts_open(
         tags=tags,
         space=viewer_links.space_from(request.query_params),
         screen=viewer_links.screen_from(request.query_params),
+        lang=viewer_links.lang_from(request.query_params),
     )
     artifact = artifacts_repo().get_by_share_id(share) if user is not None else None
-    if (
-        artifact is not None
-        and artifact.get("status") != "trashed"
-        and get_artifact_viewer_enabled()
-        and effective_level(user, artifact) is not None
-    ):
-        target = viewer_links.viewer_url("", str(artifact["id"]), place, full_page=artifact.get("open_as") == "full_page")
-    else:
-        target = viewer_links.reader_url(artifacts_origin(host), share, place)
+    target = readable_link.open_target(user, artifact, host, share, place)
     response = RedirectResponse(url=target, status_code=302)
     response.headers["cache-control"] = "no-store"
     response.headers["referrer-policy"] = "no-referrer"
     return response
+
+
+@router.get(readable_link.CARD_PATH, include_in_schema=False)
+def artifact_link_card():
+    from app.instance_config import artifacts_config
+
+    config = artifacts_config()
+    if not config.get("enabled") or not (config.get("host") or "").strip():
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    return readable_link.card_image()
+
+
+@router.get("/a/{words:path}", include_in_schema=False)
+async def artifact_readable_link(request: Request, words: str, user: Any = Depends(get_optional_user)):
+    from starlette.concurrency import run_in_threadpool
+
+    from app.artifacts import link_throttle, viewer_links
+    from app.instance_config import artifacts_config
+
+    config = artifacts_config()
+    host = (config.get("host") or "").strip().lower().rstrip(".")
+    if not config.get("enabled") or not host:
+        return readable_link.not_found()
+    if not await link_throttle.admit(request, user):
+        return readable_link.throttled()
+    return await run_in_threadpool(
+        _readable_link_outcome, words, user, host, viewer_links.lang_from(request.query_params)
+    )
+
+
+def _readable_link_outcome(words: str, user: Any, host: str, lang: str | None = None):
+    from app.artifacts import viewer_links
+    from app.artifacts.access import human_id
+    from app.auth.public_url import shareable_origin
+    from app.instance_config import artifacts_origin
+    from src.artifacts.link_words import normalize
+    from src.audit_helpers import log_safe
+    from src.repositories import artifacts_repo
+
+    canonical = normalize(words)
+    artifact = artifacts_repo().get_by_link_words(canonical) if canonical else None
+    origin = shareable_origin()
+    if user is not None:
+        log_safe(
+            user_id=human_id(user),
+            action="artifact.read",
+            resource=str(artifact["id"]) if artifact is not None else "artifact_link",
+            params={"via": "readable_link", "found": artifact is not None and artifact.get("status") != "trashed"},
+        )
+    if artifact is None or artifact.get("status") == "trashed" or not origin:
+        return readable_link.not_found()
+    share = str(artifact["share_id"])
+    place = viewer_links.place_from(lang=lang)
+    if user is not None:
+        return readable_link.redirect(readable_link.open_target(user, artifact, host, share, place))
+    return readable_link.preview_page(
+        artifact,
+        readable_url=f"{origin}/a/{canonical}",
+        origin=origin,
+        reader_target=viewer_links.reader_url(artifacts_origin(host), share, place),
+    )
 
 
 @router.get("/artifacts-preview")

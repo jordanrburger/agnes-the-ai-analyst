@@ -27,6 +27,10 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
   group, purpose, its groups and grants, and its tokens with what each can do
   and when it expires. Edit, deactivate, mint a token (read-only by default)
   and revoke one here.
+- `/admin/directory` — **Directory**: where people sit in the company. The
+  sources imported into the directory, the correction reports people sent to
+  apply or decline, and the agents without an active owner to transfer to
+  their backup or their owner's manager. Only with the People section on.
 
 ### Data
 
@@ -127,8 +131,7 @@ who receives it:
     none reached (in the same Topics when topic clustering has an active run),
     per Conversation Theme, Category and Topic. This is not a measure of effect:
     who an item reaches isn't random.
-  - Unless the `improvement_five_tabs` switch is off there are five tabs: Conflicts
-    is Review filtered on the Resolve conflict action (an Items involved
+  - There are five tabs: Conflicts is Review filtered on the Resolve conflict action (an Items involved
     column appears), and Loop health and Impact are one Health & impact tab
     (`/admin/improvement/health`, "Is it running" and "Is it helping"). The
     old Conflicts and Impact paths redirect there.
@@ -264,6 +267,11 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
   Counts only, no names. Hidden until the app opens switch is on; answers 404 while
   it is off.
 - `/admin/adoption` — adoption overview per user.
+- `/admin/artifacts` — the Artifacts tab of the Activity center: how artifacts are
+  used, exposed, read and rendered (tabs Attention, Usage, Exposure, Live data,
+  Reading, Services over a 7, 30 or 90 day window). Owners, sizes and counts, never
+  content. The admin can turn off one artifact's public link and retry failed
+  previews there, each with a reason. Shown while Artifacts is on.
 - `/admin/session-analysis` — conversation facet analysis: task categories,
   why conversations failed, sentiment, and success rate across both the
   chat and analyst corpora. Off by default (`session_analysis.enabled`).

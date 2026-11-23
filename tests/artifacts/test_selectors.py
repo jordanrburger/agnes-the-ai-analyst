@@ -15,22 +15,12 @@ import pytest
 
 from src.artifacts.selectors import (
     MAX_BODY_CHARS,
-    MAX_QUOTE_CHARS,
-    MAX_REPLIES_PER_THREAD,
-    MAX_THREAD_BYTES,
     Selector,
     anchor_present,
     anchorable_text_of_html,
     text_of_html,
     validate_body,
 )
-
-
-def test_constants_match_the_plan():
-    assert MAX_BODY_CHARS == 10_000
-    assert MAX_QUOTE_CHARS == 2_000
-    assert MAX_REPLIES_PER_THREAD == 500
-    assert MAX_THREAD_BYTES == 2_000_000
 
 
 class TestSelector:

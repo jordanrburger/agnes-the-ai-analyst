@@ -7,7 +7,11 @@ order: 30
 
 ## Starting a new chat
 
-Open [New chat](/chat) and type your question. Press **Enter** to send and
+Open [New chat](/chat) and type your question. A new chat opens on the same
+screen as Home: a greeting, the message box, a few suggested questions as
+cards, and **Pick up where you left off** with your three latest chats and a
+link to all of them. On an instance with nothing connected yet, admins see how
+to set it up in a note under the message box. Press **Enter** to send and
 **Shift+Enter** for a new line. While {{ brand }} is working you can follow
 each step it takes; press **Stop** to end a turn early. When a step takes a
 while to start, the waiting dots carry a short word saying what {{ brand }} is
@@ -63,8 +67,10 @@ A few things on the new-chat page are worth knowing:
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
-  that agent for its whole life. To switch agents, start a new chat. See
-  [Agents](/documentation/agents).
+  that agent for its whole life. To switch agents, start a new chat. With
+  agent conversations on there is no picker: a new chat is always with
+  {{ brand }}, and you talk to another agent in its conversation on
+  [Agents](/agents). See [Agents](/documentation/agents).
 - **Skills and commands.** Type `/` at the start of the message box to see
   the skills and commands available to you, then keep typing to filter.
 - **Jumping between conversations.** Press **Ctrl+K** (**Cmd+K** on a Mac)
@@ -208,6 +214,18 @@ the step in plain words while it runs, such as "Querying orders…", and folds
 into a one-line summary such as "Queried data 3 times · 2 more steps" when the
 answer is done. It does not open into a list of steps.
 
+Your administrator can also have {{ brand }} talk the way a colleague texts.
+It then writes short messages, each in its own bubble: a line when it finds
+something worth telling you, such as the table it picked, and a short answer
+last, with a card, chart or view under it when a number says it best. Each
+message arrives whole, not word by word. While it works, one pulsing line in
+its own words says what it is doing, such as "Calculating MRR", and changes
+with each step; it disappears when the answer arrives, and the steps are not
+listed afterwards. When the work ended on a step that failed, or a
+step came back with a warning about a definition, a line with the reason or
+warning stays. Sources, questions and requests for permission show as
+before.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -224,9 +242,12 @@ there is usually another route.
 
 When {{ brand }} needs a decision from you, it can ask up to four questions in
 one card. Pick an option for each, or several where the question allows it,
-or type your own answer. If you skip the questions, {{ brand }} carries on
-with its best judgment. If nobody answers for a long time, it stops and waits
-for your reply.
+or type your own answer. If you skip one question and answer the others,
+{{ brand }} is told which one you skipped. If you skip the questions, {{ brand }}
+carries on with its best judgment. If nobody answers for a long time, it stops and waits
+for your reply: the chat says you didn't answer in time. Reply with your answer, or type
+"continue", and it picks up from there. Answers you already picked in a card with several questions stay picked
+if you leave the chat and come back before sending.
 
 ### When {{ brand }} asks for permission
 
@@ -361,6 +382,14 @@ keeps arriving below. Press **Retry** to load the earlier messages again; if
 an answer is still being written, they load once it finishes. {{ brand }} also
 tries again by itself after each answer finishes.
 
+### If the model for a chat can't be confirmed
+
+When the model a chat uses cannot be confirmed at the moment you send a
+message, {{ brand }} may check once more. If it still cannot be confirmed, that
+message is not run: the chat shows that the answer could not be finished, and
+you can send the message again. The chat itself keeps working, and the next
+message tries the model again.
+
 ### If the server restarts while an answer is being written
 
 On an instance with durable answers on, which is the default when {{ brand }} runs on
@@ -375,6 +404,17 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### If your plugins change while a conversation waits
+
+A conversation you come back to after a while keeps working when the plugins
+you have were updated or changed in the meantime: {{ brand }} starts it on a
+fresh sandbox with your current plugins, and it continues where you left off.
+Files the conversation wrote are kept; software it installed may have to be
+installed again. A conversation stops and asks you to start a new one when its
+plugins cannot be matched to your current plugin access, for example when they
+change while it is still active, or when it runs on your computer or is
+co-driven with someone else.
+
 ### If the sandbox stops while an answer is being written
 
 If the sandbox running an answer stops partway through, {{ brand }} starts a
@@ -383,6 +423,10 @@ keeps what the stopped sandbox had done, marked "The sandbox stopped at this
 point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
+
+With durable answers on, an answer whose sandbox stops does not continue by
+itself: it ends as interrupted, the text written before the stop may not be
+kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
@@ -396,7 +440,8 @@ or lose the connection. {{ brand }} first says "Stop requested" and keeps checki
 "Stopped" only once it has proof the answer is no longer running. If the answer
 had already finished by then, the page says "Stopped — the answer had already
 finished" and keeps the answer. Questions you had sent that were waiting behind
-the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+the stopped answer are marked "Not answered", with **Send again** to send the
+question once more. If {{ brand }} cannot
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
@@ -474,7 +519,19 @@ backoff, not a fixed delay.
 
 ### An answer with one number
 
-Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack where rich replies are turned on.
+Where your administrator has turned on the answer card, an answer whose result is one number shows it as a card: the answer in one sentence, the number as a tile with its period and how it changed against the comparison, the bullets that explain it, and **Based on**: the period, the comparison, each filter and when the data was last refreshed. A filter the agent chose on its own judgment, rather than one your question asked for, gets its own chip ("{{ brand }} chose: …"), so you can see what to correct. Where it came from stays in the **Sources** row, and a bullet that rests on one source ends in a link to it; select it to read that source beside the conversation. A table, a breakdown, a trend or an answer without a figure stays ordinary text. Microsoft Teams shows the same card, and so does Slack.
+
+### An answer you can work with
+
+Where your administrator has turned on interactive chat answers, an answer you will work with can come as a view inside the answer instead of a long list: key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A short question still gets a short answer.
+
+- **Charts and tables** have **Expand** to open them larger, **Copy** and **Download CSV**. A filter and the chart or table switch sit in the card they change. On a phone a table becomes a list of cards with its own **Sort by**.
+- **Ask about this row** puts that row into the message box as a quoted chip and leaves the box empty for your question.
+- **Ticks, picks and filters** are kept in this browser for that chat. They don't change any record, and the view says so.
+- **Your next message carries what you selected.** It shows above the message box as a chip you can remove before sending, and on your sent message, so "compare the second and third" works without repeating yourself. Looking at another day or tab is browsing and is never sent.
+- **Buttons** in a view only send a message, open a link or copy text. **Choose** in a comparison sends your choice as your message. Anything that changes data still goes through {{ brand }}'s usual steps and approvals.
+
+Slack and Microsoft Teams show the same answer as headings, tables and charts.
 
 ### What the answer rests on
 
@@ -491,10 +548,12 @@ An answer that cites nothing shows no row, unless it shows a table, a chart or a
 Every answer keeps a quiet row of actions in view:
 
 - **Copy** copies the answer.
-- **Save as artifact** opens the new artifact form with the answer, titled with your question.
-- **Make it an agent** opens the agent builder with your question as the brief.
-- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 - The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
+- **Save as artifact** opens the new artifact form with the answer, titled with your question.
+- **Make it an agent** opens the agent builder with your question as the brief in its message box. Nothing is created until you send it.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
+
+With the new look, Copy, the thumbs, Ask again and the answer's time stay in the row, and **Save as artifact**, **Make it an agent**, **Pin to Home** and **Run details** move into the **⋯** menu at its end. A single number shown as a key number appears as soon as it is looked up, shows its currency when the data names one (large values are shortened, with the exact value on hover), and has its own Pin to Home in its header.
 
 ### Pointing at a table, artifact or person
 
@@ -647,7 +706,14 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 - **In the answer:** text, tables, charts and diagrams appear directly in
   the conversation. A diagram can be expanded, its source copied, or
-  downloaded as an SVG image.
+  downloaded as an SVG image. Where your administrator has turned on
+  full-screen diagrams, the diagram's toolbar (it shows when you point at
+  the diagram) offers **Open full screen** instead: the diagram fills the
+  screen, fitted to it, and **Zoom in**, **Zoom out** and **Fit to view**
+  change its size. Drag it, or scroll, to move it; hold Ctrl (⌘ on a Mac)
+  while you scroll to zoom where the pointer is. On the keyboard, `+` and
+  `-` zoom, `0` fits it again and the arrow keys move it. Esc goes back
+  to the conversation.
 - **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
   PDFs appear as a file chip under the answer that made them, with
   **Download** and **Save to Library** (so you keep it after the
@@ -671,10 +737,13 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   image. A thumbnail that fails to load says so and can be retried by clicking
   it; an animated GIF shows **Animated** and opens in the preview instead.
   The thumbnails are reduced copies; **Download** gives you the original.
-- **As slides:** a PowerPoint deck opens by itself in a pane next to the
-  conversation, showing the slides. Click a slide to enlarge it, use the
+- **As slides:** a PowerPoint deck shows as a chip in the answer. In the
+  new look, click it to open the slides in a pane next to the conversation; a
+  deck pane you already have open updates to the new deck. In the classic
+  look the deck opens by itself in that pane. Click a slide to enlarge it, use the
   arrow keys to page, and **Present** for full screen; Esc steps back. If
-  you close the pane, that deck stays closed, but the next deck still opens.
+  you close the pane in the classic look, that deck stays closed, but the
+  next deck still opens.
   Reopen a deck any time by clicking its name in the chip. When a
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
@@ -791,7 +860,7 @@ questions there too:
 
 ### Answers as cards in Slack
 
-Where your admin turned on rich replies in Slack, an answer arrives as a
+In Slack, an answer arrives as a
 card instead of plain text, and it fills in while {{ brand }} writes it:
 
 - Headings, bold text and links look the way they do on the web.
@@ -836,4 +905,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
 
 ## Long messages
 
-One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+One message can contain up to 100,000 characters by default. Past the limit the message box says how long the message is and does not send it; shorten it, or attach the long text as a file instead. A message the server still refuses is not added to the conversation: the chat shows why and puts the text back in the message box. Your admin can change this limit in [Instance settings](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.
+
+## When a conversation is too long
+
+Every AI model reads a conversation up to a fixed size, its context window. When a conversation, together with the files and instructions that come with it, no longer fits, the answer stops and the chat says so instead of offering Try again, which would fail the same way. Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.

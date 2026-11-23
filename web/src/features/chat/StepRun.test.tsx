@@ -101,8 +101,8 @@ const verifyStoppedAndRealFailure = async (inline = false) => {
   if (inline) {
     expect(screen.getByText(/Worked through.*1 stopped$/)).toBeInTheDocument()
     expect(screen.queryByText(interrupted)).toBeNull()
-    expect(screen.getByText(/Worked through.*1 failed$/)).toBeInTheDocument()
-    expect(screen.getByText('This answer was stopped.')).toBeInTheDocument()
+    expect(screen.getByText(/Worked through.*1 didn.t work$/)).toBeInTheDocument()
+    expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0)
     expect(screen.getByText(/These steps didn.t work/)).toBeInTheDocument()
     return
   }
@@ -110,12 +110,10 @@ const verifyStoppedAndRealFailure = async (inline = false) => {
   const toggle = within(group).getByRole('button', { name: /Stopped/ })
   expect(toggle).not.toHaveAccessibleName(/failed|not run/i)
   expect(within(group.parentElement!).queryByText(/steps didn.t work/)).toBeNull()
-  expect(screen.getByText('This answer was stopped.')).toBeInTheDocument()
-  const failedGroup = screen.getByRole('group', { name: 'Steps: Ran a command' })
-  expect(within(failedGroup).getByRole('button', { name: /failed/ })).toBeInTheDocument()
-  expect(
-    within(failedGroup.parentElement!).getByText(/These steps didn.t work/),
-  ).toBeInTheDocument()
+  expect(screen.getAllByText('Stopped').length).toBeGreaterThan(0)
+  const failedGroup = screen.getByRole('group', { name: "Steps: Ran a command · didn't work" })
+  expect(within(failedGroup).getByText("didn't work")).toHaveClass('chat-process__problem')
+  expect(within(failedGroup).getByText(/These steps didn.t work/)).toBeInTheDocument()
   const user = userEvent.setup()
   await user.click(toggle)
   await user.click(within(group).getByRole('button', { name: 'Details' }))

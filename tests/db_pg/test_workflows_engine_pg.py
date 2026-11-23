@@ -94,7 +94,7 @@ do:
             - notify:
                 call: slack.post_message
                 input: {channel: $bindings.channel, text: "a problem"}
-                approval: none
+                approval: person
         - default: end
 """
 
@@ -143,11 +143,49 @@ def _fence() -> Fence:
     return Fence(job["id"], job["lease_token"])
 
 
+class ApprovingGate(ScriptedGate):
+    def evaluate(self, ctx, invocation, plan) -> ApprovalState:
+        from src.repositories import workflow_approvals_repo
+
+        if not plan.approvals:
+            return ApprovalState("not_required")
+        repo = workflow_approvals_repo()
+        now = datetime.now(UTC)
+        ids: list[str] = []
+        for stage in range(1, len(plan.approvals) + 1):
+            settled = [
+                row
+                for row in repo.for_invocation(invocation["id"])
+                if row["stage"] == stage and row["state"] in ("approved", "consumed")
+            ]
+            if settled:
+                ids.append(settled[0]["id"])
+                continue
+            row, _ = repo.request(
+                root_run_id=ctx.root_run_id,
+                invocation_id=invocation["id"],
+                policy="person",
+                stage=stage,
+                payload_hash=invocation["payload_hash"],
+                evidence_digest=invocation["evidence_digest"],
+                policy_digest=invocation["policy_digest"],
+                authority_epoch=ctx.authority_epoch,
+                assignee_user_id=None,
+                owner_routed=True,
+                approver_agent_id=None,
+                expires_at=now + timedelta(days=30),
+            )
+            if row["state"] == "pending":
+                row = repo.decide(row["id"], approve=True, decided_by_user_id=ctx.owner_user_id, via="person", now=now)
+            ids.append(row["id"])
+        return ApprovalState("ready", approval_ids=tuple(ids))
+
+
 def _tick(root: str, scripted: Scripted, *, clock: Clock | None = None, gate=None, switch=None, fence=None, **extra):
     co = Coordinator(
         fence=fence or _fence(),
         clock=clock,
-        executors=scripted_registry(scripted, gate),
+        executors=scripted_registry(scripted, ApprovingGate() if gate is None else gate),
         switch=switch or (lambda: True),
         **extra,
     )
@@ -330,7 +368,10 @@ def test_a_commit_whose_reply_was_lost_does_not_send_again(svc):
     scripted.send = arm
     dispatcher.record_result = lost_reply
     first = Coordinator(
-        fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher, switch=lambda: True
+        fence=_fence(),
+        executors=scripted_registry(scripted, ApprovingGate()),
+        dispatcher=dispatcher,
+        switch=lambda: True,
     )
     with pytest.raises(SimulatedCrash):
         first.tick(root)
@@ -515,7 +556,10 @@ def test_a_cancel_that_wins_the_lock_stops_the_claim(svc, pg_engine):
 
     def run_tick():
         co = Coordinator(
-            fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher, switch=lambda: True
+            fence=_fence(),
+            executors=scripted_registry(scripted, ApprovingGate()),
+            dispatcher=dispatcher,
+            switch=lambda: True,
         )
         try:
             outcome.append(co.tick(root))
@@ -600,11 +644,8 @@ do:
     assert scripted.cancelled == ["slow"]
 
 
-APPROVED = BASIC.replace("approval: none", "approval: person")
-
-
 def test_a_write_waits_for_its_approval_and_a_refusal_ends_the_run(svc):
-    _, activation = _save(svc, APPROVED)
+    _, activation = _save(svc, BASIC)
     root = _root(activation)
     gate = ScriptedGate()
     scripted = _scripted()
@@ -618,7 +659,7 @@ def test_a_write_waits_for_its_approval_and_a_refusal_ends_the_run(svc):
 
 def test_a_notified_event_is_not_notified_again(svc):
     definition = BASIC.replace(
-        "approval: none", "approval: none\n                dedupe_by: $assess.output.ids"
+        "approval: person", "approval: person\n                dedupe_by: $assess.output.ids"
     ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
     _, activation = _save(svc, definition)
     scripted = Scripted(outputs={"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}})
@@ -892,7 +933,7 @@ def test_a_test_run_never_returns_or_kicks_a_live_run(svc):
 
 
 def test_a_call_waiting_for_approval_still_has_a_deadline(svc):
-    text = APPROVED.replace("trigger: {manual: true}", "trigger: {manual: true}\nbudget: {minutes: 1}")
+    text = BASIC.replace("trigger: {manual: true}", "trigger: {manual: true}\nbudget: {minutes: 1}")
     _, activation = _save(svc, text)
     root = _root(activation)
     clock = Clock()
@@ -905,7 +946,7 @@ def test_a_call_waiting_for_approval_still_has_a_deadline(svc):
 
 def test_two_runs_cannot_both_send_the_same_event(svc):
     definition = BASIC.replace(
-        "approval: none", "approval: none\n                dedupe_by: $assess.output.ids"
+        "approval: person", "approval: person\n                dedupe_by: $assess.output.ids"
     ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
     _, activation = _save(svc, definition)
     outputs = {"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}}
@@ -932,13 +973,13 @@ def test_two_runs_cannot_both_send_the_same_event(svc):
 
 TWO_KEYED_WRITES = (
     BASIC.replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
-    .replace("approval: none", "approval: none\n                dedupe_by: $assess.output.ids")
+    .replace("approval: person", "approval: person\n                dedupe_by: $assess.output.ids")
     .replace(
         "        - default: end",
         "            - escalate:\n"
         "                call: slack.post_message\n"
         '                input: {channel: $bindings.channel, text: "escalated"}\n'
-        "                approval: none\n"
+        "                approval: person\n"
         "                dedupe_by: $assess.output.ids\n"
         "        - default: end",
     )
@@ -1008,7 +1049,10 @@ def test_an_unkeyed_write_lost_between_claim_and_send_asks_for_a_person(svc):
 
     dispatcher.mark_sent = lost
     first = Coordinator(
-        fence=_fence(), executors=scripted_registry(scripted), dispatcher=dispatcher, switch=lambda: True
+        fence=_fence(),
+        executors=scripted_registry(scripted, ApprovingGate()),
+        dispatcher=dispatcher,
+        switch=lambda: True,
     )
     with pytest.raises(SimulatedCrash):
         first.tick(root)
@@ -1280,7 +1324,7 @@ def test_reconciling_an_unknown_send_settles_its_event_claims_even_after_cancel(
     from src.repositories.workflow_engine_pg import claim_events_in
 
     definition = BASIC.replace(
-        "approval: none", "approval: none\n                dedupe_by: $assess.output.ids"
+        "approval: person", "approval: person\n                dedupe_by: $assess.output.ids"
     ).replace("output_schema: {problem: bool}", "output_schema: {problem: bool, ids: [string]}")
     saved, activation = _save(svc, definition)
     outputs = {"read": READ_OUT, "assess": {"problem": True, "ids": ["c1"]}}
@@ -1425,8 +1469,8 @@ def test_a_write_reconciled_as_accepted_keeps_the_output_the_next_step_reads(svc
     from src.repositories import workflow_dispatch_repo, workflow_engine_repo
 
     definition = BASIC.replace(
-        "                approval: none\n        - default: end",
-        '                approval: none\n            - after: {agent: $bindings.reviewer, task: "z", input: {n: $notify.output.n}, output_schema: {ok: bool}}\n        - default: end',
+        "                approval: person\n        - default: end",
+        '                approval: person\n            - after: {agent: $bindings.reviewer, task: "z", input: {n: $notify.output.n}, output_schema: {ok: bool}}\n        - default: end',
     )
     _, activation = _save(svc, definition)
     root = _root(activation)

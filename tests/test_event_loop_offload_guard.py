@@ -76,10 +76,12 @@ from app.marketplace_server.router import (
     marketplace_zip,
 )
 from app.resource_types import ResourceType
+from app.api.agents_admin import get_agent, get_agent_reach
 from app.api.knowledge_search import knowledge_search
 from app.api.library import add_library_membership, get_library, get_library_item, remove_library_membership
 from app.api.library_collection import get_collection_facts, get_collection_page
 from app.api.library_collection_file import get_collection_file_graph
+from app.api.store import dryrun_entity, preview_entity
 from app.web.server_routes import library_facet_search
 
 
@@ -118,6 +120,8 @@ def test_require_resource_access_inner_dep_is_not_a_coroutine_function():
 # offloading it to the thread pool. A revert to ``async def`` would put the
 # blocking work back on the single event loop and stall concurrent requests.
 _OFFLOADED_API_HANDLERS = [
+    get_agent,
+    get_agent_reach,
     get_table_profile,
     list_catalog_tables,
     get_metric,
@@ -187,6 +191,8 @@ _OFFLOADED_API_HANDLERS = [
     add_library_membership,
     remove_library_membership,
     knowledge_search,
+    preview_entity,
+    dryrun_entity,
 ]
 
 

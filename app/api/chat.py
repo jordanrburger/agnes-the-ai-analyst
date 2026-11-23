@@ -106,7 +106,6 @@ from app.chat.message_parts import (
     tool_history_at_or_before,
 )
 from app.chat.persistence import ChatRepository
-from app.chat.provider import SandboxCapacityError
 from app.chat.profile_context import (
     profile_subject_id,
     profile_subject_summary,
@@ -114,6 +113,7 @@ from app.chat.profile_context import (
     render_profile_context,
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
+from app.chat.provider import SandboxCapacityError
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
@@ -1298,7 +1298,8 @@ def _without_hidden_agents(user_id: str, rows: list[Any]) -> list[Any]:
 
 
 def _without_private_under_view_as(rows: list[Any], user: dict) -> list[Any]:
-    return [s for s in rows if not session_audience.hidden_under_view_as(s, user)]
+    hidden = session_audience.hidden_ids_under_view_as(rows, user)
+    return [s for s in rows if str(getattr(s, "id", "") or "") not in hidden]
 
 
 def _project_sessions(
@@ -1358,7 +1359,7 @@ def _checked_model_choice(model: str, *, agent_id: str | None, surface: str) -> 
             status_code=409,
             detail={
                 "kind": "model_choice_unavailable",
-                "hint": "A model can be chosen only for a web conversation with an agent, while model choice is on.",
+                "hint": "A model can be chosen only for a web conversation with an agent, from the models an admin listed.",
             },
         )
     if agent.get("model"):
@@ -1712,7 +1713,9 @@ def list_sessions(
         None,
         description=(
             "What that builder is building (an agent id); for profile=artifact-discuss the artifact, "
-            "by its id or share id — the newest conversation bound to it is returned"
+            "by its id or share id — the newest conversation bound to it is returned; for "
+            "profile=workflow-designer the workflow — the newest conversation is returned, then the "
+            "latest earlier one with messages"
         ),
     ),
     version: int | None = Query(
@@ -1768,6 +1771,13 @@ def list_sessions(
                 require_designer_access(subject, user)
             except CompanionRefused as refused:
                 raise refused.http() from refused
+            designer = repo.find_profile_sessions(user["email"], profile, subject)
+            if not designer or session_audience.hidden_under_view_as(designer[0], user):
+                return []
+            designer = [s for s in designer if not session_audience.hidden_under_view_as(s, user)]
+            return _project_sessions(
+                user["id"], designer, {}, _subject_resolver(_resolve_session_subjects(designer, user))
+            )
         if profile == ARTIFACT_DISCUSS_SLUG:
             # The conversation BOUND to this artifact (#2983, PM decision
             # 3: adopt the newest), matched by the internal id AND the
@@ -3071,15 +3081,6 @@ async def delete_session_permanently(
 
 
 def _chat_config_for_delivery(request: Request):
-    """The chat config the delivery gate must be resolved against.
-
-    ``app.main`` always sets ``app.state.chat_config`` (chat-enabled or not), so
-    the state read is the normal path. The fallback re-reads the same overlay
-    file it loads from, which is also what ``app/api/kai.py`` reads when it
-    builds the workspace archive — so a harness that mounts this router without
-    app state still resolves the flag the way the delivering side will, instead
-    of silently reporting "nothing is delivered".
-    """
     cfg = getattr(request.app.state, "chat_config", None)
     if cfg is not None:
         return cfg
@@ -3108,12 +3109,6 @@ async def list_skills(
     present in both sources, the marketplace entry wins (it is the more
     user-specific grant). Either source failing to list degrades non-fatally —
     a warning is logged and the other source's skills still come back.
-
-    The marketplace source is offered only when something actually delivers it
-    (``chat.bootstrap_marketplace``; ``marketplace_delivery`` resolves the
-    mechanism per provider). With the flag off, those rows are omitted rather
-    than advertised — a menu entry the agent has never been given resolves to
-    "Unknown command" when the user picks it.
 
     Names are bare ``/<skill-name>`` tokens on every delivery path, never
     ``<plugin>:<skill>`` — verified against the sandboxed CLI's own command
@@ -3607,8 +3602,9 @@ async def prepare_session(
     errors all answer ``{"started": false}`` and leave the next message to pay
     what it would have paid anyway. The refusals are 404 for an unknown
     session or someone else's, and 409 when the conversation's runtime can no
-    longer start at all (``session_plugins_changed`` when its plugin access
-    changed since it began) — the composer then offers a new conversation.
+    longer start at all — the composer then offers a new conversation. A
+    plugin check that runs in the background preparation instead surfaces
+    as ``session_plugins_changed`` on attach or on the next message.
     """
     # Before anything subscripts `user`: a restricted principal arrives as a
     # frozen dataclass, so the ownership check below would raise TypeError and
@@ -3929,6 +3925,7 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
             "answered": q["answered_at"] is not None,
             "answered_late": q["late_answer_at"] is not None,
             "for_owner": bool(q.get("for_owner")),
+            "why": q.get("why"),
             "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
         }
         for message_id, q in found.items()
@@ -3976,6 +3973,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    stamp_any_row: bool = False,
     files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
@@ -4046,6 +4044,8 @@ def _message_rows(
         elif m.role == "assistant":
             prior_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
+    if last_assistant is None and stamp_any_row and out:
+        last_assistant = out[-1]
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
         # Always stamped, an empty list included — the client clears the
@@ -4125,14 +4125,22 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
             extend_tool_history(m, seed_tool_calls, seed_tool_results)
             if getattr(m, "role", None) == "assistant":
                 seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
+    newest = before_id is None
+    history_rows = None
+    if newest and rows and (more or len(rows) >= ARTIFACTS_WINDOW):
+        from src.repositories import chat_message_repo
+
+        history_rows = list(reversed(chat_message_repo().list_recent_messages(s.id, limit=ARTIFACTS_WINDOW)))
     page = _message_rows(
         rows,
         user,
         seed_tool_calls,
         seed_tool_results,
         seed_artifact_uses=seed_artifact_uses,
+        history_rows=history_rows,
         subject_ref=_artifact_subject_ref(s),
-        stamp_artifacts=False,
+        stamp_artifacts=newest,
+        stamp_any_row=newest,
         files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
     )
     body: dict[str, Any] = {
@@ -4796,6 +4804,36 @@ def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: st
     return day_context.compose(raw, text)
 
 
+_WORKING_COPY_MESSAGES = {
+    "working_copy_invalid": "The diagram's working copy could not be read. Reload the page and send again.",
+    "working_copy_unsupported": (
+        "This conversation does not take the diagram's working copy. Reload the page and send again."
+    ),
+    "working_copy_too_large": "This workflow is too large for the designer to read together with your message.",
+}
+
+
+def _text_with_working_copy(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import working_copy
+
+    return working_copy.for_session(repo.get_session(chat_id), user_email, raw, text)
+
+
+async def _refuse_working_copy(ws: WebSocket, chat_id: str, client_msg_id: str | None, reason: str) -> None:
+    err: dict[str, Any] = {
+        "type": "error",
+        "kind": reason,
+        "persisted": False,
+        "message": _WORKING_COPY_MESSAGES[reason],
+    }
+    nack: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
+    if client_msg_id:
+        err["client_msg_id"] = client_msg_id
+        nack["client_msg_id"] = client_msg_id
+    await _send_answer_frame(ws, chat_id, err)
+    await _send_answer_frame(ws, chat_id, nack)
+
+
 async def _submit_with_selection(
     ws: WebSocket,
     mgr: Any,
@@ -4853,9 +4891,9 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
         return
     while not stop.is_set():
         wait = 0.5
-        if starting(chat_id):
+        if starting(chat_id) is True:
             try:
-                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True, "computer_starting": True})
             except Exception:
                 return
             wait = _COMPUTER_START_HEARTBEAT_S
@@ -5056,6 +5094,8 @@ async def _deliver_user_msg(
                                 "companion_access_revoked": "companion_access",
                                 "agent_access_revoked": "agent_access",
                                 "topic_closed": "topic_closed",
+                                "message_too_long": "message_too_long",
+                                "message_empty": "message_empty",
                             }.get(str(exc), "sender_limit"),
                         },
                     )
@@ -5240,10 +5280,12 @@ async def _admit_on_socket(
     raw_id = frame.get("client_msg_id")
     client_id = raw_id if isinstance(raw_id, str) and 0 < len(raw_id) <= 128 and raw_id.strip() else None
 
-    async def refuse(reason: str) -> None:
+    async def refuse(reason: str, message: str | None = None) -> None:
         answer: dict[str, Any] = {"type": "user_message_nack", "reason": reason}
         if client_id:
             answer["client_msg_id"] = client_id
+        if message:
+            answer["message"] = message
         await _send_answer_frame(ws, chat_id, answer)
 
     if type(frame.get("admission_protocol")) is not int or frame["admission_protocol"] != 1:
@@ -5274,6 +5316,15 @@ async def _admit_on_socket(
     dispatch: dict[str, JsonValue] = {
         key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
     }
+    raw_copy = frame.get("working_copy")
+    if raw_copy is not None:
+        from app.chat import working_copy
+
+        copy = working_copy.parse(raw_copy)
+        if copy is None:
+            await _refuse_working_copy(ws, chat_id, client_id, "working_copy_invalid")
+            return
+        dispatch["working_copy"] = working_copy.descriptor(copy)
     try:
         digest = request_digest(text, dispatch)
     except EarlyAdmissionRefused as exc:
@@ -5304,6 +5355,14 @@ async def _admit_on_socket(
                 )
             elif frame.get("about") is not None and frame.get("selection") is None:
                 text = await asyncio.to_thread(_text_about_day, repo, chat_id, user_email, frame["about"], text)
+            if raw_copy is not None:
+                from app.chat.working_copy import WorkingCopyRefused
+
+                try:
+                    text = await asyncio.to_thread(_text_with_working_copy, repo, chat_id, user_email, raw_copy, text)
+                except WorkingCopyRefused as exc:
+                    await _refuse_working_copy(ws, chat_id, client_id, exc.reason)
+                    return
             composed = await _compose_user_msg(
                 ws,
                 repo,
@@ -5397,7 +5456,8 @@ async def _admit_on_socket(
         raise
     except RuntimeError as exc:
         if str(exc) in SENDER_LIMIT_REASONS:
-            await refuse(str(exc))
+            refusal = content_refusal(text)
+            await refuse(str(exc), refusal["message"] if refusal is not None else None)
         elif not saved:
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_id)
         else:
@@ -5497,6 +5557,21 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         text = await asyncio.to_thread(
                             _text_about_day, ws.app.state.chat_repo, chat_id_v, user_email, frame.get("about"), text
                         )
+                    if frame.get("working_copy") is not None:
+                        from app.chat.working_copy import WorkingCopyRefused
+
+                        try:
+                            text = await asyncio.to_thread(
+                                _text_with_working_copy,
+                                ws.app.state.chat_repo,
+                                chat_id_v,
+                                user_email,
+                                frame["working_copy"],
+                                text,
+                            )
+                        except WorkingCopyRefused as exc:
+                            await _refuse_working_copy(ws, chat_id_v, client_msg_id, exc.reason)
+                            continue
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's
@@ -5576,19 +5651,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        stop = asyncio.Event()
-        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
-        try:
-            await mgr.attach(chat_id_v, gate)
-        finally:
-            stop.set()
-            await heartbeat
+        await mgr.attach(chat_id_v, gate)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 
         supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
         await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
 
+    computer_stop = asyncio.Event()
+    computer_heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
     try:
         if admission_advertised:
             await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
@@ -5626,6 +5697,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     except TakeoverDeferred:
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
+        computer_stop.set()
+        await computer_heartbeat
         await mgr.detach_sink(chat_id_v, gate)
 
 

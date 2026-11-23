@@ -1,4 +1,4 @@
-import { humanize, isObj } from './present'
+import { humanize, isObj, type StepTitles } from './present'
 
 export interface ApprovalText {
   who: string
@@ -71,7 +71,12 @@ export function loopScope(outer: ReadonlySet<string>, loop: unknown): Set<string
   return inner
 }
 
-function reference(root: string, rest: string, loops: ReadonlySet<string>): string {
+function reference(
+  root: string,
+  rest: string,
+  loops: ReadonlySet<string>,
+  titles?: StepTitles,
+): string {
   const path = rest.split(/\.|\[|\]/).filter(Boolean)
   const [first, second] = path
   if (root === 'bindings') return first ? `the ${words([first])}` : 'the input'
@@ -92,10 +97,16 @@ function reference(root: string, rest: string, loops: ReadonlySet<string>): stri
     return path.length > 0 ? `${words(path)} of the current ${name}` : `the current ${name}`
   }
   const field = first === 'output' ? path.slice(1) : path
-  const step = humanize(root)
+  const step = titles?.get(root) ?? humanize(root)
   return field.length > 0 ? `${words(field)} from ${step}` : `the result of ${step}`
 }
 
-export function describeReferences(text: string, loops: ReadonlySet<string> = new Set()): string {
-  return text.replace(REFERENCE, (_all, root: string, rest: string) => reference(root, rest, loops))
+export function describeReferences(
+  text: string,
+  loops: ReadonlySet<string> = new Set(),
+  titles?: StepTitles,
+): string {
+  return text.replace(REFERENCE, (_all, root: string, rest: string) =>
+    reference(root, rest, loops, titles),
+  )
 }

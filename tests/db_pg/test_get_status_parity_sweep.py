@@ -59,6 +59,9 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/unit-groups": (
+        "unit_groups_repo() is Postgres-only (0624_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
     "GET /api/v1/monitoring/sets": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
     "GET /api/v1/monitoring/selection": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
     "GET /api/v1/monitoring/brief": "monitoring_repo() is Postgres-only; enabled monitoring fails with typed 501 on DuckDB",
@@ -130,6 +133,30 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, see app/api/admin_directory.py"
     ),
+    "GET /api/admin/directory/differences": (
+        "directory_repo() is PG-only (0606_directory_source_rows, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/admin/directory/unmatched": (
+        "directory_repo() is PG-only (0608_directory_identity_sync, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/admin/directory/departed": (
+        "directory_repo() is PG-only (0608_directory_identity_sync, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/admin/directory/main-source": (
+        "directory_repo() is PG-only (0617_directory_main_source, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory_sources.py and app/api/admin_directory_review.py"
+    ),
+    "GET /api/admin/directory/only-in-provider": (
+        "directory_repo() is PG-only (0617_directory_main_source, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory_sources.py and app/api/admin_directory_review.py"
+    ),
+    "GET /api/admin/directory/provider-notices": (
+        "directory_repo() is PG-only (0617_directory_main_source, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory_sources.py and app/api/admin_directory_review.py"
+    ),
     "GET /api/directory/person": (
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
@@ -138,6 +165,66 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
         "typed 501 on DuckDB, and 409 directory_disabled on Postgres while the `directory` switch is at its "
         "default (off), both before the required `name` query parameter is validated; see app/api/directory.py"
+    ),
+    "GET /api/directory/people": (
+        "job_descriptions_repo() and the directory are PG-only (0587_people_section, A3 ratchet); the gate "
+        "dependency answers the typed 501 on DuckDB, and 409 people_disabled on Postgres while the `people` "
+        "switch is at its default (off); see app/api/people.py"
+    ),
+    "GET /api/directory/units": (
+        "job_descriptions_repo() and the directory are PG-only (0587_people_section, A3 ratchet); the gate "
+        "dependency answers the typed 501 on DuckDB, and 409 people_disabled on Postgres while the `people` "
+        "switch is at its default (off); see app/api/people.py"
+    ),
+    "GET /api/directory/reporting-lines": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/groups": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/groups/{group_id}": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/route": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/resolve": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/changes": (
+        "the directory is PG-only (0587_people_section, A3 ratchet); the gate dependency answers the typed 501 "
+        "on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its default (off); "
+        "see app/api/people.py"
+    ),
+    "GET /api/directory/me/job-description": (
+        "job_descriptions_repo() and the directory are PG-only (0587_people_section, A3 ratchet); the gate "
+        "dependency answers the typed 501 on DuckDB, and 409 people_disabled on Postgres while the `people` "
+        "switch is at its default (off); see app/api/people.py"
+    ),
+    "GET /api/admin/directory/corrections": (
+        "directory_corrections_repo() is PG-only (0587_people_section, A3 ratchet); require_people answers the "
+        "typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is off, see "
+        "app/api/admin_people.py"
+    ),
+    "GET /api/admin/directory/orphans": (
+        "agent_place_repo() is PG-only (0587_people_section, A3 ratchet); require_people answers the typed 501 "
+        "on DuckDB and 409 people_disabled on Postgres while the `people` switch is off, see "
+        "app/api/admin_people.py"
+    ),
+    "GET /api/admin/directory/sync": (
+        "directory_repo() is PG-only (0589_directory_sync, A3 ratchet); the gate dependency answers the typed "
+        "501 on DuckDB, and 409 people_disabled on Postgres while the `people` switch is at its "
+        "default (off); see app/api/admin_directory_sync.py"
     ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
@@ -161,6 +248,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "with every agent in editor mode would fill the admin card with Bind buttons for a "
         "feature that cannot work on this backend."
     ),
+    "GET /api/admin/session-analysis/sensitivity": (
+        "session_classification_repo() is PG-only (0595_session_classification, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_classification_pg.py"
+    ),
     "GET /api/admin/session-analysis/summary": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
@@ -178,6 +269,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
     "GET /api/admin/session-analysis/facets": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/history": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
@@ -225,6 +320,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/graph/corrections": (
         "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
         "to resolve; see src/repositories/graph_pg.py"
+    ),
+    "GET /api/admin/issue-connectors": (
+        "issue_connectors_repo() is PG-only (A3 ratchet) -- DuckDB answers the typed 501; see "
+        "src/repositories/issue_connectors_pg.py"
     ),
     "GET /api/admin/service-accounts": (
         "list_service_accounts() reads users.kind, a PG-only column (issue "
@@ -330,12 +429,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/issues/mine": ("a reporter's own issues read `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/admin/issues": ("the issue queue reads `issue_reports`, a PG-only table (issue reporting step 1)"),
     "GET /api/issues/assigned": (
-        "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while responder queues are off"
+        "the responder queue reads `issue_reports`, a PG-only table; Postgres answers 404 while triage or its rubric is off"
     ),
-    "GET /api/issues/shared": (
-        "the reports shared with the caller read `issue_participants`, a PG-only table; Postgres answers 404 while "
-        "participants are off"
-    ),
+    "GET /api/issues/shared": ("the reports shared with the caller read `issue_participants`, a PG-only table"),
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) —
     # parameter-free (every query param has a default) and each resolves a
     # PG-only repo as a FastAPI dependency before its own body runs.
@@ -368,6 +464,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/admin/artifacts/usage": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    "GET /api/admin/artifacts/overview": (
+        "artifacts_overview_repo() is PG-only (A3 ratchet) and resolves as a route dependency, so DuckDB answers "
+        "the typed 501; see src/repositories/artifacts_overview_pg.py"
     ),
     # Usage-telemetry delivery health reads `artifact_usage_events` and
     # `artifact_usage_telemetry_state` (0168/0169, PG-only). The sibling
@@ -462,6 +562,26 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/v1/wallet/overview": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "GET /api/v1/help-records": (
+        "help_records_repo() is PG-only (0587_people_section, A3 ratchet); the require_people gate answers "
+        "the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is off; see "
+        "app/api/help_records.py"
+    ),
+    "GET /api/directory/capabilities": (
+        "capabilities_repo() is PG-only (0588_agent_units_capabilities, A3 ratchet); the require_people gate "
+        "answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is "
+        "off; see app/api/capabilities.py"
+    ),
+    "GET /api/directory/me/capabilities": (
+        "capabilities_repo() is PG-only (0588_agent_units_capabilities, A3 ratchet); the require_people gate "
+        "answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` switch is "
+        "off; see app/api/capabilities.py"
+    ),
+    "GET /api/v1/capability-evidence/{evidence_key}": (
+        "capability_evidence_repo() is PG-only (0588_agent_units_capabilities, A3 ratchet); the require_people "
+        "gate answers the typed 501 on DuckDB and 409 people_disabled on Postgres while the `people` "
+        "switch is off; see app/api/capability_evidence.py"
     ),
 }
 

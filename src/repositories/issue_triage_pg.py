@@ -725,8 +725,6 @@ class IssueTriagePgRepository:
         reason: str,
         actor_id: str,
         version: int,
-        allow_withdraw: bool = False,
-        allow_relink: bool = False,
     ) -> Reassigned:
         with self._engine.begin() as conn:
             report = (
@@ -787,8 +785,6 @@ class IssueTriagePgRepository:
                 )
             source = releases[0] if releases else relink
             if responder.kind == "support_tracker" and source is not None:
-                if not allow_relink:
-                    raise ReassignRefused(REFUSED_WITHDRAWN if source["cause"] == "withdraw" else REFUSED_DECLINED)
                 if any(
                     r["cause"] == "withdraw" and r["withdraw_answered_at"] is None and r["withdraw_error"] is None
                     for r in releases
@@ -807,7 +803,7 @@ class IssueTriagePgRepository:
             withdraws = bool(key) and responder.kind != "support_tracker" and released is None
             if released is not None and current["responder_kind"] == "support_tracker":
                 raise ReassignRefused(REFUSED_WITHDRAWN if released == "withdraw" else REFUSED_DECLINED)
-            if withdraws and not (allow_withdraw and current["responder_kind"] == "support_tracker"):
+            if withdraws and current["responder_kind"] != "support_tracker":
                 raise ReassignRefused(REFUSED_WITHDRAW)
             new_version, move_id = set_responder(
                 conn,

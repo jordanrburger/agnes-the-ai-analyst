@@ -13,7 +13,8 @@ Company Brain Blueprint §05, first question.
 | Harness for the pilot | Built in the same PR: the plain-Claude arm (`wide_company plain`), right values in the scorer, planted judge controls, the Test A report. Proved end to end on a stub `claude` with zero model calls |
 | Stage 1, pilot | Done 16 Nov, about $1.69 in all. The first run failed in the harness ($0.08); the second ran clean. Plain Claude got 5 of 10 right values for $1.09, against 6 of 10 for Test B's arm A ($23.10) and 4 of 10 for arm C ($9.00) on the same cases. Decides nothing |
 | Stage 0b, the held-out companies and their data layer | Built 16 Nov, free, in the PR stacked on this one. Two held-out worlds (seeds 20261123 and 20261135), each with three tables, three metrics, six memory items and ten layer cases, pinned by `tests/fixtures/eval/test_a/test_a.lock`. Proved on the stub stack with zero model calls |
-| Stage 2, the comparison | Done 18 Nov, $122.14 of the $285 caps. **Level, not cheaper**: Agnes +2 points, likely −8 to +13, at $0.83 a right value against plain Claude's $0.14. See "Stage 2's result" below |
+| Stage 2, the comparison | Done 18 Nov, $123.09 of the $285 caps, with the one re-asked run. **Level, not cheaper**: Agnes +2 points, likely −8 to +13, at $0.81 a right value against plain Claude's $0.14. See "Stage 2's result" below |
+| The preparation run | Done 18 Nov, $12.95 of its $76 cap. **Can't tell**: Agnes's merged facts gave plain Claude +9 points, likely −2 to +20. See "The preparation run" below |
 
 ## The question
 
@@ -519,11 +520,36 @@ answers, $6.53 scoring.
 Results: `~/agnes-reports/test-a/stage2/report/test_a.md`; the blind-layer reading is kept beside it in
 `report-blind-layer/`.
 
-**Held back since 18 November by one missing run.** The review of #7523 made the reading require both runs of every
-headline case in both arms. One of Agnes's runs never got scored: world 20261135's `wide/14-latest-three-hops`, run 1,
-whose engine process was killed after $1.84. With that rule the report reads "can't tell" until the run is asked
-again. On the 79 complete cases it is level, +3 points, likely −8 to +13; the missing case can move the mean by at
-most 1.25 points either way.
+**The missing run, re-asked on 18 November.** The review of #7523 made the reading require both runs of every headline
+case in both arms. One of Agnes's runs had never been scored: world 20261135's `wide/14-latest-three-hops`, run 1,
+whose engine process was killed after $1.84. Jordan OKed asking it again on a fresh stack: $0.58, rescored for $0.37.
+With every run scored the reading is level, Agnes +2 points, likely −8 to +13, and the second judge agreed on 67 of 76.
+
+### The preparation run, 18 November
+
+**Can't tell.** Plain Claude given Agnes's merged facts (Q) got 9 points more right values than plain Claude on the
+raw files (P), likely between −2 and +20, ahead on 21 cases, behind on 14, with 45 tied. That's short of the +15 bar
+and doesn't rule it out. The facts helped most on the wide questions, at about half the cost. Both guards held, the
+second judge agreed on 104 of 109 (95%), and all 48 planted controls read as planted.
+
+| Part | With the facts | Raw files | Cost with the facts | Cost on raw files |
+|---|---|---|---|---|
+| Medium (60 answers) | 58% | 52% | $3.19 | $3.21 |
+| Wide (60 answers) | 47% | 33% | $4.85 | $8.30 |
+| Data layer (40 answers) | 88% | 82% | $1.43 | $1.26 |
+| Narrow guard (10 answers) | 90% | 90% | $0.51 | $0.44 |
+
+What Q got, beyond P's folder: three tables over the query tool, `fact_entities`, `fact_attributes` and
+`fact_relations`. They hold Agnes's merged graph as each asker may read it: an entity when one of its own claims, or a
+claim on one of its relations, sits in a collection the asker can read; attributes from the entity's own readable
+claims; relations from their own readable claims, each with its source document, date and quote. `export-facts` reads
+the merged graph from a stack with the build loaded and checks every asker's entity and relation counts by type
+against Agnes's own `/api/graph/type-map`; both worlds matched for every asker. P is stage 2's plain arm, reused
+unchanged. The protocol is `tests/fixtures/eval/test_a/prepared.yaml`: stage 2's thresholds with arms Q and P.
+
+Spend: answers $9.98 (headline $9.47, guard $0.51), scoring $2.97. The guard runs first stopped at $0: the plain
+arm's new spend margin reserves $7.50 for a $6 answer, over their $7 cap. Jordan OKed them once more at $8, with
+scoring lowered to $5, keeping the $76 total. Results: `~/agnes-reports/test-a/prepared/report/test_a.md`.
 
 ## What this still won't show
 

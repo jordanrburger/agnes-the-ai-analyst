@@ -1149,6 +1149,7 @@ def test_reextract_passes_knowledge_signals_through_when_memory_is_enabled(seede
 
 def test_the_signals_estimate_covers_the_longer_prompt(seeded_app, monkeypatch):
     import app.api.admin_session_analysis as mod
+
     assert mod._EST_SIGNALS_INPUT_TOKENS > mod._EST_INPUT_TOKENS
 
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)

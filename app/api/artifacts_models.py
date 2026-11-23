@@ -83,6 +83,10 @@ class ArtifactReaderUrls(_Out):
     meta_url: str | None = None
     versions_url: str | None = None
     review_url: str | None = None
+    share_url: str | None = Field(
+        default=None,
+        description="Readable link `<main host>/a/<four words>`; null before the first published version.",
+    )
 
 
 class ArtifactOut(ArtifactReaderUrls):
@@ -189,12 +193,20 @@ class ArtifactHeadSummary(_Out):
 
 
 class ArtifactCover(_Out):
-    cover_source: Literal["author", "extracted", "generated"] = Field(
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated."
+    cover_source: Literal["author", "extracted", "rendered", "generated"] = Field(
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated."
     )
     cover_url: str = Field(
         description="Main-host path of the cover image; the h query parameter changes whenever the image does."
     )
+
+
+class ArtifactThumb(_Out):
+    """Small WebP delivery copies of the artifact's stored cover, fetched in bundles from ``GET /api/artifacts/thumbs``."""
+
+    widths: list[int] = Field(description="Widths in pixels that have a delivery copy, largest first.")
+    sha: dict[str, str] = Field(description="The sha256 of each width's WebP, keyed by the width as a string.")
+    placeholder: str = Field(description="A tiny blurred WebP as a data URL, shown until the bundle arrives.")
 
 
 class OwnershipTransferPerson(_Out):
@@ -261,7 +273,9 @@ class ArtifactHeadSystem(_Out):
 class ArtifactViewerSharing(_Out):
     level: Literal["private", "groups", "everyone", "public"]
     groups: list[str] = []
-    people: int = 0
+    people: int | None = Field(
+        default=0, description="People it is shared with directly; null when the caller cannot manage it."
+    )
 
 
 class ArtifactViewerStatusBars(_Out):
@@ -392,9 +406,9 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
     )
 
-    cover_source: Literal["author", "extracted", "generated"] | None = Field(
+    cover_source: Literal["author", "extracted", "rendered", "generated"] | None = Field(
         default=None,
-        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, or generated.",
+        description="Where the cover comes from: uploaded by an Editor, extracted from the head version, a screenshot Agnes took, or generated.",
     )
     cover_url: str | None = Field(
         default=None,
@@ -422,6 +436,18 @@ class ArtifactSpaceRef(_Out):
     title: str
 
 
+class ArtifactSpacePreviewItem(_Out):
+    """One of the first members of a space the caller can read, as its card in the list draws it."""
+
+    id: str
+    title: str
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the member's stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
+    )
+
+
 class ArtifactBestSection(_Out):
     """The section of the current document, or of one of its Pages, that best matches a semantic search."""
 
@@ -446,6 +472,7 @@ class ArtifactListItem(ArtifactDetail):
     space_member_count: int | None = None
     space_locked_count: int | None = None
     space_preview: list[str] | None = None
+    space_preview_items: list[ArtifactSpacePreviewItem] | None = None
     spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None
@@ -497,6 +524,11 @@ class ArtifactListItem(ArtifactDetail):
     )
     capabilities: ArtifactCapabilities | None = Field(
         default=None, description="What the caller may do with this row, so a client never has to guess."
+    )
+    thumb: ArtifactThumb | None = Field(
+        default=None,
+        description="Delivery copies of the stored cover the caller may see; null without one or while "
+        "the artifact_static_previews switch is off.",
     )
 
 
@@ -619,6 +651,12 @@ class ArtifactByShareResponse(_Out):
     status: str | None = None
     head_version: int | None = None
     url: str | None = None
+    share_url: str | None = Field(
+        default=None, description="Readable link on the main host; null before the first published version."
+    )
+    origin_checked: bool | None = Field(
+        default=None, description="True when the request's `origin` matched this instance's public URL."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1040,6 +1078,7 @@ class ArtifactDataFetch(_Out):
     paging: dict[str, Any] | None = None
     max_pages: int
     missing_rows_are_empty: bool = False
+    key_column: str | None = None
 
 
 class ArtifactVerification(_Out):
@@ -1405,12 +1444,18 @@ class WatchSurfaces(_Out):
     agnes: bool
     telegram: bool
     slack: bool
+    google_chat: bool | None = Field(default=None, description="Present only while Google Chat is on for the instance.")
 
 
 class WatchSurfaceStatus(_Out):
     agnes: str
     telegram: str
     slack: str
+    google_chat: str | None = Field(
+        default=None,
+        description="ready, not_linked, not_reachable or not_configured; "
+        "present only while Google Chat is on for the instance.",
+    )
 
 
 class WatchChannelsResponse(_Out):

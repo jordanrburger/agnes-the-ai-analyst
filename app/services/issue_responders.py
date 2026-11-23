@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from itertools import islice
 from typing import Any
 
-from src.issue_responders import active_rubric, live_targets, reply_items_on, responds_to
+from src.issue_responders import active_rubric, live_targets, responds_to
 from src.issue_triage import (
     CONNECTOR_MOVES,
     DEFAULT_RESPONDER_NAME,
@@ -14,20 +14,16 @@ from src.issue_triage import (
     MOVE_REASSIGN,
     MOVE_TRIAGE,
     MOVE_UNSURE,
-    REFUSED_DECLINED,
     REFUSED_RESTRICTED,
     REFUSED_TRACKER_UNAVAILABLE,
     REFUSED_WITHDRAW_PENDING,
-    REFUSED_WITHDRAWN,
     SUPPORT_MOVES,
     Responder,
     Rubric,
     default_responder,
     load_rubric,
-    relink_on,
     resolve_responder,
     triage_on,
-    withdraw_on,
 )
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
@@ -65,11 +61,12 @@ def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     from src.repositories import issue_triage_repo
 
     released = issue_triage_repo().latest_release(str(row["id"]))
-    if released is not None:
-        if not relink_on():
-            return REFUSED_WITHDRAWN if released["cause"] == "withdraw" else REFUSED_DECLINED
-        if released["cause"] == "withdraw" and not (released["withdraw_answered_at"] or released["withdraw_error"]):
-            return REFUSED_WITHDRAW_PENDING
+    if (
+        released is not None
+        and released["cause"] == "withdraw"
+        and not (released["withdraw_answered_at"] or released["withdraw_error"])
+    ):
+        return REFUSED_WITHDRAW_PENDING
     cutover = support_config.cutover_at()
     if not support_config.outbound_can_reach_tracker() or cutover is None or row["created_at"] < cutover:
         return REFUSED_TRACKER_UNAVAILABLE
@@ -305,14 +302,12 @@ def _marks_duplicate(
     triage: Mapping[str, Any],
     relink: Mapping[str, Any] | None,
 ) -> bool:
-    from src.issue_duplicates import duplicates_on
-
-    if row.get("status") == "resolved" or triage.get("state") == "waiting" or not duplicates_on():
+    if row.get("status") == "resolved" or triage.get("state") == "waiting":
         return False
     if relink is not None and relink["state"] == "sending":
         return False
     key = row.get("external_key")
-    if not key or (triage.get("responder_kind") == "support_tracker" and withdraw_on()):
+    if not key or triage.get("responder_kind") == "support_tracker":
         return True
     return bool(repo.key_released(str(row["id"]), str(key)))
 
@@ -332,20 +327,15 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
     responder = resolve_responder(rubric, triage["responder_id"]) if triage.get("responder_id") else None
     withdrawal = repo.withdrawal(str(row["id"]))
     withdraws = (
-        bool(row.get("external_key"))
-        and triage.get("responder_kind") == "support_tracker"
-        and withdrawal is None
-        and withdraw_on()
+        bool(row.get("external_key")) and triage.get("responder_kind") == "support_tracker" and withdrawal is None
     )
     relink = _relink_view(repo.relink(str(row["id"])))
-    refused = relink is not None and relink["state"] == "refused" and relink_on()
+    refused = relink is not None and relink["state"] == "refused"
     reassign_to = reassign_choices(
         rubric, row, triage.get("responder_id"), current_kind=triage.get("responder_kind"), retry_tracker=refused
     )
-    relinks = (
-        any(r.kind == "support_tracker" for r in reassign_to)
-        and relink_on()
-        and (repo.latest_release(str(row["id"])) is not None or refused)
+    relinks = any(r.kind == "support_tracker" for r in reassign_to) and (
+        refused or repo.latest_release(str(row["id"])) is not None
     )
     return {
         "marks_duplicate": _marks_duplicate(repo, row, triage, relink),
@@ -456,10 +446,10 @@ def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
 
     issue_id = str(row["id"])
     try:
-        rubric, on = active_rubric(), reply_items_on()
+        rubric = active_rubric()
         for _attempt in range(ASSIGNEE_ATTEMPTS):
             assignee = _assignee_of(issue_id)
-            keep = _holders_of(rubric, assignee, row) if on else []
+            keep = _holders_of(rubric, assignee, row)
             with issue_reports_repo().locked_reply_state(issue_id) as (conn, state):
                 if _locked_assignee(state) != assignee:
                     continue
@@ -473,8 +463,6 @@ def _hand_over_reply_items(row: Mapping[str, Any]) -> None:
 
 def announce_reply(row: Mapping[str, Any], author_id: str | None) -> None:
     try:
-        if not reply_items_on():
-            return
         rubric = active_rubric()
         if rubric is None:
             return
@@ -510,9 +498,8 @@ def reconcile_items() -> None:
     from app.notifications import resolve_target_notifications
 
     rubric = active_rubric()
-    if rubric is None or not reply_items_on():
-        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
     if rubric is None:
+        resolve_target_notifications(REPLY_KIND, TARGET_TYPE, None, SWITCHED_OFF)
         resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
         return
     from src.repositories import issue_triage_repo

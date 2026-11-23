@@ -3,7 +3,7 @@ import UIKit
 import UserNotifications
 
 @MainActor
-final class SystemPushCenter: PushSystem {
+final class SystemPushCenter: PushSystem, NotificationTray {
   func authorizationStatus() async -> PushAuthorization {
     let settings = await UNUserNotificationCenter.current().notificationSettings()
     switch settings.authorizationStatus {
@@ -21,8 +21,27 @@ final class SystemPushCenter: PushSystem {
     UIApplication.shared.registerForRemoteNotifications()
   }
 
+  func unregisterForRemoteNotifications() {
+    UIApplication.shared.unregisterForRemoteNotifications()
+  }
+
   func clearDelivered() {
     UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    setBadge(0)
+  }
+
+  func delivered() async -> [DeliveredCard] {
+    await UNUserNotificationCenter.current().deliveredNotifications().map { note in
+      DeliveredCard(identifier: note.request.identifier, userInfo: note.request.content.userInfo)
+    }
+  }
+
+  func remove(_ identifiers: [String]) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+  }
+
+  func setBadge(_ count: Int) {
+    UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { _ in }
   }
 
   func openSettings() {
@@ -37,6 +56,7 @@ extension PushRegistrar {
       system: SystemPushCenter(),
       makeBackend: { session in session.originURL.map { AgnesAPI(origin: $0, token: session.token) } },
       store: PushBindingKeychain(),
-      environment: PushEnvironment.current)
+      environment: PushEnvironment.current,
+      badges: GuardedBadgeStore.appGroup())
   }
 }

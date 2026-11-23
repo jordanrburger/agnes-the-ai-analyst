@@ -319,6 +319,30 @@ def test_a_watch_refuses_retired_and_owner_only_kinds(state_backend, seeded_app_
     assert ok.status_code == 201, ok.text
 
 
+@pytest.mark.pg_only
+def test_changing_a_watch_keeps_it_and_the_kinds_it_already_has(state_backend, seeded_app_both, monkeypatch):
+    import src.artifacts.watches as w
+
+    monkeypatch.setattr(w, "manager_events_enabled", lambda: True)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reader = _auth(_other_user(state_backend))
+    pub = _create(c, owner)
+    _channel(c, owner, name="mine")
+    made = c.post(
+        f"/api/artifacts/{pub['id']}/watches",
+        json={"channel": "mine", "events": ["version", "read"]},
+        headers=owner,
+    ).json()
+    path = f"/api/artifacts/{pub['id']}/watches/{made['id']}"
+
+    monkeypatch.setattr(w, "manager_events_enabled", lambda: False)
+    kept = c.patch(path, json={"events": ["comment", "read"]}, headers=owner)
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["id"] == made["id"] and kept.json()["events"] == ["comment", "read"]
+    assert c.patch(path, json={"events": ["comment", "read", "expiry"]}, headers=owner).status_code == 400
+    assert c.patch(path, json={"events": ["comment"]}, headers=reader).status_code == 404
+
+
 _CREDENTIAL = "Bearer synthetic-test-credential-4722"
 
 

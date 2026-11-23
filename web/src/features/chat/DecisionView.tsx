@@ -4,6 +4,7 @@ import { ApprovalDecisionView } from './ApprovalDecisionView'
 import type { ApprovalChoice, DecisionCard } from './model'
 import { QuestionDecisionView } from './QuestionDecisionView'
 import { handFocusOn } from './quickFocus'
+import { useLookNext } from '../../patterns'
 
 export interface DecisionHandlers {
   brand: string
@@ -24,14 +25,16 @@ export const DecisionView = ({
   card: DecisionCard
   handlers: DecisionHandlers
 }) => {
+  const next = useLookNext()
+  const quickQuestion = handlers.quickChoices === true || next
   const ref = useRef<HTMLDivElement | null>(null)
   const waiting = card.decision === null
   useEffect(() => {
     if (waiting) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [waiting])
-  const settle = () => {
+  const settle = (quick = handlers.quickChoices === true) => {
     const own = ref.current
-    if (handlers.quickChoices && own?.contains(document.activeElement))
+    if (quick && own?.contains(document.activeElement))
       handFocusOn(own, () => handlers.focusComposer?.())
   }
   return (
@@ -50,13 +53,13 @@ export const DecisionView = ({
         <QuestionDecisionView
           card={card}
           brand={handlers.brand}
-          quick={handlers.quickChoices === true}
+          quick={quickQuestion}
           onAnswer={(answers) => {
-            settle()
+            settle(quickQuestion)
             handlers.onAnswer(card.requestId, answers)
           }}
           onDismiss={() => {
-            settle()
+            settle(quickQuestion)
             handlers.onDismiss(card.requestId)
           }}
         />

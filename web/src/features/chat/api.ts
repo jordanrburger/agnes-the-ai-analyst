@@ -60,6 +60,11 @@ const PickerAgentSchema = z.object({
 
 const AgentToolsSchema = z.object({ tools_unavailable: z.array(z.unknown()).nullish() })
 
+export const unavailableToolCount = (agent: unknown): number => {
+  const parsed = AgentToolsSchema.safeParse(agent)
+  return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
+}
+
 const PickerSchema = z.union([
   z.object({ data: z.array(PickerAgentSchema) }),
   z.array(PickerAgentSchema),
@@ -193,6 +198,17 @@ export const chatApi = (api: ApiClient) => {
             memory_off: false,
             profile: 'data-app-discuss',
             profile_context: { data_app_slug: slug },
+          },
+        }),
+      ),
+    createDataAppAsk: (slug: string, tab: string | null): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-ask',
+            profile_context: tab ? { data_app_slug: slug, tab_id: tab } : { data_app_slug: slug },
           },
         }),
       ),
@@ -531,13 +547,6 @@ export const chatApi = (api: ApiClient) => {
       const parsed = PickerSchema.safeParse(body)
       if (!parsed.success) return []
       return Array.isArray(parsed.data) ? parsed.data : parsed.data.data
-    },
-    unavailableToolCount: async (agentId: string): Promise<number> => {
-      const body: unknown = await call(
-        api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } }),
-      )
-      const parsed = AgentToolsSchema.safeParse(body)
-      return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
     journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
       const { response } = await api.POST('/api/telemetry/web-journeys', {

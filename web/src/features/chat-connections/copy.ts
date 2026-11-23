@@ -19,6 +19,23 @@ export const cardTitle = (card: ConnectionCard): string => {
   }
 }
 
+export const cardState = (card: ConnectionCard): string => {
+  switch (card.kind) {
+    case 'connect':
+      return 'Not connected'
+    case 'attach':
+    case 'ready':
+    case 'not_in_agent':
+      return 'Connected'
+    case 'request_access':
+      return 'Needs an admin’s OK'
+    case 'requested':
+      return 'Access requested'
+    case 'not_registered':
+      return 'Not set up'
+  }
+}
+
 export const cardDetail = (card: ConnectionCard): string => {
   switch (card.kind) {
     case 'connect':
@@ -42,13 +59,13 @@ export const cardDetail = (card: ConnectionCard): string => {
   }
 }
 
-export const offerState = (offer: ConnectionOffer, agentName: string): string => {
-  if (offer.attached) return `${agentName} already uses it`
+export const offerState = (offer: ConnectionOffer, agentName: string, mine = false): string => {
+  if (offer.attached && !mine) return `${agentName} already uses it`
   switch (offer.state) {
     case 'connected':
       return 'Connected'
     case 'sign_in_needed':
-      return 'Sign in with your own account'
+      return mine ? 'Not connected yet' : 'Sign in with your own account'
     case 'no_access':
       return 'Needs an admin’s OK'
     case 'requested':

@@ -194,3 +194,37 @@ human tasks (they join the cleanup when the human step executor lands), budget, 
 runs (`TestCallable` belongs to the app-action slice). A receipt that lands while a round retires is recorded and
 counted for carry-forward in `Receive`; the two-defence variants (`__accepted_not_recovered` and
 `__accepted_keyed_by_iteration` also drop the `dedupe_by` key) say so in their reason.
+
+## Run again from the failed step (`WorkflowsRerun.tla`)
+
+A third module models a failed live run and its rerun (W98). Three writes stand for the definition: `a` and `b` in
+the two branches of a fork, `c` after the join. The source run claims, lands or fails each write; a failure fails
+the run and turns every claimed write into an unknown outcome, which a person reconciles once the message has
+landed or been lost. The owner and a deputy may both ask for a rerun.
+
+    formal/run_tlc.sh formal/workflows/WorkflowsRerun.cfg
+
+| Actions | Engine |
+|---|---|
+| `Claim`, `Land`, `Fail` | `Walk.dispatch` and `Walk.record`; `Coordinator.stop_open_work` when the run fails |
+| `Reconcile` | `reconcile_invocation` in `src/workflows/reconcile.py` |
+| `Check`, `Create` | `WorkflowRunsPgRepository.create_rerun`: under the workflow and root locks it reads the source (`refuse_rerun_of`, `in_flight_in`, `rerun_of_in`) and inserts the run in the same transaction; `uq_workflow_runs_rerun_of` backs it |
+| `RerunStep` | `Walk.leaf` with `Walk.source_step` and `Walk.take_over`: a step is taken over when the source's step with the same invocation key succeeded |
+
+| Property | Meaning |
+|---|---|
+| `NoResend` | across the failed run and its rerun, every write is applied upstream at most once |
+| `OneRerun` | a failed run is run again at most once |
+| `TakenOverWasDone` | a rerun takes over only a step that succeeded in the failed run |
+
+| Configuration | Result |
+|---|---|
+| `WorkflowsRerun.cfg` | every property holds |
+| `__restart_from_failed_step` | the rerun keeps the steps before the failed step's position and runs the rest: a fork branch that had finished is sent again, `NoResend` fails |
+| `__in_flight_ignored` | a rerun starts while a send of the failed run is in flight: the rerun sends it and the first send still lands, `NoResend` fails |
+| `__second_rerun` | the check and the insert are two transactions: two requests both start a rerun, `OneRerun` fails |
+
+Not modelled: `dedupe_by` (a second defence for keyed writes), approvals, loops and switches (their decisions are
+taken over like a step's output), nested workflows and rework blocks (refused in version 1), and a person who marks
+a send not sent while it is still on its way (the same limit as any new run).
+

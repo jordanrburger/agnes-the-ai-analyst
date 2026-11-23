@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_token
 from services.teams_bot import binding, events
-from services.teams_bot.config import teams_enabled, teams_settings
+from services.teams_bot.config import teams_settings
 from services.teams_bot.secrets import teams_secret
 from services.teams_bot.sigverify import bot_framework_claims
 
@@ -76,15 +76,9 @@ def _audit_activity(payload: dict, accepted: bool) -> None:
     )
 
 
-def _require_enabled() -> None:
-    if not teams_enabled():
-        raise HTTPException(status_code=404, detail={"kind": "teams_bot_disabled"})
-
-
 @router.post("/bind/preview", response_model=TeamsBindPreview)
 def preview_teams_bind(body: TeamsBindBody, user: dict = Depends(require_session_token)) -> TeamsBindPreview:
     """Show which Teams account a binding link from the Teams bot would link, without linking it."""
-    _require_enabled()
     account = binding.peek_code(body.code[:128])
     if account is None:
         raise HTTPException(status_code=400, detail="invalid_or_expired_code")
@@ -94,7 +88,6 @@ def preview_teams_bind(body: TeamsBindBody, user: dict = Depends(require_session
 @router.post("/bind", response_model=TeamsBindResult, status_code=201)
 def bind_teams(body: TeamsBindBody, user: dict = Depends(require_session_token)) -> TeamsBindResult:
     """Link the Teams account that asked for this binding link to the signed-in Agnes account."""
-    _require_enabled()
     if len(body.code) > 128:
         raise HTTPException(status_code=400, detail="invalid_or_expired_code")
     account = binding.redeem_code(body.code, user["id"])
@@ -106,7 +99,6 @@ def bind_teams(body: TeamsBindBody, user: dict = Depends(require_session_token))
 @router.post("/messages", response_model=TeamsActivityAck, status_code=202)
 async def teams_messages(request: Request) -> TeamsActivityAck:
     """Receive a Microsoft Teams activity from the Bot Framework Connector, signed with a Bot Framework token."""
-    _require_enabled()
     settings = teams_settings()
     if not settings.complete:
         raise HTTPException(status_code=503, detail={"kind": "teams_bot_not_configured"})

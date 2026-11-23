@@ -9,7 +9,7 @@ import { Transcript, type TranscriptProps } from './Transcript'
 import { emptyTranscript } from './model'
 import { NEW_ARTIFACT_DRAFT_KEY } from '../artifacts-filters/newArtifactApi'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
-import { openAgentRunDetails } from './useAgentPage'
+import { openAgentRunDetails } from './agentPage'
 
 const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
@@ -166,7 +166,7 @@ describe('Copy message', () => {
       </TooltipProvider>,
     )
 
-  it('says Message copied only once the copy succeeded', async () => {
+  it('says Answer copied only once the copy succeeded', async () => {
     const user = userEvent.setup()
     vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
     renderCopy()
@@ -175,12 +175,12 @@ describe('Copy message', () => {
     expect(toastMock.warning).not.toHaveBeenCalled()
   })
 
-  it("says Couldn't copy to clipboard when the copy failed", async () => {
+  it('says the browser blocked the clipboard when the copy failed', async () => {
     const user = userEvent.setup()
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
     renderCopy()
     await user.click(await screen.findByRole('button', { name: /copy/i }))
-    await waitFor(() => expect(toastMock.warning).toHaveBeenCalled())
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled())
     expect(toastMock.success).not.toHaveBeenCalled()
   })
 })
@@ -204,7 +204,7 @@ describe('scheduled result actions', () => {
         })
       }
       const onRunDetails = vi.fn((runId: string) => {
-        if (standalone) openAgentRunDetails('agent-1', runId, true)
+        if (standalone) openAgentRunDetails(null, 'agent-1', runId, true)
       })
       const answer = 'The scheduled revenue total is 400 USD.'
       const client = {} as TranscriptProps['notes']['client']

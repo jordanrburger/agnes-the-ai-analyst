@@ -1,14 +1,41 @@
 import AgnesCore
 import SwiftUI
 
+enum ReadOnlyWayForward {
+  case newTopic(() -> Void)
+  case topicsOff
+}
+
 struct ConversationView: View {
   @Bindable var model: ConversationModel
+  var wayForward: ReadOnlyWayForward?
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
+  @State private var atBottom = true
+  @State private var sentinelY: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
 
   var body: some View {
     VStack(spacing: 0) {
-      ConnectionBanner(model: model)
+      if let readOnly = model.readOnly {
+        ReadOnlyNotice(text: readOnly, wayForward: wayForward)
+        if let error = model.loadError {
+          HStack(spacing: 8) {
+            Text(error)
+              .font(.footnote)
+              .foregroundStyle(Paper.dangerInk)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Button(PhoneText.retry) { model.retry() }
+              .font(.footnote.weight(.semibold))
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 8)
+          .background(Paper.dangerBackground)
+          .accessibilityElement(children: .combine)
+        }
+      } else {
+        ConnectionBanner(model: model)
+      }
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 14) {
@@ -38,10 +65,10 @@ struct ConversationView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Paper.warnBackground))
             }
-            if model.awaitsOutput {
+            if model.awaitsOutput || (model.turnRunning && model.activity != nil) {
               HStack(spacing: 8) {
                 ProgressView()
-                Text(PhoneText.working)
+                Text(model.activityLabel)
                   .font(.footnote)
                   .foregroundStyle(Paper.textMuted)
               }
@@ -50,11 +77,28 @@ struct ConversationView: View {
             Color.clear
               .frame(height: 1)
               .id(Self.bottomID)
-              .onAppear { model.setNewestVisible(true) }
-              .onDisappear { model.setNewestVisible(false) }
+              .background(
+                GeometryReader { geometry in
+                  Color.clear.preference(
+                    key: BottomEdgeKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).minY)
+                })
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
+        }
+        .coordinateSpace(name: Self.scrollSpace)
+        .background(
+          GeometryReader { geometry in
+            Color.clear
+              .onAppear { viewportHeight = geometry.size.height }
+              .onChange(of: geometry.size.height) { _, height in
+                viewportHeight = height
+                updateAtBottom()
+              }
+          })
+        .onPreferenceChange(BottomEdgeKey.self) { value in
+          sentinelY = value
+          updateAtBottom()
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
@@ -62,9 +106,25 @@ struct ConversationView: View {
           if !model.loaded, model.loadError == nil { ProgressView() }
         }
         .onChange(of: tailKey) { _, _ in
-          guard !model.loadingEarlier else { return }
+          guard !model.loadingEarlier, atBottom else { return }
           withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
         }
+        .onChange(of: model.sendCount) { _, _ in
+          withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+        }
+        .overlay(alignment: .bottom) {
+          if !atBottom, model.loaded {
+            JumpToLatestButton(working: model.turnRunning) {
+              withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            }
+            .padding(.bottom, 8)
+            .transition(.opacity)
+          }
+        }
+      }
+      if !model.conversationArtifacts.isEmpty {
+        ConversationArtifactsStrip(artifacts: model.conversationArtifacts)
+          .background(Paper.surfaceMuted)
       }
       ComposerView(model: model, focused: $composerFocused)
     }
@@ -90,10 +150,18 @@ struct ConversationView: View {
   }
 
   private static let bottomID = "transcript-bottom"
+  private static let scrollSpace = "transcript-scroll"
+  private static let bottomSlack: CGFloat = 24
+
+  private func updateAtBottom() {
+    let value = viewportHeight > 0 && sentinelY <= viewportHeight + Self.bottomSlack
+    if value != atBottom { atBottom = value }
+    model.setNewestVisible(value)
+  }
 
   private var tailKey: String {
     guard let last = model.items.last else { return "empty" }
-    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.turnNotice ?? "")"
+    return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.activityLabel)-\(model.turnNotice ?? "")"
   }
 
   private func loadEarlier(proxy: ScrollViewProxy) async {
@@ -101,6 +169,68 @@ struct ConversationView: View {
     guard !model.loadingEarlier, model.nextCursor != nil else { return }
     await model.loadEarlier()
     if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+  }
+}
+
+private struct BottomEdgeKey: PreferenceKey {
+  static let defaultValue = CGFloat.infinity
+
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = min(value, nextValue())
+  }
+}
+
+struct JumpToLatestButton: View {
+  let working: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Label {
+        Text(ChatText.latest)
+      } icon: {
+        Image(systemName: "arrow.down")
+          .symbolEffect(.pulse, isActive: working)
+      }
+      .font(.footnote.weight(.semibold))
+      .foregroundStyle(Paper.text)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 8)
+      .background(Capsule().fill(Paper.surface))
+      .overlay(Capsule().stroke(Paper.border))
+      .shadow(color: Paper.text.opacity(0.12), radius: 6, y: 2)
+    }
+    .buttonStyle(.plain)
+    .accessibilityHint(ChatText.latestHint)
+  }
+}
+
+struct ReadOnlyNotice: View {
+  let text: String
+  let wayForward: ReadOnlyWayForward?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(text)
+        .font(.footnote)
+        .foregroundStyle(Paper.warnInk)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      switch wayForward {
+      case .newTopic(let start):
+        Button(PhoneText.newTopicEllipsis, action: start)
+          .font(.footnote.weight(.semibold))
+      case .topicsOff:
+        Text(PhoneText.topicsOffNoWayForward)
+          .font(.footnote)
+          .foregroundStyle(Paper.warnInk)
+      case nil:
+        EmptyView()
+      }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 8)
+    .background(Paper.warnBackground)
+    .accessibilityElement(children: .contain)
   }
 }
 
@@ -158,6 +288,7 @@ struct ComposerView: View {
           .background(RoundedRectangle(cornerRadius: 18).fill(Paper.surface))
           .overlay(RoundedRectangle(cornerRadius: 18).stroke(Paper.border))
           .foregroundStyle(Paper.text)
+          .disabled(model.readOnly != nil)
         if model.turnRunning {
           Button {
             model.stop()

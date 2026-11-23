@@ -136,7 +136,7 @@ describe('public links turned off on the instance', () => {
     expect(accessShort(publicRow)).toBe('Private')
     expect(
       accessShort(row({ visibility: 'public', access_label: 'selected', capabilities: off })),
-    ).toBe('Selected')
+    ).toBe('People and groups')
     expect(accessHint(publicRow, 'u-me')).toContain('Public links are turned off')
   })
 

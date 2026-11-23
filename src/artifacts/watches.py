@@ -5,8 +5,7 @@ Two objects, both owned by one user and invisible to the artifact's owner:
 - A **channel** is WHERE the user's notifications go, set up once and reused
   for every artifact they watch: a URL (a signed ``artifacts.changed`` POST)
   or one of their own agents, run with a standing instruction under the
-  user's identity, whose answer is relayed to Agnes (session + in-app
-  notification), Telegram or Slack — whichever the user has linked.
+  user's identity.
 - A **watch** is one artifact routed into one channel, for a subset of the
   change kinds (the owner-webhook vocabulary).
 
@@ -43,7 +42,7 @@ MANAGER_WATCH_EVENTS: tuple[str, ...] = ("read", "expiry")
 #: A reader cares about the content: new versions, unless they ask for more.
 DEFAULT_WATCH_EVENTS: tuple[str, ...] = ("version",)
 TARGET_KINDS: tuple[str, ...] = ("url", "agent")
-DELIVER_TO: tuple[str, ...] = ("agnes", "telegram", "slack")
+DELIVER_TO: tuple[str, ...] = ("agnes", "telegram", "slack", "google_chat")
 DEFAULT_DIGEST_MINUTES = 15
 MAX_DIGEST_MINUTES = 1440
 MAX_CHANNEL_NAME_CHARS = 64
@@ -175,30 +174,36 @@ def slack_user_id(user_id: str) -> str | None:
     return user.get("slack_user_id") or None
 
 
-def surface_status(user_id: str) -> dict[str, str]:
-    """Why each place an agent's answer can go is (un)available for this
-    user: ``ready``, ``not_linked`` (the bot is set up, this account is not
-    connected — Telegram on the profile page, Slack with ``/agnes link``)
-    or ``not_configured`` (the instance has no such bot)."""
+def google_chat_status(user_id: str) -> str | None:
+    from src.google_chat import sender
 
+    state = sender.status_for(user_id)
+    if state is None:
+        return None
+    return {"opted_out": "not_linked"}.get(state, state)
+
+
+def telegram_status(user_id: str) -> str:
+    if not telegram_token():
+        return "not_configured"
+    return "ready" if telegram_chat_id(user_id) is not None else "not_linked"
+
+
+def surface_status(user_id: str) -> dict[str, str]:
     def _one(configured: bool, linked: Any) -> str:
         if not configured:
             return "not_configured"
         return "ready" if linked() else "not_linked"
 
-    return {
+    status = {
         "agnes": "ready",
-        "telegram": _one(bool(telegram_token()), lambda: telegram_chat_id(user_id) is not None),
+        "telegram": telegram_status(user_id),
         "slack": _one(bool(slack_token()), lambda: bool(slack_user_id(user_id))),
     }
-
-
-def available_surfaces(user_id: str) -> dict[str, bool]:
-    """Where an agent channel's answer can reach this user. Only surfaces
-    Agnes can already PUSH to exist here: Telegram needs the bot configured
-    and the account linked (``/profile`` -> Telegram); Slack needs the bot
-    configured and the account bound (``/agnes link`` in Slack)."""
-    return {name: state == "ready" for name, state in surface_status(user_id).items()}
+    google_chat = google_chat_status(user_id)
+    if google_chat is not None:
+        status["google_chat"] = google_chat
+    return status
 
 
 def may_manage(level: str | None) -> bool:
@@ -300,19 +305,37 @@ def _check_digest(value: Any) -> int:
     return value
 
 
+SURFACE_NAMES: dict[str, str] = {
+    "agnes": "Agnes",
+    "telegram": "Telegram",
+    "slack": "Slack",
+    "google_chat": "Google Chat",
+}
+
+_UNAVAILABLE_HINTS: dict[tuple[str, str | None], str] = {
+    ("telegram", "not_linked"): "link your Telegram account on your profile page first",
+    ("telegram", "not_configured"): "Telegram is not set up on this instance",
+    ("slack", "not_linked"): "bind your Slack account first (run /agnes link in Slack)",
+    ("slack", "not_configured"): "Slack is not set up on this instance",
+    ("google_chat", None): "Google Chat is turned off on this instance",
+    ("google_chat", "not_configured"): "Google Chat is not set up on this instance",
+    ("google_chat", "not_linked"): "turn on Google Chat messages in your notification settings first",
+    ("google_chat", "not_reachable"): "ask your admin to check the Google Chat setup",
+}
+
+
 def _check_deliver_to(user_id: str, value: Any) -> str:
     if value not in DELIVER_TO:
         raise InvalidContent(f"deliver_to must be one of {', '.join(DELIVER_TO)}")
-    if not available_surfaces(user_id).get(value):
+    if value == "agnes":
+        return value
+    state = surface_status(user_id).get(value)
+    if state != "ready":
         raise ArtifactError(
             "surface_unavailable",
             409,
-            f"Agnes cannot reach you on {value.capitalize()} yet",
-            hint=(
-                "link your Telegram account on your profile page first"
-                if value == "telegram"
-                else "bind your Slack account first (run /agnes link in Slack)"
-            ),
+            f"Agnes cannot reach you on {SURFACE_NAMES[value]} yet",
+            hint=_UNAVAILABLE_HINTS.get((value, state)),
         )
     return value
 
@@ -618,7 +641,7 @@ def test_channel(user_id: str, ref: str) -> dict:
             )
         ok = status_code is not None and 200 <= status_code < 300
         if status_code is not None and not ok:
-            error = f"the receiver answered HTTP {status_code}"
+            error = receiver_status_error(status_code)
         return {
             "ok": ok,
             "status_code": status_code,
@@ -632,6 +655,12 @@ def test_channel(user_id: str, ref: str) -> dict:
     except WatchDeliveryError as exc:
         return {"ok": False, "error": str(exc), "job_id": None, "run_id": None}
     return {"ok": True, "error": None, **dispatched}
+
+
+def receiver_status_error(status: int) -> str:
+    if 300 <= status < 400:
+        return f"the receiver answered HTTP {status}; redirects are not followed"
+    return f"the receiver answered HTTP {status}"
 
 
 def test_body() -> dict:

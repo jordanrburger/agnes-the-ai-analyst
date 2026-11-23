@@ -1,7 +1,7 @@
 import { SERVERS, bareName } from '../chat/artifactResult'
 import type { ToolPart } from '../chat/model'
 import { unwrapped } from '../chat/toolText'
-import type { SecretCard } from './api'
+import type { AppSecretCard, OfferedSecret, SecretCard } from './api'
 
 const KINDS: ReadonlySet<string> = new Set(['connection', 'git', 'agent_token', 'trigger_secret'])
 
@@ -13,13 +13,29 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
 const isKind = (value: unknown): value is SecretCard['kind'] =>
   typeof value === 'string' && KINDS.has(value)
 
-export const secretCardOf = (part: ToolPart): SecretCard | null => {
+const appSecretOf = (card: Record<string, unknown>): AppSecretCard | null => {
+  const slug = text(card.app_slug)
+  const name = text(card.name)
+  if (!slug || !name) return null
+  return {
+    kind: 'data_app_secret',
+    app_slug: slug,
+    app_name: text(card.app_name) ?? slug,
+    name,
+    label: text(card.label) ?? name,
+    stored: card.stored === true,
+    draft: card.draft === true,
+  }
+}
+
+export const secretCardOf = (part: ToolPart): OfferedSecret | null => {
   if (part.state !== 'output-available' || part.result === undefined) return null
   if (!SERVERS.some((prefix) => part.tool.startsWith(prefix))) return null
   if (bareName(part.tool) !== 'agent_secret_offer') return null
   const out = unwrapped(part.result)
   if (!isRecord(out) || !isRecord(out.secret_card)) return null
   const card = out.secret_card
+  if (card.kind === 'data_app_secret') return appSecretOf(card)
   const agentId = text(card.agent_id)
   const agentSlug = text(card.agent_slug)
   const label = text(card.label)

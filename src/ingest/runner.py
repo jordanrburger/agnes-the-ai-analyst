@@ -166,6 +166,15 @@ def _text_columns_note(loaded: TabularIngest) -> str:
     )
 
 
+def _ingest_error_detail(exc: Exception) -> dict[str, object]:
+    from src.db_pg import exceeded_statement_bound
+
+    detail: dict[str, object] = {"reason": f"ingest_error: {exc}"}
+    if exceeded_statement_bound(exc):
+        detail["database_bound"] = True
+    return detail
+
+
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
     """Chunk ``source`` (ExtractResult or str), embed best-effort, store.
 
@@ -472,5 +481,5 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        cf_repo.set_status(file_id, status="rejected", detail=_ingest_error_detail(exc))
         return "rejected"

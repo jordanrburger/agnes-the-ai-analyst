@@ -785,17 +785,17 @@ def require_admin_all_surface(
     from src.rbac import _credential_surface
 
     if _credential_surface(user) != "all":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "This endpoint requires an admin credential with the full "
-                "('all') data-read surface — a surface='stack' PAT (the "
-                "`agnes init` default) is filtered like an analyst here. "
-                "Use a browser session, a regular PAT, or "
-                "`agnes init --as-admin`."
-            ),
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FULL_SURFACE_ADMIN_MESSAGE)
     return user
+
+
+FULL_SURFACE_ADMIN_MESSAGE = (
+    "This endpoint requires an admin credential with the full "
+    "('all') data-read surface — a surface='stack' PAT (the "
+    "`agnes init` default) is filtered like an analyst here. "
+    "Use a browser session, a regular PAT, or "
+    "`agnes init --as-admin`."
+)
 
 
 def require_agent_profiles_enabled(user: Any = Depends(get_current_user)) -> None:

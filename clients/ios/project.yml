@@ -19,9 +19,16 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - "Resources/**"
+      - path: App/Resources
+        buildPhase: resources
+      - path: Shared
     dependencies:
       - package: AgnesDesktop
         product: AgnesCore
+      - target: AgnesNotificationService
+      - sdk: libsqlite3.tbd
     settings:
       base:
         PRODUCT_NAME: AgnesPhone
@@ -39,6 +46,27 @@ targets:
         Release:
           CODE_SIGN_ENTITLEMENTS: Entitlements/AgnesPhoneRelease.entitlements
           AGNES_APNS_ENVIRONMENT: production
+  AgnesNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService
+        excludes:
+          - Info.plist
+      - path: Shared
+    dependencies:
+      - sdk: libsqlite3.tbd
+    settings:
+      base:
+        PRODUCT_NAME: AgnesNotificationService
+        PRODUCT_BUNDLE_IDENTIFIER: com.keboola.agnes.ios.notification-service
+        INFOPLIST_FILE: NotificationService/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_ENTITLEMENTS: Entitlements/AgnesNotificationService.entitlements
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
   AgnesPhoneTests:
     type: bundle.unit-test
     platform: iOS

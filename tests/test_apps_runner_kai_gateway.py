@@ -814,10 +814,11 @@ def _run(coro):
 def test_sidecar_lifespan_runs_the_gateway_loop_only_when_enabled(monkeypatch, tmp_path):
     """The reconcile + reaper loop is the sidecar's only background work and
     must not run on a deployment that never configured the gateway."""
-    from services.apps_runner import api
+    from services.apps_runner import api, render_api
 
     fake = FakeDocker()
     monkeypatch.setattr(api, "_docker", lambda: fake)
+    monkeypatch.setattr(render_api, "_used", threading.Event())
     monkeypatch.setenv("KAI_SANDBOX_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("KAI_SANDBOX_IMAGE", IMAGE)
     listed: list[dict] = []

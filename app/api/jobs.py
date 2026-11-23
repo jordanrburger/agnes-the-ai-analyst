@@ -44,6 +44,7 @@ from app.auth.super_admin import admin_reaches_private_content, reads_transcript
 from app.job_correlation import stamp_request_id
 from src.repositories import audit_repo, jobs_repo
 from src.repositories.agent_job_protocol_pg import DURABLE_AGENT_JOB_KIND
+from src.corporate_memory.use_judge import JOB_KIND as MEMORY_USE_JUDGE_JOB_KIND
 from src.route_compare import JOB_KIND as ROUTE_COMPARE_JOB_KIND
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,14 @@ async def enqueue_job(
             detail=(
                 f"{ROUTE_COMPARE_JOB_KIND!r} jobs spend money and are queued only by a super admin's confirmed "
                 "POST /api/admin/telemetry/route-compare"
+            ),
+        )
+    if payload.kind == MEMORY_USE_JUDGE_JOB_KIND:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{MEMORY_USE_JUDGE_JOB_KIND!r} jobs spend money and are queued only by a super admin's confirmed "
+                "POST /api/memory/use-report/judge"
             ),
         )
     if payload.kind not in JOB_KINDS and payload.kind not in CHAT_BOUND_JOB_KINDS:

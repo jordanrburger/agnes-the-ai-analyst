@@ -8,11 +8,15 @@ import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
 import { questionAside } from '../../../features/improvement/QuestionPanel'
+import { DecideDialog } from '../../../features/improvement/DecideDialog'
+import { ImprovementsDialog } from '../../../features/improvement/ImprovementsDialog'
 import {
   improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
   curatorRoutingOn,
+  metricNotesOn,
+  questionDecideOn,
   topicFindingsOn,
 } from '../../../features/improvement/paths'
 import {
@@ -32,7 +36,12 @@ import {
   viewHref,
   type ListSearch,
 } from '../../../patterns/listState'
-import type { OpenQuestion, OpenQuestionWording } from '../../../features/improvement/types'
+import type {
+  OpenQuestion,
+  OpenQuestionWording,
+  QuestionResolution,
+  QuestionResolutionBody,
+} from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
@@ -90,6 +99,9 @@ function QuestionsRoute() {
     () => questionColumns((id) => openHref(QUESTIONS_PATH, search, id), topicFindingsOn(bootstrap)),
     [search, bootstrap],
   )
+  const deciding = questionDecideOn(bootstrap) && !readOnly
+  const [decidingOn, setDecidingOn] = useState<OpenQuestion | null>(null)
+  const [improvementsOpen, setImprovementsOpen] = useState(false)
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)
   const [note, setNote] = useState('')
@@ -196,11 +208,39 @@ function QuestionsRoute() {
     onError: (e: Error) => toast('Could not reopen it: ' + humanError(e), 'error'),
   })
 
+  const resolve = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: QuestionResolutionBody }) =>
+      client.resolveQuestion(id, body),
+    onSuccess: (result: QuestionResolution) => {
+      setDecidingOn(null)
+      const told =
+        result.notified > 0
+          ? ` ${pluralize(result.notified, 'person', 'people')} who asked will be told.`
+          : ''
+      const done =
+        result.target === 'decision'
+          ? 'Decision recorded and the question closed.'
+          : result.target === 'metric'
+            ? 'Proposed on the metric for review, and the question closed.'
+            : 'Sent to Review as a proposal after the next improvement run. The people who asked are told once it is approved.'
+      toast(done + told, 'success')
+      return Promise.all([
+        refresh(),
+        queryClient.invalidateQueries({ queryKey: ['improvement', 'question-detail'] }),
+      ])
+    },
+  })
+
   const all = questions.data
   const rows = all?.filter((row) => inQuestionView(row, view, routing))
   const opened = all?.find((row) => row.wordings.some((v) => v.question_id === search.open))
   const chosen = (rows ?? []).filter((row) => selected.has(row.question_id))
   const suggested = chosen.filter((row) => row.domain_suggested)
+  const detail = useQuery({
+    enabled: deciding && opened !== undefined,
+    queryKey: ['improvement', 'question-detail', opened?.question_id],
+    queryFn: () => client.questionDetail(opened?.question_id ?? ''),
+  })
 
   return (
     <IndexPage
@@ -209,6 +249,11 @@ function QuestionsRoute() {
         subtitle: <UnclampedSubtitle text={readOnly ? CURATOR_SUBTITLE : SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
+      secondaryAction={
+        deciding
+          ? { label: 'Improvement summary', onClick: () => setImprovementsOpen(true) }
+          : undefined
+      }
       tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
       views={
         readOnly ? undefined : (
@@ -304,6 +349,20 @@ function QuestionsRoute() {
           close: () => openQuestion(undefined),
         },
         readOnly,
+        deciding
+          ? {
+              askers: detail.isError
+                ? 'failed'
+                : detail.data
+                  ? (detail.data.askers ?? { named: [], others: 0 })
+                  : 'loading',
+              retryAskers: () => void detail.refetch(),
+              decide: (q) => {
+                resolve.reset()
+                setDecidingOn(q)
+              },
+            }
+          : undefined,
       )}
     >
       {chosen.length > 0 ? (
@@ -338,6 +397,25 @@ function QuestionsRoute() {
         onCancel={() => setAnswering(null)}
         onAnswer={(text) => answering && answer.mutate({ id: answering.question_id, text })}
       />
+      {deciding ? (
+        <>
+          <DecideDialog
+            question={decidingOn}
+            metricNotes={metricNotesOn(bootstrap)}
+            decisions={decisionsOn.data === true}
+            busy={resolve.isPending}
+            error={resolve.error ? 'Could not decide it: ' + humanError(resolve.error) : undefined}
+            onDraft={(q) => client.draftQuestionAnswer(q.question_id)}
+            onCancel={() => setDecidingOn(null)}
+            onDecide={(body) => decidingOn && resolve.mutate({ id: decidingOn.question_id, body })}
+          />
+          <ImprovementsDialog
+            open={improvementsOpen}
+            client={client}
+            onClose={() => setImprovementsOpen(false)}
+          />
+        </>
+      ) : null}
       <ConfirmAction
         open={dismissing !== null}
         title="Dismiss this question?"

@@ -378,3 +378,108 @@ a.flow-diagram__node:focus-visible {
   border-radius: 50%;
   background: var(--ds-surface-sunken);
 }
+
+.flow-diagram__node[data-menu] {
+  padding-right: 34px;
+}
+
+.flow-diagram__menu {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+}
+
+.flow-diagram__menu[data-shape='pill'],
+.flow-diagram__menu[data-shape='end'] {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.flow-diagram__group-head .flow-diagram__menu {
+  position: static;
+  margin-left: auto;
+  transform: none;
+}
+
+.flow-diagram__group-select {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-diagram__group-select:hover {
+  background: var(--ds-state-hover);
+}
+
+.flow-diagram__group-select:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.flow-diagram__group-select[aria-pressed='true'] {
+  color: var(--ds-state-selected-ink);
+}
+
+.flow-diagram__group[data-selected],
+.flow-diagram__bracket[data-selected] {
+  border-color: var(--ds-state-selected-line);
+}
+
+.flow-diagram__bracket-head {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.flow-diagram__node[data-highlighted],
+.flow-diagram__group[data-highlighted],
+.flow-diagram__bracket-head[data-highlighted] {
+  outline: var(--ds-focus-outline);
+  outline-color: var(--ai-light-b, var(--ds-ai-violet, var(--ds-primary)));
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.flow-diagram__bracket-head[data-highlighted] {
+  border-radius: var(--ds-radius-card);
+}
+
+.flow-diagram__bracket-head .flow-diagram__group-head {
+  right: var(--flow-lane-pad);
+  left: var(--flow-lane-pad);
+}
+
+.flow-diagram__slot {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+.flow-diagram__problem {
+  position: absolute;
+  top: -10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px 1px 5px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent-danger-bg);
+  color: var(--ds-accent-danger-ink);
+  font-size: var(--fs-10-5, 10.5px);
+  line-height: var(--lhr-10-5);
+  font-weight: var(--fw-700, 700);
+  pointer-events: none;
+}

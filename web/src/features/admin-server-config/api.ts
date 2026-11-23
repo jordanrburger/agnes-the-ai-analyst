@@ -146,8 +146,6 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
   llm_model_routing_disabled:
     "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
-  chat_llm_gateway_disabled:
-    "Chat through your LLM gateway is off, so the gateway's key can't be changed. Turn it on and save first.",
 }
 
 function testFailure(err: unknown, service: string): string {

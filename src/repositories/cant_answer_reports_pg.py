@@ -21,6 +21,8 @@ from src.repositories.improvement_proposals_pg import (
 
 DESTINATION_DATA_REQUEST = "data_request"
 DESTINATION_SEMANTIC_FEEDBACK = "semantic_feedback"
+USER_HINT = "user_hint"
+IN_PROGRESS = "in_progress"
 RESOLUTIONS = {"added": STATUS_APPLIED, "duplicate": STATUS_MERGED, "declined": STATUS_REJECTED}
 STATES = {STATUS_APPLIED: "added", STATUS_MERGED: "duplicate", STATUS_REJECTED: "declined"}
 OPEN_SQL = "(" + ", ".join(f"'{status}'" for status in OPEN_STATUSES) + ")"
@@ -87,8 +89,18 @@ def _request_id() -> str:
     return "prop_" + secrets.token_hex(8)
 
 
-def _state(status: str) -> str:
-    return "open" if status in OPEN_STATUSES else STATES.get(status, status)
+def _state(status: str, in_progress_at: Any = None) -> str:
+    if status in OPEN_STATUSES:
+        return IN_PROGRESS if in_progress_at else "open"
+    return STATES.get(status, status)
+
+
+def source_hints_of(sources: Any) -> builtins.list[dict[str, str]]:
+    hints = []
+    for source in sources or []:
+        if isinstance(source, dict) and source.get("kind") == USER_HINT:
+            hints.append({key: str(source.get(key) or "") for key in ("system", "location", "report", "quote")})
+    return hints
 
 
 def _request_view(row: Any) -> dict[str, Any]:
@@ -96,7 +108,7 @@ def _request_view(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "what": row["subject"],
-        "state": _state(row["status"]),
+        "state": _state(row["status"], payload.get("in_progress_at")),
         "people": int(row["people"] or 0),
         "reports": int(row["reports"] or 0),
         "created_at": row["created_at"],
@@ -106,6 +118,8 @@ def _request_view(row: Any) -> dict[str, Any]:
         "resolution_note": row["decision_note"],
         "merged_into": payload.get("merged_into"),
         "added_table_ids": list(payload.get("added_table_ids") or []),
+        "in_progress_at": payload.get("in_progress_at"),
+        "in_progress_by": payload.get("in_progress_by"),
     }
 
 
@@ -366,6 +380,27 @@ class CantAnswerReportsPgRepository:
         assert resolved is not None
         return resolved
 
+    def mark_in_progress(self, request_id: str, *, actor: str) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            row = self._request_row(conn, request_id, lock=True)
+            if row is None:
+                raise ResolutionRefused("data_request_not_found", "No data request has this id.")
+            if row["status"] not in OPEN_STATUSES:
+                raise ResolutionRefused("data_request_closed", "This data request is already resolved.")
+            payload = dict(row["payload"] or {})
+            if not payload.get("in_progress_at"):
+                conn.execute(
+                    sa.text(
+                        "UPDATE improvement_proposals SET payload = payload || jsonb_build_object("
+                        "'in_progress_at', to_jsonb(now()), 'in_progress_by', CAST(:actor AS text)), "
+                        "updated_at = now() WHERE id = :id"
+                    ),
+                    {"actor": actor, "id": request_id},
+                )
+        marked = self.get_request(request_id)
+        assert marked is not None
+        return marked
+
     def reports_of_user(self, user_id: str, *, limit: int, offset: int) -> tuple[builtins.list[dict[str, Any]], bool]:
         with self._engine.connect() as conn:
             rows = (
@@ -373,6 +408,7 @@ class CantAnswerReportsPgRepository:
                     sa.text(
                         "SELECT r.id, r.missing, r.question, r.what, r.detail, r.table_ids, r.connector, "
                         "r.created_at, r.destination_kind, p.status AS request_status, p.decided_at, "
+                        "p.payload ->> 'in_progress_at' AS in_progress_at, "
                         "p.decision_note, f.status AS feedback_status, f.resolved_at AS feedback_resolved_at "
                         "FROM cant_answer_reports r "
                         "LEFT JOIN improvement_proposals p "
@@ -390,8 +426,8 @@ class CantAnswerReportsPgRepository:
         for row in rows[:limit]:
             data = row["destination_kind"] == DESTINATION_DATA_REQUEST
             if data:
-                state = _state(row["request_status"]) if row["request_status"] else "open"
-                resolved_at = row["decided_at"] if state != "open" else None
+                state = _state(row["request_status"], row["in_progress_at"]) if row["request_status"] else "open"
+                resolved_at = row["decided_at"] if state not in ("open", IN_PROGRESS) else None
             else:
                 state = "resolved" if row["feedback_status"] == "resolved" else "open"
                 resolved_at = row["feedback_resolved_at"] if state == "resolved" else None
@@ -407,7 +443,7 @@ class CantAnswerReportsPgRepository:
                     "created_at": row["created_at"],
                     "state": state,
                     "resolved_at": resolved_at,
-                    "closing_note": row["decision_note"] if data and state != "open" else None,
+                    "closing_note": row["decision_note"] if data and resolved_at is not None else None,
                 }
             )
         return items, len(rows) > limit
@@ -432,11 +468,14 @@ class CantAnswerReportsPgRepository:
 __all__ = [
     "DESTINATION_DATA_REQUEST",
     "DESTINATION_SEMANTIC_FEEDBACK",
+    "IN_PROGRESS",
     "OPEN_DATA_REQUEST",
     "RESOLUTIONS",
     "TARGET_KIND_DATA_REQUEST",
+    "USER_HINT",
     "CantAnswerReportsPgRepository",
     "RateLimited",
     "ResolutionRefused",
     "normalise_key",
+    "source_hints_of",
 ]

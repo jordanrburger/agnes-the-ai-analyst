@@ -25,7 +25,14 @@ from src.initial_workspace import (
 )
 from src.memory_rules import AGENT_NOTES_FILENAME
 
+from app.chat.views_rails import sync_workspace_views_rails
+
 logger = logging.getLogger(__name__)
+
+
+class MarketplaceSnapshotStale(ValueError):
+    pass
+
 
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
 #: Named here rather than in the endpoint because this module is what makes
@@ -161,6 +168,27 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.info("workdir: restored skill %s (its feature is on again)", skill_name)
         except OSError:
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
+
+
+def _texting_style_state() -> str:
+    from app.switches import switch_value
+
+    return "on" if switch_value("texting_style") else "off"
+
+
+def _texting_style_stale(workspace: Path) -> bool:
+    try:
+        stamped = (workspace / ".claude" / "texting-style").read_text(encoding="utf-8").strip()
+    except OSError:
+        stamped = "off"
+    return stamped != _texting_style_state()
+
+
+def _stamp_texting_style(workspace: Path, state: str) -> None:
+    try:
+        (workspace / ".claude" / "texting-style").write_text(state, encoding="utf-8")
+    except OSError:
+        logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
 
 
 def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
@@ -546,15 +574,6 @@ class WorkdirManager:
         # cloud chat consistent with a local install instead of diverging onto
         # the static bundled CLAUDE.md. Returns None → keep the static file.
         self._render_workspace_prompt = render_workspace_prompt
-        # Optional ``(user_email, dest) -> [plugin_name]`` hook: writes the
-        # caller's RBAC-filtered marketplace tree at ``dest`` and returns the
-        # plugin names it wrote (``[]`` when the stack is empty, or when the
-        # operator has ``chat.bootstrap_marketplace`` off). Injected rather than
-        # resolved here for the same reason as the prompt renderer — this module
-        # stays free of DB/RBAC coupling, and tests drive it with a stub.
-        # ``None`` means "no marketplace wiring on this instance": the reconcile
-        # is skipped entirely, leaving whatever is on disk alone rather than
-        # pruning it on a half-configured manager.
         self._export_marketplace = export_marketplace
         self._marketplace_fingerprint = marketplace_fingerprint
         # Optional ``(user_email, workspace) -> file count`` hook: writes the
@@ -666,10 +685,13 @@ class WorkdirManager:
         ws = self.user_workspace(user_email)
         ws.mkdir(parents=True, exist_ok=True)
         sentinel = ws / ".claude" / "init-complete"
-        if not sentinel.exists() or self.needs_reinit(user_email):
+        if not sentinel.exists() or self.needs_reinit(user_email) or _texting_style_stale(ws):
             early_admission.mark_startup("workspace_init_begin")
+            texting_style = _texting_style_state()
             self.run_init(user_email, ws)
+            _stamp_texting_style(ws, texting_style)
             early_admission.mark_startup("workspace_init_done")
+        sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
         _reconcile_feature_gated_skills(
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
@@ -987,13 +1009,55 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
+    def pin_session_to_docker(self, chat_id: str) -> None:
+        validate_chat_session_id(chat_id)
+        root = self._data_dir / "native_runtime"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.close(
+                os.open(f"{chat_id}.docker-only", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
+            )
+        finally:
+            os.close(parent_fd)
+
+    def session_pinned_to_docker(self, chat_id: str) -> bool:
+        validate_chat_session_id(chat_id)
+        marker = self._data_dir / "native_runtime" / f"{chat_id}.docker-only"
+        return marker.is_file() and not marker.is_symlink()
+
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
-        parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        snapshot = self._read_session_marketplace_snapshot(session.id)
+        if snapshot is not None and snapshot.get("session_id") != session.id:
+            raise ValueError("marketplace launch identity mismatch")
+        identity = self._session_marketplace_identity(session)
+        if identity is None:
+            raise ValueError("session marketplace identity unavailable")
+        current = self._marketplace_fingerprint(identity)
+        if not isinstance(current, str):
+            raise ValueError("invalid session marketplace fingerprint")
+        if snapshot is None:
+            raise MarketplaceSnapshotStale("marketplace launch snapshot missing")
+        if not isinstance(snapshot.get("fingerprint"), str):
+            raise ValueError("invalid marketplace launch snapshot")
+        if snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise MarketplaceSnapshotStale("marketplace launch sandbox mismatch")
+        if snapshot["fingerprint"] != current:
+            raise MarketplaceSnapshotStale("session marketplace changed")
+
+    def _read_session_marketplace_snapshot(self, chat_id: str) -> dict | None:
         try:
-            fd = os.open(f"{session.id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                fd = os.open(f"{chat_id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            except FileNotFoundError:
+                return None
             with os.fdopen(fd, "r") as stream:
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
@@ -1001,14 +1065,9 @@ class WorkdirManager:
                 snapshot = json.loads(stream.read(65537))
         finally:
             os.close(parent_fd)
-        if snapshot.get("session_id") != session.id or snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
-            raise ValueError("marketplace launch identity mismatch")
-        identity = self._session_marketplace_identity(session)
-        if identity is None:
-            raise ValueError("session marketplace identity unavailable")
-        current = self._marketplace_fingerprint(identity)
-        if not isinstance(current, str) or snapshot.get("fingerprint") != current:
-            raise ValueError("session marketplace changed")
+        if not isinstance(snapshot, dict):
+            raise ValueError("invalid marketplace launch snapshot")
+        return snapshot
 
     #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
     #: copy it creates (content: the profile slug). A real ``.claude`` copy is
