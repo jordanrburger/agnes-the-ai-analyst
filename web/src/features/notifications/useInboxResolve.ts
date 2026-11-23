@@ -1,9 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { RESOLVE_LEAVE_MS } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentFixApi, refreshAgentData } from '../agent-fixes/actions'
+import { ACCESS_REQUEST_CLOSED, decideArtifactAccess } from '../artifact-access/api'
 import { decisionsApi } from '../decisions/api'
 import { failureText } from '../user-memory/format'
 import type { NotificationItem } from './api'
@@ -101,7 +103,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
   const refresh = useCallback(() => void refreshAgentData(queryClient), [queryClient])
 
   const defer = useCallback(
-    (id: string, message: string, commit: Commit) => {
+    (id: string, message: string, commit: Commit, kind: 'success' | 'info' = 'success') => {
       if (pending.current.has(id)) return
       leave(id)
       const live = pending.current
@@ -119,10 +121,13 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
           .then(refresh)
           .catch((error: unknown) => {
             restore(id)
-            toast(failureText(error), 'error')
+            toast(
+              apiErrorCode(error) === 'audience_exceeded' ? humanError(error) : failureText(error),
+              'error',
+            )
           })
       }
-      const dismiss = toast(message, 'success', {
+      const dismiss = toast(message, kind, {
         timeout: UNDO_MS,
         action: {
           label: 'Undo',
@@ -135,7 +140,10 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
         dismiss()
         run({ keepalive: true })
       }
-      const timer = setTimeout(() => run(), UNDO_MS)
+      const timer = setTimeout(() => {
+        if (kind === 'info') dismiss()
+        run()
+      }, UNDO_MS)
       window.addEventListener('pagehide', onLeave)
       live.set(id, { timer, leave: onLeave })
     },
@@ -170,13 +178,38 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     (item: NotificationItem, decision: AccessDecision) => {
       const requestId = item.target_id
       if (!requestId) return
-      defer(item.id, decisionText(item, decision), (options) =>
-        item.kind === CONNECTION_ACCESS
-          ? client.decideConnectionAccess(requestId, decision, options)
-          : client.decideAccess(requestId, decision, options),
+      if (item.kind === CONNECTION_ACCESS) {
+        defer(item.id, decisionText(item, decision), (options) =>
+          client.decideConnectionAccess(requestId, decision, options),
+        )
+        return
+      }
+      const pending = decision === 'approve' ? 'Approval' : 'Decline'
+      defer(
+        item.id,
+        `${pending} queued for “${item.title}”`,
+        async (options) => {
+          const result = await decideArtifactAccess(api, requestId, decision, options)
+          switch (result?.status) {
+            case 'approved':
+              toast.success(decisionText(item, 'approve'))
+              break
+            case 'declined':
+              toast.success(decisionText(item, 'decline'))
+              break
+            case 'resolved':
+              toast.info(`${requester(item) || 'They'} already had access to “${item.title}”.`)
+              break
+            case 'pending':
+              throw new Error('This request is still waiting for a decision.')
+            default:
+              toast.info(ACCESS_REQUEST_CLOSED)
+          }
+        },
+        'info',
       )
     },
-    [client, defer],
+    [api, client, defer],
   )
 
   const confirmDecision = useCallback(
