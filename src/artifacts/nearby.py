@@ -24,6 +24,7 @@ NEARBY_MIN_SIMILARITY = 0.5
 MAX_SOURCE_SECTIONS = 32
 SHORT_SECTION_CHARS = 200
 NEIGHBOURS_WANTED = 20
+SCORE_TOLERANCE = 1e-6
 ANN_FIRST = 100
 ANN_WIDE = 400
 POOL_SIZE = 60
@@ -769,7 +770,7 @@ def _run(req: _Request) -> list[dict[str, Any]]:
     matches, totals = _ann(req, sources) if in_database else _memory(req, sources)
     req.check()
     floor = req.tuning.min_score if req.tuning.min_score is not None else nearby_min_score()
-    ranked = [item for item in _ranked(req, sources, matches, totals) if round(float(item[2].score), 4) >= floor]
+    ranked = [item for item in _ranked(req, sources, matches, totals) if float(item[2].score) >= floor - SCORE_TOLERANCE]
     data = _hydrated(req, sources, ranked)
     req.check()
     return data

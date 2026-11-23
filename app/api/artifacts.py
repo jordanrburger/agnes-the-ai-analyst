@@ -2032,7 +2032,8 @@ def get_nearby(
 ) -> dict:
     """Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.
 
-    Computed from the stored section index, never by calling a model. Without
+    Computed from the stored section index, never by calling a model; a ``pending`` or
+    ``model_changed`` answer queues the normal index job, which does call the embedding model. Without
     ``page_id`` or ``heading`` it compares the whole artifact (home document
     first, then its Pages); ``page_id`` compares one Page; ``heading`` (a
     heading path such as ``Plan > Risks``, ``""`` for text without a heading;
