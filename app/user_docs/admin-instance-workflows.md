@@ -63,9 +63,10 @@ jobs](/documentation/admin-internal-job-alerts#the-list-of-built-in-jobs).
 
 1. Bind the service app to its service account and deploy it, so its job
    exists.
-2. Under **Workflows**, press **New workflow** and choose **Run an app
-   job** (with only `agent_workflows_engine` on, the button is **New service
-   workflow** and opens the form directly).
+2. Under **Workflows**, open the **Service workflows** tab and press **New
+   workflow**; it opens the form **New service workflow**. Where the tabs are
+   not shown (with only `agent_workflows_engine` on), the button itself reads
+   **New service workflow**.
 3. Pick the app and its job, say whether it starts on a schedule or when an
    admin starts it, and set its time limit in minutes. The form shows the
    definition it saves. A job that still runs on its own schedule is shown

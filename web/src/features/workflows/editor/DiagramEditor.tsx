@@ -28,14 +28,13 @@ import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
 import { refusalOf, savedText, type EditStart } from '../DefinitionEditor'
 import { definitionProblems, staleBaseHead } from '../definitionCheck'
-import type { DesignerDock } from '../DesignerBubble'
+import type { DesignerAbout, DesignerDock } from '../DesignerBubble'
 import { diagramModel, WORKFLOW_LANES, type ActionInfo } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
 import { APP_JOB, isObj } from '../present'
 import { useAppJobChoices, useServiceAppNames } from '../ServiceJobPicker'
 import type { Definition, WorkflowShow } from '../types'
-import type { AskDesignerAbout, DesignerAsk } from './AskDesigner'
 import { useBindingEditor } from './BindingsSection'
 import { EditBar, type EditBarFold } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
@@ -92,6 +91,7 @@ export interface DiagramEditorView {
   restart: (start: EditorStart) => void
   onDesignerMessage: DesignerBridge['onMessage']
   dock: DesignerDock | null
+  focusStep: DesignerAbout | null
   actions: ReadonlyMap<string, ActionInfo>
 }
 
@@ -106,7 +106,7 @@ export function useDiagramEditor({
   canActivate,
   onSaved,
   onEditAsYaml,
-  onAskDesigner,
+  clearedStep = null,
   designing = false,
   onDesignerProposed,
   onDesignerSaved,
@@ -121,7 +121,7 @@ export function useDiagramEditor({
   canActivate: boolean
   onSaved: (version: number) => void
   onEditAsYaml?: (start: Required<EditStart>) => void
-  onAskDesigner?: AskDesignerAbout
+  clearedStep?: string | null
   designing?: boolean
   onDesignerProposed?: () => void
   onDesignerSaved?: (version: number | null) => void
@@ -187,16 +187,18 @@ export function useDiagramEditor({
     editor,
     onEditAsYaml: onEditAsYaml ? handOver : undefined,
   })
-  const designer = useMemo<DesignerAsk | undefined>(
-    () => (onAskDesigner ? { ask: onAskDesigner } : undefined),
-    [onAskDesigner],
+  const focusName = editing && target?.kind === 'step' ? target.name : null
+  const focusStep = useMemo<DesignerAbout | null>(
+    () =>
+      focusName === null ? null : { name: focusName, title: titleOf(editor.titles, focusName) },
+    [focusName, editor.titles],
   )
   const headYaml = show.version?.version_number === editor.base ? (show.version.yaml ?? null) : null
   const bridge = useDesignerBridge({
     artifactId: id,
     editor,
     headYaml,
-    selectedStep: editing && target?.kind === 'step' ? target.name : null,
+    selectedStep: focusName !== null && focusName !== clearedStep ? focusName : null,
     onProposed: onDesignerProposed,
     onSaved: onDesignerSaved,
   })
@@ -509,7 +511,6 @@ export function useDiagramEditor({
         onRetryCatalogue={() => void dsl.refetch()}
         onClose={() => setTarget(null)}
         onEditAsYaml={live ? yaml.editAsYaml : undefined}
-        designer={live ? designer : undefined}
         bindings={live ? bindingEditor.tools : undefined}
         readOnly={!live}
         instance={instance}
@@ -636,6 +637,7 @@ export function useDiagramEditor({
     restart,
     onDesignerMessage: bridge.onMessage,
     dock,
+    focusStep,
     actions,
   }
 }

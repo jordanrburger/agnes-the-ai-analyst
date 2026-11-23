@@ -1,6 +1,21 @@
 import { Button } from '@keboola/design'
-import { ArrowLeftIcon, HistoryIcon, MinusIcon, XIcon } from '@keboola/design/icons'
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  ArrowLeftIcon,
+  HistoryIcon,
+  MinusIcon,
+  PanelBottomIcon,
+  PanelRightIcon,
+  XIcon,
+} from '@keboola/design/icons'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
 import { AgnesSparkle, IconButton, SectionTitle, StateView, useNarrow } from '../../patterns'
 import { AgnesIcon } from '../../patterns/icons/AgnesIcon'
 import {
@@ -12,6 +27,18 @@ import {
 } from '../chat/workflowPropose'
 import { useToastsAtTop } from '../../patterns/toast'
 import { FramedPage } from '../notifications/FramedPage'
+import {
+  DOCK_BIG_STEP,
+  DOCK_DEFAULT_WIDTH,
+  DOCK_MIN_HEIGHT,
+  DOCK_MIN_WIDTH,
+  DOCK_STEP,
+  clampHeight,
+  clampWidth,
+  maxHeight,
+  maxWidth,
+  type DockLayout,
+} from './designerDock'
 
 export type DesignerView = 'closed' | 'open' | 'minimized'
 
@@ -25,6 +52,11 @@ export interface DesignerQuestion {
   seq: number
 }
 
+export interface DesignerAbout {
+  name: string
+  title: string
+}
+
 const IGNORE = () => undefined
 const SURFACE =
   'tw:flex-col tw:overflow-hidden tw:border tw:border-solid tw:border-border tw:rounded-popover tw:shadow-lg tw:bg-popover tw:text-popover-foreground'
@@ -33,9 +65,20 @@ const PHONE_SIZE = 'tw:w-full tw:h-150'
 const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
 const DOCK =
   'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-start tw:pb-4 tw:pointer-events-none'
-const DOCK_SIZE = 'tw:w-full'
-const DOCK_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
-export const DESIGNER_DOCK_ROOM = { open: DOCK_HEIGHT, closed: '4rem' } as const
+const SIDE = 'tw:shrink-0 tw:self-stretch'
+const SIDE_SURFACE = 'tw:fixed tw:z-20'
+const DEFAULT_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
+const SIDE_GAP = 16
+
+export function dockHeight(layout: DockLayout): string {
+  return layout.height === null ? DEFAULT_HEIGHT : `min(${layout.height}px, calc(100dvh - 1rem))`
+}
+
+export const DOCK_CLOSED_ROOM = '4rem'
+
+function defaultHeight(viewport: number): number {
+  return Math.round(Math.min(448, Math.max(viewport * 0.45, viewport - 280)))
+}
 
 export function DesignerBubble({
   artifactId,
@@ -48,6 +91,10 @@ export function DesignerBubble({
   onClose,
   onMessage,
   dock = null,
+  layout,
+  onLayout,
+  about = null,
+  onAboutCleared,
 }: {
   artifactId: string
   view: DesignerView
@@ -59,6 +106,10 @@ export function DesignerBubble({
   onClose: () => void
   onMessage: (message: Record<string, unknown>, source: MessageEventSource | null) => void
   dock?: DesignerDock | null
+  layout: DockLayout
+  onLayout: (patch: Partial<DockLayout>) => void
+  about?: DesignerAbout | null
+  onAboutCleared?: () => void
 }) {
   const panelId = useId()
   const titleId = useId()
@@ -135,23 +186,108 @@ export function DesignerBubble({
   const open = view === 'open'
   const fullScreen = phone && open
   const anchored = !phone && dock !== null
-  const dockLeft = anchored ? dock.left : null
-  const dockRight = anchored ? dock.right : null
+  const side = anchored && open && layout.placement === 'right'
+  const docked = anchored && !side
+  const dockLeft = docked ? dock.left : null
+  const dockRight = docked ? dock.right : null
+  const width = layout.width ?? DOCK_DEFAULT_WIDTH
+  const surfaceHeight = docked ? dockHeight(layout) : null
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = box.current
-    const surface = panel.current
     if (!element) return
     if (dockLeft === null || dockRight === null) {
       element.style.removeProperty('left')
       element.style.removeProperty('right')
-      surface?.style.removeProperty('height')
+    } else {
+      element.style.left = `${dockLeft}px`
+      element.style.right = `${dockRight}px`
+    }
+    if (side) element.style.width = `${width}px`
+    else element.style.removeProperty('width')
+  }, [dockLeft, dockRight, side, width])
+  useEffect(() => {
+    const surface = panel.current
+    if (!surface) return
+    if (surfaceHeight !== null) {
+      surface.style.setProperty('height', surfaceHeight)
       return
     }
-    element.style.left = `${dockLeft}px`
-    element.style.right = `${dockRight}px`
-    surface?.style.setProperty('height', DOCK_HEIGHT)
-  }, [dockLeft, dockRight, mounted])
+    if (!side) {
+      surface.style.removeProperty('height')
+      return
+    }
+    const place = box.current
+    const fit = () => {
+      const rect = place?.getBoundingClientRect()
+      if (!rect) return
+      const top = Math.max(SIDE_GAP, rect.top)
+      surface.style.setProperty('top', `${Math.round(top)}px`)
+      surface.style.setProperty('left', `${Math.round(rect.left)}px`)
+      surface.style.setProperty('width', `${Math.round(rect.width)}px`)
+      surface.style.setProperty('height', `${Math.round(window.innerHeight - top - SIDE_GAP)}px`)
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    if (place?.parentElement) watch.observe(place.parentElement)
+    window.addEventListener('scroll', fit, { passive: true })
+    window.addEventListener('resize', fit)
+    return () => {
+      watch.disconnect()
+      window.removeEventListener('scroll', fit)
+      window.removeEventListener('resize', fit)
+      for (const key of ['top', 'left', 'width', 'height']) surface.style.removeProperty(key)
+    }
+  }, [surfaceHeight, side, mounted, width])
+  const dragging = useRef(false)
+  const current = () =>
+    side
+      ? width
+      : (layout.height ??
+        Math.round(
+          panel.current?.getBoundingClientRect().height || defaultHeight(window.innerHeight),
+        ))
+  const resize = (next: number) => {
+    if (side) onLayout({ width: clampWidth(next, window.innerWidth) })
+    else onLayout({ height: clampHeight(next, window.innerHeight) })
+  }
+  const frameInput = (on: boolean) => {
+    const frame = panel.current?.querySelector('iframe')
+    if (!frame) return
+    if (on) frame.style.removeProperty('pointer-events')
+    else frame.style.setProperty('pointer-events', 'none')
+  }
+  const onHandleDown = (event: PointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragging.current = true
+    frameInput(false)
+  }
+  const onHandleMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragging.current || !panel.current) return
+    const rect = panel.current.getBoundingClientRect()
+    resize(side ? rect.right - event.clientX : rect.bottom - event.clientY)
+  }
+  const onHandleUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragging.current) return
+    dragging.current = false
+    frameInput(true)
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId)
+  }
+  const onHandleKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? DOCK_BIG_STEP : DOCK_STEP
+    const grow = side ? 'ArrowLeft' : 'ArrowUp'
+    const shrink = side ? 'ArrowRight' : 'ArrowDown'
+    if (event.key === grow) resize(current() + step)
+    else if (event.key === shrink) resize(current() - step)
+    else if (event.key === 'Home') resize(0)
+    else if (event.key === 'End') resize(Number.MAX_SAFE_INTEGER)
+    else return
+    event.preventDefault()
+  }
+  const viewport = typeof window === 'undefined' ? 0 : side ? window.innerWidth : window.innerHeight
+  const valueNow = side ? width : (layout.height ?? defaultHeight(viewport))
   useToastsAtTop(open)
   return (
     <div
@@ -159,9 +295,11 @@ export function DesignerBubble({
       className={
         fullScreen
           ? `${FRAME} tw:inset-0`
-          : anchored
-            ? DOCK
-            : `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
+          : side
+            ? SIDE
+            : docked
+              ? DOCK
+              : `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
       }
     >
       {mounted && (
@@ -172,18 +310,55 @@ export function DesignerBubble({
           aria-labelledby={titleId}
           tabIndex={-1}
           hidden={!open}
-          className={`${SURFACE} tw:pointer-events-auto ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : anchored ? DOCK_SIZE : WIDE_SIZE}`}
+          className={`${SURFACE} tw:pointer-events-auto ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : side ? SIDE_SURFACE : anchored ? 'tw:relative tw:w-full' : WIDE_SIZE}`}
           onKeyDown={onKeyDown}
         >
+          {anchored && (
+            <div
+              role="separator"
+              tabIndex={0}
+              aria-label="Resize the designer"
+              aria-controls={panelId}
+              aria-orientation={side ? 'vertical' : 'horizontal'}
+              aria-valuemin={side ? DOCK_MIN_WIDTH : DOCK_MIN_HEIGHT}
+              aria-valuemax={side ? maxWidth(viewport) : maxHeight(viewport)}
+              aria-valuenow={valueNow}
+              className={
+                side
+                  ? 'tw:absolute tw:inset-y-0 tw:left-0 tw:z-10 tw:w-1.5'
+                  : 'tw:absolute tw:inset-x-0 tw:top-0 tw:z-10 tw:h-1.5'
+              }
+              style={{ cursor: side ? 'col-resize' : 'row-resize', touchAction: 'none' }}
+              onPointerDown={onHandleDown}
+              onPointerMove={onHandleMove}
+              onPointerUp={onHandleUp}
+              onPointerCancel={onHandleUp}
+              onKeyDown={onHandleKey}
+            />
+          )}
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
             <AgnesSparkle size={16} />
-            <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-baseline tw:gap-2">
+            <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2">
               <SectionTitle id={titleId} className="tw:m-0 tw:text-base tw:font-semibold">
                 Designer
               </SectionTitle>
-              {viewingEarlier && (
+              {viewingEarlier ? (
                 <span className="tw:text-sm tw:text-muted-foreground">Earlier conversation</span>
-              )}
+              ) : about ? (
+                <span className="tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:py-0.5 tw:pr-1 tw:pl-2 tw:text-xs">
+                  <span className="tw:max-w-48 tw:truncate" title={`About: ${about.title}`}>
+                    About: {about.title}
+                  </span>
+                  <IconButton
+                    variant="invisible"
+                    size="icon-xs"
+                    label={`Ask about the whole workflow, not ${about.title}`}
+                    onClick={onAboutCleared}
+                  >
+                    <XIcon size={12} aria-hidden />
+                  </IconButton>
+                </span>
+              ) : null}
             </div>
             {(hasEarlier || viewingEarlier) && (
               <IconButton
@@ -209,6 +384,20 @@ export function DesignerBubble({
             >
               <AgnesIcon name="new-chat" size={16} />
             </IconButton>
+            {anchored && (
+              <IconButton
+                variant="invisible"
+                size="icon-sm"
+                label={side ? 'Dock the designer at the bottom' : 'Dock the designer on the right'}
+                onClick={() => onLayout({ placement: side ? 'bottom' : 'right' })}
+              >
+                {side ? (
+                  <PanelBottomIcon size={16} aria-hidden />
+                ) : (
+                  <PanelRightIcon size={16} aria-hidden />
+                )}
+              </IconButton>
+            )}
             <IconButton
               variant="invisible"
               size="icon-sm"
