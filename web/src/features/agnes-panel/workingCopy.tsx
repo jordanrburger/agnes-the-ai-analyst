@@ -458,8 +458,13 @@ export function AnswerEdits({
         if (why || !fresh) throw new UndoRefused(why ?? OWN_EDITS)
         const latest = effectiveRevision(fresh) === target.after_revision
         return latest
-          ? client.restore(target.before_revision, fresh.revision, undefined, fresh.id)
-          : client.restore(target.before_revision, fresh.revision, target.after_revision, fresh.id)
+          ? client.restore(target.before_revision, fresh.revision, undefined, copy?.id ?? fresh.id)
+          : client.restore(
+              target.before_revision,
+              fresh.revision,
+              target.after_revision,
+              copy?.id ?? fresh.id,
+            )
       }
       return hold ? hold((revision) => run(revision)) : run(null)
     },

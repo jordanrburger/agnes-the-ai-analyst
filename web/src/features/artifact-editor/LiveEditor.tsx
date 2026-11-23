@@ -2262,8 +2262,8 @@ export function LiveEditor({
                 : undefined
             }
           >
-            <div className="tw:flex tw:min-h-full tw:flex-col">
-              <div className="tw:w-full" style={surfaceStyle(frontMatter, embedded)}>
+            <div className="tw:inline-block tw:min-h-full tw:w-full tw:align-top">
+              <div style={surfaceStyle(frontMatter, embedded)}>
                 {embedded && renaming && (
                   <div className="tw:mb-4">
                     <TextInput

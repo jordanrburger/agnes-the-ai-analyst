@@ -2071,12 +2071,24 @@ def _working_copy_restore(ctx: _Ctx) -> None:
     revision = _int(ctx.get("revision"))
     expected = _int(ctx.get("expected_revision"))
     only = _int(ctx.get("only"))
-    single = only is not None and only != expected
-    ctx.strong("undo one change in your working copy" if single else "return your working copy")
+    partial = only is not None and only != expected
+    single = partial and revision is not None and only is not None and only - revision == 1
+    if single:
+        ctx.strong("undo one change in your working copy")
+    elif partial:
+        ctx.strong("undo some changes in your working copy")
+    else:
+        ctx.strong("return your working copy")
     ctx.text(" of ")
     ctx.target()
-    if single:
-        ctx.fact("Undo the change that made revision", str(only))
+    if partial:
+        if single:
+            ctx.fact("Undo the change that made revision", str(only))
+        else:
+            ctx.fact(
+                "Undo the changes that made revisions",
+                f"{revision + 1} to {only}" if revision is not None else str(only),
+            )
         ctx.fact("Later changes", "Kept, unless they edit the same text")
     else:
         ctx.fact("Back to revision", str(revision) if revision is not None else None)

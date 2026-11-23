@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.artifacts import html_working_copies as html_copies
+from src.artifacts.errors import WorkingCopyNotFound
 from src.artifacts.markdown_agnes_edits import MarkdownAgnesEdits
 
 
@@ -64,6 +65,8 @@ class AgnesWorkingCopies:
         backend = self.backend(actor, artifact_id)
         if only is not None and only != expected_revision:
             if backend is not self.html:
+                if working_copy_id is not None and working_copy_id != (backend.row(actor, artifact_id) or {}).get("id"):
+                    raise WorkingCopyNotFound("That working copy no longer exists")
                 raise html_copies.UndoOverlaps()
             return backend.restore(
                 actor=actor,
