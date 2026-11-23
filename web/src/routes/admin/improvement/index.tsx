@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { BulkBar, IndexPage, LoadMore, SectionTabs, ViewTabs } from '../../../patterns'
+import { BulkBar, IndexPage, LoadMore, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { BulkApproveDialog } from '../../../features/improvement/BulkApproveDialog'
 import { hasSemanticTarget, hasSkillTarget } from '../../../features/improvement/bulk'
@@ -26,7 +26,6 @@ import { ProposalQuickActions } from '../../../features/improvement/ProposalQuic
 import { approveHeldBack } from '../../../features/improvement/approveHeldBack'
 import {
   IMPROVEMENT_PATH,
-  improvementTabs,
   isConflictFilter,
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
@@ -53,6 +52,7 @@ import {
 import type { DecisionBody, ProposalSummary } from '../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { curatorEmptyText } from '../../../features/improvement/curatorEmpty'
+import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
 
 type Dialog =
   | { kind: 'approve-one'; proposal: ProposalSummary }
@@ -186,7 +186,7 @@ function ReviewRoute() {
         subtitle: <UnclampedSubtitle text={SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, IMPROVEMENT_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={IMPROVEMENT_PATH} />}
       notice={
         waiting && rows ? (
           <UnsharedDomainsNote rows={rows} domains={domains.data ?? []} />

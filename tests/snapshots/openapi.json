@@ -51568,6 +51568,14 @@
                 "type": "null"
               }
             ]
+          },
+          "tabs": {
+            "description": "The admin section tabs' waiting counts: each tab with something waiting, its href, its count and the label that names what waits. They add up to the section's badge in `nav`.",
+            "items": {
+              "$ref": "#/components/schemas/TabWaiting"
+            },
+            "title": "Tabs",
+            "type": "array"
           }
         },
         "required": [
@@ -156095,6 +156103,29 @@
         "title": "SyncStatusResponse",
         "type": "object"
       },
+      "TabWaiting": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "count",
+          "label"
+        ],
+        "title": "TabWaiting",
+        "type": "object"
+      },
       "TableAccessDiagnosis": {
         "properties": {
           "policy": {
@@ -186670,7 +186701,7 @@
     },
     "/api/admin/dashboard/overview": {
       "get": {
-        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
+        "description": "The setup chain, the \"Needs you\" approval queues of `/admin` and the admin menu's and tabs' waiting badges.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
         "operationId": "dashboard_overview_api_admin_dashboard_overview_get",
         "parameters": [
           {
