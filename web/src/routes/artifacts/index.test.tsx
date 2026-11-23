@@ -522,6 +522,33 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
+  it('opens on the place you used last, and All stays All once you pick it', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount()
+    await waitFor(() => expect(history.location.search).toContain('view=mine'))
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(listRequests().some((p) => p.get('view') === 'all')).toBe(false)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^All(?! on)/ }))
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('all')
+  })
+
+  it('keeps a link that already says what to show, and never restores a place you cannot open', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=shared')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Shared with me'))
+    expect(linked.history.location.search).toBe('?view=shared')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'instance')
+    const { history } = mount()
+    await screen.findByText('Rough notes')
+    expect(history.location.search).toBe('')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+  })
+
   it('Back returns to the previous place', async () => {
     const user = userEvent.setup()
     const { history } = mount()
