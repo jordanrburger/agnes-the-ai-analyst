@@ -103,6 +103,8 @@ class SessionFacet(Base):
     failure_category: Mapped[str | None] = mapped_column(String, nullable=True)
     is_technical_failure: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     success_signal_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    reconcile_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    agnes_release: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # -- carried through for aggregation without a join -----------------
     turn_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
