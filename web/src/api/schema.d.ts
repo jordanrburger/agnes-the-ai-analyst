@@ -5199,6 +5199,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/scheduler/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_scheduler_jobs_api_admin_scheduler_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/search/api-key": {
         parameters: {
             query?: never;
@@ -10263,6 +10279,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["export_markdown_api_artifacts__artifact_id__markdown_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/nearby": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_nearby_api_artifacts__artifact_id__nearby_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -30899,6 +30931,59 @@ export interface components {
             name?: string | null;
             user_id: string;
         };
+        ArtifactNearbyExplanation: {
+            coverage_pct: number;
+            sentence: string;
+            shared_terms: string[];
+            top_pair?: components["schemas"]["ArtifactNearbyTopPair"] | null;
+        };
+        ArtifactNearbyIndex: {
+            partial: boolean;
+            reason?: string | null;
+            status: "ok" | "not_configured" | "pending" | "model_changed" | "not_indexable" | "deadline" | "unavailable";
+        };
+        ArtifactNearbyItem: {
+            already_linked: boolean;
+            artifact_id: string;
+            explanation: components["schemas"]["ArtifactNearbyExplanation"];
+            matched: number;
+            page_id?: string | null;
+            page_title?: string | null;
+            pairs: components["schemas"]["ArtifactNearbyPair"][];
+            score: number;
+            title: string;
+        };
+        ArtifactNearbyOpen: {
+            artifact_id: string;
+            page_id?: string | null;
+            section_id?: string | null;
+            tool: "artifact_page_section_read" | "artifact_page_read" | "artifact_read";
+        };
+        ArtifactNearbyPair: {
+            heading: string;
+            open: components["schemas"]["ArtifactNearbyOpen"];
+            page_id?: string | null;
+            snippet: string;
+            source_heading: string;
+            source_page_id?: string | null;
+        };
+        ArtifactNearbyResponse: {
+            data: components["schemas"]["ArtifactNearbyItem"][];
+            has_more: boolean;
+            index: components["schemas"]["ArtifactNearbyIndex"];
+            level: "artifact" | "page" | "section";
+            next_cursor?: string | null;
+            source: components["schemas"]["ArtifactNearbySource"];
+        };
+        ArtifactNearbySource: {
+            artifact_id: string;
+            heading?: string | null;
+            page_id?: string | null;
+        };
+        ArtifactNearbyTopPair: {
+            heading: string;
+            source_heading: string;
+        };
         ArtifactNotice: {
             code: string;
             message: string;
@@ -41428,6 +41513,7 @@ export interface components {
             per_user_secrets: components["schemas"]["PerUserSecretCoverage"][];
             possible_duplicate: boolean;
             purchased_access_id?: string | null;
+            read_only_marks_stored: boolean;
             scope: string;
             tool_count: number;
             tools: components["schemas"]["MCPToolSummary"][];
@@ -47505,6 +47591,35 @@ export interface components {
             schedule: string;
             schedule_label?: string | null;
             timezone: string;
+        };
+        SchedulerJobRow: {
+            area: string;
+            kind?: string | null;
+            label: string;
+            last_failure?: components["schemas"]["SchedulerResult"] | null;
+            last_result?: components["schemas"]["SchedulerResult"] | null;
+            last_run_at?: string | null;
+            name: string;
+            problem?: components["schemas"]["SchedulerProblem"] | null;
+            schedule: string;
+        };
+        SchedulerJobsOut: {
+            reported: boolean;
+            rows: components["schemas"]["SchedulerJobRow"][];
+            seen_at?: string | null;
+            stale: boolean;
+        };
+        SchedulerProblem: {
+            body?: string | null;
+            title: string;
+            url?: string | null;
+        };
+        SchedulerResult: {
+            at: string;
+            error?: string | null;
+            job_id?: string | null;
+            source: "scheduler" | "job";
+            state: "ok" | "failed" | "off";
         };
         ScimTokenIn: {
             expires_in_days: number;
@@ -53810,6 +53925,7 @@ export interface components {
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
+            instance: boolean;
             latest_version?: number | null;
             owner_email?: string | null;
             owner_name?: string | null;
@@ -71940,6 +72056,47 @@ export interface operations {
             };
         };
     };
+    list_scheduler_jobs_api_admin_scheduler_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulerJobsOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_search_key_status_api_admin_search_api_key_get: {
         parameters: {
             query?: never;
@@ -89530,6 +89687,53 @@ export interface operations {
                 };
                 content: {
                     "text/markdown": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_nearby_api_artifacts__artifact_id__nearby_get: {
+        parameters: {
+            query?: {
+                page_id?: string | null;
+                heading?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactNearbyResponse"];
                 };
             };
             401: {

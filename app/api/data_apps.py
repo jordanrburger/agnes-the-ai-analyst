@@ -3930,9 +3930,9 @@ async def create_preview_grant(
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
     if payload is not None and payload.purpose == "view":
-        from app.instance_config import get_data_app_in_agnes_view_enabled
+        from app.instance_config import get_agent_data_app_access_enabled
 
-        if not get_data_app_in_agnes_view_enabled() or _my_role(user, row) != "owner":
+        if not get_agent_data_app_access_enabled() or _my_role(user, row) != "owner":
             raise HTTPException(status_code=403, detail="preview_owner_only")
     _reject_linked(row)
     from app.auth.data_app_viewer import refuse_viewer_data_for_a_refused_session

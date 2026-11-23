@@ -904,8 +904,19 @@ answering cards and the first-answer rule work with the switch off.
    device binding, the registering PAT, the user, the person's access to the
    session, the delivery's expiry, the pending-card marker and the person's
    presence before it sends an alert through Apple's push service
-   (`src/push/apns.py`). The alert carries the agent's name and a fixed line,
-   never message content. Answer alerts (`answer`) and the Computer take-over
+   (`src/push/apns.py`). The alert carries the agent's name, a fixed line and
+   the conversation title, never the agent's answers, questions or commands:
+   the body is the fixed line, then ` · ` and the session's current title
+   with whitespace collapsed and clipped to 80 characters at a word boundary
+   (a grapheme boundary when there is none) with an ellipsis, or the fixed
+   line alone when the session has no title, still has the untitled default,
+   clips to nothing, cannot be read, or carries the repository mark
+   (`knowledge_repository_touched_at`, withheld as agent posting withholds it
+   from Slack). When no title was generated the
+   stored title is the start of the person's first message
+   (`app/chat/auto_title.py`), so the alert can show part of what they asked.
+   A failed agent-name lookup only turns the alert title into `Agnes`; the
+   body keeps the conversation title. Answer alerts (`answer`) and the Computer take-over
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
    recipient's `needs_you_new`, read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes
@@ -1833,9 +1844,9 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
   Every read and call is audited without rows, parameters or answers.
 
-An app opens inside Agnes at `/apps/view/{slug}` (switch `data_app_in_agnes_view`), where an
+An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
 Ask bar answers a question from a chat that reads the app through these views, and a person
-can pin an app or a tab to the left menu (switch `app_nav_pins`).
+can pin an app or a tab to the left menu.
 
 ### App-owned files
 
@@ -2497,6 +2508,7 @@ load-bearing.
 | Concern | Where | Contract |
 |---|---|---|
 | Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
+| Document to text and vectors | `src/ingest/document.py` | `SourceDocument` (text or a file, plus its type) → `extract_document` → `ExtractResult`, and `embed_chunks` → one vector per chunk, in slices with a hook run before each; knows no source and no collection, so an adapter that has a document from anywhere (a Markdown or HTML page, an Office file) calls these and stores the result itself. `src/ingest/runner.py` calls the same pieces for a collection file |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |

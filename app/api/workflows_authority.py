@@ -814,7 +814,7 @@ class WorkflowJobGrantOut(BaseModel):
     "/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin_all_surface)]
 )
 def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(require_person_credential)) -> dict:
-    """Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant."""
+    """Grant a service workflow the one service app job it may start (admins). Replaces an earlier grant."""
     admin = human_id(user)
     try:
         grant = job_grants.grant_job(
@@ -838,7 +838,7 @@ def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(
     dependencies=[Depends(require_admin_all_surface)],
 )
 def revoke_job(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
-    """Revoke the instance workflow's job grant (admins). New runs can no longer start the job."""
+    """Revoke the service workflow's job grant (admins). New runs can no longer start the job."""
     admin = human_id(user)
     try:
         revoked = job_grants.revoke_job(actor=user, artifact_id=artifact_id)

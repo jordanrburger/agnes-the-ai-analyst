@@ -54,7 +54,7 @@ def _list_chunk_batch_fake(chunks):
     the real repo method honors (see src/repositories/corpus_chunks.py)."""
     ordered = sorted(chunks, key=lambda c: str(c.get("id") or ""))
 
-    def _fake(corpus_id, *, after_id, limit):
+    def _fake(corpus_id, *, after_id, limit, **_):
         page = [c for c in ordered if after_id is None or str(c["id"]) > str(after_id)]
         return page[:limit]
 
@@ -175,7 +175,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
     calls: list[str] = []
     paged = _list_chunk_batch_fake(CHUNKS)
 
-    def counting(corpus_id, *, after_id, limit):
+    def counting(corpus_id, *, after_id, limit, **_):
         calls.append(corpus_id)
         return paged(corpus_id, after_id=after_id, limit=limit)
 
@@ -184,7 +184,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
         patch("src.knowledge_packaging._list_chunk_batch", counting),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging.max_chunks", lambda: cap["n"]),
     ):
         first = run_packaging_pass()
@@ -200,7 +200,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
     assert not (artifacts_dir() / "col_a.duckdb").exists()
     entry = load_state()["col_a"]
     assert entry["skipped_reason"] == "too_large"
-    assert entry["chunks"] == len(CHUNKS)
+    assert entry["chunks_at_least"] == len(CHUNKS)
     assert "md5" not in entry
     assert calls == []
 
@@ -213,7 +213,7 @@ def test_a_corpus_back_under_the_cap_is_built_again():
         patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging.max_chunks", lambda: cap["n"]),
     ):
         assert run_packaging_pass()["skipped_too_large"] == ["col_a"]
@@ -232,7 +232,7 @@ def test_an_artifact_over_the_byte_cap_is_withdrawn_after_the_build():
         patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10),
     ):
         summary = run_packaging_pass()
@@ -260,7 +260,7 @@ def test_an_artifact_withdrawn_for_size_is_not_rebuilt_while_the_corpus_is_uncha
         patch("src.knowledge_packaging._list_chunk_batch", _list_chunk_batch_fake(CHUNKS)),
         patch("src.knowledge_packaging._list_files", lambda cid: list(FILES)),
         patch("src.knowledge_packaging._list_corpora", lambda: list(CORPORA)),
-        patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)),
+        patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)),
         patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10),
         patch("src.knowledge_packaging.build_artifact", counting_build),
     ):
@@ -277,7 +277,7 @@ def test_a_pre_existing_oversized_artifact_is_withdrawn_on_the_next_pass():
     from src.knowledge_packaging import artifacts_dir, load_state, run_packaging_pass
 
     p1, p2, p3 = _patched()
-    with p1, p2, p3, patch("src.knowledge_packaging._count_chunks", lambda cid: len(CHUNKS)):
+    with p1, p2, p3, patch("src.knowledge_packaging._count_chunks", lambda cid, **_: len(CHUNKS)):
         assert run_packaging_pass()["built"] == ["col_a"]
         assert (artifacts_dir() / "col_a.duckdb").exists()
         with patch("src.knowledge_packaging._MAX_ARTIFACT_BYTES", 10):

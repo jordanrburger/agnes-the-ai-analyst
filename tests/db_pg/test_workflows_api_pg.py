@@ -525,7 +525,7 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
         detail = refused.json()["detail"]
         assert (refused.status_code, detail.get("reason")) == (403, "stack_surface_credential"), refused.text
         assert "agnes init --as-admin" in detail["message"]
-    assert "Instance workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
+    assert "Service workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
 
     account_id = str(uuid.uuid4())
     users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
