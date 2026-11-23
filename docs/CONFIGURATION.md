@@ -132,7 +132,8 @@ A separate, THIRD path exists for knobs that are UI-owned but still need a
 day-1 value from Terraform: the **first-boot instance.yaml seed** (see
 [Config ownership map](#config-ownership-map) below). `home_route`, `theme`,
 `studio_enabled` and (D1 residual, 2026-08) `data_source.type`
-are the canonical examples — the module writes them into
+are the canonical examples, and `instance_slug` and `llm_vertex` (the
+instance's slug and where its LLM calls go) follow them — the module writes them into
 `/data/state/instance.yaml` the very first time a VM boots and never again,
 so `/admin/server-config` is the sole owner from day 2 onward. This is
 deliberately NOT the env-var tier: it never touches `.env` and a later
@@ -280,6 +281,9 @@ change stick" has one place to check. Four owner shapes:
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |
 | `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
+| `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` (after day 1); `POST /auth/llm/provision` also sets it when sent; `prod_instance.instance_slug` or `dev_instances[].instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
+| `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.provider`, `chat.llm.vertex.project_id`, `chat.llm.vertex.region`, `chat.llm.model`; `chat.vertex_background_model` | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` (after day 1), the only way to replace a model or leave Vertex; `POST /auth/llm/provision` re-points the Vertex project and region and fills a model only while it is unset; `prod_instance.llm_vertex` or `dev_instances[].llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`; the routing keys apply live |
+| `chat.enabled` (the seed writes only `true`, for `llm_vertex.chat_enabled = true`) | first-boot-seed | `/admin/server-config` (after day 1; a change needs a restart); `POST /auth/llm/provision` turns it on but never overrides an explicit `false` | `AGNES_CHAT_ENABLED` env > the writable overlay > `false` (the static `instance.yaml` is not read for it) |
 | Per-connection `data_source.{keboola,bigquery,snowflake,databricks}.*` settings (credentials, stack URL, etc.) | bootstrap-env / `instance.yaml` (mixed) | `.env` (self-contained infra) or the relevant Terraform variable + re-apply; `/admin/server-config` also writes `instance.yaml` | env > `instance.yaml` > default — **unchanged, see D2** (a connection model for derived sources) |
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
 | `tls_mode` / Caddy TLS | bootstrap-env | the module's `tls_mode` variable + re-apply | Terraform-driven compose overlay selection — **unchanged, out of scope for D1** |
@@ -330,13 +334,14 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
 | Operator-injected HTML/JS blocks (analytics, widgets) | — | `instance.custom_scripts` | `[]` | `get_custom_scripts()` |
-| Hide individual `/login` feature cards (keys: `data`, `marketplace`, `mcp`, `memory`, `anywhere`; list or comma-string) | `AGNES_INSTANCE_HIDE_LOGIN_FEATURES` | `instance.hide_login_features` | `""` (nothing hidden) | `get_hidden_login_features()` |
 | Expose the authoring Studio (`/admin/studio*` incl. the admin moderation queue, plus the public suggestion API). `false` hides the nav/palette entries, redirects the routes home, and 403s the suggestion API. **Default flipped to `false`** when the admin cleanup retired the surface — the Library builders (`/library` → "+ New") do the same authoring jobs; the pages are intact, so `true` restores all of it | `AGNES_STUDIO_ENABLED` | `studio.enabled` | `false` | `get_studio_enabled()` |
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose Agnes features: the product pages that explain what Agnes can do (`/features`) and the timeline of what is new (`/features/whats-new`), reached from the Help menu, plus `/api/agnes-features*`. `false` makes the pages and the API answer 404 and Help keeps pointing at the documentation and the changelog. See [`feature-flags.md`](feature-flags.md) | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose workflows: write, validate, save and read declarative workflows stored as Artifacts, through `/api/workflows*`, `agnes workflow` and the `workflow_*` MCP tools, with every workflow capability: email, Jira, data and web reads, rework loops, other people's agents and phone calls, each of which still needs its own configuration (a mail relay, a connection, `voice.enabled` with Twilio). `false` makes every route answer 404 and hides the tools. See [`workflows.md`](workflows.md) | — | `features.agent_workflows` | `false` | `src.workflows.exposure.visible()`; works: `get_agent_workflows_works()` |
 | Run workflows without showing them: the engine, schedules, actions and signed triggers work while `features.agent_workflows` is off. Non-admins get 404 on every workflow surface; admins see only Instance Workflows and may create and operate them. See [`workflows.md`](workflows.md#engine-only-agent_workflows_engine) | — | `features.agent_workflows_engine` | `false` | `src.workflows.exposure.mode()` |
 | Expose private My labels on apps, shared with the labels on pages: `PUT /api/data-apps/{slug}/labels`, `GET /api/data-apps/labels`, `agnes app label`, the `data_app_label` MCP tool and the label chips, bar action and My labels section in the web app. Needs a Postgres-backed instance. `false` makes the label routes answer 404 `data_app_labels_disabled` and listed apps carry `my_labels: null`. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_labels_enabled` | `false` | `get_data_app_labels_enabled()` |
+| Open a hosted app inside Agnes at `/apps/view/{slug}` (the page frames the app, with the Ask Agnes bar and its side panel) and show "Open in Agnes" on the app. `false` makes the page answer not found and hides the entry points. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_in_agnes_view` | `false` | `get_data_app_in_agnes_view_enabled()` |
+| Pin an app, or one page of an app, to the left rail from the app's menu (`/api/nav-pins`). Needs `data_app_in_agnes_view`; `false` hides the menu items and answers the pin routes 404. See [`feature-flags.md`](feature-flags.md) | — | `features.app_nav_pins` | `false` | `get_app_nav_pins_enabled()` |
 | Expose Move to trash for apps: an owner or admin moves an app to trash instead of deleting it, restores it, or deletes it permanently, over the web, REST, the CLI and MCP. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a Postgres-backed instance. `false` makes the trash route, the trash list and the cleanup of apps in trash answer 404 `data_app_trash_disabled` or stay idle, and keeps only the permanent delete; apps already in trash can still be restored or deleted by slug. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_trash_enabled` | `false` | `get_data_app_trash_enabled()` |
 | Expose owner alerts for apps: `GET\|PUT /api/data-apps/{slug}/alerts` and its Slack channel, webhook, test and delivery log routes, `agnes app alerts`, the `data_app_alert*` MCP tools and the Alerts section of an app's page. Needs a Postgres-backed instance. `false` makes those routes answer 404 `data_app_owner_alerts_disabled`, queues nothing and hides the section. See [`feature-flags.md`](feature-flags.md) | — | `features.data_app_owner_alerts_enabled` | `false` | `get_data_app_owner_alerts_enabled()` |
 | Minutes during which a repeat of the same app error, failed wake or failed deploy with the same error alerts Telegram, Slack and webhooks only once; a failed deploy still reaches the Agnes bell every time while the bell is on for the app. Whole minutes from 1 to 10080; anything else falls back to the default. See [`feature-flags.md`](feature-flags.md) | — | `data_apps.alerts.cooldown_minutes` | `60` | `get_data_app_alert_cooldown_minutes()` |
@@ -372,6 +377,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show an agent you have not talked to yet its greeting and suggested first prompts instead of an empty page. Off: the empty page. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_first_prompts` | `false` | `get_agent_first_prompts_enabled()` |
 | Show the Agents page as one flat list: Agnes first with her own conversation, then your agents by their newest message or finished run, with a last-message preview, an unread dot and mark as unread, rename and delete in a row menu. Off: the grouped list with views and filters. See [`feature-flags.md`](feature-flags.md) | — | `features.simple_agents_list` | `false` | `get_simple_agents_list_enabled()` |
 | Show a narrow panel of small collapsible cards beside an agent's chat on the Agents page, with an About card whose fields save as you leave them (Undo). Off: the wider tabbed panel. See [`feature-flags.md`](feature-flags.md) | — | `features.compact_agent_panel` | `false` | `get_compact_agent_panel_enabled()` |
+| Agents talk like a colleague texting: short messages that arrive whole, each in its own bubble in the web chat, and one pulsing status line in the agent's words while it works; finished steps are not listed. Off: one flat message per turn and the step display as before. See [`feature-flags.md`](feature-flags.md) | — | `features.texting_style` | `false` | `get_texting_style_enabled()` |
 | Keep agent work in the main chat: one progress line that replaces itself while the agent works and one summary line when it is done, no step list; on the Agents page your own agent's side panel opens closed with no Runs tab. Off: the step group and the Runs tab work as before. See [`feature-flags.md`](feature-flags.md) | — | `features.inline_agent_output` | `false` | `get_inline_agent_output_enabled()` |
 | Expose the Agnes features pages — what Agnes can do and what is new, reached from the Help menu — and their API (`/api/agnes-features*`). **Off by default.** Off: the pages and the API answer 404 and the Help menu keeps pointing at the documentation and the changelog | — | `features.agnes_features` | `false` | `get_agnes_features_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
@@ -422,6 +428,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`, `credential_refresh_days`, `credential_expiry_warning_days`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 Hosted-app credentials expire after 365 days. `data_apps.credential_refresh_days` (default 30) sets the renewal window; `data_apps.credential_expiry_warning_days` (default 14) sets the audit-only warning window for credentials that were not rotated. Both are integers clamped to 1–364 days, read on every call and editable in `/admin/server-config`. Automatic redeploy renews only internal non-draft apps whose `agnes-live` branch still points at the deployed commit; drafts, external-repo and linked apps are excluded.
+
+The Code tab limits are `data_apps` keys read on every call, editable in `/admin/server-config`: `code_open_max_bytes` (default 524288, the largest file opened as text), `code_tree_max_entries` (default 5000, files listed before the tree is cut), `code_upload_max_file_bytes` (default 5242880, one uploaded file), `code_upload_max_bytes` (default 26214400, one upload in total) and `code_upload_max_files` (default 500, files in one upload).
 
 `data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs while `features.data_app_trash_enabled` is on. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
 
@@ -736,9 +744,9 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.cpus` | `2` | CPUs per machine. |
 | `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
 | `computers.disk_gb` | `20` | Disk per machine, in GiB. |
-| `computers.max_running` | `5` | Machines running at once on the instance. |
-| `computers.max_per_owner` | `10` | Machines one owner may have, their agents' computers included. An agent whose owner is at the limit works on the owner's "My computer". |
-| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it no new agent computer is created and the agent works on its owner's "My computer". |
+| `computers.max_running` | `0` (no cap) | Host-safety cap on machines running at once on the instance, counted over everyone. A conversation whose computer cannot start because of it runs in a temporary sandbox and the chat says why. |
+| `computers.max_per_owner` | `1` | Computers one person may have, their agents' computers included. A person's agents share "My computer"; raise it to let people give an agent a computer of its own. Creating one beyond it answers `409 computer_limit_per_owner`; people already above it keep their computers. |
+| `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it a computer of an agent's own is refused with `409 computer_no_room`. |
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |
 | `computers.terminate_idle_days` | `0` | Days stopped before a machine is deleted; `0` never deletes. |
 | `computers.runner_url` | `http://computers-runner:8791` | Address of the computers runner sidecar. |
@@ -768,7 +776,7 @@ which carries Chromium; URL renders follow `chat.docker_egress_mode` and
 | `render.browser_cpus` | `1.0` | CPUs of one browser container (0.25 to 8). |
 | `render.browser_pids` | `512` | Process limit of one browser container (64 to 4096). |
 | `render.browser_tmp_mb` | `256` | In-memory temporary space of one browser container, in MiB (64 to 4096). |
-| `render.previews.sizes` | `[480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
+| `render.previews.sizes` | `[720, 480, 240]` | Widths in pixels of the WebP copies of each artifact's stored cover that cards load (at most 4, each 64 to 1200; other values are ignored). Read by `src.artifacts.thumbs.sizes()` on every call, also while the render switch is off; covered by `artifact_static_previews`. See [`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews). |
 
 The preview service ([`architecture.md` → Preview service](architecture.md#preview-service))
 photographs artifact versions without a picture of their own. It uses the
@@ -990,7 +998,7 @@ embedding above which naming waits. See
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
+| Recurring-failure issue reports (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_findings_config()` |
 | Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
 | Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
@@ -1036,7 +1044,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
 | Shortest evidence quote a re-read keeps (with the `memory_keep_quoted_evidence` switch) | `corporate_memory_v2.keep_quoted_min_chars` | `20` (characters after collapsing spaces, clamped `1`-`500`) | `memory_keep_quoted_min_chars()`, every capture |
 | Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default; `POST /api/admin/server-config` refuses other values) | `get_memory_config()` |
-| Groups that keep their own knowledge (needs the `memory_group_scoped_knowledge` switch) | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
+| Groups that keep their own knowledge | `corporate_memory_v2.knowledge_groups` | `[]` | the improvement agent, at the start of each run |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
@@ -1166,6 +1174,40 @@ TLS proxy, an alternate hostname) fails the check and every call is refused
 with `403`. The media stream is opened back to the same origin over `wss://`,
 so the ingress must keep a WebSocket open for longer than
 `voice.max_call_minutes`.
+
+---
+
+### iPhone push notifications
+
+Push notifications to the Agnes iPhone app through Apple's push service: an
+answer is ready, an approval or question card waits, and a silent retract once
+that card is answered. User guide: `app/user_docs/push-notifications.md`;
+design: [`architecture.md` → *iPhone push and human decisions*](architecture.md#iphone-push-and-human-decisions).
+Postgres-only. Every key is in the `push` section of `/admin/server-config`; a
+save needs no restart. The switch, the team ID, the key IDs and the signing keys
+are read on every send. The topic, the device cap and the registration rate are
+read when a phone registers: a phone keeps the topic it registered with, so a
+changed `push.apns.topic` reaches a phone only once it registers again.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| On/off (the `push_notifications` switch) | `push.apns.enabled` | `false` | `apns_enabled()` |
+| Apple team ID that owns the key | `push.apns.team_id` | empty (nothing is sent) | `apns_config()` |
+| Bundle ID of the app build (the APNs topic) | `push.apns.topic` | `com.keboola.agnes.ios` | `apns_config()` |
+| Key ID for production (Release builds: TestFlight, App Store) and sandbox (Debug builds) | `push.apns.production_key_id`, `push.apns.sandbox_key_id` | empty (a phone of that environment is refused with `503 push_not_enabled`; the other environment is unaffected) | `apns_config()` |
+| Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
+| Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
+
+The `.p8` signing key of each environment is a vault row,
+`push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set
+through the write-only `/api/admin/push-secrets/{environment}`
+(`agnes admin push-secret set production --value-stdin < /path/to/apns-key.p8`).
+The two environments are independent: either one key enabled for Sandbox &
+Production, with the same key ID in both settings and the same file in both
+vault rows, or a separate key per environment, which is Apple's default for a
+new key. A key serves every instance that pushes to the same app; each instance
+stores its own copy. The resolvers live in
+`src/push/config.py`.
 
 ---
 
@@ -1560,7 +1602,7 @@ When the `mcp_edge_identity` switch is on (see [`feature-flags.md`](feature-flag
 | Issuer | `mcp_edge_identity.issuer` | empty (feature inert) | same |
 | Audience | `mcp_edge_identity.audience` | empty (feature inert) | same |
 | Allowed email domains | `mcp_edge_identity.allowed_email_domains` | none (feature inert) | same |
-| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (every tool the account may use; no tool with `features.mcp_edge_full_tools` off) | same |
+| Tool allowlist | `mcp_edge_identity.tool_allowlist` | none (every tool the account may use) | same |
 
 ### Chat message length
 

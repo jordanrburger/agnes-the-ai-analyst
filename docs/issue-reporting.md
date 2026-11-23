@@ -21,7 +21,9 @@ Each is off by default.
 | --- | --- | --- |
 | `issue_reports_enabled` | Postgres app-state | [What it does](#what-it-does) |
 | `issue_triage` | A rubric, turned on | [Triage](#triage-who-answers-a-report) |
-| `session_analysis.failure_issues.enabled` | Session analysis | [Recurring failures](session-analysis.md#recurring-failures-become-issues) |
+
+Session analysis files [recurring failures](session-analysis.md#recurring-failures-become-issues)
+as reports wherever it is on; there is no separate switch.
 
 ## What it does
 

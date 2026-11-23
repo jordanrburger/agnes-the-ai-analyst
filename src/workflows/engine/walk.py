@@ -684,7 +684,7 @@ class Walk:
                 )
             return self.fail_step(sr, f"{tool} has no action contract")
         pinned = (self.info.contract_fingerprints or {}).get(contract.name)
-        if pinned is not None and pinned != contract.fingerprint():
+        if pinned is not None and not contract.pin_matches(pinned):
             return S.blocked(
                 f"the contract {contract.name} changed since this version was saved",
                 self.co.after(S.BLOCKED_RECHECK_SECONDS),

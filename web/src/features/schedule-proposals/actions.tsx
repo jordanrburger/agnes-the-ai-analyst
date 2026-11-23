@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { SCHEDULES_CHANGED_MESSAGE, tellParent } from '../agent-conversation/model'
+import { useAgentConversationHost } from '../agent-conversation/host'
 import { toast } from '../../patterns/toast'
 import {
   ACTIONS,
@@ -19,11 +19,12 @@ export interface ProposalHeaderActions {
 
 export function useProposalMutations(client: ScheduleProposalsClient) {
   const queryClient = useQueryClient()
+  const host = useAgentConversationHost()
   const settle = (agentId?: string) => {
     void queryClient.invalidateQueries({ queryKey: ['schedule-proposals'] })
     void queryClient.invalidateQueries({ queryKey: ['agent-schedules'] })
     void queryClient.invalidateQueries({ queryKey: ['agents-index'] })
-    if (agentId) tellParent({ type: SCHEDULES_CHANGED_MESSAGE, agentId })
+    if (agentId) host?.onSchedulesChanged(agentId)
   }
 
   const confirm = useMutation({

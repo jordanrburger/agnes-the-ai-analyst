@@ -48,6 +48,10 @@ def screens_enabled() -> bool:
     return browser_enabled() and bool(switch_value("computer_screens"))
 
 
+def site_link_enabled() -> bool:
+    return browser_enabled() and bool(switch_value("computer_site_link"))
+
+
 def settings() -> ComputerSettings:
     def get(key: str, default):
         value = instance_config.get_value("computers", key, default=default)
@@ -61,8 +65,8 @@ def settings() -> ComputerSettings:
         cpus=int(get("cpus", 2)),
         memory_mb=int(get("memory_mb", 4096)),
         disk_gb=int(get("disk_gb", 20)),
-        max_running=int(get("max_running", 5)),
-        max_per_owner=int(get("max_per_owner", 10)),
+        max_running=int(get("max_running", 0)),
+        max_per_owner=int(get("max_per_owner", 1)),
         pool_min_free_gb=int(get("pool_min_free_gb", 5)),
         idle_stop_minutes=int(get("idle_stop_minutes", 60)),
         terminate_idle_days=int(get("terminate_idle_days", 0)),

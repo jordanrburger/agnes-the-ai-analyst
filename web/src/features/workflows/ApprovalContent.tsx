@@ -14,7 +14,7 @@ import {
   prettyJson,
   previewOf,
 } from './approvalModel'
-import { humanize, isObj, originText } from './present'
+import { humanize, isObj, originText, type StepTitles } from './present'
 import type { FieldOrigin } from './types'
 import { formatNumber } from '../../patterns/numberFormat'
 
@@ -197,7 +197,7 @@ export function SentView({
   )
 }
 
-export function approvalOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
+export function approvalOriginFacts(entries: readonly FieldOrigin[], titles?: StepTitles): Fact[] {
   return entries.map((entry) => {
     if (entry.sent === false) {
       return {
@@ -206,11 +206,15 @@ export function approvalOriginFacts(entries: readonly FieldOrigin[]): Fact[] {
       }
     }
     const tail = entry.truncated ? '; and more' : ''
-    const plain = [...new Set(entry.sources.map((source) => originText(source, true)))].join('; ')
+    const plain = [
+      ...new Set(entry.sources.map((source) => originText(source, true, titles))),
+    ].join('; ')
     const full = entry.sources
       .map((source) => {
         const path = originPath(source)
-        return path ? `${originText(source, true)} (${path})` : originText(source, true)
+        return path
+          ? `${originText(source, true, titles)} (${path})`
+          : originText(source, true, titles)
       })
       .join('; ')
     return {

@@ -81,7 +81,6 @@ from app.auth.mcp_edge_identity import (
 )
 from app.auth.mcp_edge_identity import STATE_KEY as EDGE_STATE_KEY
 from app.auth.mcp_edge_identity import active_config as edge_active_config
-from app.auth.mcp_edge_identity import full_tools as edge_full_tools
 from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
@@ -164,7 +163,7 @@ def _admin_gate_closed() -> bool:
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID or (is_edge_client(client_id) and not edge_full_tools())
+    return client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID
 
 
 class _EdgeIdentityMiddleware:

@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { IndexPage } from '../../patterns'
 import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { usePeopleGroupsLayer } from '../../features/people/useGroupsLayer'
 import { usePeopleChartPage } from '../../features/people/usePeopleChartPage'
 import { usePeopleListPage } from '../../features/people/usePeopleListPage'
 import {
@@ -33,8 +34,9 @@ function PeopleRoute() {
   useEffect(() => writeStoredView(view), [view])
   const email = bootstrap.user.email
   const isAdmin = Boolean(bootstrap.user.is_admin)
-  const chart = usePeopleChartPage({ search, email, isAdmin })
-  const list = usePeopleListPage({ search, email, isAdmin, enabled: view === 'list' })
+  const layer = usePeopleGroupsLayer({ search, email, isAdmin, view })
+  const chart = usePeopleChartPage({ search, email, isAdmin, layer, enabled: view === 'chart' })
+  const list = usePeopleListPage({ search, email, isAdmin, layer, enabled: view === 'list' })
   if (view === 'chart') return <IndexPage {...chart} sections={chart.sections} />
   return <IndexPage {...list} search={list.search} />
 }

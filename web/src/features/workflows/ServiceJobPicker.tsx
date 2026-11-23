@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { AppLink, Note, StateView } from '../../patterns'
 import type { FormField, FormValues } from '../../patterns/FormPage'
@@ -8,7 +8,8 @@ import type { WorkflowsApi } from './api'
 import { workflowError } from './errors'
 import type { ServiceApp } from './instanceJob'
 import { APP_JOBS_KEY, SERVICE_APPS_KEY } from './keys'
-import type { AppJob } from './types'
+import type { AppJobChoices } from './editor/fields'
+import type { AppJob, WorkflowShow } from './types'
 
 export interface ServiceJobs {
   app: string
@@ -155,4 +156,72 @@ export function useServiceJobs(client: WorkflowsApi, initialApp: string): Servic
     appState,
     jobState,
   }
+}
+
+export function useServiceAppNames(
+  client: WorkflowsApi,
+  enabled: boolean,
+): ReadonlyMap<string, string> {
+  const apps = useQuery({
+    queryKey: SERVICE_APPS_KEY,
+    queryFn: client.serviceApps,
+    retry: false,
+    enabled,
+  })
+  return useMemo(() => new Map((apps.data ?? []).map((row) => [row.slug, row.name])), [apps.data])
+}
+
+export function useAppJobChoices(
+  client: WorkflowsApi,
+  show: WorkflowShow,
+  app: string | null,
+): AppJobChoices | undefined {
+  const apps = useQuery({
+    queryKey: SERVICE_APPS_KEY,
+    queryFn: client.serviceApps,
+    retry: false,
+    enabled: app !== null,
+  })
+  const known = app !== null && app !== '' && apps.data?.some((row) => row.slug === app) === true
+  const jobs = useQuery({
+    queryKey: APP_JOBS_KEY(app ?? ''),
+    queryFn: () => client.appJobs(app ?? ''),
+    enabled: known,
+    retry: false,
+  })
+  const grant = show.job_grant ?? null
+  const id = show.artifact_id
+  return useMemo(() => {
+    if (app === null) return undefined
+    return {
+      apps: (apps.data ?? []).map((row) => ({
+        slug: row.slug,
+        name: row.name,
+        account: row.accountName ?? row.accountId,
+      })),
+      jobs: (jobs.data ?? []).map((job) => ({
+        name: job.name,
+        words: job.schedule_words ?? undefined,
+        ownSchedule: onOwnSchedule(job),
+        params: job.params ?? undefined,
+      })),
+      loading: apps.isPending || (known && jobs.isPending),
+      grant: (picked: string, job: string): ReactNode => {
+        if (!job) return 'Pick the job it starts.'
+        if (grant && grant.app_slug === picked && grant.job_name === job)
+          return 'Granted to this workflow.'
+        const may = grant
+          ? `this workflow may start ${grant.job_name} of ${grant.app_name ?? grant.app_slug}`
+          : 'this workflow may start no job yet'
+        return (
+          <>
+            {`Not granted: ${may}. `}
+            <AppLink href={`/workflows/${encodeURIComponent(id)}?tab=settings#workflow-job-grant`}>
+              {grant ? 'Change job…' : 'Grant job…'}
+            </AppLink>
+          </>
+        )
+      },
+    }
+  }, [app, apps.data, apps.isPending, jobs.data, jobs.isPending, known, grant, id])
 }

@@ -1,6 +1,7 @@
 import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
+import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
@@ -12,9 +13,9 @@ export const APP = 'App'
 export const KINDS = [PAGE, SPACE, APP] as const
 export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
-export const HOSTED = 'Hosted'
-export const LINKED = 'Linked'
+export { HOSTED, LINKED }
 export const HOSTING = [HOSTED, LINKED] as const
+export const APP_TYPES = [SERVICE_APP, NOT_SERVICE_APP] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
   [PAGE]: 'Artifact: something to read, comment on and present.',
@@ -22,7 +23,7 @@ export const KIND_HINTS = {
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
 } as const
 
-const APP_PREFIX = 'app:'
+export const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
 
 export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeof APP {
@@ -82,11 +83,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,
     owner_name: app.owner_name ?? null,
-    head_summary: isUnpublished(app)
-      ? NOT_PUBLISHED
-      : app.name
-        ? plainDescription(app.effective_description) || null
-        : null,
+    head_summary: app.name ? plainDescription(app.effective_description) || null : null,
     created_at: app.created_at,
     updated_at: app.last_deploy_at ?? app.updated_at,
     opens_total: app.opens_total ?? null,

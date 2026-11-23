@@ -34,8 +34,8 @@ from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
-from src.artifacts.share_markdown import with_share_markdown
 from src.artifacts.reader_menu import READER_MENU_ITEMS
+from src.artifacts.share_markdown import with_share_markdown
 
 artifact_app = typer.Typer(
     help="Publish, share and follow HTML and Markdown documents.",
@@ -63,12 +63,12 @@ def _resolve_ref(ctx: typer.Context, value: str) -> str:
     bare token may be either (both have the same shape), so it is tried as a
     share id first and used as the id when that finds nothing.
     """
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     if ctx.resilient_parsing or value is None:
         return value
     try:
-        kind, token = parse_artifact_ref(value)
+        kind, token = parse_argument_ref(value)
     except ArtifactRefError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -92,12 +92,12 @@ def _ref_as_given(ctx: typer.Context, value: str) -> str:
     id, and open a public link only when addressed by its CURRENT share id
     (``app/artifacts/access.py::agent_read_level``) — trading a link for the
     internal id (:func:`_resolve_ref`) would lose exactly that."""
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     if ctx.resilient_parsing or value is None:
         return value
     try:
-        kind, token = parse_artifact_ref(value)
+        kind, token = parse_argument_ref(value)
     except ArtifactRefError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -110,17 +110,21 @@ def by_link_words(value: str, words: str) -> dict[str, Any]:
     from cli.config import get_server_url
     from src.artifacts.refs import link_origin
 
-    if link_origin(value) != link_origin(get_server_url()):
+    same_origin = not link_origin(value) or link_origin(value) == link_origin(get_server_url())
+    params = {} if same_origin else {"origin": link_origin(value)}
+    resp = api_get(f"{_BASE}/by-code/{quote(words, safe='')}", params=params)
+    other_instance = resp.status_code == 404 and "other_instance_link" in resp.text
+    if resp.status_code != 200 and not other_instance:
+        _fail(resp, ref=value)
+    body = {} if other_instance else resp.json()
+    body = body if isinstance(body, dict) else {}
+    if not same_origin and body.get("origin_checked") is not True:
         typer.echo(
             f"Error: {value} is a readable link of another Agnes instance; this CLI is connected to {get_server_url()}",
             err=True,
         )
         raise typer.Exit(2)
-    resp = api_get(f"{_BASE}/by-code/{quote(words, safe='')}")
-    if resp.status_code != 200:
-        _fail(resp, ref=value)
-    body = resp.json()
-    return body if isinstance(body, dict) else {}
+    return body
 
 
 #: The artifact argument every command takes: an id, a share id or a link.

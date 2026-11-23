@@ -1352,7 +1352,14 @@ declined or suggested one on the line under the answer or on their notes page,
 the next message carries a one-time note saying so. Both read what the agent
 was told from the transcript and the current state from the database, so a
 runner respawn between the change and the next message loses nothing (the note
-is then repeated once). Artifact conversations, agent-API runs and
+is then repeated once). Hosted data-app drafts get a third note
+(`app/chat/data_app_edit_notes.py`): every commit made in the sandbox is
+authored as `Agnes <agent@agnes.invalid>` (the runner sets the git identity),
+and after a push through the broker lands, the head of each draft branch it
+moved is recorded for the conversation in the coordination store
+(`chat-app-heads:<chat_id>`, 7 days). The next message then lists what a
+person saved to those drafts since, from the Code tab or their own clone, and
+the recorded head moves only once that message reached the runner. Artifact conversations, agent-API runs and
 narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
@@ -1481,6 +1488,31 @@ skips the card only: `tool_grants`, `allow_mutating` and the agent's
 connection scope are still enforced where the call is forwarded. On the
 DuckDB app-state backend the table does not exist, and the lookup quietly
 finds nothing.
+
+**Tools an admin marked read-only.** The runner gate treats every
+connected-service (passthrough) tool as a write, so each call raises a card.
+With the rollout switch `chat_passthrough_read_only_autoallow` on, the
+manager answers such a request `allow` without a card when its name maps to
+exactly one enabled tool of an enabled source whose registry row has
+`mutating = false` and `admin_read_only = true` — the row an admin set
+read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
+workflows use (`marked_read_only`). A row registered read-only from the
+upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
+`admin_read_only` is stored only on the Postgres app-state backend; on the
+legacy DuckDB backend no row is ever marked, so every tool keeps asking.
+The check is one more grant source in `ChatManager._allow_without_prompt`
+(`tool_approvals.read_only_tool_for_frame`), so it applies with a person
+present and in unattended agent-API runs alike, and it audits
+`chat.approval_auto_allowed` with grant key `read_only_tool:<tool_id>`. It
+reads `mcp__agnes__<source>.<tool>` and `mcp__agnes-foundation__<tool>`; a
+foundation-surface name two sources expose matches nothing, and a tool on
+any other MCP server never matches. Action mode, shadowed approvals, plan
+cards, artifact conversations and a critical call (`approval_level.is_critical`)
+keep the card. The registry is read on every request, so an admin's change
+applies to the next call. The runner gate and the kai engine are unchanged;
+the kai engine already skips the card for a tool with `mutating = false`.
+Only the card is skipped: grants, the agent's connection scope, per-user
+sign-in and `check_mutating` still apply where the call is forwarded.
 
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
@@ -1726,6 +1758,36 @@ all deliberate:
   container, so the order is forced. On any resume failure the manager
   falls back to a fresh sandbox seeded with restore-context.
 - **`chat.max_session_seconds` applies as configured** (default 4 h).
+- **Plugins changed while the conversation was paused.** Each sandbox records the
+  marketplace fingerprint it was launched with (`native_runtime/<chat_id>.json`).
+  When a resume (a paused live session, or the row after a gateway restart,
+  including a runner a gateway left running when it exited) finds the record
+  missing, bound to another sandbox, or behind the person's current fingerprint
+  (a nightly marketplace sync or a release changes it), the old sandbox is
+  asked to stop (the same provider `destroy` the old-protocol branch uses) and its
+  broker tickets revoked, and a fresh one starts with the
+  current plugins and the restored transcript; the conversation stays writable.
+  That replacement is pinned to a Docker sandbox even when the agent has a
+  Computer, because a Computer's `HOME`, where plugins are installed, survives a
+  respawn. The pin is a `native_runtime/<chat_id>.docker-only` marker that records
+  a placement requirement, not a confirmed stop: it is written once retirement
+  returns (ordinary Docker retirement requests removal and only logs a failure;
+  verified retirement confirms termination; a refused retirement writes none), read by
+  `_computer_for_session` (so composer preparation honours it too) and kept from
+  then on, so a failed replacement,
+  a gateway restart or a later respawn of that conversation stays on Docker, where
+  it already ran. The live verdict is taken after the companion check; the lease is
+  renewed before acting on it, refusal included. The restart verdict is taken on
+  the row left after ownership preparation, and the generation `prepare` returned is
+  renewed (`renew_prepared`) after every verdict, before any branch that stops the
+  old sandbox or raises a refusal; a released or taken-over claim raises
+  `ChatOwnedElsewhere`. A session still refuses with
+  `session_plugins_changed` where a fresh process would keep state the snapshot
+  does not cover: a co-session (its intersection-filtered skills stay in the
+  reused directory) and a session whose old runner is on a Computer. A live runner
+  that has not paused is not replaced: a message to it is refused when its
+  snapshot is stale, as is any failure of the check itself (no marketplace
+  identity, an unreadable record, a stored fingerprint that is not a string).
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a

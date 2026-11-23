@@ -1,12 +1,15 @@
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
+import { forgetAgentDetail } from '../agents-list/agentQueries'
 import type { AgentSettings, CompactPanelApi, SettingField } from './api'
 
 export const settingsKey = (agentId: string) => ['agent-panel-settings', agentId]
 
-export const refreshAbout = (queryClient: QueryClient, agentId: string) =>
-  queryClient.invalidateQueries({ queryKey: settingsKey(agentId) })
+export const refreshAbout = (queryClient: QueryClient, agentId: string) => {
+  forgetAgentDetail(queryClient, agentId)
+  return queryClient.invalidateQueries({ queryKey: settingsKey(agentId) })
+}
 
 const SAVED: Record<SettingField, string> = {
   name: 'Name saved',

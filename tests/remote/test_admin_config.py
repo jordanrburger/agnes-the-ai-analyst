@@ -40,6 +40,10 @@ CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 AUTONOMOUS_AGENT_SWITCHES = ("autonomous_agent", "agent_conversations", "agent_topics", "agent_job_durable_runs")
 EXCLUDED_FROM_SWEEP = {
+    "unit_groups": (
+        "its routes are admin-only and sit behind the people and directory switches too, which the sweep's personas "
+        "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
+    ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
@@ -55,12 +59,12 @@ EXCLUDED_FROM_SWEEP = {
     "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
     "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "computer_site_link": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
-    "mcp_edge_full_tools": "widens the mcp_edge_identity auth surface, which is not toggled on a shared instance",
     "microsoft_group_sync": "an auth surface, not toggled on a shared instance",
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
@@ -299,6 +303,7 @@ SWEEP: dict[str, SweptFlag] = {
     "synced_row_rules": SweptFlag(("features", "synced_row_rules")),
     "quick_search": SweptFlag(("features", "quick_search")),
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
+    "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -438,6 +443,9 @@ SWEEP: dict[str, SweptFlag] = {
     "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
+    "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
+    "data_app_in_agnes_view": SweptFlag(("features", "data_app_in_agnes_view")),
+    "app_nav_pins": SweptFlag(("features", "app_nav_pins")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
@@ -492,10 +500,14 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_check_recovery": SweptFlag(("features", "memory_check_recovery"), inert_while_off=("corporate_memory_v2",)),
     "memory_check_backfill": SweptFlag(("features", "memory_check_backfill"), inert_while_off=("corporate_memory_v2",)),
+    "memory_check_measured_estimate": SweptFlag(
+        ("features", "memory_check_measured_estimate"), inert_while_off=("corporate_memory_v2",)
+    ),
     "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
+    "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
@@ -531,9 +543,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
-    ),
-    "memory_group_scoped_knowledge": SweptFlag(
-        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
     ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
@@ -601,7 +610,9 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_choices": SweptFlag(("features", "quick_choices")),
     "short_answers": SweptFlag(("features", "short_answers")),
     "answer_card": SweptFlag(("features", "answer_card")),
+    "chat_views": SweptFlag(("features", "chat_views")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
+    "texting_style": SweptFlag(("features", "texting_style")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "compact_agent_panel": SweptFlag(("features", "compact_agent_panel")),
@@ -631,9 +642,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),
-    "session_analysis_failure_issues": SweptFlag(
-        ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
-    ),
     "session_analysis_skill_proposals": SweptFlag(
         ("session_analysis", "skill_proposals", "enabled"),
         inert_while_off=("session_analysis",),

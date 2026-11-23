@@ -1092,7 +1092,7 @@ def space_index_page(
 .pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
-.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; object-position: top center; }
 .pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
 .pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
@@ -2188,6 +2188,7 @@ def review_page(
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
     draft_reader: str = "",
+    lang: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2222,6 +2223,8 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    if lang:
+        frame_src += ("&" if "?" in frame_src else "?") + html.escape(urlencode({"lang": lang}), quote=True)
     who = html.escape(
         identity
         if identity

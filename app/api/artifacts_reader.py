@@ -667,15 +667,17 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
 
 
 def _unlock_return_path(candidate: str | None, share_id: str) -> str | None:
+    path, _, query = (candidate or "").partition("?")
+    params = QueryParams(query)
+    lang = viewer_links.lang_from(params)
     if space_reader_enabled():
         whole = safe_return_path(candidate, share_id)
         if whole:
-            return whole
-    path, _, query = (candidate or "").partition("?")
-    params = QueryParams(query)
+            return safe_return_path(viewer_links.with_lang(viewer_links.without_lang(whole), lang), share_id)
     kept = utm_query(parse_utm(params))
     if viewer_links.screen_from(params):
         kept = f"{kept}&refresh=auto" if kept else "refresh=auto"
+    kept = viewer_links.with_lang(f"?{kept}" if kept else "", lang).removeprefix("?")
     return safe_return_path(f"{path}?{kept}", share_id) if kept else None
 
 
@@ -928,13 +930,14 @@ def preview_tags(artifact: dict, *, og_url: str | None = None) -> list[tuple[str
     base = f"{origin}/p/{artifact['share_id']}"
     image = f"{base}/cover.{ext}?h={covers.cover_hash(row)}"
     summary = " ".join(str(row.get("head_summary") or "").split())[: covers.CARD_SUMMARY_CHARS]
+    width, height = covers.cover_size(row)
     return [
         ("og:title", str(artifact.get("title") or "")),
         ("og:description", summary),
         ("og:url", og_url or base),
         ("og:image", image),
-        ("og:image:width", str(covers.COVER_WIDTH)),
-        ("og:image:height", str(covers.COVER_HEIGHT)),
+        ("og:image:width", str(width)),
+        ("og:image:height", str(height)),
         ("og:image:type", covers.content_type_for_key(f"x.{ext}")),
         ("og:type", "article"),
         ("og:site_name", get_instance_name()),
@@ -2854,6 +2857,7 @@ def _viewer_forward(request: Request, ctx: ReaderContext, place: viewer_links.Pl
         tags=viewer_links.tags_from(request.query_params),
         space=viewer_links.space_from(request.query_params),
         screen=viewer_links.screen_from(request.query_params),
+        lang=viewer_links.lang_from(request.query_params),
     )
     if ctx.user is not None:
         from app.artifacts.access import effective_level
@@ -2992,6 +2996,9 @@ def _guest_reader(
         if viewer_links.screen_from(request.query_params):
             frame_query["refresh"] = "auto"
     frame_query.update(viewer_links.tags_from(request.query_params))
+    lang = viewer_links.lang_from(request.query_params)
+    if lang:
+        frame_query["lang"] = lang
     draft_load = secrets.token_hex(16) if draft_reader else ""
     if draft_load:
         frame_query["dl"] = draft_load
@@ -3004,7 +3011,8 @@ def _guest_reader(
     passage_url = None
     if "copy_link" not in hidden:
         passage_url = _host_origin() + (_page_path(ctx, page_id, shown) if page_id else f"/p/{share}/v/{shown}")
-    sign_in_url = f"/p/{share}/signin" + (f"?{urlencode({'page': page_id})}" if page_id else "")
+    sign_in_query = {**({"page": page_id} if page_id else {}), **({"lang": lang} if lang else {})}
+    sign_in_url = f"/p/{share}/signin" + (f"?{urlencode(sign_in_query)}" if sign_in_query else "")
     sign_out_csrf = mint_csrf(request) if ctx.guest is not None else ""
     guest_identity = (
         pages.GuestIdentity(
@@ -3197,6 +3205,7 @@ def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, 
     labels = utm_query(parse_utm(request.query_params))
     if labels:
         target += ("&" if "?" in target else "?") + labels
+    target = viewer_links.with_lang(target, viewer_links.lang_from(request.query_params))
     response = RedirectResponse(target, status_code=302)
     apply_chrome_headers(response)
     return response
@@ -4697,13 +4706,14 @@ def reader_sign_in(request: Request, page: str = "", ctx: ReaderContext = _READ)
     if ctx.actor is None:
         raise sign_in_challenge(ctx.share_id)
     page_id = page if page and viewer_links.valid_id(page) else None
-    target = _page_path(ctx, page_id) if page_id else "/p/" + quote(ctx.share_id, safe="")
+    lang = viewer_links.lang_from(request.query_params)
+    target = viewer_links.with_lang(_page_path(ctx, page_id) if page_id else "/p/" + quote(ctx.share_id, safe=""), lang)
     origin = main_origin()
     if origin and ctx.user is not None and effective_level(ctx.user, ctx.artifact):
         target = viewer_links.viewer_url(
             origin,
             str(ctx.artifact["id"]),
-            viewer_links.Place(page_id=page_id),
+            viewer_links.Place(page_id=page_id, lang=lang),
             full_page=_opens_full_page(ctx.artifact),
         )
     response = RedirectResponse(target, status_code=302)
@@ -4813,7 +4823,10 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             # browsers carry the fragment across a redirect whose Location
             # has none, so the thread stays focused. Nothing is recorded
             # for the number asked for.
-            redirect = RedirectResponse(f"/p/{ctx.share_id}/review", status_code=302)
+            redirect = RedirectResponse(
+                viewer_links.with_lang(f"/p/{ctx.share_id}/review", viewer_links.lang_from(request.query_params)),
+                status_code=302,
+            )
             apply_chrome_headers(redirect)
             return redirect
         forward = _viewer_forward(request, ctx, viewer_links.Place(version=v, comments=True))
@@ -4838,6 +4851,7 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
             sign_out_csrf=token,
             guest_note=_member_guest_note(ctx),
             draft_reader=_reader_identity(ctx) if ctx.guest is not None else "",
+            lang=viewer_links.lang_from(request.query_params),
         )
     )
     set_csrf_cookie(response, request, token)
@@ -4897,6 +4911,7 @@ def _page_review_route(
         if frame:
             raise NotFound("Page not found")
         path = "/p/" + quote(ctx.share_id, safe="") + "/review" + (f"?v={number}" if number is not None else "")
+        path = viewer_links.with_lang(path, viewer_links.lang_from(request.query_params))
         redirect = RedirectResponse(path, status_code=302)
         redirect.headers["cache-control"] = "private, no-store"
         apply_chrome_headers(redirect)
@@ -4945,6 +4960,7 @@ def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, nu
             page_id=str(page["id"]),
             revision=int(row["number"]),
             head_revision=int(page["head_version"]),
+            lang=viewer_links.lang_from(request.query_params),
         )
     )
     set_csrf_cookie(response, request, token)

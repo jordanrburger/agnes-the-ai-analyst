@@ -22,6 +22,11 @@ answer, because the original DuckDB error is always still there too.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+
+ColumnsOf = Callable[[str], list[str] | None]
+
+_LISTED_COLUMNS_LIMIT = 1500
 
 # ---------------------------------------------------------------------------
 # column not found on a relation
@@ -119,8 +124,43 @@ def _referenced_tables(sql: str) -> list[str]:
     return seen
 
 
-def _unresolved_column_hint(column: str, tables: list[str]) -> str:
+def _real_columns(table: str, columns_of: ColumnsOf | None) -> str | None:
+    if columns_of is None:
+        return None
+    try:
+        names = columns_of(table)
+    except Exception:
+        return None
+    if not names:
+        return None
+    listed: list[str] = []
+    used = 0
+    for name in names:
+        if used + len(name) + 2 > _LISTED_COLUMNS_LIMIT:
+            break
+        listed.append(name)
+        used += len(name) + 2
+    rest = len(names) - len(listed)
+    more = f" and {rest} more (run `schema {table}` for all of them)" if rest else ""
+    return f"Its columns: {', '.join(listed)}{more}."
+
+
+def _single_table_hint(subject: str, table: str, column: str, columns_of: ColumnsOf | None) -> str:
+    real = _real_columns(table, columns_of)
+    if real:
+        return f"Hint: {subject} has no column named {column!r}. {real}"
+    return (
+        f"Hint: {subject} has no column named {column!r}. Run "
+        f"`schema {table}` (CLI) or the `schema` MCP tool to see its "
+        "real columns before retrying."
+    )
+
+
+def _unresolved_column_hint(column: str, tables: list[str], columns_of: ColumnsOf | None = None) -> str:
     if len(tables) == 1:
+        real = _real_columns(tables[0], columns_of)
+        if real:
+            return f"Hint: `{tables[0]}` may not have a column named {column!r}. {real}"
         return (
             f"Hint: `{tables[0]}` may not have a column named {column!r}. Run "
             f"`schema {tables[0]}` (CLI) or the `schema` MCP tool to see its "
@@ -140,7 +180,7 @@ def _unresolved_column_hint(column: str, tables: list[str]) -> str:
     )
 
 
-def column_not_found_hint(error_text: str, sql: str) -> str | None:
+def column_not_found_hint(error_text: str, sql: str, columns_of: ColumnsOf | None = None) -> str | None:
     """Return a hint pointing at ``schema <table>`` for the relation a
     DuckDB "column not found" error refers to, or ``None`` if
     ``error_text`` doesn't match either known shape.
@@ -162,18 +202,14 @@ def column_not_found_hint(error_text: str, sql: str) -> str | None:
         table = _table_aliases(sql).get(alias.lower())
         if table:
             subject = f"`{table}`" if table.lower() == alias.lower() else f"`{table}` (aliased `{alias}`)"
-            return (
-                f"Hint: {subject} has no column named {column!r}. Run "
-                f"`schema {table}` (CLI) or the `schema` MCP tool to see its "
-                "real columns before retrying."
-            )
+            return _single_table_hint(subject, table, column, columns_of)
         # Alias didn't resolve (best-effort scan missed it) -- fall back to
         # listing every table rather than suggesting `schema <alias>`,
         # which would itself fail (the alias is not a real table id).
-        return _unresolved_column_hint(column, _referenced_tables(sql))
+        return _unresolved_column_hint(column, _referenced_tables(sql), columns_of)
     m = _REFERENCED_COLUMN_RE.search(error_text)
     if m:
-        return _unresolved_column_hint(m.group(1), _referenced_tables(sql))
+        return _unresolved_column_hint(m.group(1), _referenced_tables(sql), columns_of)
     return None
 
 

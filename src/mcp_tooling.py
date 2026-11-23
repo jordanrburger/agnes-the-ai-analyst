@@ -1237,6 +1237,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "workflow_form": "Show A Workflow Form",
     "workflow_form_submit": "Run A Workflow From Its Form",
     "workflow_form_runs": "List Workflow Form Submissions",
+    "workflow_run_offer": "Show A Run Card For A Workflow In Chat",
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
     "directory_person": "Read A Person's Place In The Directory",
@@ -1280,6 +1281,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_directory_import_history": "List The Imports Of A Directory Source",
     "admin_directory_source_update": "Update The Settings Of A Directory Source",
     "admin_directory_source_remove": "Remove A Directory Source",
+    "admin_directory_absences_import": "Set The Absences Of A Directory Source",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
@@ -1434,6 +1436,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_logs": "Get Data App Logs",
     "data_app_usage": "Get Data App Usage",
     "data_app_query_cost": "Get Data App Query Cost",
+    "data_app_views_list": "List Data App Views",
+    "data_app_view_read": "Read Data App View",
+    "data_app_action_call": "Run A Data App Action",
+    "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",
@@ -1633,6 +1639,30 @@ def _argument_model_name(tool: Any) -> str | None:
     return model.__name__ if model is not None else None
 
 
+_NOT_FOUND_CODE = re.compile(r"\b([a-z][a-z0-9_]{0,63}?)_not_found\b")
+_LISTED_BY = {"table": "catalog"}
+
+
+def _list_tool_candidates(subject: str) -> list[str]:
+    candidates = [_LISTED_BY.get(subject, ""), f"{subject}_list", f"{subject}s_list"]
+    if subject.endswith("y"):
+        candidates.append(f"{subject[:-1]}ies_list")
+    return [candidate for candidate in candidates if candidate]
+
+
+def not_found_next_step(mcp: Any, tool_name: str, message: str) -> str | None:
+    for match in _NOT_FOUND_CODE.finditer(message):
+        for candidate in _list_tool_candidates(match.group(1)):
+            if candidate != tool_name and _registered_tool(mcp, candidate) is not None:
+                return f"Call {candidate} to see which ones exist and use an id or name it returns."
+    return None
+
+
+def _with_next_step(mcp: Any, tool_name: str, message: str) -> str:
+    step = not_found_next_step(mcp, tool_name, message)
+    return f"{message} {step}" if step else message
+
+
 def surface_tool_failure_reasons(mcp: Any) -> None:
     base_call_tool = mcp.call_tool
 
@@ -1648,12 +1678,16 @@ def surface_tool_failure_reasons(mcp: Any) -> None:
         except UnexpectedToolError as exc:
             if exc.__cause__ is None:
                 raise
-            raise ToolError(f"Error executing tool {name}: {exc.__cause__}") from exc.__cause__
+            reason = _with_next_step(mcp, name, f"Error executing tool {name}: {exc.__cause__}")
+            raise ToolError(reason) from exc.__cause__
         except ToolError as exc:
             cause = exc.__cause__
-            if not isinstance(cause, pydantic.ValidationError) or cause.title != _argument_model_name(tool):
+            if isinstance(cause, pydantic.ValidationError) and cause.title == _argument_model_name(tool):
+                raise ToolError(_invalid_arguments_message(tool, cause)) from cause
+            reason = _with_next_step(mcp, name, str(exc))
+            if reason == str(exc):
                 raise
-            raise ToolError(_invalid_arguments_message(tool, cause)) from cause
+            raise ToolError(reason) from cause
 
     mcp.call_tool = call_tool
 

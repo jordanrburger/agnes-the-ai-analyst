@@ -1,13 +1,7 @@
 import { AnswerActions, Button, type AnswerVote } from '@keboola/design'
 import { Copy, Ellipsis, FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
-import {
-  ChatAnswerActions,
-  formatExact,
-  OverflowMenu,
-  Timestamp,
-  useLookNext,
-} from '../../patterns'
+import { ChatAnswerActions, OverflowMenu, Timestamp, useLookNext } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { copyText as copyToClipboard } from '../../patterns/useCopy'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
@@ -135,10 +129,9 @@ export const AnswerFooter = ({
       ]
     : []
   const actions = (
-    <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
+    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
         groupDivider={next || undefined}
-        timestamp={next && createdAt ? formatExact(createdAt) : undefined}
         voteStyle={next ? 'quiet' : undefined}
         extraActions={next ? copyAction : [...copyAction, ...extras]}
         vote={vote}

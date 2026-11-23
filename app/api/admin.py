@@ -3618,6 +3618,11 @@ _DATA_APPS_FILE_LIMIT_KEYS: tuple[str, ...] = (
     "files_max_files_per_app",
     "files_max_total_bytes_per_app",
     "deployments_keep",
+    "code_open_max_bytes",
+    "code_tree_max_entries",
+    "code_upload_max_file_bytes",
+    "code_upload_max_bytes",
+    "code_upload_max_files",
 )
 
 
@@ -3801,11 +3806,17 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         numeric = isinstance(value, (int, float)) if key == "deploy_wait_seconds" else isinstance(value, int)
         if isinstance(value, bool) or not numeric or not lower <= value <= upper:
             raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a number from {lower} to {upper}")
+    from src.data_apps.code_store import MAX_COMMIT_OPS
+
+    ceilings = {"code_upload_max_files": MAX_COMMIT_OPS}
     for key in _DATA_APPS_FILE_LIMIT_KEYS:
         if key in patch:
             value = patch[key]
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise HTTPException(status_code=422, detail=f"data_apps.{key} must be a positive integer")
+            ceiling = ceilings.get(key)
+            if ceiling is not None and value > ceiling:
+                raise HTTPException(status_code=422, detail=f"data_apps.{key} must be at most {ceiling}")
     if "alerts" in patch:
         _validate_data_apps_alerts(patch["alerts"])
     if "object_store" not in patch:
@@ -4047,11 +4058,29 @@ def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail={"error": "sharepoint_access_invalid", "messages": messages})
 
 
+def _validate_sharepoint_label_filter(patch: dict[str, Any]) -> None:
+    if not isinstance(patch.get("label_filter"), dict):
+        return
+    from app.secrets import _state_dir
+    from connectors.sharepoint.purview_labels import validate_label_filter_patch
+    from src.repositories import use_pg
+
+    sharepoint = _effective_config_after(_state_dir() / "instance.yaml", {"sharepoint": patch}).get("sharepoint")
+    effective = (sharepoint if isinstance(sharepoint, dict) else {}).get("label_filter")
+    effective = effective if isinstance(effective, dict) else {}
+    messages = validate_label_filter_patch(effective)
+    if messages:
+        raise HTTPException(status_code=422, detail={"error": "sharepoint_label_filter_invalid", "messages": messages})
+    if effective.get("mode", "off") != "off" and not use_pg():
+        raise RequiresPostgresBackend("sharepoint label filter")
+
+
 def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("sharepoint")
     if not isinstance(patch, dict):
         return
     _validate_sharepoint_access(patch)
+    _validate_sharepoint_label_filter(patch)
     if patch.get("read_model") != "document":
         return
     from app.switches import switch_value
@@ -5377,6 +5406,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_files_per_app",),
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
+        ("code_open_max_bytes",),
+        ("code_tree_max_entries",),
+        ("code_upload_max_file_bytes",),
+        ("code_upload_max_bytes",),
+        ("code_upload_max_files",),
         ("trash_retention_days",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
@@ -6607,6 +6641,56 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "label_filter": {
+            "kind": "object",
+            "hint": (
+                "Keep files carrying a listed Microsoft Purview sensitivity label out of Agnes. The crawl reads the "
+                "label of each new or changed file before it downloads it. Read on every file."
+            ),
+            "fields": {
+                "mode": {
+                    "kind": "select",
+                    "options": ["off", "audit", "enforce"],
+                    "default": _switch_default_path(("sharepoint", "label_filter", "mode"), "off"),
+                    "hint": (
+                        "off reads nothing. audit reads labels and records what would be skipped but keeps every "
+                        "file. enforce skips a file with a listed label before download, removes a stored copy and holds "
+                        "back a file whose label could not be read until it is read. "
+                        "Needs the Postgres app-state backend."
+                    ),
+                },
+                "excluded_label_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "Label ids (GUIDs) that keep a file out of Agnes. Empty excludes nothing.",
+                },
+                "connection_ids": {
+                    "kind": "array",
+                    "item_kind": "string",
+                    "default": None,
+                    "hint": "SharePoint connection ids the filter applies to. Empty means every connection.",
+                },
+                "max_reads_per_run": {
+                    "kind": "int",
+                    "default": 0,
+                    "hint": (
+                        "Most label reads one crawl process makes per run in audit mode; 0 is unlimited. Each shard "
+                        "of a split crawl counts on its own. Enforce mode refuses a cap and ignores one set by hand, "
+                        "because a file left unread would be stored."
+                    ),
+                },
+                "on_unreadable": {
+                    "kind": "select",
+                    "options": ["keep", "skip"],
+                    "default": "keep",
+                    "hint": (
+                        "What to do with a file whose label cannot be read because of its encryption. keep crawls "
+                        "it as before; skip leaves it out."
+                    ),
+                },
+            },
+        },
     },
     "access_policies": {
         "enabled": {
@@ -7055,6 +7139,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 1073741824,
             "hint": "Total bytes one app may hold across all its files.",
         },
+        "code_open_max_bytes": {
+            "kind": "int",
+            "default": 524288,
+            "hint": "Largest file the Code tab opens as text, in bytes. Read on every call.",
+        },
+        "code_tree_max_entries": {
+            "kind": "int",
+            "default": 5000,
+            "hint": "Files the Code tab lists before it cuts the tree. Read on every call.",
+        },
+        "code_upload_max_file_bytes": {
+            "kind": "int",
+            "default": 5242880,
+            "hint": "Largest single file added to a draft in the Code tab, in bytes. Read on every call.",
+        },
+        "code_upload_max_bytes": {
+            "kind": "int",
+            "default": 26214400,
+            "hint": "Total bytes of one upload to a draft in the Code tab. Read on every call.",
+        },
+        "code_upload_max_files": {
+            "kind": "int",
+            "default": 500,
+            "hint": "Most files in one upload to a draft in the Code tab (1-5000). Read on every call.",
+        },
         "credential_refresh_days": {
             "kind": "int",
             "default": 30,
@@ -7496,7 +7605,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "sizes": {
                     "kind": "array",
                     "item_kind": "int",
-                    "default": [480, 240],
+                    "default": [720, 480, 240],
                     "hint": (
                         "Widths in pixels of the small WebP copies of each artifact's cover that cards load, at "
                         "most 4, each 64-1200; other values are ignored. A change applies to covers stored after "
@@ -7560,23 +7669,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "disk_gb": {"kind": "int", "default": 20, "hint": "Disk per computer, in GiB. Read on every call."},
         "max_running": {
             "kind": "int",
-            "default": 5,
-            "hint": "Computers running at once on the instance; a start beyond it is refused. Read on every call.",
+            "default": 0,
+            "hint": (
+                "Host-safety cap: computers running at once on the instance, counted over everyone; 0 means no cap. "
+                "A start beyond it is refused, and a conversation that needed it runs in a temporary sandbox and "
+                "says why. Read on every call."
+            ),
         },
         "max_per_owner": {
             "kind": "int",
-            "default": 10,
+            "default": 1,
             "hint": (
-                "Computers one person may have, their agents' computers included; an agent whose owner is at the "
-                "limit works on the owner's My computer. Read on every call."
+                "Computers one person may have, their agents' computers included. Agents share their owner's "
+                "computer; a second one isolates agents from each other. People over the limit keep their "
+                "computers but cannot add one. Read on every call."
             ),
         },
         "pool_min_free_gb": {
             "kind": "int",
             "default": 5,
             "hint": (
-                "Free space, in GiB, the host's storage pool keeps; below it no new agent computer is created and "
-                "the agent works on its owner's My computer. Read on every call."
+                "Free space, in GiB, the host's storage pool keeps; below it no computer of an agent's own is "
+                "created and asking for one is refused. Read on every call."
             ),
         },
         "idle_stop_minutes": {
@@ -9737,16 +9851,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "failure_issues": {
             "kind": "object",
             "hint": (
-                "Files recurring tool failures and capability gaps as issue reports in "
-                "/admin/issues, mirrored to the support tracker when one is configured. A daily "
-                "job, no LLM calls. Nothing happens until `enabled` above is on too."
+                "Files recurring platform and tool failures as issue reports in /admin/issues, "
+                "mirrored to the support tracker when one is configured. A daily job, no LLM calls. "
+                "Runs whenever session analysis is on."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "failure_issues", "enabled"), False),
-                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
-                },
                 "min_conversations": {
                     "kind": "int",
                     "default": 3,
@@ -10042,8 +10151,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": [],
             "hint": (
-                "Names of the groups that keep their own knowledge, read while the memory_group_scoped_knowledge "
-                "switch is on. Knowledge from someone in exactly one reaches only that group; someone in several "
+                "Names of the groups that keep their own knowledge. Knowledge from someone in exactly one reaches "
+                "only that group; someone in several "
                 "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
             ),
@@ -12262,8 +12371,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "mcp_edge_identity", False),
             "hint": (
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
-                "(configured in the mcp_edge_identity section) and serves that caller only allowlisted read-only "
-                "tools. OFF by default. Takes effect on the next request."
+                "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
+                "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "texting_style": {
+            "kind": "bool",
+            "default": _flag_default("features", "texting_style", False),
+            "hint": (
+                "Agents talk like a colleague texting: short messages per turn, each a bubble that arrives whole in "
+                "the web chat, one pulsing status line in the agent's words while it works, and no list of "
+                "finished steps. OFF by default. Takes effect on the next conversation and the next page load."
             ),
         },
         "inline_agent_output": {
@@ -12300,6 +12418,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on the next page load."
             ),
         },
+        "chat_views": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_views", False),
+            "hint": (
+                "Interactive chat answers: the chat prompt teaches the model to draw work-with answers as interactive "
+                "views. OFF by default. Takes effect on the next chat session."
+            ),
+        },
         "answer_card": {
             "kind": "bool",
             "default": _flag_default("features", "answer_card", False),
@@ -12331,6 +12457,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Share artifacts from chat: in a person's own live chat, sharing with people and groups happens at "
                 "once, with an Undo. OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "chat_passthrough_read_only_autoallow": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_passthrough_read_only_autoallow", False),
+            "hint": (
+                "Connected-service tools an admin marked read-only run without an approval card in chat and "
+                "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
         "settings_follow_approval_level": {
@@ -12490,14 +12624,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "When a conversation is captured again after the person kept working, proposal evidence from the "
                 "earlier capture is re-pointed, kept by its quote, or withdrawn, and one conversation never leaves "
                 "two evidence rows on a proposal. OFF by default. Takes effect on the next capture."
-            ),
-        },
-        "memory_group_scoped_knowledge": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_group_scoped_knowledge", False),
-            "hint": (
-                "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
-                "reaches only that group. ON by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "agent_instruction_proposals": {
@@ -12777,6 +12903,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Draft memory checks for applied items that have none, one item per re-check tick within the "
                 "daily check budget, so the scheduled re-check covers them. Takes effect on the next re-check tick."
+            ),
+        },
+        "memory_check_measured_estimate": {
+            "kind": "bool",
+            "default": _flag_default("features", "memory_check_measured_estimate", False),
+            "hint": (
+                "Count each re-queued memory check at the mean cost of the checks that finished in the last 7 days "
+                "instead of the most it could cost, so more checks that waited for budget run each day. Needs "
+                "budget recovery on. Takes effect on the next check run."
             ),
         },
         "admin_pause_covers_reads": {
@@ -15481,6 +15616,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
     ),
+    ("features", "memory_group_scoped_knowledge"): (
+        "it is ignored; groups listed under corporate_memory_v2.knowledge_groups keep their own knowledge on every "
+        "instance. Send null to remove a leftover value."
+    ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
     ("features", "vertex_request_labels"): (
         "it is ignored; Vertex calls carry billing labels on every instance. Send null to remove a leftover value."
@@ -15579,6 +15718,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("chat", "vertex_background_default"): (
         "it is ignored; chat on Vertex AI always runs the command line's background work on the latest Haiku "
         "while chat.vertex_background_model is blank. Send null to remove a leftover value."
+    ),
+    ("session_analysis", "failure_issues", "enabled"): (
+        "it is ignored; session analysis files recurring failures as issue reports wherever session_analysis is on. "
+        "Send null to remove a leftover value."
     ),
     ("extraction", "facts", "batch_by_default"): (
         "it is ignored; fact extraction uses the Anthropic Batches API wherever extraction.facts.transport is not "
@@ -25057,8 +25200,12 @@ def run_knowledge_digests(
         params=audit_params,
     )
 
+    from app.services.internal_job_problems import report_outcome
+
     if job_error is not None:
+        report_outcome("knowledge-digests", error=audit_params["unhandled_error"])
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
+    report_outcome("knowledge-digests", result=summary)
 
     return {"ok": not summary.get("errors"), "details": summary}
 

@@ -557,3 +557,30 @@ def test_home_pin_removal_is_owned_revision_fenced_and_stops_derived_monitoring(
     assert repo.list_indicators(auto["id"])[0]["source"]["_home_pin_id"] == fresh["id"]
     assert auto["id"] in repo.selection(owner)["set_ids"]
     assert repo.get_set(auto["id"])["next_due_at"] is not None
+
+
+@pytest.mark.pg_only
+def test_inbox_names_the_number_only_while_the_reader_may_still_see_it(inbox_world):
+    from app.api.notifications_inbox import _item
+    from src.monitoring.authority import resolve_authority
+    from src.monitoring.notifications import reconcile_set
+    from src.repositories import notifications_inbox_repo, user_group_members_repo
+
+    repo, parent, indicator = (inbox_world[key] for key in ("repo", "parent", "indicator"))
+    owner, reader = inbox_world["owner"], inbox_world["reader"]
+    _principal, proof, _agent = resolve_authority(parent)
+    finding = _publish(repo, parent, indicator, "named-one", proof=proof)
+    assert reconcile_set(parent["id"]) == 2
+    inbox = notifications_inbox_repo()
+
+    shown = _item(inbox.list_for_user(reader["id"])[0], reader["id"], reader)
+    assert "Restricted metric" in shown.title
+    assert finding["headline"].rstrip(".") in shown.body and parent["name"] in shown.body
+
+    own = _item(inbox.list_for_user(owner["id"])[0], owner["id"], owner)
+    assert "Restricted metric" in own.title and parent["name"] in own.body
+
+    user_group_members_repo().remove_member(reader["id"], inbox_world["group"]["id"], require_source="admin")
+    hidden = _item(inbox.list_for_user(reader["id"])[0], reader["id"], reader)
+    exposed = f"{hidden.title} {hidden.body or ''}"
+    assert "Restricted metric" not in exposed and finding["headline"].rstrip(".") not in exposed

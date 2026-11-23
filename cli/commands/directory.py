@@ -54,15 +54,26 @@ def _status_label(person: dict) -> str | None:
     return None
 
 
+def _away_label(person: dict) -> str | None:
+    away = person.get("away")
+    if not away:
+        return None
+    if not away.get("today"):
+        return f"Away {away['start_date']} to {away['end_date']}"
+    if away.get("end_half_day"):
+        return f"Away until {away['end_date']}, midday"
+    return f"Away until {away['end_date']}"
+
+
 def _card(card: dict) -> str:
     parts: list[str] = [str(card.get("name") or card.get("email") or "")]
     if card.get("title"):
         parts.append(card["title"])
     if card.get("unit"):
         parts.append(card["unit"])
-    label = _status_label(card)
-    if label:
-        parts.append(label)
+    for label in (_status_label(card), _away_label(card)):
+        if label:
+            parts.append(label)
     return " · ".join(parts)
 
 
@@ -188,6 +199,7 @@ _VIEWS = {
     "leads": "leads",
     "operations": "operations",
     "coverage": "coverage",
+    "away": "away",
 }
 
 
@@ -212,7 +224,7 @@ def _row_line(row: dict) -> str:
 @directory_app.command("search", rich_help_panel=_SECTION_FIND)
 def search(
     query: str = typer.Argument("", help="Words to find in a name, title, unit or Responsibility"),
-    view: str = typer.Option("everyone", "--view", help="everyone, my-unit, leads, operations or coverage"),
+    view: str = typer.Option("everyone", "--view", help="everyone, my-unit, leads, operations, coverage or away"),
     unit_path: str | None = typer.Option(None, "--unit", help='Keep one unit and below, e.g. "Finance / Treasury"'),
     agents: bool = typer.Option(False, "--agents", help="Also list the agents you may run or own"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
@@ -225,7 +237,7 @@ def search(
     lives only on the server, so there is no local copy to choose; the output ends with `source: server`.
     """
     if view not in _VIEWS:
-        typer.echo("Error: --view is everyone, my-unit, leads, operations or coverage", err=True)
+        typer.echo("Error: --view is everyone, my-unit, leads, operations, coverage or away", err=True)
         raise typer.Exit(2)
     params: dict = {"view": _VIEWS[view], "limit": limit}
     if cursor:
@@ -386,7 +398,7 @@ def _group_by_name(name: str) -> str:
 def group(
     group_ref: str = typer.Argument(..., metavar="GROUP", help="The group's id, its label or its Group Key"),
     query: str = typer.Argument("", help="Words to find in a member's name, email, title or unit"),
-    limit: int = typer.Option(100, "--limit", min=1, max=100, help="Members to show"),
+    limit: int = typer.Option(100, "--limit", min=1, max=2000, help="Members to show, up to 2,000"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
@@ -568,9 +580,9 @@ def _line_node(node: dict, focus_id: str | None) -> str:
         parts.append(node["title"])
     if node.get("email") and node.get("name") and node.get("name") != node.get("email"):
         parts.append(node["email"])
-    label = _status_label(node)
-    if label:
-        parts.append(label)
+    for label in (_status_label(node), _away_label(node)):
+        if label:
+            parts.append(label)
     below = node.get("descendants_count") or 0
     if below:
         direct = node.get("children_count") or 0
@@ -600,7 +612,7 @@ def _line_node(node: dict, focus_id: str | None) -> str:
     return marker + " · ".join(parts)
 
 
-_LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage", "access_group")
+_LENSES = ("my_unit", "leads", "agents", "needs_fixing", "operations", "coverage", "access_group", "away")
 
 
 def _error_code(resp) -> str | None:
@@ -633,10 +645,12 @@ def reporting_lines(
     highlight: str | None = typer.Option(
         None,
         "--highlight",
-        help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations, coverage or access_group (with --access-group)",
+        help="Mark one view and count it under every line: my_unit, leads, agents, needs_fixing (admins), operations, coverage, away or access_group (with --access-group)",
     ),
-    access_group: str | None = typer.Option(
-        None, "--access-group", help="Mark the people of one group by its id (find it with agnes directory groups)"
+    access_group: list[str] | None = typer.Option(
+        None,
+        "--access-group",
+        help="Mark the people of a group by its id (find it with agnes directory groups); repeat for up to 8 groups",
     ),
     unit: str | None = typer.Option(
         None, "--unit", help="Narrow the view to one unit and below (levels joined with ' / '); alone, mark that unit"
@@ -656,7 +670,7 @@ def reporting_lines(
         highlight = "access_group"
     if highlight and highlight not in _LENSES:
         typer.echo(
-            "Error: --highlight takes my_unit, leads, agents, needs_fixing, operations, coverage or access_group.",
+            "Error: --highlight takes my_unit, leads, agents, needs_fixing, operations, coverage, away or access_group.",
             err=True,
         )
         raise typer.Exit(2)

@@ -215,6 +215,8 @@ def test_every_non_blocking_scenario_completes_a_turn(stub_env, monkeypatch):
             "describedbash",
             "longcommand",
             "agnesdelete",
+            "agenttitle",
+            "chainedquery",
             "connectedjob",
             "planexit",
         ):
@@ -439,3 +441,21 @@ def test_every_tool_call_is_announced_before_its_arguments(stub_env):
         assert announced["kind"] == "tool_input"
         assert announced["tool"] == call["tool"]
         assert announced["tool_use_id"] == call["tool_use_id"]
+
+
+def test_a_diagram_editor_turn_proposes_a_rename_on_the_working_copy(stub_env):
+    from app.chat import working_copy
+
+    copy = {"artifact_id": "wf-1", "base_version": 3, "yaml": "workflow: watch\ndo:\n  - read: {agent: a}\n"}
+    frames = asyncio.run(_turn(stub_env, working_copy.compose(copy, "Rename the first step to Fetch issues")))
+    calls = [f for f in frames if f["type"] == "tool_call"]
+    assert [c["args"] for c in calls] == [
+        {
+            "artifact_id": "wf-1",
+            "base_version": 3,
+            "yaml": copy["yaml"],
+            "ops": [{"op": "set", "step": "read", "field": "title", "value": "Fetch issues"}],
+        }
+    ]
+    assert calls[0]["tool"] == "mcp__agnes-foundation__workflow_edit_preview"
+    assert [f["is_error"] for f in frames if f["type"] == "tool_result"] == [False]

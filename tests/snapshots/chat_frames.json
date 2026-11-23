@@ -1035,6 +1035,56 @@
           }
         ]
       },
+      "ComputerFallbackFrame": {
+        "additionalProperties": false,
+        "description": "This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "type": {
+            "const": "computer_fallback",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "reason",
+          "message"
+        ],
+        "title": "ComputerFallbackFrame",
+        "type": "object"
+      },
       "ConfirmationRequiredFrame": {
         "additionalProperties": false,
         "properties": {
@@ -2241,6 +2291,18 @@
         "additionalProperties": false,
         "description": "The stream is attached; the per-sink variant says whether a turn is already running.",
         "properties": {
+          "computer_starting": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Computer Starting"
+          },
           "heartbeat": {
             "anyOf": [
               {
@@ -2363,6 +2425,7 @@
             "attachment_progress": "#/components/schemas/AttachmentProgressFrame",
             "cancel_result": "#/components/schemas/CancelResultFrame",
             "cancelled": "#/components/schemas/CancelledFrame",
+            "computer_fallback": "#/components/schemas/ComputerFallbackFrame",
             "confirmation_required": "#/components/schemas/ConfirmationRequiredFrame",
             "context_cleared": "#/components/schemas/ContextClearedFrame",
             "done": "#/components/schemas/DoneFrame",
@@ -2486,6 +2549,9 @@
           },
           {
             "$ref": "#/components/schemas/ContextClearedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/ComputerFallbackFrame"
           }
         ]
       },
@@ -3907,6 +3973,17 @@
             "const": "user_msg",
             "title": "Type",
             "type": "string"
+          },
+          "working_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -4036,6 +4113,35 @@
           "type"
         ],
         "title": "VoiceCallFrame",
+        "type": "object"
+      },
+      "WorkingCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "base_version": {
+            "minimum": 1,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "yaml": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "base_version",
+          "yaml"
+        ],
+        "title": "WorkingCopy",
         "type": "object"
       }
     }

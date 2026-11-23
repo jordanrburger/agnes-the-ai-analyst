@@ -413,6 +413,15 @@
   overflow-wrap: anywhere;
 }
 
+.knowledge-explorer__panel-title:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.knowledge-explorer__panel-title:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
 .knowledge-explorer__panel-sub {
   font-size: var(--fs-13, 13px);
   line-height: var(--lhr-13);

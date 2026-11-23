@@ -825,6 +825,8 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_directory_absences import router as admin_directory_absences_router
+from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
 from app.api.admin_directory_review import router as admin_directory_review_router
@@ -868,6 +870,7 @@ from app.api.admin_session_taxonomy_health import router as admin_session_taxono
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
+from app.api.admin_sharepoint_labels import router as admin_sharepoint_labels_router
 from app.api.sharepoint_sites import admin_router as sharepoint_sites_admin_router
 from app.api.sharepoint_sites import router as sharepoint_sites_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
@@ -1009,6 +1012,7 @@ from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
 from app.api.data_apps_alerts import router as data_apps_alerts_router
 from app.api.data_apps_jobs import router as data_apps_jobs_router
+from app.api.data_apps_code import router as data_apps_code_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
@@ -1017,6 +1021,7 @@ from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
+from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
@@ -1043,6 +1048,7 @@ from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
+from app.api.nav_pins import router as nav_pins_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -1186,6 +1192,7 @@ from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
 from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
+from app.api.workflow_run_card import router as workflow_run_card_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
@@ -4273,9 +4280,11 @@ def create_app() -> FastAPI:
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
     app.include_router(admin_directory_router)
+    app.include_router(admin_unit_groups_router)
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)
+    app.include_router(admin_directory_absences_router)
     app.include_router(admin_directory_review_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
@@ -4288,6 +4297,7 @@ def create_app() -> FastAPI:
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(admin_sharepoint_access_router)
+    app.include_router(admin_sharepoint_labels_router)
     app.include_router(sharepoint_sites_router)
     app.include_router(sharepoint_sites_admin_router)
     app.include_router(sharepoint_webhooks_router)
@@ -4445,6 +4455,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
     app.include_router(workflow_forms_router)
+    app.include_router(workflow_run_card_router)
     app.include_router(workflow_event_webhooks_router)
     app.include_router(workflow_recipients_router)
     app.include_router(workflow_triggers_router)
@@ -4529,6 +4540,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_computer_router)
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
+    app.include_router(nav_pins_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
@@ -4558,7 +4570,9 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_router)
     app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_views_router)
     app.include_router(data_apps_files_router)
+    app.include_router(data_apps_code_router)
     app.include_router(data_apps_secrets_router)
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
@@ -4599,9 +4613,63 @@ def create_app() -> FastAPI:
     async def redoc_ui(user: dict = Depends(_get_current_user)):
         return get_redoc_html(openapi_url="/openapi.json", title="Agnes API — ReDoc")
 
+    from concurrent.futures import Future as _Future
+
+    from fastapi.responses import Response as _Response
+
+    openapi_rendered: tuple[object, bytes] | None = None
+    openapi_build: _Future[bytes] | None = None
+    openapi_build_lock = threading.Lock()
+
+    def _current_openapi_body() -> bytes | None:
+        rendered = openapi_rendered
+        if rendered is not None and rendered[0] is app.openapi_schema:
+            return rendered[1]
+        return None
+
+    def _retire_openapi_build(build: _Future[bytes]) -> None:
+        nonlocal openapi_build
+        with openapi_build_lock:
+            if openapi_build is build:
+                openapi_build = None
+
+    def _render_openapi(build: _Future[bytes]) -> None:
+        nonlocal openapi_rendered
+        try:
+            schema = app.openapi()
+            body = bytes(AgnesJSONResponse(jsonable_encoder(schema)).body)
+        except BaseException as exc:
+            _retire_openapi_build(build)
+            failure = RuntimeError("OpenAPI schema render failed")
+            failure.__cause__ = exc
+            build.set_exception(failure)
+            if not isinstance(exc, Exception):
+                raise
+            return
+        openapi_rendered = (schema, body)
+        _retire_openapi_build(build)
+        build.set_result(body)
+
+    def _start_or_join_openapi_build() -> bytes | _Future[bytes]:
+        nonlocal openapi_build
+        with openapi_build_lock:
+            if openapi_build is None:
+                body = _current_openapi_body()
+                if body is not None:
+                    return body
+                build: _Future[bytes] = _Future()
+                build.set_running_or_notify_cancel()
+                threading.Thread(target=_render_openapi, args=(build,), name="openapi-render", daemon=True).start()
+                openapi_build = build
+            return openapi_build
+
     @app.get("/openapi.json", include_in_schema=False)
-    async def openapi_spec(user: dict = Depends(_get_current_user)):
-        return app.openapi()
+    async def openapi_spec(user: dict = Depends(_get_current_user)) -> _Response:
+        body = _current_openapi_body()
+        if body is None:
+            pending = _start_or_join_openapi_build()
+            body = pending if isinstance(pending, bytes) else await asyncio.wrap_future(pending)
+        return _Response(content=body, media_type="application/json")
 
     # Deployment-specific plugin admin routers (generic hook — see app/plugins.py).
     # Mounted before the web_router catch-all so their API paths win. The configured

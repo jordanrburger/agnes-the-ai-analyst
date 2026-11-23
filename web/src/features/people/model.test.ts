@@ -6,12 +6,15 @@ import {
   linesMissing,
   personStatusLabel,
   mergeLines,
+  placedUnitPath,
+  scopeUnitPath,
   type LinesAnswer,
   type LinesNode,
   rowChips,
   type CapabilityOut,
   type PeopleSearchRow,
   type PersonRef,
+  type UnitNode,
 } from './model'
 
 const ref = (email: string, name: string): PersonRef => ({ email, user_id: email, name })
@@ -191,5 +194,40 @@ describe('personStatusLabel', () => {
     expect(personStatusLabel(notReported(since), now)).toBe(
       `Not reported by Okta since ${shortDate(since, now)}`,
     )
+  })
+})
+
+describe('placedUnitPath', () => {
+  const unit = (path: string[], children: UnitNode[] = []): UnitNode => ({
+    name: path.at(-1) ?? '',
+    unit_path: path,
+    member_count: 1,
+    agent_count: 0,
+    children,
+  })
+  const units = [
+    unit(
+      ['Company'],
+      [
+        unit(['Company', 'Sales'], [unit(['Company', 'Sales', 'EMEA'])]),
+        unit(['Company', 'Support'], [unit(['Company', 'Support', 'EMEA'])]),
+      ],
+    ),
+    unit(['Lab'], [unit(['Lab', 'Ops'])]),
+    unit(['Field'], [unit(['Field', 'Ops'])]),
+  ]
+
+  it('places a bare unit name the way the server does: one branch, common prefix, or as given', () => {
+    expect(placedUnitPath({ unit: 'Sales', unit_path: ['Region', 'Sales'] }, units)).toEqual([
+      'Region',
+      'Sales',
+    ])
+    expect(placedUnitPath({ unit: 'Sales', unit_path: null }, units)).toEqual(['Company', 'Sales'])
+    expect(placedUnitPath({ unit: 'EMEA', unit_path: null }, units)).toEqual(['Company'])
+    expect(placedUnitPath({ unit: 'Ops', unit_path: null }, units)).toBeNull()
+    expect(placedUnitPath({ unit: 'Legal', unit_path: null }, units)).toEqual(['Legal'])
+    expect(placedUnitPath({ unit: '  ', unit_path: null }, units)).toBeNull()
+    expect(scopeUnitPath({ unit: 'Sales', unit_path: null }, units)).toEqual(['Company', 'Sales'])
+    expect(scopeUnitPath({ unit: 'EMEA', unit_path: null }, units)).toBeNull()
   })
 })

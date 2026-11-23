@@ -2259,6 +2259,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "sharepoint_connection.label_probe": AuditEvent(
+        "sharepoint_connection.label_probe",
+        "read",
+        "An admin read the sensitivity labels of one SharePoint file live (nothing stored, nothing changed).",
+    ),
     "sharepoint.access_walk_requested": AuditEvent(
         "sharepoint.access_walk_requested",
         "mutation",
@@ -2472,6 +2477,12 @@ CATALOG: dict[str, AuditEvent] = {
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
+    "nav_pin.created": AuditEvent(
+        "nav_pin.created", "mutation", "A person pinned a hosted data app, or one tab of it, to their left menu."
+    ),
+    "nav_pin.removed": AuditEvent(
+        "nav_pin.removed", "mutation", "A person removed a pinned app or tab from their left menu."
+    ),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
     ),
@@ -3527,6 +3538,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
     ),
+    "sharepoint_connection.labels_read": AuditEvent(
+        "sharepoint_connection.labels_read",
+        "read",
+        "An admin read which SharePoint files of a connection carry which sensitivity labels (item ids and label "
+        "ids only, no names or paths).",
+    ),
     "sharepoint.access_status_read": AuditEvent(
         "sharepoint.access_status_read",
         "read",
@@ -3753,6 +3770,33 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
     ),
+    "data_app.agent_view_read": AuditEvent(
+        "data_app.agent_view_read",
+        "read",
+        "A declared view of a hosted data app was read through the agent view surface. Params carry the view "
+        "name, the agent id when an agent asked, the person who asked, the identity it ran as, the data identity, "
+        "the surface and the row count, never the rows or the SQL. A refused read carries the refusal code.",
+    ),
+    "data_app.agent_action_call": AuditEvent(
+        "data_app.agent_action_call",
+        "mutation",
+        "A declared action of a hosted data app was called through the agent surface, so the app itself wrote. "
+        "Params carry the action name, the status the app answered with, the agent id when an agent "
+        "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
+        "A refused call carries the refusal code.",
+    ),
+    "data_app.agent_access_set": AuditEvent(
+        "data_app.agent_access_set",
+        "mutation",
+        "The owner or an admin turned agent access on or off for a hosted data app. Params carry the new value "
+        "and the resulting status.",
+    ),
+    "data_app.agent_access_synced": AuditEvent(
+        "data_app.agent_access_synced",
+        "mutation",
+        "A hosted data app's description for agents was re-read from its deployed version. Params carry the "
+        "resulting status and the counts of problems, views, metrics and charts, never the text.",
+    ),
     "data_app.table_delete": AuditEvent(
         "data_app.table_delete",
         "mutation",
@@ -3779,6 +3823,29 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.deployment_read",
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
+    ),
+    "data_app.code.read": AuditEvent(
+        "data_app.code.read",
+        "read",
+        "The source code of a hosted data app was listed, opened or compared. Params carry the ref and the path.",
+    ),
+    "data_app.code.save": AuditEvent(
+        "data_app.code.save",
+        "mutation",
+        "Files of a hosted data app's draft were saved, uploaded, renamed, deleted or restored as one commit. "
+        "Params carry the operation counts and the new commit id, never file content.",
+    ),
+    "data_app.code.update": AuditEvent(
+        "data_app.code.update",
+        "mutation",
+        "A hosted data app's draft was updated from live as one merge commit. "
+        "Params carry the counts of merged and resolved paths and the new commit id, never file content.",
+    ),
+    "data_app.draft_publish": AuditEvent(
+        "data_app.draft_publish",
+        "mutation",
+        "A hosted data app's draft was published: live was fast-forwarded to the draft's head and the app deployed. "
+        "Params carry the draft's slug and the published commit id.",
     ),
     "data_app.alerts_read": AuditEvent(
         "data_app.alerts_read",
@@ -3879,12 +3946,18 @@ CATALOG: dict[str, AuditEvent] = {
     "data_app.secret_set": AuditEvent(
         "data_app.secret_set",
         "mutation",
-        "One secret of a hosted data app was set or rotated; params carry the name, never the value.",
+        "One secret of a hosted data app was set or rotated; params carry the name, whether a stored value was "
+        "replaced (`rotated`) and, when given, whose token it is (`token_kind`, `token_owner`), never the value.",
     ),
     "data_app.secret_unset": AuditEvent(
         "data_app.secret_unset",
         "mutation",
         "One secret of a hosted data app was removed; params carry the name.",
+    ),
+    "data_app.secrets_copy": AuditEvent(
+        "data_app.secrets_copy",
+        "mutation",
+        "Variables and secrets were copied from a live data app into its draft; params carry the names and the live app's slug, never the values.",
     ),
     "data_app.secrets_list": AuditEvent(
         "data_app.secrets_list",
@@ -5023,6 +5096,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A person opened a workflow's form or listed their submissions of it; the answers are never recorded.",
     ),
+    "workflow.run_card.view": AuditEvent(
+        "workflow.run_card.view",
+        "read",
+        "A chat agent showed a person a Run card for a workflow, or the card reloaded; nothing was started.",
+    ),
     "workflow.run.finish": AuditEvent(
         "workflow.run.finish",
         "mutation",
@@ -5520,6 +5598,15 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.main_source_preview": AuditEvent(
         "directory.main_source_preview", "read", "An admin previewed what a main source would change in the directory."
     ),
+    "unit_group.created": AuditEvent(
+        "unit_group.created", "mutation", "An admin created an access group that follows a unit of the directory."
+    ),
+    "unit_group.repointed": AuditEvent(
+        "unit_group.repointed", "mutation", "An admin pointed a unit group at another unit of the directory."
+    ),
+    "unit_group.previewed": AuditEvent(
+        "unit_group.previewed", "read", "An admin previewed who a unit group for a unit of the directory would hold."
+    ),
     "directory.main_source_set": AuditEvent(
         "directory.main_source_set", "mutation", "An admin changed the directory's main source."
     ),
@@ -5613,6 +5700,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "directory.scim_token_issue": AuditEvent(
         "directory.scim_token_issue", "mutation", "An admin issued a SCIM bearer token for a source."
+    ),
+    "directory.absences_import": AuditEvent(
+        "directory.absences_import",
+        "mutation",
+        "An admin replaced the absences one source holds for the window around today, or counted what that would change.",
     ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."

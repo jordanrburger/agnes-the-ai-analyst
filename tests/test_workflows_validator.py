@@ -1154,3 +1154,101 @@ def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_o
     assert _codes(hook) == ["outside_write_needs_person"]
     hook["do"] = [_post("A new order arrived")]
     assert _codes(hook) == []
+
+
+def _title_every_step(steps: list, kinds: set) -> None:
+    for item in steps:
+        ((name, body),) = item.items()
+        kinds.update(k for k in ("agent", "call", "action", "by", "switch", "for") if k in body)
+        body["title"] = f"Step {name}"
+        if "switch" in body:
+            for case in body["switch"]:
+                if isinstance(case.get("do"), list):
+                    _title_every_step(case["do"], kinds)
+        if "for" in body:
+            _title_every_step(body["for"]["do"], kinds)
+
+
+def test_a_title_is_accepted_on_every_kind_and_kept_in_the_normalized_form():
+    raw = _base()
+    raw["do"].append(
+        {"again": {"for": {"max_iterations": 2, "in": "$assess.output.quotes", "do": [{"x": {"by": "$item"}}]}}}
+    )
+    kinds: set = set()
+    _title_every_step(raw["do"], kinds)
+    assert {"agent", "action", "by", "switch", "for"} <= kinds
+    result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.normalized["do"][0]["read"]["title"] == "Step read"
+    assert result.normalized["do"][3]["route"]["title"] == "Step route"
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 81])
+def test_a_blank_or_long_title_is_refused(title):
+    raw = _base()
+    raw["do"][0]["read"]["title"] = title
+    assert _codes(raw) == ["step_title_invalid"]
+
+
+def test_a_definition_without_titles_keeps_its_digest():
+    plain = validate_definition(_base())
+    titled = _base()
+    titled["do"][0]["read"]["title"] = "Read comments"
+    assert "title" not in plain.normalized["do"][0]["read"]
+    assert validate_definition(titled).digest != plain.digest
+
+
+def test_an_empty_required_field_is_named_in_plain_words():
+    result = validate_definition(
+        {"workflow": "w", "goal": "g", "trigger": "manual", "do": [{"ask": {"human": "", "task": ""}}]}
+    )
+    messages = {issue.path: issue.message for issue in result.errors}
+    assert messages == {
+        "do[0].ask.human": "Pick the person who answers this step",
+        "do[0].ask.task": "Say what this step does",
+    }
+
+
+@pytest.mark.parametrize(
+    ("trigger", "path", "message"),
+    [
+        ({"schedule": ""}, "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"),
+        (
+            {"schedule": "every 3h " + "x" * 100},
+            "trigger.schedule",
+            "Write when it runs in at most 100 characters, for example every 3h",
+        ),
+        ({"webhook": False}, "trigger.webhook", "A webhook start is written as webhook: true"),
+        ({"manual": 1}, "trigger.manual", "A manual start is written as manual: true"),
+        (
+            {"event": {"jira": "issue_created"}},
+            "trigger.event",
+            "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+        ),
+        (
+            {"form": {"fields": {}}},
+            "trigger.form",
+            "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+        ),
+        (
+            {},
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            "weekly",
+            "trigger",
+            "Choose how a run starts: by hand, on a schedule, from a webhook, on a Jira event or from a start form",
+        ),
+        (
+            {"schedule": "every 3h", "webhook": True},
+            "trigger",
+            "A run starts one way: keep one of schedule and webhook",
+        ),
+    ],
+)
+def test_a_trigger_of_the_wrong_shape_is_named_in_plain_words(trigger, path, message):
+    raw = _base()
+    raw["trigger"] = trigger
+    messages = {issue.path: issue.message for issue in validate_definition(raw).errors}
+    assert messages == {path: message}

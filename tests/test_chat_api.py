@@ -655,6 +655,23 @@ def test_ws_disconnect_detaches_but_does_not_kill(fake_provider_client: TestClie
         loop.close()
 
 
+def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient):
+    mgr = fake_provider_client.app.state.chat_manager
+    chat_id = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        seen = [ws.receive_json()]
+        while seen[-1].get("steering_supported") is None:
+            seen.append(ws.receive_json())
+        assert not any(f.get("computer_starting") for f in seen)
+        mgr.__dict__.setdefault("_computer_spawns", set()).add(chat_id)
+        try:
+            frame = ws.receive_json()
+        finally:
+            mgr.__dict__["_computer_spawns"].discard(chat_id)
+    assert (frame["type"], frame.get("heartbeat"), frame.get("computer_starting")) == ("ready", True, True)
+
+
 def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client: TestClient, monkeypatch):
     """A coordination backend blip (e.g. Redis unreachable) during ticket
     consume must close the WS with 4503, not propagate an uncaught
