@@ -242,6 +242,7 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     table.add_column("MODE")
     table.add_column("SCHEDULE")
     table.add_column("ENABLED")
+    table.add_column("READ_ONLY")
     for row in rows:
         table.add_row(
             *terminal_row(
@@ -252,6 +253,7 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
                 row.get("mode"),
                 row.get("schedule"),
                 "yes" if row.get("enabled", True) else "no",
+                "yes" if row.get("admin_read_only") else "no",
             )
         )
     _console.print(table)
@@ -1411,6 +1413,15 @@ def tool_update(
         "--mutating/--no-mutating",
         help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
     ),
+    read_only: bool | None = typer.Option(
+        None,
+        "--read-only/--no-read-only",
+        help=(
+            "Mark the tool read-only, so chat may call it without an approval card and a workflow may read with it, "
+            "or take the mark back while the tool stays non-mutating. A mutating tool cannot be marked. "
+            "Needs a server that returns the mark. Omit to leave it unchanged."
+        ),
+    ),
     enabled: bool | None = typer.Option(
         None,
         "--enabled/--disabled",
@@ -1443,6 +1454,8 @@ def tool_update(
     payload: dict = {}
     if mutating is not None:
         payload["mutating"] = mutating
+    if read_only is not None:
+        payload["admin_read_only"] = read_only
     if enabled is not None:
         payload["enabled"] = enabled
     if description is not None:
@@ -1457,17 +1470,35 @@ def tool_update(
         payload["input_schema"] = _parse_input_schema(input_schema)
     if not payload:
         typer.echo(
-            "Nothing to update: pass at least one of --mutating/--no-mutating, --enabled/--disabled, "
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --read-only/--no-read-only, "
+            "--enabled/--disabled, "
             "--description, --description-file or --input-schema",
             err=True,
         )
         raise typer.Exit(2)
     from urllib.parse import quote
 
-    resp = api_put(f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}", json=payload)
+    path = f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}"
+    if read_only is not None:
+        _require_read_only_mark_support(path)
+    resp = api_put(path, json=payload)
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Updated tool {tool_id}: {', '.join(sorted(payload))}")
+
+
+def _require_read_only_mark_support(path: str) -> None:
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not isinstance(body, dict) or "admin_read_only" not in body:
+        typer.echo(
+            "This server does not support --read-only/--no-read-only yet: its tool detail has no "
+            "admin_read_only field. Nothing was changed. Upgrade the server and run the command again.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @tool_app.command("delete")

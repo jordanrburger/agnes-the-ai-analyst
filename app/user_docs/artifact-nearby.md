@@ -1,0 +1,71 @@
+---
+title: Find nearby artifacts
+summary: See which other artifacts cover a topic similar to an artifact, one of its pages or one section, and where they match.
+section: Building with Agnes
+order: 33
+requires: better_search
+---
+
+Before you write something new, or when you want to link related work, ask
+{{ brand }} what already covers the same topic. **Nearby artifacts** compares
+an artifact with every other artifact you can open and lists the closest
+ones, with the sections that matched.
+
+## Ask for nearby artifacts
+
+In a terminal:
+
+```
+agnes artifact nearby ARTIFACT_ID
+```
+
+An agent asks the same with the `artifact_nearby` tool, for example when you
+say "is there already a write-up on this?". You can narrow the comparison:
+
+- `--page PAGE_ID` compares one page of the artifact.
+- `--heading "Plan > Risks"` compares one section, found by its heading and
+  the headings above it. Its own heading alone (`--heading Risks`) is enough
+  when no other section has that heading; otherwise you get the full paths to
+  choose from. Add `--page` for a section of a page; without it, the
+  section is in the main document. `--heading ""` is the text before the first
+  heading.
+- `--limit 5` shows at most five results (up to 25).
+- `--json` prints the full answer for a script.
+
+## Reading the results
+
+Each result shows a score from 0 to 1: how much of your artifact the other
+one covers, weighted by how long each section is. It is not a check for
+duplicates, and it is one-way: artifact A can cover most of B while B covers
+only a little of A. Under each result are up to three pairs of matching
+sections, your heading first and then theirs, with the start of
+their text. A sentence under each result says why it is close: how much it
+covers, the strongest matching pair of headings, and words both texts use, such
+as "Covers 62% of this document; strongest match: "Root cause" and "Downstream
+write pressure"; shared terms: warehouse, backfill." "(linked)" means the two are already joined by a link or a related
+link.
+
+Only artifacts you can open are compared, and your artifact itself never
+appears. An agent gets, with each pair, the call that opens that exact place.
+
+Text that many documents share, such as a "Definition of done" in every
+component page or the same sections in every postmortem, does not make two
+documents look close: {{ brand }} recognises such template text by itself
+and leaves it out of the comparison. Results
+with a low score are not shown; an admin sets how low under Artifact search
+in the server settings. When nothing is close enough, the answer says so.
+For a long document, the comparison uses its 32 longest sections, taken from
+the main document and its pages in turn.
+
+## When there are no results
+
+The answer then says why in one sentence:
+
+- No embedding model is connected on this instance. Ask an admin.
+- The artifact is not indexed yet, for example right after you published a new
+  version. Try again in a few minutes.
+- The artifact has no text to compare, or the page has no Markdown text.
+- The comparison ran out of time. Try again, or narrow it to one page or one
+  section.
+
+Pages are compared only where artifact pages are turned on.

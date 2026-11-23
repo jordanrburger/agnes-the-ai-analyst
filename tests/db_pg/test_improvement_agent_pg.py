@@ -769,13 +769,10 @@ def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_
 
 @pytest.fixture
 def two_groups(store, monkeypatch):
-    from app import instance_config, switches
+    from app import instance_config
     from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    real_switch, real_value = switches.switch_value, instance_config.get_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name == "memory_group_scoped_knowledge" or real_switch(name)
-    )
+    real_value = instance_config.get_value
 
     def value(*keys, **kwargs):
         if keys == ("corporate_memory_v2", "knowledge_groups"):
@@ -1130,24 +1127,6 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     on = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
     assert counted_support({**lesson, "support_distinct_users": 3}) == 3
-
-
-def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
-    from app import instance_config
-
-    real = instance_config.get_value
-
-    def value(*keys, **kw):
-        if keys == ("corporate_memory_v2", "knowledge_groups"):
-            return ["Support", "Missing"]
-        return real(*keys, **kw)
-
-    monkeypatch.setattr(instance_config, "get_value", value)
-    signals, proposals, _ = store
-    _capture(signals, "c1", [_team(0, "Escalations go to the duty lead.", "multi_user")])
-    _run(Scripted(_create("Escalations go to the duty lead.")))
-    payload = _lessons(proposals)["Escalations go to the duty lead."]["payload"]
-    assert payload["scope"] == f"group:{team_groups['Support']}" and "scope_held" not in payload
 
 
 def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):

@@ -277,6 +277,9 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_query_cost",
+        "data_app_view_read",
+        "data_app_agent_info",
+        "data_app_views_list",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -374,6 +377,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_nearby",
         "artifact_page_get",
         "artifact_page_links",
         "artifact_page_list",
@@ -420,6 +424,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_query_cost",
+        "data_app_view_read",
+        "data_app_agent_info",
+        "data_app_views_list",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -1034,6 +1041,7 @@ _POSTING_TOOLS = frozenset(
         "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 
@@ -4559,6 +4567,30 @@ class RunFacts:
         )
 
 
+RUNNER_MODEL_ENV = "AGNES_RUNNER_MODEL"
+_MODEL_UNKNOWN = object()
+MODEL_UNCONFIRMED_ERROR = "Couldn't confirm model"
+MODEL_UNAVAILABLE_MESSAGE = (
+    "The model for this chat could not be confirmed, so this message was not run. Send it again."
+)
+
+
+async def _switch_model(
+    client: Any, model: str | None, transport_errors: tuple[type[BaseException], ...] = ()
+) -> str | None:
+    for attempt in range(2):
+        try:
+            await client.set_model(model)
+            return None
+        except Exception as exc:  # noqa: BLE001
+            if type(exc) is not Exception or isinstance(exc, transport_errors):
+                raise
+            if attempt == 0 and MODEL_UNCONFIRMED_ERROR in str(exc):
+                continue
+            return str(exc) or type(exc).__name__
+    return None
+
+
 async def _real_agent_loop(
     queue: asyncio.Queue[dict],
     workdir: Path,
@@ -4601,6 +4633,12 @@ async def _real_agent_loop(
         HookMatcher,
     )
 
+    try:
+        from claude_agent_sdk import ClaudeSDKError  # type: ignore[attr-defined]
+
+        sdk_transport_errors: tuple[type[BaseException], ...] = (ClaudeSDKError,)
+    except ImportError:
+        sdk_transport_errors = ()
     try:  # StreamEvent ships in newer claude-agent-sdk releases only
         from claude_agent_sdk import StreamEvent  # type: ignore[attr-defined]
     except ImportError:
@@ -4668,6 +4706,9 @@ async def _real_agent_loop(
     }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
+    spawn_model = os.environ.get(RUNNER_MODEL_ENV, "").strip() or None
+    if spawn_model is not None:
+        options_kwargs["model"] = spawn_model
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
     # ClaudeAgentOptions.hooks field must both exist — an older sandbox
     # image (its :latest tag is mutable, outside the wheel's pin) could
@@ -4894,7 +4935,7 @@ async def _real_agent_loop(
         dropped_turn_ids: set[str] = set()
         facts = RunFacts()
         merge = TurnMerge()
-        current_model: str | None = None
+        current_model: object = spawn_model
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -4985,6 +5026,17 @@ async def _real_agent_loop(
                 _emit({"type": "done"})
                 continue
 
+            requested_model = str(frame.get("model") or "").strip() or None
+            if requested_model != current_model:
+                model_error = await _switch_model(client, requested_model, sdk_transport_errors)
+                if model_error is not None:
+                    print("set_model failed", file=sys.stderr, flush=True)
+                    current_model = _MODEL_UNKNOWN
+                    _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
+                    _emit({"type": "done", "completion": "not_submitted"})
+                    continue
+                current_model = requested_model
+
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             mergeable = bool(frame.get("mergeable"))
@@ -5000,10 +5052,6 @@ async def _real_agent_loop(
             turn_active = True
             facts.begin_turn(running_turn_id)
 
-            requested_model = str(frame.get("model") or "").strip() or None
-            if requested_model != current_model:
-                await client.set_model(requested_model)
-                current_model = requested_model
             await client.query(text)
 
             # Consume the turn as a concurrent task while this loop keeps

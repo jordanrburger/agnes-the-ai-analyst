@@ -505,6 +505,13 @@ def _free_model_slots() -> int:
     return held
 
 
+@pytest.mark.parametrize(("exact", "shown"), [(0, 0), (37, 37), (123, 120), (25_499, 25_000), (199_999, 190_000)])
+def test_the_vector_count_is_rounded_down_to_two_significant_digits(exact, shown):
+    from src.artifacts.semantic_search import rounded_count
+
+    assert rounded_count(exact) == shown
+
+
 def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     state_backend, seeded_app_both, monkeypatch, model_server
 ):
@@ -537,6 +544,7 @@ def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     body = c.get("/api/artifacts", params={"q": "capybara zeppelin"}, headers=me).json()
     assert [r["path"] for r in seen] == ["/v1/embeddings"]
     assert body["search_mode"] == "degraded"
+    assert "search_stats" not in body
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert "<mark>" in body["data"][0]["search_snippet"]
     assert "best_section" not in body["data"][0]
@@ -933,11 +941,108 @@ def array_sections(monkeypatch):
     sections.enable_vector()
 
 
-def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend, seeded_app_both, array_sections):
+def test_a_search_starts_the_pgvector_conversion_when_nothing_is_stale(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
 
-    from src.artifacts import section_vectors
+    from src.artifacts import links, semantic_search
+    from src.repositories import artifacts_repo
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    sections, _ = array_sections
+    with artifacts_repo().engine.connect() as conn:
+        if not conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first():
+            pytest.skip("pgvector is not installed on the test Postgres server")
+    enqueued: list[str | None] = []
+    monkeypatch.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
+    monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+
+    semantic_search.refresh_stale_index(ArtifactsPgRepository(None))
+    assert enqueued == [None]
+
+    links.run_index_job({})
+    assert sections.vector_enabled() and not sections.vector_pending()
+
+
+@pytest.mark.parametrize(
+    ("kind", "extension", "pending"),
+    [(None, True, False), ("vector(1024)", True, False), ("real[]", False, False), ("real[]", True, True)],
+)
+def test_the_conversion_is_pending_only_for_an_array_column_that_can_become_a_vector(kind, extension, pending):
+    from contextlib import contextmanager
+
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar(self):
+            return self.value
+
+        def first(self):
+            return (1,) if self.value else None
+
+    class Conn:
+        def execute(self, clause, params=None):
+            return Result(extension if "pg_available_extensions" in str(clause) else kind)
+
+    class Engine:
+        @contextmanager
+        def connect(self):
+            yield Conn()
+
+    assert ArtifactSearchSectionsPgRepository(Engine()).vector_pending() is pending
+
+
+def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypatch):
+    import time
+
+    from src.artifacts import semantic_search
+    from src.artifacts.search_models import RerankerConfig
+
+    reranker = RerankerConfig(
+        url="http://127.0.0.1:9/rerank", model="m", prompt_template="none", timeout_ms=300, top_n=2
+    )
+    monkeypatch.setattr(semantic_search, "reranker_config", lambda: reranker)
+    monkeypatch.setattr(semantic_search, "rerank", lambda cfg, query, documents, timeout: [0.1, 0.9])
+    outcome = semantic_search.SearchOutcome(rows=[], total=0, mode="semantic")
+
+    ordered = semantic_search._reranked("q", ["a", "b", "c"], {}, {}, time.monotonic() + 10, outcome)
+
+    assert ordered == ["b", "a", "c"]
+    assert outcome.stats["reread"] == 2
+
+
+def test_a_sweep_with_nothing_to_index_runs_template_detection_and_survives_its_failure(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links, templates
+
+    calls: list[object] = []
+    monkeypatch.setattr(templates, "detect", lambda config: calls.append(config))
+    assert links.run_index_job({})["status"] == "swept"
+    assert len(calls) == 1
+
+    def fail(config):
+        raise RuntimeError("detection failed")
+
+    monkeypatch.setattr(templates, "detect", fail)
+    assert links.run_index_job({})["status"] == "swept"
+
+
+def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import section_vectors, semantic_search
     from src.repositories import artifacts_repo
 
     sections, config = array_sections
@@ -964,6 +1069,14 @@ def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend
     assert body["search_mode"] == "semantic"
     assert [r["id"] for r in body["data"]][:2] == [near, far]
     assert body["data"][0]["best_section"]["heading"] is not None
+    stats = body["search_stats"]
+    assert stats["dimensions"] == 4 and stats["candidates"] >= 2
+    assert "vectors_compared" not in stats and "compare_ms" not in stats
+    assert "reread" not in stats
+
+    monkeypatch.setattr(semantic_search, "MIN_REPORTED_VECTORS", 1)
+    stats = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=me).json()["search_stats"]
+    assert stats["vectors_compared"] >= 2 and stats["compare_ms"] >= 0
 
 
 def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_both, array_sections):

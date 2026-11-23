@@ -1197,6 +1197,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 TITLE_OVERRIDES: dict[str, str] = {
     "artifact_render": "Create A Browser Render Of A Page",
     "monitoring_sets": "List Indicator Sets",
+    "admin_scheduled_jobs": "List Built-in Jobs",
     "monitoring_set_get": "Read An Indicator Set",
     "monitoring_set_save": "Update An Indicator Set",
     "monitoring_set_delete": "Delete An Indicator Set",
@@ -1436,6 +1437,10 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_logs": "Get Data App Logs",
     "data_app_usage": "Get Data App Usage",
     "data_app_query_cost": "Get Data App Query Cost",
+    "data_app_views_list": "List Data App Views",
+    "data_app_view_read": "Read Data App View",
+    "data_app_action_call": "Run A Data App Action",
+    "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
     "data_app_stop": "Stop Data App",

@@ -37,9 +37,9 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
-Groups owned by service accounts appear under **Service-managed** in the
-[Access](/admin/access) group list. You can open any of those groups there to
-review its members and grants.
+When owned groups are enabled, groups owned by service accounts appear under
+**Service-managed** in the [Access](/admin/access) group list. Open a group
+there to review its members and grants.
 
 ### Where members come from
 

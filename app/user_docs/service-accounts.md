@@ -99,6 +99,7 @@ groups are granted.
   account details.
 - `directory-import:<source>` lets a job refresh one directory source, for
   example `directory-import:hr`, through `PUT /api/directory/sources/hr` and
+  that source's absences through `PUT /api/directory/sources/hr/absences`, and
   nothing else (see [Admin guide: the
   directory](/documentation/admin-directory#refresh-from-a-job)). You can mint
   it from the CLI or the API (`--scope directory-import:hr`); the Mint token

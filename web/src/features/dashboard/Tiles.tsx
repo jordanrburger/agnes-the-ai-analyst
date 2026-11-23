@@ -16,7 +16,6 @@ import { LandingSection } from '../../patterns/LandingPage'
 import {
   MetricTile,
   MetricTileAdd,
-  type MetricTileAddAction,
   MetricTileGrid,
   MetricTileNotice,
   MetricTileSuggested,
@@ -545,30 +544,8 @@ const pickHint = (usage: boolean, metrics: boolean) => {
     : 'Pin one from an artifact with live data'
 }
 
-export function addTileActions({
-  brand,
-  usage,
-  metrics = false,
-  onPick,
-  onBuild,
-}: {
-  brand: string
-  usage: boolean
-  metrics?: boolean
-  onPick: () => void
-  onBuild?: (text: string) => void
-}): { hint?: string; onClick?: () => void; actions?: MetricTileAddAction[] } {
-  if (!onBuild)
-    return {
-      hint: pickHint(usage, metrics),
-      onClick: onPick,
-    }
-  return {
-    actions: [
-      { label: 'Pick one', onClick: onPick },
-      { label: `Ask ${brand}`, onClick: () => onBuild(trackPrompt('')), ask: true },
-    ],
-  }
+export function addTileHint(usage: boolean, metrics = false): string {
+  return pickHint(usage, metrics)
 }
 
 export function AddTileDialog({
@@ -578,7 +555,6 @@ export function AddTileDialog({
   onClose,
   brand,
   onTrack,
-  startAsking = false,
 }: {
   open: boolean
   client: Client
@@ -586,15 +562,14 @@ export function AddTileDialog({
   onClose: () => void
   brand: string
   onTrack?: (text: string) => void
-  startAsking?: boolean
 }) {
   const queryClient = useQueryClient()
   const monitoring = useMonitoringHome()
   const guided = !!client.features.guidedAdd
   const [asking, setAsking] = useState(false)
   useEffect(() => {
-    setAsking(open && startAsking)
-  }, [open, startAsking])
+    if (!open) setAsking(false)
+  }, [open])
   const [term, setTerm] = useState('')
   const [handing, setHanding] = useState<string | null>(null)
   const [rank, setRank] = useState<Map<string, number> | null>(null)
@@ -1069,7 +1044,6 @@ export function Tiles({
   const queryClient = useQueryClient()
   const monitoring = useMonitoringHome()
   const [adding, setAdding] = useState(false)
-  const [askFirst, setAskFirst] = useState(false)
   const guided = !!client.features.guidedAdd
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
@@ -1280,21 +1254,8 @@ export function Tiles({
   const addNumber = (
     <MetricTileAdd
       label="Add a number"
-      {...addTileActions({
-        brand,
-        usage: !!offered.data?.usage,
-        metrics: !!offered.data?.metrics,
-        onPick: () => setAdding(true),
-        onBuild:
-          client.features.artifacts && onTrack
-            ? client.features.guidedAdd
-              ? () => {
-                  setAskFirst(true)
-                  setAdding(true)
-                }
-              : onTrack
-            : undefined,
-      })}
+      hint={addTileHint(!!offered.data?.usage, !!offered.data?.metrics)}
+      onClick={() => setAdding(true)}
     />
   )
   const numbersSettled =
@@ -1307,16 +1268,16 @@ export function Tiles({
         title="Your numbers"
         aside={
           <>
-            {monitoring && (filled > 6 || !!numberSearch) && (
+            {monitoring && (filled > 0 || !!numberSearch) && (
               <NumberSearch q={numberSearch} onCommit={monitoring.onSearch} />
             )}
             {monitoring?.controls}
-            {filled > 0 && !addTile ? (
-              canAdd ? (
+            {(filled > 0 || !!numberSearch) &&
+              (canAdd ? (
                 <Button
                   variant="invisible"
                   size="small"
-                  aria-label="Add a number"
+                  aria-label="Add numbers"
                   onClick={() => setAdding(true)}
                 >
                   <Plus size={14} aria-hidden />
@@ -1327,8 +1288,7 @@ export function Tiles({
                   <Pencil size={14} aria-hidden />
                   Edit numbers
                 </Button>
-              )
-            ) : undefined}
+              ))}
           </>
         }
       >
@@ -1363,7 +1323,7 @@ export function Tiles({
             title="Your numbers didn’t load"
             onRetry={() => tiles.forEach((tile) => void tile.refetch())}
           />
-        ) : filled === 0 ? (
+        ) : filled === 0 && numberSearch ? null : filled === 0 ? (
           guided ? (
             <SuggestedNumbers
               client={client}
@@ -1453,13 +1413,9 @@ export function Tiles({
           open={adding}
           client={client}
           full={list.length >= limit}
-          onClose={() => {
-            setAdding(false)
-            setAskFirst(false)
-          }}
+          onClose={() => setAdding(false)}
           brand={brand}
           onTrack={onTrack}
-          startAsking={askFirst}
         />
       </LandingSection>
     </div>

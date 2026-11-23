@@ -2328,7 +2328,7 @@ class TestAbsences:
 
         return (today() + timedelta(days=offset)).isoformat()
 
-    def test_an_import_replaces_the_window_of_its_source_and_deletes_old_absences(
+    def test_an_import_stores_what_the_source_sends_and_a_range_replaces_only_its_overlap(
         self, tmp_path, monkeypatch, pg_engine
     ):
         import sqlalchemy as sa
@@ -2343,15 +2343,15 @@ class TestAbsences:
                     "SELECT 'payroll', id, CAST(:s AS date), CAST(:e AS date) FROM directory_people "
                     "WHERE lower(primary_email) = 'petra@test.com'"
                 ),
-                [{"s": day(-50), "e": day(-40)}, {"s": day(5), "e": day(6)}],
+                [{"s": day(-500), "e": day(-490)}],
             )
         first = client.put(
             self.URL,
             json={
                 "rows": [
-                    {"email": "Petra@Test.com", "start_date": day(-2), "end_date": day(3), "reason": "Dentist"},
+                    {"email": "Petra@Test.com", "start_date": day(-400), "end_date": day(-395), "reason": "Dentist"},
                     {"email": "analyst@test.com", "start_date": day(10), "end_date": day(12)},
-                    {"email": "admin@test.com", "start_date": day(40), "end_date": day(45)},
+                    {"email": "admin@test.com", "start_date": day(200), "end_date": day(205)},
                     {"email": "nobody@test.com", "start_date": day(1), "end_date": day(2)},
                     {"email": "admin@test.com", "start_date": day(1), "end_date": day(1), "status": "Pending"},
                 ]
@@ -2359,8 +2359,8 @@ class TestAbsences:
             headers=_auth(admin_token),
         )
         assert first.status_code == 200, first.text
-        counts = ("received", "stored", "outside_window", "not_approved", "unmatched", "removed", "expired")
-        assert {k: first.json()[k] for k in counts} == dict(zip(counts, (5, 2, 1, 1, 1, 0, 1), strict=True))
+        counts = ("received", "stored", "outside_range", "not_approved", "unmatched", "removed")
+        assert {k: first.json()[k] for k in counts} == dict(zip(counts, (5, 3, 0, 1, 1, 0), strict=True))
         assert first.json()["unmatched_emails"] == ["nobody@test.com"]
 
         def stored():
@@ -2375,21 +2375,39 @@ class TestAbsences:
                     ).all()
                 )
 
-        before = stored()
-        assert before == sorted(
+        everything = sorted(
             [
-                ("hr", "petra@test.com", day(-2)),
+                ("hr", "petra@test.com", day(-400)),
                 ("hr", "analyst@test.com", day(10)),
-                ("payroll", "petra@test.com", day(5)),
+                ("hr", "admin@test.com", day(200)),
+                ("payroll", "petra@test.com", day(-500)),
             ]
         )
-        rows = [{"email": "analyst@test.com", "start_date": day(10), "end_date": day(12)}]
-        dry = client.put(self.URL, json={"rows": rows, "dry_run": True}, headers=_auth(admin_token)).json()
-        assert (dry["dry_run"], dry["stored"], dry["removed"]) == (True, 1, 1)
-        assert stored() == before
-        done = client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).json()
-        assert (done["stored"], done["removed"]) == (1, 1)
-        assert stored() == sorted([("hr", "analyst@test.com", day(10)), ("payroll", "petra@test.com", day(5))])
+        assert stored() == everything
+        ranged = {
+            "rows": [
+                {"email": "analyst@test.com", "start_date": day(20), "end_date": day(21)},
+                {"email": "petra@test.com", "start_date": day(-300), "end_date": day(-299)},
+            ],
+            "from_date": day(-30),
+            "to_date": day(60),
+        }
+        dry = client.put(self.URL, json={**ranged, "dry_run": True}, headers=_auth(admin_token)).json()
+        assert (dry["dry_run"], dry["stored"], dry["removed"], dry["outside_range"]) == (True, 1, 1, 1)
+        assert stored() == everything
+        done = client.put(self.URL, json=ranged, headers=_auth(admin_token)).json()
+        assert (done["from_date"], done["to_date"], done["stored"], done["removed"]) == (day(-30), day(60), 1, 1)
+        assert stored() == sorted(
+            [
+                ("hr", "petra@test.com", day(-400)),
+                ("hr", "analyst@test.com", day(20)),
+                ("hr", "admin@test.com", day(200)),
+                ("payroll", "petra@test.com", day(-500)),
+            ]
+        )
+        whole = client.put(self.URL, json={"rows": []}, headers=_auth(admin_token)).json()
+        assert whole["removed"] == 3
+        assert stored() == [("payroll", "petra@test.com", day(-500))]
 
     def test_people_shows_who_is_away_today_and_who_is_away_soon(self, tmp_path, monkeypatch, pg_engine):
         client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
@@ -2448,3 +2466,75 @@ class TestAbsences:
         assert (mine["away"]["start_half_day"], mine["away"]["end_half_day"]) == (False, False)
         petra = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=viewer).json()
         assert (petra["away"]["start_date"], petra["away"]["end_date"]) == (day(-5), day(2))
+
+    def test_a_range_lists_each_persons_absences_and_who_is_away_in_it(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        rows = [
+            {"email": "petra@test.com", "start_date": day(20), "end_date": day(22)},
+            {"email": "petra@test.com", "start_date": day(23), "end_date": day(25)},
+            {"email": "analyst@test.com", "start_date": day(40), "end_date": day(41)},
+            {"email": "analyst@test.com", "start_date": day(60), "end_date": day(60)},
+            {"email": "analyst@test.com", "start_date": day(61), "end_date": day(61), "start_half_day": True},
+            {"email": "analyst@test.com", "start_date": day(61), "end_date": day(62)},
+            *(
+                {"email": "admin@test.com", "start_date": day(first), "end_date": day(first + 29)}
+                for first in (100, 130, 160, 190)
+            ),
+            {"email": "admin@test.com", "start_date": "0001-01-01", "end_date": day(1)},
+            {"email": "analyst@test.com", "start_date": "9999-12-20", "end_date": "9999-12-31"},
+            *(
+                {"email": "analyst@test.com", "start_date": day(500 + 2 * n), "end_date": day(500 + 2 * n)}
+                for n in range(51)
+            ),
+        ]
+        assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        wide = client.get(
+            "/api/directory/people", params={"away_from": day(55), "away_to": day(140)}, headers=viewer
+        ).json()
+        stretches = {row["key"]: row["absences"] for row in wide["data"]}
+        assert stretches["analyst@test.com"] == [
+            {"start_date": day(60), "end_date": day(62), "start_half_day": False, "end_half_day": False}
+        ]
+        assert stretches["admin@test.com"] == [
+            {"start_date": day(100), "end_date": day(219), "start_half_day": False, "end_half_day": False}
+        ]
+        many = client.get(
+            "/api/directory/people", params={"away_from": day(500), "away_to": day(700)}, headers=viewer
+        ).json()
+        analyst = next(row for row in many["data"] if row["key"] == "analyst@test.com")
+        assert len(analyst["absences"]) == 50 and analyst["absences_truncated"] is True
+        assert analyst["absences"][0]["start_date"] == day(500)
+        edges = client.get(
+            "/api/directory/people", params={"away_from": "9999-12-25", "away_to": "9999-12-31"}, headers=viewer
+        ).json()
+        assert {row["key"]: row["absences"] for row in edges["data"]}["analyst@test.com"][0]["end_date"] == "9999-12-31"
+        earliest = client.get(
+            "/api/directory/people", params={"away_from": "0001-01-01", "away_to": "0001-01-05"}, headers=viewer
+        )
+        assert earliest.status_code == 200
+        today_view = {
+            row["key"]: row["away"] for row in client.get("/api/directory/people", headers=viewer).json()["data"]
+        }
+        assert today_view["admin@test.com"]["start_date"] == "0001-01-01" and today_view["admin@test.com"]["today"]
+        week = {"away_from": day(18), "away_to": day(30)}
+        everyone = client.get("/api/directory/people", params=week, headers=viewer).json()
+        absences = {row["key"]: row["absences"] for row in everyone["data"]}
+        assert absences["petra@test.com"] == [
+            {"start_date": day(20), "end_date": day(25), "start_half_day": False, "end_half_day": False}
+        ]
+        assert absences["analyst@test.com"] == []
+        assert everyone["view_counts"]["away"] == 1
+        away = client.get("/api/directory/people", params={**week, "view": "away"}, headers=viewer).json()
+        assert [row["key"] for row in away["data"]] == ["petra@test.com"]
+        plain = client.get("/api/directory/people", headers=viewer).json()["data"]
+        assert all(row.get("absences") is None and row.get("absences_truncated") is None for row in plain)
+        for bad in (
+            {"away_from": day(1)},
+            {"away_from": day(10), "away_to": day(1)},
+            {"away_from": day(0), "away_to": day(400)},
+        ):
+            refused = client.get("/api/directory/people", params=bad, headers=viewer)
+            assert refused.status_code == 422 and refused.json()["detail"]["error"] == "away_range_invalid"

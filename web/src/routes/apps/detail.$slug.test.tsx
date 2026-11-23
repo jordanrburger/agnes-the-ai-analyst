@@ -551,6 +551,16 @@ describe('DataAppDetailPage', () => {
     expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 
+  it('hides Discuss in Agnes for an editor without the Build apps permission', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, can_author: false }))
+    mount()
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
+  })
+
   it('shows the not-found state for a missing app', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ detail: 'not found' }, 404))
     mount()

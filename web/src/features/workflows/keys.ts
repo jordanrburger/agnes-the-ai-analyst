@@ -2,6 +2,7 @@ export const RUNS_PAGE = 50
 export const APPROVALS_CAP = 200
 export const TASKS_CAP = 200
 export const LIST_KEY = ['workflows', 'list'] as const
+export const BUILT_IN_JOBS_KEY = ['workflows', 'built-in-jobs'] as const
 export const TEMPLATES_KEY = ['workflows', 'templates'] as const
 export const DSL_KEY = (instance: boolean) => ['workflows', 'dsl', instance] as const
 export const TEMPLATE_KEY = (id: string) => ['workflows', 'templates', id] as const

@@ -866,6 +866,10 @@ _Avoid_: Copilot, AI writer, autocomplete
 The heading font, body font and width of a Markdown Artifact, chosen with **Page** in the web editor and kept in the document's header (`agnes: font`, `agnes: width`). **Default** is Inter. A published version carries the fonts it uses, so it never changes. Not a design system, which stays provenance for a Markdown document.
 _Avoid_: Theme, style, layout
 
+**Nearby artifacts**:
+Artifacts, Pages or sections that cover a topic similar to a given Artifact, Page or section, computed from the section index of Semantic search, with the matched sections named. Each has a score saying how much of the given one it covers, which is not a check for duplicates. Not a Knowledge map related link, which an Editor adds by hand.
+_Avoid_: Similar artifacts, related artifacts, duplicates, recommendations
+
 **Semantic search**:
 Artifact search that ranks by meaning: the current version of each Artifact and of each of its Pages is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best and, when that part is on a Page, the Page. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
 _Avoid_: Vector search, AI search, smart search
@@ -877,7 +881,7 @@ _Avoid_: Valid until, expiry, expiration, revoke date
 ## Apps
 
 **App**:
-A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed in Artifacts as the App kind beside Pages where an instance shows Apps there; otherwise under Apps in the menu.
+A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. The Where it runs filter calls them In Agnes (hosted) and External (linked); the stored values stay Hosted and Linked. Listed in Artifacts as the App kind beside Pages where an instance shows Apps there; otherwise under Apps in the menu.
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
 
 **App secret**:
@@ -920,16 +924,28 @@ _Avoid_: Bin, recycle bin, archive, soft delete
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
 _Avoid_: Data app table, app database, form table
 
+**View** (of an App):
+A read-only, named question an App declares in its deployed `agnes-config/views.json`, with optional typed parameters, a row limit and either one SELECT statement or a table. An agent reads an App through its Views and sees only what the App would show whoever the agent acts as, narrowed by the agent's own scope. Not a database view, and not the App's own page.
+_Avoid_: Query (alone), report, endpoint, saved query
+
+**Agent access** (of an App):
+The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
+_Avoid_: Agent permission, agent sharing, API access
+
+**App description** (for agents):
+What an App's owner writes in `agnes-config/views.json` so agents know how to read it: what the App is for, its metrics (with units and thresholds), what its charts show and the Views, and which tab of the App shows each of them. It states facts about the App, not the rules an agent applies. Not the App's description shown in the Library.
+_Avoid_: Manifest, agent prompt, metadata
+
 **Job** (of an App):
 A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (an interval of at least 5 minutes, daily times, a cron expression, or by hand only) and a time limit. Each time it runs, Agnes starts a one-off container from the App's deployed code with the App's secrets, tokens made for that run only and the App's network limits. A Job of a Service app works with that account's grants; a Job of any other App runs as the App's owner. One run of a Job runs at a time. The Jobs come with the code: a deploy or a rollback replaces them with those of the version it deploys. Not a background job of the server (one unit of work in the job queue) and not an agent's scheduled run.
 _Avoid_: Cron job, task, scheduled task, worker job, background job
 
 **Job run**:
-One execution of a Job of an App, started by its schedule, a Workflow, the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When a Job run of a Service app's Job does not succeed, every Admin gets a Service problem notification once, when that run ends, and it stays open until the Job's next good run; a later run of another Job never announces an older failure again. A run started by an Instance Workflow shares that workflow's failure notification.
+One execution of a Job of an App, started by its schedule, a Workflow, the App's owner, a Collaborator or an Admin. It records when it started and ended, how it ended (succeeded, failed, timed out at its time limit, or lost when its container disappeared), its exit code, the last line it printed and the last 64 KiB of its output; the last 50 Job runs of each Job are kept. Its tokens are deleted before it is marked finished. When a Job run of a Service app's Job does not succeed, every Admin gets a Service problem notification once, when that run ends, and it stays open until the Job's next good run; a later run of another Job never announces an older failure again. A run started by a Service Workflow shares that workflow's failure notification.
 _Avoid_: Execution, build, deployment, job (alone)
 
 **Job param**:
-A value a Job run gets that the Job declares under `params` in `agnes-config/jobs.json`: text, a number, yes or no, one of a few words, a date, a list or an object, required or optional, with an optional line of help. A run by hand, from the CLI or MCP, or from an Instance Workflow's step passes them; the run gets them in `/data/params.json` and as `AGNES_JOB_PARAM_<NAME>` variables, and keeps them in its record. A name the Job does not declare, a missing required one or a wrong type is refused before the run starts. Job params are not secret; credentials stay in the App's secrets. Not an App setting, which every run of every Job shares, and not a Workflow binding.
+A value a Job run gets that the Job declares under `params` in `agnes-config/jobs.json`: text, a number, yes or no, one of a few words, a date, a list or an object, required or optional, with an optional line of help. A run by hand, from the CLI or MCP, or from an Service Workflow's step passes them; the run gets them in `/data/params.json` and as `AGNES_JOB_PARAM_<NAME>` variables, and keeps them in its record. A name the Job does not declare, a missing required one or a wrong type is refused before the run starts. Job params are not secret; credentials stay in the App's secrets. Not an App setting, which every run of every Job shares, and not a Workflow binding.
 _Avoid_: Argument, option, input, job variable, job setting
 
 **Job right**:
@@ -1498,6 +1514,14 @@ _Avoid_: Uncategorised, unclassified, other, not placed
 The tree of Conversation Themes, Categories and Topics on one instance, and the history of how it changed. It lasts across regroupings. An admin can rename, move, merge or retire any part of it, and every change is recorded with who or what made it.
 _Avoid_: Taxonomy (alone), topic tree, hierarchy, ontology (that is the semantic layer's)
 
+**Pinned app** (and Pinned tab):
+An App, or one declared tab of an App, that a person has pinned to their own left menu. It sits in the menu's Pinned group, opens the App inside Agnes (on that tab for a Pinned tab), belongs to that person alone and is hidden while they cannot open the App. At most 12 per person.
+_Avoid_: Favourite, bookmark, shortcut
+
+**Pin** (an App or tab) / **Unpin**:
+To add an App or one of its tabs to the person's left menu, and to take it off again. Unpinning offers Undo. Not the Home pins, which put a number or query result on Home.
+_Avoid_: Star, favourite, add to menu
+
 **Pinned name**:
 A name an admin gave to part of the Conversation Taxonomy. Later regroupings keep it and never rename it.
 _Avoid_: Locked, frozen, manual name
@@ -1602,16 +1626,20 @@ _Avoid_: Admin alert, digest, admin task, queue notification
 
 **Service problem notification**:
 The Notification each admin gets while a service app job, or a check that watches one, reports a problem it cannot fix itself, such as a failed run or a group it could not fill. Agnes's own background jobs, such as knowledge packaging or the memory loop, report a failed run the same way, one notification per job until its next good run. There is one per problem; a job reporting the same problem again adds nothing, and it becomes a Handled notification once the problem is no longer reported. Newly opened problems in one report share one post to the instance alert webhook, when one is set, even if earlier problems remain open. Repeating or handling a problem sends no further post.
-An App job started by an Instance Workflow shares the workflow's failure notification; the same failed run is not a second problem. Independent problems reported by the job keep their own notifications, and the workflow's freshness escalation remains a separate problem.
+An App job started by a Service Workflow shares the workflow's failure notification; the same failed run is not a second problem. Independent problems reported by the job keep their own notifications, and the workflow's freshness escalation remains a separate problem.
 _Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
-A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent and one fixed line, never quotes the content, and is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
+A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent, a fixed line and the conversation's title, which may be the start of the person's first message, never the agent's answers, questions or commands; a conversation that read a Personal Knowledge Repository shows the fixed line alone. It is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
 _Avoid_: Alert, push alert, push message
 
 **Push device**:
 An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
 _Avoid_: Registration, device token (alone), endpoint
+
+**Server**:
+In the iPhone app, one Agnes deployment the app is signed in to, named by its address. The app can be signed in to several Servers at once, shows one of them at a time, receives Push notifications from all of them and signs out of each separately. It is the same thing the web and the admin pages call the instance; in the iPhone app and its guide the word is Server.
+_Avoid_: Instance (in the iPhone app), account, workspace, tenant
 
 **Google Chat app**:
 The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
@@ -1654,7 +1682,7 @@ A Group with an owner, an admin or a service account, set when the group is crea
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
 
 **Service-managed group**:
-An Owned group whose owner is a Service account. Access lists these groups under Service-managed.
+An Owned group whose owner is a Service account. When Owned groups are enabled, Access lists these groups under Service-managed.
 _Avoid_: Synced group, system group
 
 **Unit group**:
@@ -1810,7 +1838,7 @@ The People Highlight that marks the gaps in who covers whom: an agent without a 
 _Avoid_: Coverage, Cover gaps, bus factor, redundancy, risk, Needs fixing (directory problems an admin fixes)
 
 **Absence**:
-One approved period a person is away, as an admin imports it per source from the HR or leave system: the person, the first and last day, and whether it starts or ends at midday. Agnes keeps only the absences in a window from 30 days ago to 30 days ahead, and never a reason, a type of leave, a comment or an approval status. An absence is the record; what People shows from it is Away.
+One approved period a person is away, as an admin or a nightly job imports it per source from the HR or leave system: the person, the first and last day, and whether it starts or ends at midday. Agnes stores what the source sends, a history or a plan ahead, and never a reason, a type of leave, a comment or an approval status. An absence is the record; what People shows from it is Away.
 _Avoid_: leave, vacation, holiday, time off, out of office (each names a kind of absence Agnes does not store)
 
 **Away**:
@@ -2290,16 +2318,20 @@ Processes written in a declarative language, stored as Artifacts, checked before
 A process written in the Agnes workflow language: a goal, a trigger, bindings and steps. It is a kind of Artifact, so it has versions, sharing and comments. Agents decide freely inside a step; the shape of the process and its goal are fixed by the definition. It is not an Agent Task and not a Report action.
 _Avoid_: Flow, pipeline, automation, playbook
 
-**Instance Workflow**:
+**Service Workflow**:
 A Workflow owned by the Agnes system identity rather than by a person; admins operate it for the whole instance. It runs as Agnes, and its only authority is to start the one service app Job Grant names, which runs with its service account's current rights. While only `agent_workflows_engine` is on, it is the only kind of Workflow anyone sees, and only admins see it.
-_Avoid_: System workflow, admin workflow, global workflow
+_Avoid_: Instance workflow, system workflow, admin workflow, global workflow
+
+**Built-in job**:
+A job Agnes runs on its own schedule to keep the instance working, such as data refresh, knowledge packaging, the memory loop or a nightly prune: one row of the scheduler, set by the server's configuration, not by a person. Admins see each one read-only on the Service workflows tab with its schedule, last run and last failure; a failing one that watches its own outcome also reports a Service problem notification. It is not a Service Workflow, which admins create and operate.
+_Avoid_: Internal job, scheduler row, system job, cron job
 
 **Transient Error**:
-A workflow error whose code says its cause is temporary: the upstream or the job runner is down, the job failed or timed out, an action switch is off. An Instance Workflow keeps its schedule through it and admins get one alert per outage.
+A workflow error whose code says its cause is temporary: the upstream or the job runner is down, the job failed or timed out, an action switch is off. A Service Workflow keeps its schedule through it and admins get one alert per outage.
 _Avoid_: Retryable error, soft failure
 
 **Lasting Error**:
-A workflow error whose code says a person has to fix something: a revoked permission, a changed job or service account. An error without a known code counts as lasting. It pauses an Instance Workflow at once and alerts the admins.
+A workflow error whose code says a person has to fix something: a revoked permission, a changed job or service account. An error without a known code counts as lasting. It pauses a Service Workflow at once and alerts the admins.
 _Avoid_: Permanent error, hard failure, fatal error
 
 **Delay after the previous run**:
@@ -2307,7 +2339,7 @@ A Workflow schedule (`after <N>m`) that starts the next run N minutes after the 
 _Avoid_: Interval (that counts from activation), cooldown
 
 **Job Grant**:
-The one service app job an Instance Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
+The one service app job a Service Workflow may start, set by an admin and bound to the app's service account at that moment. Revoking it, or a change of the app's service account, stops new runs.
 _Avoid_: Job permission, job binding
 
 **Connected Tool Step**:
@@ -2632,7 +2664,7 @@ _Avoid_: Status (that word is the editorial label), enabled, entitlement
 A person's own persistent machine that their agents work in.
 
 **Computer**:
-A person's own persistent machine their agents work in, with its own files, browser and Docker. Every agent has its own computer by default, created on its first run and named after it; several agents share one only when their owner assigns them to it, and **My computer** is the owner's own, used by conversations without an agent. Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
+A person's own persistent machine their agents work in, with its own files, browser and Docker. A person's agents share one computer by default, **My computer**, created the first time one of them needs it; an agent gets a computer of its own only when its owner asks for one, within the number of computers an admin lets a person have (one by default). Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
 _Avoid_: Desk, sandbox, VM (as the user-facing name), Hibernated (the API's word for Asleep), Delete (for Remove)
 
 **Take control**:

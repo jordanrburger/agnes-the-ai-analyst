@@ -5,11 +5,7 @@ import { ApiError } from '../../api/errors'
 import { AppLink, KindTile, Note } from '../../patterns'
 import { undoErrorCode, type ConversationalAgentsClient } from '../conversational-agents/api'
 import type { CreatedAgentResult } from './createdAgentResult'
-import {
-  AGENT_CREATED_MESSAGE,
-  AGENT_DELETED_MESSAGE,
-  tellParent,
-} from '../agent-conversation/model'
+import { useAgentConversationHost } from '../agent-conversation/host'
 import { toast } from '../../patterns/toast'
 import { reloadRail, sameOriginParent } from './railBridge'
 
@@ -63,6 +59,9 @@ export const CreatedAgentLink = ({
 }) => {
   const queryClient = useQueryClient()
   const parent = sameOriginParent()
+  const currentHost = useAgentConversationHost()
+  const host = useRef(currentHost)
+  host.current = currentHost
   const section = useRef<HTMLElement>(null)
   const settled = useRef(false)
   const [phase, setPhase] = useState<Phase>('live')
@@ -76,8 +75,8 @@ export const CreatedAgentLink = ({
     void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
     void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] })
     reloadRail()
-    tellParent({ type: AGENT_CREATED_MESSAGE, agentId: agent.agentId })
-  }, [queryClient, agent.agentId])
+    host.current?.onAgentCreated()
+  }, [queryClient])
 
   useEffect(() => {
     refresh()
@@ -102,7 +101,7 @@ export const CreatedAgentLink = ({
     try {
       await client.undo(agent.agentId)
       settled.current = true
-      tellParent({ type: AGENT_DELETED_MESSAGE, agentId: agent.agentId })
+      host.current?.onAgentDeleted(agent.agentId)
       setPhase('undone')
       refresh()
     } catch (error) {

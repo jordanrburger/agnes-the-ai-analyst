@@ -2276,6 +2276,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
         return
+    from src.artifacts.search_models import TEMPLATE_MIN_ARTIFACTS_MAX
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
     for part in ("embeddings", "reranker"):
@@ -2296,6 +2297,34 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
                         "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment."
                     ),
                 },
+            )
+    if "nearby_min_score" in section and section["nearby_min_score"] is not None:
+        try:
+            floor = float(section["nearby_min_score"])
+        except (TypeError, ValueError):
+            floor = -1.0
+        if not 0.0 <= floor <= 1.0:
+            raise HTTPException(status_code=422, detail="search.nearby_min_score must be a number from 0 to 1")
+    if "nearby_template_similarity" in section and section["nearby_template_similarity"] is not None:
+        try:
+            similar = float(section["nearby_template_similarity"])
+        except (TypeError, ValueError):
+            similar = -1.0
+        if isinstance(section["nearby_template_similarity"], bool) or not 0.8 <= similar <= 0.99:
+            raise HTTPException(
+                status_code=422, detail="search.nearby_template_similarity must be a number from 0.8 to 0.99"
+            )
+    if "nearby_template_min_artifacts" in section and section["nearby_template_min_artifacts"] is not None:
+        raw = section["nearby_template_min_artifacts"]
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, int | str)
+            or not str(raw).strip().isdigit()
+            or not 2 <= int(raw) <= TEMPLATE_MIN_ARTIFACTS_MAX
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"search.nearby_template_min_artifacts must be a whole number from 2 to {TEMPLATE_MIN_ARTIFACTS_MAX}",
             )
     reranker = section.get("reranker")
     template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
@@ -7450,6 +7479,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with word matching only. Read on every call."
             ),
         },
+        "nearby_min_score": {
+            "kind": "float",
+            "default": 0.65,
+            "hint": (
+                "Lowest score, 0 to 1, a Nearby artifacts result needs to be shown: the share of the source "
+                "it covers, or a section's similarity when one section is compared. Read on every call."
+            ),
+        },
+        "nearby_template_similarity": {
+            "kind": "float",
+            "default": 0.9,
+            "hint": (
+                "How similar, 0.8 to 0.99, two sections must be to count as copies of the same template text. "
+                "Section text starts with its document's title, so copies rarely reach 0.95. Read on every "
+                "indexing run."
+            ),
+        },
+        "nearby_template_min_artifacts": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "In how many other artifacts a section needs a near-identical copy to count as template text, "
+                "which Nearby artifacts then ignores. From 2 to 2000. Read on every indexing run."
+            ),
+        },
     },
     "capabilities": {
         "help_counts": {
@@ -7669,23 +7723,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "disk_gb": {"kind": "int", "default": 20, "hint": "Disk per computer, in GiB. Read on every call."},
         "max_running": {
             "kind": "int",
-            "default": 5,
-            "hint": "Computers running at once on the instance; a start beyond it is refused. Read on every call.",
+            "default": 0,
+            "hint": (
+                "Host-safety cap: computers running at once on the instance, counted over everyone; 0 means no cap. "
+                "A start beyond it is refused, and a conversation that needed it runs in a temporary sandbox and "
+                "says why. Read on every call."
+            ),
         },
         "max_per_owner": {
             "kind": "int",
-            "default": 10,
+            "default": 1,
             "hint": (
-                "Computers one person may have, their agents' computers included; an agent whose owner is at the "
-                "limit works on the owner's My computer. Read on every call."
+                "Computers one person may have, their agents' computers included. Agents share their owner's "
+                "computer; a second one isolates agents from each other. People over the limit keep their "
+                "computers but cannot add one. Read on every call."
             ),
         },
         "pool_min_free_gb": {
             "kind": "int",
             "default": 5,
             "hint": (
-                "Free space, in GiB, the host's storage pool keeps; below it no new agent computer is created and "
-                "the agent works on its owner's My computer. Read on every call."
+                "Free space, in GiB, the host's storage pool keeps; below it no computer of an agent's own is "
+                "created and asking for one is refused. Read on every call."
             ),
         },
         "idle_stop_minutes": {
@@ -8333,7 +8392,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 60,
             "hint": (
-                "Minutes since the last successful run of an instance workflow after which admins get a second, "
+                "Minutes since the last successful run of a service workflow after which admins get a second, "
                 "escalation alert while it keeps failing or stays paused. At least 1; default 60. Read on every "
                 "watcher check."
             ),
@@ -8435,7 +8494,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "How many days to keep the detail of finished workflow runs before the daily "
-                "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
+                "retention-prune sweep deletes them. Empty: runs of service workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
                 "0 = keep forever, and a number below 7 counts as 7. Open runs, each workflow's newest 50 runs and "
                 "its newest successful run stay, and every "
@@ -9686,6 +9745,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "default": _SENSITIVITY_DEFAULTS.http_retries,
                             "hint": "Retries on 429, 5xx and network errors, with backoff. Clamped 0-10.",
                         },
+                        "gzip": {
+                            "kind": "bool",
+                            "default": _flag_default_path(("session_analysis", "sensitivity", "http", "gzip"), False),
+                            "hint": "Compress each request with gzip (Content-Encoding: gzip). Turn on only when "
+                            "the service accepts it.",
+                        },
                     },
                 },
                 "actions": {
@@ -9846,16 +9911,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "failure_issues": {
             "kind": "object",
             "hint": (
-                "Files recurring tool failures and capability gaps as issue reports in "
-                "/admin/issues, mirrored to the support tracker when one is configured. A daily "
-                "job, no LLM calls. Nothing happens until `enabled` above is on too."
+                "Files recurring platform and tool failures as issue reports in /admin/issues, "
+                "mirrored to the support tracker when one is configured. A daily job, no LLM calls. "
+                "Runs whenever session analysis is on."
             ),
             "fields": {
-                "enabled": {
-                    "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "failure_issues", "enabled"), False),
-                    "hint": "Off by default. The scheduler registers the daily job within about a minute of turning this on.",
-                },
                 "min_conversations": {
                     "kind": "int",
                     "default": 3,
@@ -10151,8 +10211,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "item_kind": "string",
             "default": [],
             "hint": (
-                "Names of the groups that keep their own knowledge, read while the memory_group_scoped_knowledge "
-                "switch is on. Knowledge from someone in exactly one reaches only that group; someone in several "
+                "Names of the groups that keep their own knowledge. Knowledge from someone in exactly one reaches "
+                "only that group; someone in several "
                 "waits for a person; someone in none stays organization-wide, and admins are told. A name that "
                 "matches no group makes that knowledge wait for a person. Read at the start of each improvement run."
             ),
@@ -12026,7 +12086,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Workflows work without being visible: the engine, schedules, actions and signed "
                 "triggers run while agent_workflows is off. Non-admins get 404 on every workflow "
-                "surface; admins see only instance workflows and cannot create one. OFF by default. "
+                "surface; admins see only service workflows and cannot create one. OFF by default. "
                 "Read on every request."
             ),
         },
@@ -12375,6 +12435,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
+        "texting_style": {
+            "kind": "bool",
+            "default": _flag_default("features", "texting_style", False),
+            "hint": (
+                "Agents talk like a colleague texting: short messages per turn, each a bubble that arrives whole in "
+                "the web chat, one pulsing status line in the agent's words while it works, and no list of "
+                "finished steps. OFF by default. Takes effect on the next conversation and the next page load."
+            ),
+        },
         "inline_agent_output": {
             "kind": "bool",
             "default": _flag_default("features", "inline_agent_output", False),
@@ -12514,6 +12583,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
             ),
         },
+        "connect_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "connect_page", False),
+            "hint": (
+                "Shows the Use <brand> in your AI tool page at /connect, points the Help menu, the Getting "
+                "started checklist and a new person's first sign-in at it, and stops the welcome tour starting "
+                "by itself. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "sharepoint_scope_load": {
             "kind": "bool",
             "default": _flag_default("features", "sharepoint_scope_load", False),
@@ -12606,14 +12684,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "When a conversation is captured again after the person kept working, proposal evidence from the "
                 "earlier capture is re-pointed, kept by its quote, or withdrawn, and one conversation never leaves "
                 "two evidence rows on a proposal. OFF by default. Takes effect on the next capture."
-            ),
-        },
-        "memory_group_scoped_knowledge": {
-            "kind": "bool",
-            "default": _flag_default("features", "memory_group_scoped_knowledge", False),
-            "hint": (
-                "Groups listed under Groups that keep their own knowledge keep it: new knowledge from a member "
-                "reaches only that group. ON by default. Takes effect on the next run of the improvement agent."
             ),
         },
         "agent_instruction_proposals": {
@@ -15590,6 +15660,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it is ignored; reading web pages in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
     ),
+    ("features", "data_app_in_agnes_view"): (
+        "it is ignored; opening an app inside Agnes is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
+    ),
+    ("features", "app_nav_pins"): (
+        "it is ignored; pinning an app to the left menu is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
+    ),
     ("features", "workflow_phone_calls"): (
         "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
@@ -15605,6 +15683,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ),
     ("features", "memory_curator_tools"): (
         "it is ignored; domain curators have their review tools on every instance. Send null to remove a leftover value."
+    ),
+    ("features", "memory_group_scoped_knowledge"): (
+        "it is ignored; groups listed under corporate_memory_v2.knowledge_groups keep their own knowledge on every "
+        "instance. Send null to remove a leftover value."
     ),
     ("features", "keboola_export_full_refresh"): ("it is ignored. Send null to remove a leftover value."),
     ("features", "vertex_request_labels"): (
@@ -15704,6 +15786,10 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("chat", "vertex_background_default"): (
         "it is ignored; chat on Vertex AI always runs the command line's background work on the latest Haiku "
         "while chat.vertex_background_model is blank. Send null to remove a leftover value."
+    ),
+    ("session_analysis", "failure_issues", "enabled"): (
+        "it is ignored; session analysis files recurring failures as issue reports wherever session_analysis is on. "
+        "Send null to remove a leftover value."
     ),
     ("extraction", "facts", "batch_by_default"): (
         "it is ignored; fact extraction uses the Anthropic Batches API wherever extraction.facts.transport is not "

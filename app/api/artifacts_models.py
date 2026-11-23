@@ -532,6 +532,22 @@ class ArtifactListItem(ArtifactDetail):
     )
 
 
+class ArtifactSearchStats(_Out):
+    dimensions: int = Field(description="Numbers in the vector the search turned the query into.")
+    candidates: int = Field(description="Results the meaning and word ranking found together, before paging.")
+    reread: int | None = Field(
+        default=None, description="Results the re-ranking model reordered; absent when it did not run."
+    )
+    vectors_compared: int | None = Field(
+        default=None,
+        description=(
+            "Section vectors of the whole instance the query was compared with, rounded down to two significant "
+            "digits; absent below 100 vectors and when the instance ranks in its database and does not compare them all."
+        ),
+    )
+    compare_ms: float | None = Field(default=None, description="Time that comparison took, with vectors_compared.")
+
+
 class ArtifactListResponse(_Out):
     data: list[ArtifactListItem]
     total: int
@@ -552,6 +568,10 @@ class ArtifactListResponse(_Out):
             "it is not configured, failed or ran out of time and the results keep the order of the meaning and word "
             "ranking combined."
         ),
+    )
+    search_stats: ArtifactSearchStats | None = Field(
+        default=None,
+        description="Only with search_mode semantic: what this search did, for showing it to the reader.",
     )
     partial: bool | None = Field(
         default=None,
@@ -1680,6 +1700,85 @@ class ArtifactLinksResponse(_Out):
     related: list[ArtifactLinkItem]
     references: list[ArtifactLinkItem]
     referenced_by: list[ArtifactLinkItem]
+
+
+class ArtifactNearbyOpen(_Out):
+    tool: Literal["artifact_page_section_read", "artifact_page_read", "artifact_read"] = Field(
+        description="The read tool that opens the matched place: the exact Page section when its id is known, "
+        "otherwise the Page or the home document, where the snippet says what to look for."
+    )
+    artifact_id: str
+    page_id: str | None = None
+    section_id: str | None = None
+
+
+class ArtifactNearbyPair(_Out):
+    source_heading: str = Field(description="Heading path of the matched section of the source; empty without one.")
+    source_page_id: str | None = Field(
+        default=None, description="The source section's Page; null for the home document."
+    )
+    heading: str = Field(description="Heading path of the matched section of the result; empty without one.")
+    page_id: str | None = Field(default=None, description="The result section's Page; null for the home document.")
+    snippet: str = Field(description="The start of the result section as plain text, at most 240 characters.")
+    open: ArtifactNearbyOpen
+
+
+class ArtifactNearbyTopPair(_Out):
+    source_heading: str = Field(description="Last part of the source section's heading path; empty without one.")
+    heading: str = Field(description="Last part of the result section's heading path; empty without one.")
+
+
+class ArtifactNearbyExplanation(_Out):
+    coverage_pct: int = Field(
+        description="The score as a whole percentage, 0 to 100; at section level the section similarity."
+    )
+    top_pair: ArtifactNearbyTopPair | None = Field(default=None, description="The strongest matched pair.")
+    shared_terms: list[str] = Field(
+        description="Up to 6 lower-case words or two-word phrases found in both sides of the matched pairs, "
+        "excluding stopwords, numbers and words of the titles and headings, most frequent first; may be empty."
+    )
+    sentence: str = Field(description="One English sentence built from the three fields above.")
+
+
+class ArtifactNearbyItem(_Out):
+    artifact_id: str
+    title: str
+    page_id: str | None = Field(default=None, description="The Page compared, at Page and section level.")
+    page_title: str | None = None
+    score: float = Field(
+        description="Share of the source covered by the result, 0 to 1, weighted by section length. "
+        "Directional, and not a probability of a duplicate."
+    )
+    matched: int = Field(description="How many source sections found a close section in the result.")
+    already_linked: bool = Field(description="A reference or related link already joins the two artifacts.")
+    pairs: list[ArtifactNearbyPair]
+    explanation: ArtifactNearbyExplanation = Field(
+        description="Why the result is close, computed from the matched sections without calling a model."
+    )
+
+
+class ArtifactNearbySource(_Out):
+    artifact_id: str
+    page_id: str | None = None
+    heading: str | None = None
+
+
+class ArtifactNearbyIndex(_Out):
+    status: Literal["ok", "not_configured", "pending", "model_changed", "not_indexable", "deadline", "unavailable"]
+    reason: str | None = None
+    partial: bool = Field(
+        description="Some artifacts you may read were left out because their index is stale or built "
+        "with another model."
+    )
+
+
+class ArtifactNearbyResponse(_Out):
+    level: Literal["artifact", "page", "section"]
+    source: ArtifactNearbySource
+    index: ArtifactNearbyIndex
+    data: list[ArtifactNearbyItem]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 class ArtifactRelatedCreated(_Out):

@@ -92,6 +92,7 @@ from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
 from app.chat.card_answers import Answered, CardAnswers, mark_sending
+from app.chat.card_inbox import ChatCardInbox
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -101,7 +102,7 @@ from app.chat.config import (
     sandbox_rails_url,
 )
 from app.chat.context_clear import is_clear_command
-from app.chat.document_links import attach_document_urls
+from app.chat.document_links import apply_document_claim_urls, resolve_document_claim_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
@@ -113,7 +114,12 @@ from app.chat.message_parts import (
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
-from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.provider import (
+    RUNNER_UNREACHABLE_RC,
+    SandboxCapacityError,
+    SandboxHandle,
+    SandboxProvider,
+)
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -126,6 +132,7 @@ from app.chat.session_status import (
     read_executing_turn,
     session_counts_toward_cap,
 )
+from app.chat.sources import RECORD_KINDS
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -279,12 +286,52 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 COMPUTER_SANDBOX_PREFIX = "computer:"
-COMPUTER_FALLBACK_NOTICE = (
-    "Your computer is unavailable right now, so this conversation runs in a temporary sandbox "
-    "without its files and services."
-)
+
+
+def computer_fallback_notice(message: str) -> str:
+    return (
+        "This conversation runs in a temporary sandbox, not in the person's computer, so the computer's files "
+        f"and services are not here. The person sees this in the chat: {message}"
+    )
+
 
 _CRASH_PUMP_DRAIN_SEC = 5.0
+
+_DOCUMENT_LINK_BUDGET_SEC = 2.0
+
+
+def _drop_unresolved_claims(sources: dict[str, Any]) -> None:
+    claims = sources.get("claims")
+    if isinstance(claims, list):
+        sources["claims"] = [
+            c
+            for c in claims
+            if not (isinstance(c, dict) and (c.get("kind") == "artifact" or c.get("kind") in RECORD_KINDS))
+        ]
+
+
+def _owner_by_email(user_email: str) -> dict | None:
+    return users_repo().get_by_email(user_email)
+
+
+async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: str) -> dict | None:
+    deadline = time.monotonic() + _DOCUMENT_LINK_BUDGET_SEC
+    owner = await asyncio.to_thread(_owner_by_email, user_email)
+    if not owner:
+        return None
+    try:
+        urls = await asyncio.wait_for(
+            asyncio.to_thread(resolve_document_claim_urls, sources, owner, None, deadline),
+            timeout=max(deadline - time.monotonic(), 0.0),
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            "document link resolution exceeded %.1fs; sending the frame without links", _DOCUMENT_LINK_BUDGET_SEC
+        )
+        return owner
+    apply_document_claim_urls(sources, urls)
+    return owner
+
 
 # How many times a spawn may free a slot and try again before giving up
 # (`_spawn_with_capacity_reclaim`). Each attempt reclaims exactly one
@@ -316,6 +363,28 @@ _ROUTING_LEASE_TTL_SEC = 180
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
+_CRASH_LOG_KINDS = frozenset(
+    {
+        "runner_exception",
+        "context_exhausted",
+        "human_input_timeout",
+        "turn_idle_timeout",
+        "model_unavailable",
+        "subprocess_crashed",
+        "server_restarting",
+        "delivery_failed",
+        "copilot_error",
+        "budget_exhausted",
+        "run_budget_exhausted",
+        "task_yielded",
+        "engine_error",
+        "engine_session_unusable",
+        "engine_question_failed",
+        "engine_approval_failed",
+        "rate_limited",
+        "turn_paused",
+    }
+)
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -877,8 +946,8 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
     def __init__(self, chat_id: str) -> None:
         self.chat_id = chat_id
         super().__init__(
-            "Plugin access for this conversation has changed or its runtime snapshot cannot be verified. "
-            "Its history and saved files remain readable; start a new conversation to continue with current plugin access."
+            "This conversation can't continue because its plugins could not be matched to your current plugin access. "
+            "Its history and saved files remain readable; start a new conversation to keep working."
         )
 
 
@@ -1708,6 +1777,13 @@ def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | No
     return None
 
 
+def _outstanding_turn_ids(live: LiveSession) -> list[str]:
+    turns = list(live.turns_undone)
+    if live.turn_in_flight and live.turn_id and live.turn_id not in turns:
+        turns.append(live.turn_id)
+    return turns
+
+
 def _executing_turn_id(live: LiveSession) -> str | None:
     """The turn ``live``'s runner is executing: the oldest delivered turn
     whose ``done`` has not come back (``LiveSession.turns_undone``). With
@@ -1985,6 +2061,7 @@ class ChatManager:
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
+        self._card_inbox = ChatCardInbox()
         self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
@@ -6244,19 +6321,39 @@ class ChatManager:
                 return False
         return session.relay_protocol_version in (RELAY_PROTOCOL_VERSION, COPILOT_ROUTING_PROTOCOL_VERSION)
 
-    async def _require_retained_marketplace_snapshot(self, session: ChatSession | None) -> None:
+    async def _marketplace_snapshot_stale(self, session: ChatSession, sandbox_id: str | None) -> bool:
+        from app.chat.workdir import MarketplaceSnapshotStale
+
+        try:
+            await asyncio.to_thread(self._workdir_mgr.require_session_marketplace_snapshot, session, sandbox_id)
+        except MarketplaceSnapshotStale as exc:
+            logger.info("session plugins: %s for %s; replacing its sandbox", exc, session.id)
+            return True
+        except Exception as exc:
+            logger.warning("session plugins: snapshot check refused %s: %s", session.id, exc)
+            raise SessionPluginsChanged(session.id) from exc
+        return False
+
+    async def _retained_marketplace_snapshot_stale(self, session: ChatSession | None) -> bool:
         if (
             session is None
             or not session.sandbox_id
             or self._is_kai_session(session)
             or is_action_mode_session(session)
-            or not (self._workdir_mgr._data_dir / "native_runtime" / f"{session.id}.json").is_file()
         ):
-            return
-        try:
-            await asyncio.to_thread(self._workdir_mgr.require_session_marketplace_snapshot, session, session.sandbox_id)
-        except Exception as exc:
-            raise SessionPluginsChanged(session.id) from exc
+            return False
+        if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
+            return False
+        if session.is_co_session or self._is_computer_session(None, session):
+            logger.warning(
+                "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
+            )
+            raise SessionPluginsChanged(session.id)
+        return True
+
+    def _retire_native_refs(self, chat_id: str) -> None:
+        self._revoke_native_tickets(chat_id)
+        self._repo.clear_sandbox_ref(chat_id)
 
     async def _resume_live(self, live: LiveSession) -> None:
         try:
@@ -6306,7 +6403,6 @@ class ChatManager:
                 # waiting for the lock — nothing left to do.
                 return
             session = self._repo.get_session(live.chat_id)
-            await self._require_retained_marketplace_snapshot(session)
             if session is not None and session.relay_protocol_version in (4, 5):
                 live.expected_runner_protocol = session.relay_protocol_version
                 live.fixed_credentials_ready.clear()
@@ -6315,11 +6411,19 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
+            plugins_refusal: SessionPluginsChanged | None = None
+            try:
+                plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+            except SessionPluginsChanged as exc:
+                plugins_stale, plugins_refusal = False, exc
             await self._durable.renew_for_resume(live)
+            if plugins_refusal is not None:
+                raise plugins_refusal
             handoff = self._foreign_runtime_ref(session) if session is not None else None
             if (
                 session is None
                 or handoff is not None
+                or plugins_stale
                 or not self._is_current_protocol(session)
                 or self._action_resume_rejected(session)
                 or getattr(session, "channel_thread_id", None)
@@ -6334,6 +6438,8 @@ class ChatManager:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
@@ -6351,13 +6457,6 @@ class ChatManager:
                 return
             import time as _t
 
-            if self._current_runtime() == "docker" and not is_action_mode_session(session):
-                try:
-                    await asyncio.to_thread(
-                        self._workdir_mgr.require_session_marketplace_snapshot, session, session.sandbox_id
-                    )
-                except Exception as exc:
-                    raise SessionPluginsChanged(session.id) from exc
             try:
                 handle = await self._runtime_for_session(live).provider.resume(
                     sandbox_id=session.sandbox_id,
@@ -6685,7 +6784,6 @@ class ChatManager:
         return True
 
     async def _resume_from_row(self, session: ChatSession) -> LiveSession | None:
-        await self._require_retained_marketplace_snapshot(session)
         # Post-restart companion: validated BEFORE any reconnect (B6). On
         # refusal nothing is resumed, nothing is registered. The validated
         # profile is kept to re-materialize the overlay into the resumed
@@ -6701,7 +6799,8 @@ class ChatManager:
             lambda: self._prepare_resume_persona(prepared_session, slug, context),
             threaded=True,
         )
-        if await self._durable.prepare(session.id) is not None:
+        prepared = await self._durable.prepare(session.id)
+        if prepared is not None:
             refreshed = self._repo.get_session(session.id)
             if refreshed is None:
                 raise SessionNotFound(session.id)
@@ -6716,6 +6815,27 @@ class ChatManager:
             refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
+            elif _requires_verified_retirement(session):
+                refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
+                if refreshed is None:
+                    return None
+                session = refreshed
+            return await self._spawn_live(session)
+        plugins_refusal: SessionPluginsChanged | None = None
+        try:
+            plugins_stale = await self._retained_marketplace_snapshot_stale(session)
+        except SessionPluginsChanged as exc:
+            plugins_stale, plugins_refusal = False, exc
+        await self._durable.renew_prepared(session.id, prepared)
+        if plugins_refusal is not None:
+            raise plugins_refusal
+        if plugins_stale:
+            from app.chat.critical_threads import critical_thread
+
+            refs_cleared = await self._destroy_old_sandbox(session)
+            await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
+            if not refs_cleared:
+                await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
                 refreshed = await asyncio.to_thread(self._repo.get_session, session.id)
                 if refreshed is None:
@@ -6751,13 +6871,6 @@ class ChatManager:
 
         emails = []
         native_workspace = self._is_kai_session(session) is not True
-        if native_workspace and not is_action_mode_session(session):
-            try:
-                await asyncio.to_thread(
-                    self._workdir_mgr.require_session_marketplace_snapshot, session, session.sandbox_id
-                )
-            except Exception as exc:
-                raise SessionPluginsChanged(session.id) from exc
         if session.is_co_session:
             parts = self._repo.get_session_participants(session.id)
             emails = [p.user_email for p in parts if p.left_at is None]
@@ -7164,6 +7277,7 @@ class ChatManager:
         hanging on frames that will never arrive — this process has no way
         to forward them to the new owner), and forget the LiveSession.
         """
+        self._card_inbox.cards_retired(live)
         self._live.pop(chat_id, None)
         self._drop_run_dispatch(chat_id)
         live.state = SessionState.DEAD
@@ -7692,6 +7806,10 @@ class ChatManager:
 
         if tool_search_enabled():
             env["AGNES_TOOL_SEARCH"] = "1"
+        if getattr(self._config, "harness", "claude-code") != "copilot" and self._is_kai_session(session) is not True:
+            spawn_model = await asyncio.to_thread(runner_model, getattr(session, "agent_id", None))
+            if spawn_model:
+                env[runner.RUNNER_MODEL_ENV] = spawn_model
         if is_action_mode_session(session):
             require_enforcing_provider(self._runtime_for_session(session).provider)
             validate_action_session(session)
@@ -7825,6 +7943,7 @@ class ChatManager:
             )
             from app.chat.workspace_prompt import computer_rail
 
+            self.__dict__.get("_computer_fallbacks", {}).pop(session.id, None)
             self._computer_notices[session.id] = computer_rail(
                 server_url,
                 browser=bool(browser),
@@ -7848,6 +7967,8 @@ class ChatManager:
             or self._current_runtime() != "docker"
         ):
             return None
+        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
+            return None
         from src.computers import service as computers_service
         from src.computers.errors import ComputerError
 
@@ -7865,19 +7986,30 @@ class ChatManager:
             if raise_resolver_errors:
                 raise
             logger.warning("computer lookup failed for %s", session.id, exc_info=True)
-        except Exception:
+        except Exception as exc:
             logger.warning("computer lookup failed for %s; using the docker sandbox", session.id, exc_info=True)
+            if raise_resolver_errors:
+                raise ComputerError(500, "computer_lookup_failed", "The computer could not be looked up.") from exc
         return None
 
     async def _computer_fallback(self, session: ChatSession, computer_id: str | None, code: str) -> None:
+        from src.computers.service import fallback_message
+
         logger.warning("computer unavailable for %s (%s); falling back to docker", session.id, code)
-        self._computer_notices[session.id] = COMPUTER_FALLBACK_NOTICE
+        message = await asyncio.to_thread(fallback_message, code)
+        self._computer_notices[session.id] = computer_fallback_notice(message)
+        self.__dict__.setdefault("_computer_fallbacks", {})[session.id] = (code, message)
         await asyncio.to_thread(
             write_audit,
             user_email=session.user_email,
             action="computer.fallback",
             details={"session_id": session.id, "computer_id": computer_id, "reason": code},
         )
+
+    async def _tell_computer_fallback(self, live: LiveSession) -> None:
+        told = self.__dict__.get("_computer_fallbacks", {}).pop(live.chat_id, None)
+        if told is not None:
+            await self._broadcast(live, {"type": "computer_fallback", "reason": told[0], "message": told[1]})
 
     def _file_stager(self, handle):
         """An ``async (path, data) -> None`` staging callable for ``handle``,
@@ -8446,6 +8578,105 @@ class ChatManager:
             values = cached[1]
         return logins.scrub_data(frame, values) if values else frame
 
+    def _stamp_assistant_sources(self, live: LiveSession, frame: dict) -> tuple[list[Any], list[Any]]:
+        prior_tool_calls: list[Any] = []
+        prior_tool_results: list[Any] = []
+        recent_messages = self._repo.list_recent_messages(live.chat_id)
+        prior_parts: list[Any] = strip_prior_parts(recent_messages)
+        for earlier_message in reversed(recent_messages):
+            extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
+        frame["sources"] = sources_verdict(
+            frame.get("content", "") or "",
+            prior_tool_calls + (frame.get("tool_calls") or []),
+            prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
+            chat_id=live.chat_id,
+        ).to_dict()
+        attach_card(frame["sources"], frame.get("content", "") or "")
+        attach_cant_help(frame["sources"], frame.get("content", "") or "")
+        return recent_messages, prior_parts
+
+    def _stamp_assistant_artifacts(
+        self,
+        live: LiveSession,
+        frame: dict,
+        owner: dict | None,
+        recent_messages: list[Any],
+        prior_parts: list[Any],
+    ) -> None:
+        if declares_records(frame["sources"]):
+            self._attach_record_sources(live, frame["sources"])
+        turn_parts = frame.get("parts")
+        subject_ref = None
+        session_row = None
+        frame["artifacts"] = []
+        with derivation_guard(live.chat_id, "live frame", sources=frame["sources"]):
+            if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
+                session_row = self._repo.get_session(live.chat_id)
+                subject_ref = getattr(session_row, "profile_subject_id", None)
+            turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
+            if (
+                subject_ref
+                or grounded_target_of(turn_user_text) is not None
+                or declares_artifacts(frame["sources"])
+                or has_artifact_uses(turn_parts)
+                or any(has_artifact_uses(p) for p in prior_parts)
+            ):
+                if owner is None:
+                    owner = users_repo().get_by_email(live.user_email)
+                if session_row is None:
+                    session_row = self._repo.get_session(live.chat_id)
+                identity: Any = content_principal(session_row, owner) if owner else None
+                if identity is not None:
+                    cache = ArtifactResolver(identity)
+                    attach_artifact_sources(
+                        frame["sources"],
+                        turn_parts,
+                        identity,
+                        cache=cache,
+                        user_text=turn_user_text,
+                        prior_parts=prior_parts,
+                        content=frame.get("content"),
+                        subject_ref=subject_ref,
+                    )
+                    frame["artifacts"] = conversation_artifacts(
+                        [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
+                    )
+                else:
+                    drop_artifact_claims(frame["sources"])
+
+    async def _stamp_assistant_frame(self, live: LiveSession, frame: dict) -> None:
+        frame["parts"] = build_message_parts(live.turn_buffer)
+        frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
+        try:
+            recent_messages, prior_parts = await asyncio.to_thread(self._stamp_assistant_sources, live, frame)
+        except Exception:
+            logger.warning(
+                "assistant frame sources failed for chat %s; sending the answer unstamped", live.chat_id, exc_info=True
+            )
+            frame.pop("sources", None)
+            frame["artifacts"] = []
+            return
+        owner: dict | None = None
+        try:
+            if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
+                owner = await _resolve_document_links_off_loop(frame["sources"], live.user_email)
+        except Exception:
+            logger.warning(
+                "assistant frame document links failed for chat %s; sending the answer without links",
+                live.chat_id,
+                exc_info=True,
+            )
+        try:
+            await asyncio.to_thread(self._stamp_assistant_artifacts, live, frame, owner, recent_messages, prior_parts)
+        except Exception:
+            logger.warning(
+                "assistant frame artifact stamping failed for chat %s; dropping artifact and record claims",
+                live.chat_id,
+                exc_info=True,
+            )
+            _drop_unresolved_claims(frame["sources"])
+            frame["artifacts"] = []
+
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
         handle = live.handle
@@ -8615,181 +8846,7 @@ class ChatManager:
                 # ``live.pending_confirmation is frame`` for the same race.
                 live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
-                # Stamp provenance BEFORE the fan-out, so the live turn and a
-                # later reload of the same thread agree — `GET
-                # /sessions/{id}/messages` recomputes the identical verdict
-                # from the identical pair. Both derive it rather than store it
-                # (see app/chat/sources.py); this is the only place the pair
-                # exists before it reaches a sink.
-                #
-                # The calls come from the turn buffer, NOT from the frame: the
-                # runner emits each tool call as its own `tool_call` frame and
-                # its final `assistant_message` carries only content/tokens/
-                # model, so `frame.get("tool_calls")` was always None and every
-                # declared source was judged unsupported — an amber UNVERIFIED
-                # badge on correct answers, which teaches readers to ignore the
-                # badge. The buffer is the right source: it holds this turn's
-                # frames and is cleared right after this message is persisted,
-                # so it is exactly the set of calls that produced this answer.
-                # Persisting the same list is what makes the reload path agree
-                # — it recomputes from `m.tool_calls`, which was being stored
-                # as None for the same reason. (Devin Review on this PR.)
-                #
-                # Trimmed to `{tool, args}` rather than stored as whole
-                # frames: the rest of a frame is transport envelope
-                # (`type`, `frame_seq`, ids) that no reader wants, and this
-                # list is persisted on the message row, so the envelope
-                # would be dead weight on every assistant message forever.
-                # It is also the shape `chat.js::formatToolCall` already
-                # expects, and the shape `verify()` serialises into its
-                # haystack.
-                # The turn's ORDERED shape: text and tool entries in the
-                # sequence they arrived, with each tool's result folded onto
-                # the entry where its call already sits. That is what lets a
-                # reloaded conversation keep prose and tool cards interleaved,
-                # and a replayed card show its real outcome instead of only a
-                # name (#1504). `tool_calls` below is now its positionless
-                # projection, derived from the same source so the two cannot
-                # disagree about which calls a turn made — it stays on the
-                # frame and the row for readers that predate `parts` (the
-                # transcript export, the sources verdict, `verify()`'s
-                # haystack) and for rows written before schema v123.
-                frame["parts"] = build_message_parts(live.turn_buffer)
-                frame["tool_calls"] = parts_to_tool_calls(frame["parts"])
-                # Results as well as calls: a document's name only ever
-                # appears in what a tool RETURNED (see `verify`), so a
-                # citation judged on `tool_calls` alone could never verify.
-                # They ride the verdict, not the row — `parts` already
-                # persists them once.
-                #
-                # Nor is this turn's own activity the whole record: a
-                # follow-up answered from context the model already holds,
-                # with no new tool call, must still see what an EARLIER turn
-                # in this same chat ran — otherwise a document read and
-                # verified two messages ago reads as unverified the moment
-                # the model stops re-fetching it (TEAG-216). None of it is
-                # THIS message — `append_message` below has not run yet.
-                #
-                # `list_recent_messages`, NOT `list_messages`: past 500
-                # messages the latter's oldest-first `LIMIT` returns the
-                # OLDEST 500, nowhere near this turn, so a long chat would
-                # fold in ancient history and miss every turn that actually
-                # precedes this one (Devin Review on this PR). Reversed back
-                # to chronological order for the fold, which only cares
-                # about presence, not position.
-                prior_tool_calls: list[Any] = []
-                prior_tool_results: list[Any] = []
-                # Every earlier assistant turn's ordered `parts` too, for the
-                # conversation-level artifact roles below (#2983) — off the
-                # same read, no second repository call, but ONE ROW FEWER
-                # than the verdict fold: the strip's window is
-                # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
-                # reload counts it (`_artifact_history`), so the live path
-                # takes the newest window-1 prior rows (review on #3017).
-                recent_messages = self._repo.list_recent_messages(live.chat_id)
-                prior_parts: list[Any] = strip_prior_parts(recent_messages)
-                for earlier_message in reversed(recent_messages):
-                    extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
-                frame["sources"] = sources_verdict(
-                    frame.get("content", "") or "",
-                    prior_tool_calls + (frame.get("tool_calls") or []),
-                    prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
-                    chat_id=live.chat_id,
-                ).to_dict()
-                attach_card(frame["sources"], frame.get("content", "") or "")
-                attach_cant_help(frame["sources"], frame.get("content", "") or "")
-                # A `document:` claim's ref is a filename, not a stable id
-                # (see app/chat/document_links.py) — resolving it to a real
-                # `/library/{slug}/f/{file_id}` link needs a DB lookup scoped
-                # to what THIS session's owner can access, so it happens here
-                # rather than inside the pure `sources_verdict` computation.
-                # Skipped entirely when there is no document claim to resolve
-                # (`attach_document_urls`'s own guard) and again here when the
-                # owner row is gone (a deleted account mid-session).
-                owner: dict | None = None
-                if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
-                    owner = users_repo().get_by_email(live.user_email)
-                    if owner:
-                        attach_document_urls(frame["sources"], owner)
-                if declares_records(frame["sources"]):
-                    self._attach_record_sources(live, frame["sources"])
-                # The artifacts this answer was BUILT from, and what the whole
-                # conversation has done to which artifact (#2983) — both
-                # derived from the tool record, never from the model's text
-                # (see app/chat/artifact_sources.py). `has_artifact_uses` is
-                # pure, so a turn (and a conversation) that never touched an
-                # artifact pays no lookup. `artifacts` is the aggregate AS OF
-                # this message; `GET /sessions/{id}/messages` stamps the same
-                # list on the conversation's last assistant row so a reload
-                # draws the identical strip.
-                #
-                # Resolved for the SESSION'S IDENTITY, not for the owner
-                # (review on PR E and #3017): one stamped frame goes
-                # to every sink and into the replay stream, so the
-                # artifacts resolve for whatever authority this session's
-                # content is delivered under — the participants' grant
-                # INTERSECTION for a co-drive session, a scoped agent's
-                # authority for an agent session — the same answer every
-                # other content-delivery seam takes from
-                # `app.chat.session_identity.content_principal`, which
-                # returns the owner only for a plain solo session. A
-                # participant (or an agent) that cannot read artifact X
-                # never learns its title from the owner's frame. An
-                # unresolvable identity is the fail-closed `None`: the
-                # model's own `artifact:` claims are dropped, `[]` is
-                # stamped, and each reader's own reload (per caller) fills
-                # the chips in.
-                #
-                # Two rules hold whether or not the turn ran an artifact
-                # tool. The model's declared `artifact:` claims NEVER leave
-                # raw: a reader sees one only after the reader-scoped
-                # resolution in `attach_artifact_sources` (which also drops
-                # what the reader cannot open) — so a turn with declared
-                # claims and no tool use is resolved too, and a failure
-                # drops them. And the strip is ALWAYS stamped, an empty
-                # list included: the client clears it on `[]`, so an
-                # artifact whose last use left the window disappears live
-                # exactly as it does on reload. The derivation is fail-soft
-                # (`derivation_guard`): a parsing bug costs this frame its
-                # chips, never the answer.
-                turn_parts = frame.get("parts")
-                subject_ref = None
-                session_row = None
-                frame["artifacts"] = []
-                with derivation_guard(live.chat_id, "live frame", sources=frame["sources"]):
-                    if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
-                        session_row = self._repo.get_session(live.chat_id)
-                        subject_ref = getattr(session_row, "profile_subject_id", None)
-                    turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
-                    if (
-                        subject_ref
-                        or grounded_target_of(turn_user_text) is not None
-                        or declares_artifacts(frame["sources"])
-                        or has_artifact_uses(turn_parts)
-                        or any(has_artifact_uses(p) for p in prior_parts)
-                    ):
-                        if owner is None:
-                            owner = users_repo().get_by_email(live.user_email)
-                        if session_row is None:
-                            session_row = self._repo.get_session(live.chat_id)
-                        identity: Any = content_principal(session_row, owner) if owner else None
-                        if identity is not None:
-                            cache = ArtifactResolver(identity)
-                            attach_artifact_sources(
-                                frame["sources"],
-                                turn_parts,
-                                identity,
-                                cache=cache,
-                                user_text=turn_user_text,
-                                prior_parts=prior_parts,
-                                content=frame.get("content"),
-                                subject_ref=subject_ref,
-                            )
-                            frame["artifacts"] = conversation_artifacts(
-                                [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
-                            )
-                        else:
-                            drop_artifact_claims(frame["sources"])
+                await self._stamp_assistant_frame(live, frame)
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so
@@ -8958,7 +9015,9 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype in ("approval_request", "question_request"):
-                self._push.card_pending(live, frame, self._turn_actor_email(live, live.turn_sender_email))
+                card_recipient = self._turn_actor_email(live, live.turn_sender_email)
+                self._push.card_pending(live, frame, card_recipient)
+                self._card_inbox.card_pending(live, frame, card_recipient)
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -9689,6 +9748,7 @@ class ChatManager:
             await append_frame(live.chat_id, frame)
         self._push.card_resolved(live, frame)
         if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+            self._card_inbox.card_resolved(live, frame)
             self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
@@ -9836,8 +9896,14 @@ class ChatManager:
             await self._save_crashed_lifetime(
                 live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
             )
+            self._log_runner_crash_detail(live)
             if self._shutting_down:
                 return
+            job_bound_at_crash = [
+                turn
+                for turn in _outstanding_turn_ids(live)
+                if self._agent_job_turns.get(live.chat_id, turn) is not None
+            ]
             self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
             if runner_outage:
                 live.restart_count += 1
@@ -9859,16 +9925,9 @@ class ChatManager:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
+                if holds_repository_lease:
                     await self._end_headless_waiters(live)
-                # Given up on respawning: whatever turn was in flight ends
-                # here, with no ``done`` and no teardown to follow, so this
-                # is the only chance to stop the rail row pulsing — and, for
-                # the same reason, the only chance to end that turn's span
-                # and close its `agent_runs` row. Both live solely in this
-                # `LiveSession`, which nothing reads again after this
-                # return. Unlike a pause, this turn is not continuing
-                # anywhere, so it is a real failure.
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
@@ -9877,7 +9936,7 @@ class ChatManager:
                 # to make — and with it no redelivery, which is what would
                 # otherwise have closed a turn still in flight on its way to
                 # opening the replacement.
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone")
                 return
             try:
                 # A companion whose binding no longer holds ENDS here: no
@@ -9887,23 +9946,30 @@ class ChatManager:
             except CompanionRefused as refused:
                 await self._broadcast(live, companion_refusal_frame(refused.reason))
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if refreshed_dir is not None:
                 session_dir = refreshed_dir
+            durably_tracked = live.durable_turns if self._durable.active(live) else set()
+            settled_by_recovery = [
+                turn for turn in _outstanding_turn_ids(live) if turn in durably_tracked or turn in job_bound_at_crash
+            ]
             try:
                 session = await self._recover_runner_before_respawn(live)
             except ChatTurnQuiescing:
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 self._publish_status(live, outcome="error", state="idle")
                 return
             if session is None:
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                await self._end_turn_lost_with_runner(live, "runner_gone", keep_partial=True)
                 self._publish_status(live, outcome="error", state="idle")
                 return
+            if settled_by_recovery:
+                await self._end_turn_lost_with_runner(live, "runner_lost", turn_ids=settled_by_recovery)
+                self._publish_status(live, outcome="error", state="idle")
             if await self._refuse_cancelled_respawn(live.chat_id, sandbox_id=session.sandbox_id, live=live):
                 return
             if self._shutting_down:
@@ -9928,10 +9994,10 @@ class ChatManager:
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
                 live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
-                self._publish_status(live, outcome="error", state="idle")
                 if runner_outage:
                     await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
+                await self._end_turn_lost_with_runner(live, "runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
                 raise
             await self._install_runner(live, new_handle, fresh_runner=True)
             live.tool_set_fingerprint = tool_fingerprint
@@ -9968,6 +10034,45 @@ class ChatManager:
             with contextlib.suppress(ChatTurnQuiescing):
                 await self._redeliver_pending_question(live)
             # Loop back to wait on the new handle.
+
+    async def _end_turn_lost_with_runner(
+        self, live: LiveSession, reason: str, *, turn_ids: list[str] | None = None, keep_partial: bool = False
+    ) -> None:
+        lost = turn_ids if turn_ids is not None else _outstanding_turn_ids(live)
+        head = lost[0] if lost else None
+        self._close_turn(live, {"type": "done"}, turn_id=head, reason=reason)
+        if not keep_partial:
+            for turn_id in lost:
+                if turn_id in live.turns_undone:
+                    live.turns_undone.remove(turn_id)
+                live.deferred_turn_opens.pop(turn_id, None)
+            if live.turn_in_flight:
+                self._note_turn_outcome(live, "error")
+            live.turn_in_flight = False
+            self._record_answer_ended(live, head)
+            live.turn_buffer.clear()
+            live.live_activity = None
+            publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
+        for turn_id in lost:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, turn_id)
+            if turn_id != head:
+                with contextlib.suppress(Exception):
+                    await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "turn_id": turn_id})
+            try:
+                await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED, "turn_id": turn_id})
+            except Exception:
+                logger.warning(
+                    "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
+                )
+
+    def _log_runner_crash_detail(self, live: LiveSession) -> None:
+        kind = str(live.turn_error_kind or "")
+        logger.warning(
+            "session %s: crashed runner's last error kind: %s",
+            live.chat_id,
+            (kind if kind in _CRASH_LOG_KINDS else "unknown") if kind else "none",
+        )
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
         """Emit one ``chat.message`` usage event per user chat turn.
@@ -10303,6 +10408,7 @@ class ChatManager:
             if live.handle is not handle:
                 raise ValueError("session runtime changed during verification")
         except Exception as exc:
+            logger.warning("session plugins: snapshot check refused %s: %s", live.chat_id, exc)
             raise SessionPluginsChanged(live.chat_id) from exc
 
     async def _deliver_local_user_message(
@@ -10585,6 +10691,7 @@ class ChatManager:
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
+                    await self._tell_computer_fallback(live)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
                     await self._consume_agent_posts(live.chat_id, posts_consumed_upto)
@@ -10686,16 +10793,18 @@ class ChatManager:
                 original_text,
                 self._turn_actor_email(live, sender_email),
             )
-        if not live.turn_in_flight:
-            live.turn_buffer.clear()
-            live.live_activity = None
-            live.unpaired_approvals.clear()
-            live.unpaired_timeout_actions.clear()
-            live.turn_interrupted_notice_persisted = False
-        live.turn_in_flight = True
-        live.turn_started_mono = time.monotonic()
+        if queued_turn_id is None or queued_turn_id in live.turns_undone:
+            if not live.turn_in_flight:
+                live.turn_buffer.clear()
+                live.live_activity = None
+                live.unpaired_approvals.clear()
+                live.unpaired_timeout_actions.clear()
+                live.turn_interrupted_notice_persisted = False
+            live.turn_in_flight = True
+            live.turn_started_mono = time.monotonic()
         live.last_activity = datetime.now(UTC)
-        live.state = SessionState.ACTIVE
+        if live.state not in (SessionState.DEAD, SessionState.PAUSED):
+            live.state = SessionState.ACTIVE
         # The single funnel every delivery path shares (direct send, the
         # role-split inbound consumer, the post-respawn redelivery) — so one
         # call here is what tells a rail row anywhere that this conversation
@@ -10833,6 +10942,7 @@ class ChatManager:
         ]
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
+            self._card_inbox.card_retired(live, frame_type, str(request_id))
             self._card_answers.card_closed(live.chat_id, str(request_id))
 
     def _runs_here(self, chat_id: str) -> bool:
@@ -14598,6 +14708,7 @@ class ChatManager:
         self._known_protocol_sessions.discard(chat_id)
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
+        self.__dict__.get("_computer_fallbacks", {}).pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the

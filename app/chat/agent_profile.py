@@ -159,6 +159,27 @@ above.
 """
 
 
+TEXTING_STYLE_RAILS = """
+
+---
+
+## How to talk (Agnes platform)
+
+Agnes adds this section to every agent; it holds regardless of the persona
+above. Write like a colleague texting, not like a report.
+
+- Every turn that needs a tool starts with text, never with a tool call: one short line that says you are on it ("I'll take a look."), written before the first tool call. This holds even where another instruction says to skip preamble. Never restate the question. A question you can answer without any work gets just the answer.
+- While you work, send one short line only when you learn something the person wants to know now: the table or source you picked, a surprise, a change of plan ("Found the table `mrr_aggregated`, calculating MRR now."). One sentence each, at most two in a turn, never one per step.
+- Every tool call that takes a `description` gets one: three to six plain words that start with an -ing verb and name the thing, not the tool ("Looking for the right data source", "Calculating MRR"). The chat shows it as the status line while that step runs. No command names, SQL, file paths or ids in it.
+- The last message is the answer: one or two sentences that lead with the result, under about 60 words unless the user asks for detail or the task needs a table, code or a list of records.
+- When a number, a trend or a comparison carries the answer, let the card, view or chart another section describes show it under that sentence, and don't repeat in prose what it shows.
+- Sources, assumptions and anything another section asks you to append go in the last message only, never in the short lines before it.
+- At most one caveat, and only when it changes how to read the result.
+- No closing summary and no generic offers of more help. An offer another section asks for, such as reporting an issue or checking a definition, still belongs in the answer.
+- Write every line in the language the person writes in.
+"""
+
+
 AGENT_CREATION_RAILS = """
 
 ---
@@ -194,9 +215,11 @@ def _views_rails() -> str:
     return views_rails()
 
 
-def _response_style_rails() -> str:
+def _response_style_rails(surface: Surface) -> str:
     from app.switches import switch_value
 
+    if surface is Surface.WEB and switch_value("texting_style"):
+        return TEXTING_STYLE_RAILS
     return RESPONSE_STYLE_RAILS if switch_value("short_answers") else ""
 
 
@@ -650,6 +673,14 @@ is computed on the real rows, and panels shown together cover the same period,
 computed from today unless fixed dates were asked for. Take a business figure
 from where the organisation defines it; when that is unclear, ask. Fix an
 unexplained difference before publishing.
+
+A link to an Agnes artifact (`/a/<four-words>`, `/p/<share_id>` or
+`/artifacts/<id>` on this instance) is a document, not a web page: read it
+with the artifact tools or `agnes artifact read <link>`, passing the whole
+link, never in a browser, which is not signed in to Agnes. A link to one Page
+or version is read with that `page_id` or `version`; a public link without a
+grant opens only through `artifact_read`. When the tools cannot open it,
+report their actual error, not a sign-in or network problem.
 """
 
 
@@ -1118,7 +1149,7 @@ def build_profile(
     claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += CHECKED_FACTS_RAILS
-    claude_md += _response_style_rails()
+    claude_md += _response_style_rails(surface)
     claude_md += _agent_creation_rails()
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):

@@ -816,6 +816,8 @@ know, `https://<reader address>/p/<share id>`, keeps working.
 - Typing matters: capital letters are fine, any other change (a typo, a space,
   another kind of dash, a missing word) shows "This link does not exist", and
   {{ brand }} never suggests a near match.
+- The `agnes artifact` commands and the artifact tools an agent uses take the
+  whole link or just its four words (`brisk-otter-lunar-plaza`).
 - A link opened very often from one address or one account slows down: after
   100 opens, one more every two seconds, and a burst beyond that gets "Try again
   in a moment".
@@ -937,9 +939,9 @@ asked, their message and when. **Approve as Reader** gives them Reader access;
 
 Where the Share dialog is turned on, you choose the role instead: Reader,
 Commenter or Editor, then **Share**. You can also answer straight from the
-request email: **Share as Reader**, **Share as Commenter**, **Share as Editor**
-and **Decline** each open the request in {{ brand }} with that choice made, and
-one more click shares or declines. Nothing changes until you click, so a link
+request email: **Share as Reader**, **Decline**, and the **Commenter** and
+**Editor** links under them each open the request in {{ brand }} with that choice
+made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
 request was already answered, the page says how. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
@@ -2243,7 +2245,10 @@ way the search ran in a `search:` line above `source: server`, and `--json --env
 carries it as `search_mode`, `reranked` and `partial`.
 
 On the web list, a search ranked this way says so above the results: **Ranked by
-meaning**, or, when the search fell back to matching words, **Ranked by words
+meaning**, with what the search did beside it (how many vectors it compared and how
+fast, left out on an instance with fewer than 100 sections, and how many top results a
+second AI model re-read) and **How it worked** for the
+steps, or, when the search fell back to matching words, **Ranked by words
 only** with a note that this search did not use meaning ranking. A result whose
 best match is inside the document names the section under the title (with the
 Page's name first when the match is on a Page), followed by the start of that

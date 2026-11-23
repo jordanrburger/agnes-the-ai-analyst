@@ -356,14 +356,18 @@ def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_scree
     assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
 
 
-def test_an_agents_computer_is_created_on_start_and_shown_with_its_source(world):
+def test_an_agent_starts_its_owners_computer_and_shows_its_source(world):
     base = "/api/v1/agents/mine/computer"
     before = world.http.get(base, headers=world.owner).json()
     assert (before["computer"], before["source"]) == (None, "owner_default")
     started = world.http.post(f"{base}/start", headers=world.owner)
     assert started.status_code == 200, started.text
     body = started.json()
-    assert (body["computer"]["name"], body["computer"]["status"], body["source"]) == ("Mine", "running", "own")
+    assert (body["computer"]["name"], body["computer"]["status"], body["source"]) == (
+        "My computer",
+        "running",
+        "owner_default",
+    )
     assert body["view_path"] == body["computer"]["view_path"]
     shown = world.http.get(base, headers=world.owner).json()
     assert (shown["computer"]["id"], shown["computer"]["ready"]) == (body["computer"]["id"], True)

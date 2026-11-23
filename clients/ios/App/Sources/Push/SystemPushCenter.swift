@@ -56,6 +56,7 @@ extension PushRegistrar {
       system: SystemPushCenter(),
       makeBackend: { session in session.originURL.map { AgnesAPI(origin: $0, token: session.token) } },
       store: PushBindingKeychain(),
-      environment: PushEnvironment.current)
+      environment: PushEnvironment.current,
+      badges: GuardedBadgeStore.appGroup())
   }
 }

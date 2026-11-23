@@ -193,6 +193,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
+from src.models.nav_pins import NavPin
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -665,6 +666,7 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "HomePin",
+    "NavPin",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",
