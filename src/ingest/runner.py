@@ -187,7 +187,7 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     embedded = False
     try:
         vectors = embed_chunks(chunks, lambda: _live_corpus_id(file_id))
-        if vectors is not None and len(vectors) == len(rows):
+        if vectors is not None:
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
             embedded = True

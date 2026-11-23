@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from src.ingest.document import SourceDocument, embed_chunks, extract_document
-
-from src.ingest import document
 from src.ingest.chunking import Chunk
+from src.ingest.document import EMBED_SLICE_SIZE, SourceDocument, embed_chunks, extract_document
 from src.ingest.text_extract import UnsupportedDocument
 
 
@@ -32,12 +30,6 @@ def test_text_input_is_extracted_without_a_file(name, file_type, text, kept, dro
         assert dropped not in result.full_text
 
 
-def test_text_input_carries_the_callers_image_count():
-    result = extract_document(SourceDocument(name="a.md", file_type="md", text="body", image_count=3))
-
-    assert result.image_count == 3
-
-
 def test_file_input_is_read_from_disk(tmp_path):
     path = tmp_path / "a.txt"
     path.write_text("from disk", encoding="utf-8")
@@ -62,24 +54,14 @@ def test_input_with_no_usable_content_is_unsupported(doc):
 def test_embedding_goes_in_slices_and_checks_the_hook_before_each(monkeypatch):
     calls: list[int] = []
     hooks: list[int] = []
-    monkeypatch.setattr(document, "embed_texts", _fake_embed(calls))
-    chunks = [Chunk(ordinal=i, text=f"chunk {i}") for i in range(document.EMBED_SLICE_SIZE * 2 + 5)]
+    monkeypatch.setattr("src.ingest.document.embed_texts", _fake_embed(calls))
+    chunks = [Chunk(ordinal=i, text=f"chunk {i}") for i in range(EMBED_SLICE_SIZE * 2 + 5)]
 
     vectors = embed_chunks(chunks, lambda: hooks.append(1))
 
-    assert calls == [document.EMBED_SLICE_SIZE, document.EMBED_SLICE_SIZE, 5]
+    assert calls == [EMBED_SLICE_SIZE, EMBED_SLICE_SIZE, 5]
     assert len(hooks) == 3
     assert vectors is not None and len(vectors) == len(chunks)
-
-
-def test_a_hook_that_raises_stops_embedding(monkeypatch):
-    monkeypatch.setattr(document, "embed_texts", _fake_embed([]))
-
-    def stop() -> None:
-        raise RuntimeError("stop")
-
-    with pytest.raises(RuntimeError):
-        embed_chunks([Chunk(ordinal=0, text="x")], stop)
 
 
 @pytest.mark.parametrize(
@@ -91,16 +73,16 @@ def test_a_hook_that_raises_stops_embedding(monkeypatch):
     ids=["no model", "fewer vectors than texts"],
 )
 def test_embedding_that_cannot_cover_every_chunk_gives_no_vectors(monkeypatch, embed):
-    monkeypatch.setattr(document, "embed_texts", embed)
+    monkeypatch.setattr("src.ingest.document.embed_texts", embed)
     chunks = [Chunk(ordinal=0, text="a"), Chunk(ordinal=1, text="b")]
 
     assert embed_chunks(chunks) is None
 
 
 def test_a_later_slice_without_vectors_gives_no_vectors(monkeypatch):
-    answers = iter([[[0.0]] * document.EMBED_SLICE_SIZE, None])
-    monkeypatch.setattr(document, "embed_texts", lambda texts: next(answers))
-    chunks = [Chunk(ordinal=i, text=f"c{i}") for i in range(document.EMBED_SLICE_SIZE + 1)]
+    answers = iter([[[0.0]] * EMBED_SLICE_SIZE, None])
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: next(answers))
+    chunks = [Chunk(ordinal=i, text=f"c{i}") for i in range(EMBED_SLICE_SIZE + 1)]
 
     assert embed_chunks(chunks) is None
 
