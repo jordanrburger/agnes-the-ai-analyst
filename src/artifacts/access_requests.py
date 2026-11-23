@@ -469,6 +469,17 @@ def get_for_decider(request_id: str, user: Any) -> dict:
     }
 
 
+def data_outcome_for(row: dict, user: Any) -> dict | None:
+    from src.artifacts.share_plan import prospective_reader_outcome
+
+    if row.get("status") != "pending":
+        return None
+    artifact = _artifacts().get(row["artifact_id"])
+    if artifact is None or not _may_grant(artifact, user):
+        return None
+    return prospective_reader_outcome(artifact, str(row["requester_user_id"]))
+
+
 def approve(request_id: str, decider: Any, level: str = REQUEST_LEVEL) -> dict:
     from app.api.sharing import add_artifact_user_grant
     from src.repositories import users_repo

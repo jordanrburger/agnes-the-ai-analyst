@@ -1757,6 +1757,45 @@
         "title": "AccessRequestCreated",
         "type": "object"
       },
+      "AccessRequestDataOutcome": {
+        "properties": {
+          "blockers": {
+            "description": "What stops the live data for everyone who can open the artifact.",
+            "items": {
+              "$ref": "#/components/schemas/ShareDataBlocker"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "data": {
+            "description": "What the requester would get from the live data if the request were approved now.",
+            "enum": [
+              "will_see_data",
+              "needs_data_approval",
+              "blocked",
+              "no_shared_data"
+            ],
+            "title": "Data",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AccessRequestDataOutcome",
+        "type": "object"
+      },
       "AccessRequestDecided": {
         "properties": {
           "artifact_id": {
@@ -1867,6 +1906,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "data_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestDataOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pending requests the caller may approve; null otherwise."
+          },
           "decided_at": {
             "anyOf": [
               {
@@ -1945,6 +1995,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "data_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestDataOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pending requests the caller may approve; null otherwise."
           },
           "decided_at": {
             "anyOf": [
@@ -145600,6 +145661,12 @@
             "description": "Artifacts only: groups to stop sharing with, on both grant layers (plain read and Commenter/Editor). Unlike an omission from group_ids, this also removes a group outside the caller's own groups that an Admin or a previous owner added \u2014 an owner may always take access away. A group may not be both here and in group_ids/levels (422 conflicting_group). Ignored for every other resource type.",
             "title": "Remove Group Ids"
           },
+          "skip_uncovered": {
+            "default": false,
+            "description": "Artifacts only: leave out the changes that would give more access to a person the live-data account may not serve, save everything else and list them in outcomes and not_added. Such a person keeps the stored role and end. A group, everyone or an unknown email still refuses the whole request. Omitted: one such person refuses the whole request with 409 audience_exceeded.",
+            "title": "Skip Uncovered",
+            "type": "boolean"
+          },
           "users": {
             "anyOf": [
               {
@@ -146676,6 +146743,50 @@
         "title": "Share",
         "type": "object"
       },
+      "ShareDataBlocker": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "description": "What stops the live data for everyone who can open the artifact.",
+            "enum": [
+              "account",
+              "owner",
+              "group",
+              "everyone",
+              "public_link",
+              "person"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ShareDataBlocker",
+        "type": "object"
+      },
       "ShareEndOut": {
         "properties": {
           "ended": {
@@ -146694,6 +146805,261 @@
           "ended"
         ],
         "title": "ShareEndOut",
+        "type": "object"
+      },
+      "ShareOutcomeRequest": {
+        "properties": {
+          "group_ends_at": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxProperties": 500,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Ends At"
+          },
+          "group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Ids"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 500,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels"
+          },
+          "remove_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Group Ids"
+          },
+          "users": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareOutcomeUser"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Users"
+          }
+        },
+        "title": "ShareOutcomeRequest",
+        "type": "object"
+      },
+      "ShareOutcomeResponse": {
+        "properties": {
+          "blockers": {
+            "description": "What would stop the live data for everyone after the save. Covers this request and the saved link settings, not link settings still being edited.",
+            "items": {
+              "$ref": "#/components/schemas/ShareDataBlocker"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/SharePersonOutcome"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "enum": [
+                  "audience_exceeded",
+                  "unknown_user"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the save would be refused as a whole even with skip_uncovered; null when it would not.",
+            "title": "Refused"
+          },
+          "share_generation": {
+            "description": "The share_generation this answer was computed from.",
+            "title": "Share Generation",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "share_generation"
+        ],
+        "title": "ShareOutcomeResponse",
+        "type": "object"
+      },
+      "ShareOutcomeUser": {
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "title": "Email",
+            "type": "string"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this person's access ends: an ISO 8601 instant with an offset, in the future. Omitted = leave the stored end untouched; null = remove it. A date alone or a time without an offset is 422 invalid_access_end.",
+            "title": "Ends At"
+          },
+          "level": {
+            "description": "\"read\"|\"contribute\"|\"manage\", or \"reader\"|\"commenter\"|\"editor\"",
+            "title": "Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "level"
+        ],
+        "title": "ShareOutcomeUser",
+        "type": "object"
+      },
+      "SharePersonOutcome": {
+        "properties": {
+          "data": {
+            "description": "What the person gets from the live data once the rest is saved.",
+            "enum": [
+              "will_see_data",
+              "needs_data_approval",
+              "blocked",
+              "not_possible",
+              "no_shared_data"
+            ],
+            "title": "Data",
+            "type": "string"
+          },
+          "disposition": {
+            "description": "apply: the change is saved. skip: it is left out and the stored access stays. unchanged: nothing to change.",
+            "enum": [
+              "apply",
+              "skip",
+              "unchanged"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "effective_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role the person holds after the save; null when they hold none.",
+            "title": "Effective Level"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "not_covered | artifact_blocked | account_unavailable | access_ended | unknown_user | owner",
+            "title": "Reason"
+          },
+          "requested_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Level"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the email is not an active person's account.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "disposition",
+          "data"
+        ],
+        "title": "SharePersonOutcome",
         "type": "object"
       },
       "SharePointAccessRefreshJob": {
@@ -147847,6 +148213,21 @@
             "description": "Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
             "title": "Audience"
           },
+          "blockers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareDataBlocker"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with skip_uncovered: what stops the live data for everyone.",
+            "title": "Blockers"
+          },
           "declined": {
             "anyOf": [
               {
@@ -147910,6 +148291,36 @@
               }
             ],
             "title": "Locked Groups"
+          },
+          "not_added": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with skip_uncovered: ids of the people left out, who hold no access here.",
+            "title": "Not Added"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SharePersonOutcome"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with skip_uncovered: what happened to each person named.",
+            "title": "Outcomes"
           },
           "pending_group_ids": {
             "items": {
@@ -181007,7 +181418,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -287500,6 +287911,81 @@
         "summary": "Register Site",
         "tags": [
           "sharepoint"
+        ]
+      }
+    },
+    "/api/sharing/artifact/{artifact_id}/outcome": {
+      "post": {
+        "description": "Who would get the artifact's live data if this sharing were saved; nothing is written.\n\nOwner or admin, like the save itself (`404` for anyone else, before any\nemail is looked up). The body is the same desired state as `PUT\n/api/sharing/artifact/{id}`, with at most 200 people. The answer is for\n`skip_uncovered` and is advisory: the save checks everything again. It\ncovers the saved link settings and the artifact's saved live-data account,\nand never names a person's groups or the groups the account may serve.\n`429` past 30 checks a minute per person, across artifacts.",
+        "operationId": "check_artifact_share_outcome_api_sharing_artifact__artifact_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareOutcomeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Artifact Share Outcome",
+        "tags": [
+          "sharing"
         ]
       }
     },

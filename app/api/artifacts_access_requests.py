@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _translate
+from app.api.sharing import ShareDataBlocker
 from app.auth.dependencies import require_person_credential
 from app.cursor import MAX_OFFSET
 from app.switches import switch_value
@@ -39,6 +40,16 @@ class AccessRequester(BaseModel):
     email: str | None = None
 
 
+class AccessRequestDataOutcome(BaseModel):
+    data: Literal["will_see_data", "needs_data_approval", "blocked", "no_shared_data"] = Field(
+        description="What the requester would get from the live data if the request were approved now."
+    )
+    reason: str | None = None
+    blockers: list[ShareDataBlocker] = Field(
+        default_factory=list, description="What stops the live data for everyone who can open the artifact."
+    )
+
+
 class AccessRequestItem(BaseModel):
     id: str
     artifact_id: str
@@ -48,6 +59,9 @@ class AccessRequestItem(BaseModel):
     status: RequestStatus
     created_at: datetime
     decided_at: datetime | None = None
+    data_outcome: AccessRequestDataOutcome | None = Field(
+        default=None, description="Pending requests the caller may approve; null otherwise."
+    )
 
 
 class AccessRequestDetail(AccessRequestItem):
@@ -158,7 +172,7 @@ def list_access_requests(
         rows = access_requests.list_requests(user, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"items": [_item(r) for r in rows]}
+    return {"items": [{**_item(r), "data_outcome": access_requests.data_outcome_for(r, user)} for r in rows]}
 
 
 @router.get("/mine", response_model=AccessRequestMine)
@@ -212,7 +226,11 @@ def get_access_request(
         row = access_requests.get_for_decider(request_id, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {**_item(row), "granted_level": row.get("granted_level")}
+    return {
+        **_item(row),
+        "granted_level": row.get("granted_level"),
+        "data_outcome": access_requests.data_outcome_for(row, user),
+    }
 
 
 class AccessRequestDecision(BaseModel):

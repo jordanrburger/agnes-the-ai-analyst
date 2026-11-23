@@ -19455,6 +19455,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sharing/artifact/{artifact_id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["check_artifact_share_outcome_api_sharing_artifact__artifact_id__outcome_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sharing/groups": {
         parameters: {
             query?: never;
@@ -28214,6 +28230,11 @@ export interface components {
             id: string;
             status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
         };
+        AccessRequestDataOutcome: {
+            blockers?: components["schemas"]["ShareDataBlocker"][];
+            data: "will_see_data" | "needs_data_approval" | "blocked" | "no_shared_data";
+            reason?: string | null;
+        };
         AccessRequestDecided: {
             artifact_id: string;
             created_at: string;
@@ -28230,6 +28251,7 @@ export interface components {
             artifact_id: string;
             artifact_title?: string | null;
             created_at: string;
+            data_outcome?: components["schemas"]["AccessRequestDataOutcome"] | null;
             decided_at?: string | null;
             granted_level?: string | null;
             id: string;
@@ -28241,6 +28263,7 @@ export interface components {
             artifact_id: string;
             artifact_title?: string | null;
             created_at: string;
+            data_outcome?: components["schemas"]["AccessRequestDataOutcome"] | null;
             decided_at?: string | null;
             id: string;
             message: string;
@@ -49442,6 +49465,7 @@ export interface components {
                 [key: string]: string;
             } | null;
             remove_group_ids?: string[] | null;
+            skip_uncovered: boolean;
             users?: components["schemas"]["ShareUser"][] | null;
         };
         SetUpdate: {
@@ -49602,9 +49626,45 @@ export interface components {
             private_excluded: number;
             stops: components["schemas"]["ShareStop"][];
         };
+        ShareDataBlocker: {
+            id?: string | null;
+            kind: "account" | "owner" | "group" | "everyone" | "public_link" | "person";
+            name?: string | null;
+        };
         ShareEndOut: {
             ended: boolean;
             ends_at: string;
+        };
+        ShareOutcomeRequest: {
+            group_ends_at?: {
+                [key: string]: string | null;
+            } | null;
+            group_ids?: string[] | null;
+            levels?: {
+                [key: string]: string;
+            } | null;
+            remove_group_ids?: string[] | null;
+            users?: components["schemas"]["ShareOutcomeUser"][] | null;
+        };
+        ShareOutcomeResponse: {
+            blockers?: components["schemas"]["ShareDataBlocker"][];
+            people?: components["schemas"]["SharePersonOutcome"][];
+            refused?: ("audience_exceeded" | "unknown_user") | null;
+            share_generation: number;
+        };
+        ShareOutcomeUser: {
+            email: string;
+            ends_at?: string | null;
+            level: string;
+        };
+        SharePersonOutcome: {
+            data: "will_see_data" | "needs_data_approval" | "blocked" | "not_possible" | "no_shared_data";
+            disposition: "apply" | "skip" | "unchanged";
+            effective_level?: string | null;
+            email?: string | null;
+            reason?: string | null;
+            requested_level?: string | null;
+            user_id?: string | null;
         };
         SharePointAccessRefreshJob: {
             connection_id: string;
@@ -49780,6 +49840,7 @@ export interface components {
         };
         ShareStateResponse: {
             audience?: string | null;
+            blockers?: components["schemas"]["ShareDataBlocker"][] | null;
             declined?: components["schemas"]["DeclinedShareOut"][] | null;
             group_ends?: {
                 [key: string]: components["schemas"]["ShareEndOut"];
@@ -49789,6 +49850,8 @@ export interface components {
                 [key: string]: string;
             } | null;
             locked_groups?: components["schemas"]["LockedGroupOut"][] | null;
+            not_added?: string[] | null;
+            outcomes?: components["schemas"]["SharePersonOutcome"][] | null;
             pending_group_ids?: string[];
             resource_id: string;
             resource_type: string;
@@ -119664,6 +119727,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RemoveSiteResult"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_artifact_share_outcome_api_sharing_artifact__artifact_id__outcome_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareOutcomeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareOutcomeResponse"];
                 };
             };
             401: {

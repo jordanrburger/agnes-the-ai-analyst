@@ -4611,7 +4611,14 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.share.update",
         "mutation",
         "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
-        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
+        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails; skipped: ids and "
+        "reasons of the people a partial save left out).",
+    ),
+    "artifact.share.outcome_check": AuditEvent(
+        "artifact.share.outcome_check",
+        "read",
+        "Someone who may share an artifact checked who would get its live data under a sharing they were preparing. "
+        "Nothing was changed (params: people, skipped, blockers — counts only, never emails).",
     ),
     "artifact.access.ended": AuditEvent(
         "artifact.access.ended",

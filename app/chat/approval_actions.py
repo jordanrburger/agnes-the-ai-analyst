@@ -453,6 +453,8 @@ def _share(ctx: _Ctx) -> None:
     if ctx.has("ends_at"):
         ends_at = ctx.get("ends_at")
         ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    if ctx.get("skip_uncovered") is True:
+        ctx.note("People whom the artifact's live-data account may not serve are left out; the rest is saved.")
     if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
     elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
