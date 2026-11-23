@@ -1510,7 +1510,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream the policy has nothing to
   choose from, so a deployment without replicas still sends every request to
-  the same backend with the same retry settings.
+  the same upstream address with the same retry settings.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
