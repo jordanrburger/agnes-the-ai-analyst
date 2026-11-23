@@ -16,11 +16,13 @@ stays there while you work: opening a step's panel never moves or hides it.
 gets narrower instead of being covered, and the step's panel then opens left of
 it; **Dock the designer at the bottom** moves it back. Drag its edge to make it
 taller or wider (or focus the edge and use the arrow keys). Your browser
-remembers where you put it and how big it was. You can minimize it back to
+remembers where you put it and how big it was, and fits it to a smaller window;
+in a window too narrow for both, it docks at the bottom. You can minimize it back to
 **Ask the designer** and close it. On a phone it opens over the whole screen.
 
 The designer sees what you are working on: your unsaved changes and the step
-you have open. While a step is open, its header shows **About:** and the step's
+you have open. While you edit a step (its panel open on the newest version, not
+on a run or an older version), its header shows **About:** and the step's
 title. A message that names no step, or says "this step", is about that one.
 Clear the chip with its × to ask about the whole workflow instead; it comes back
 when you open another step. Opening a step only tells the designer where you
