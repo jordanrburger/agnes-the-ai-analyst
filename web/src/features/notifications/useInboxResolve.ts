@@ -103,7 +103,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
   const refresh = useCallback(() => void refreshAgentData(queryClient), [queryClient])
 
   const defer = useCallback(
-    (id: string, message: string, commit: Commit) => {
+    (id: string, message: string, commit: Commit, kind: 'success' | 'info' = 'success') => {
       if (pending.current.has(id)) return
       leave(id)
       const live = pending.current
@@ -127,7 +127,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
             )
           })
       }
-      const dismiss = toast(message, 'success', {
+      const dismiss = toast(message, kind, {
         timeout: UNDO_MS,
         action: {
           label: 'Undo',
@@ -140,7 +140,10 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
         dismiss()
         run({ keepalive: true })
       }
-      const timer = setTimeout(() => run(), UNDO_MS)
+      const timer = setTimeout(() => {
+        if (kind === 'info') dismiss()
+        run()
+      }, UNDO_MS)
       window.addEventListener('pagehide', onLeave)
       live.set(id, { timer, leave: onLeave })
     },
@@ -175,12 +178,36 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     (item: NotificationItem, decision: AccessDecision) => {
       const requestId = item.target_id
       if (!requestId) return
-      defer(item.id, decisionText(item, decision), async (options) => {
-        if (item.kind === CONNECTION_ACCESS)
-          return client.decideConnectionAccess(requestId, decision, options)
-        const result = await decideArtifactAccess(api, requestId, decision, options)
-        if (result === null) toast.info(ACCESS_REQUEST_CLOSED)
-      })
+      if (item.kind === CONNECTION_ACCESS) {
+        defer(item.id, decisionText(item, decision), (options) =>
+          client.decideConnectionAccess(requestId, decision, options),
+        )
+        return
+      }
+      const pending = decision === 'approve' ? 'Approval' : 'Decline'
+      defer(
+        item.id,
+        `${pending} queued for “${item.title}”`,
+        async (options) => {
+          const result = await decideArtifactAccess(api, requestId, decision, options)
+          switch (result?.status) {
+            case 'approved':
+              toast.success(decisionText(item, 'approve'))
+              break
+            case 'declined':
+              toast.success(decisionText(item, 'decline'))
+              break
+            case 'resolved':
+              toast.info(`${requester(item) || 'They'} already had access to “${item.title}”.`)
+              break
+            case 'pending':
+              throw new Error('This request is still waiting for a decision.')
+            default:
+              toast.info(ACCESS_REQUEST_CLOSED)
+          }
+        },
+        'info',
+      )
     },
     [api, client, defer],
   )

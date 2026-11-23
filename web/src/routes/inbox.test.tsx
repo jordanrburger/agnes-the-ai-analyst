@@ -1863,18 +1863,40 @@ describe('Inbox resolves in place', () => {
   const access = () =>
     request('r1', 'Churn drivers', { target_id: 'req_1', body: 'Wants access · Lucie Novak' })
 
-  it('approves a request from its row, says who gets what, and decides after the Undo window', async () => {
-    handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
-    mount([access()], [[]])
-    await screen.findByText('Churn drivers')
-    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
-    await toastShown('Approved · Lucie Novak can open “Churn drivers”')
-    await waitFor(() => expect(tab(/Needs you/).textContent).not.toContain('1'))
-    await act(async () => vi.advanceTimersByTime(4900))
-    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
-    await act(async () => vi.advanceTimersByTime(300))
-    await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
-  })
+  it.each([
+    ['approved', 'success', /Lucie Novak.*Churn drivers/],
+    ['resolved', 'info', /already had access/i],
+  ] as const)(
+    'waits for the server to report %s before acknowledging the approval',
+    async (status, kind, outcome) => {
+      let respond!: (response: Response) => void
+      handlers.set(
+        DECISION,
+        () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve
+          }),
+      )
+      mount([access()], [[]])
+      await screen.findByText('Churn drivers')
+      await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
+      await toastShown(/Churn drivers/, 'info')
+      expect(toastAction(/Churn drivers/, 'Undo')).toBeVisible()
+      expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+      await waitFor(() => expect(tab(/Needs you/).textContent).not.toContain('1'))
+      await act(async () => vi.advanceTimersByTime(4900))
+      expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+      await act(async () => vi.advanceTimersByTime(300))
+      await waitFor(() =>
+        expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'),
+      )
+      expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+      await act(async () => respond(json({ id: 'req_1', status })))
+      await toastShown(outcome, kind)
+      if (status === 'resolved')
+        expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
+    },
+  )
 
   it.each([
     ['request_closed', true],
@@ -1902,14 +1924,12 @@ describe('Inbox resolves in place', () => {
     const before = reads()
     await act(async () => vi.advanceTimersByTime(5500))
     if (closed) {
-      await toastShown('This access request is already closed.')
+      await toastShown(/closed/i, 'info')
+      expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
       await waitFor(() => expect(reads()).toBeGreaterThan(before))
       expect(screen.queryByRole('button', approve)).toBeNull()
     } else {
-      await toastShown(
-        'Audience does not cover this person. Ask the owner to change the live-data account.',
-        'error',
-      )
+      await toastShown(/Ask the owner to change the live-data account/, 'error')
       expect(await screen.findByRole('button', approve)).toBeVisible()
     }
   })
@@ -1919,11 +1939,11 @@ describe('Inbox resolves in place', () => {
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
     await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
-    await toastShown(/^Approved/)
+    await toastShown(/Churn drivers/, 'info')
     cleanup()
     await act(async () => vi.advanceTimersByTime(1000))
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
-    expect(shownToastTexts()).toContain('Approved · Lucie Novak can open “Churn drivers”')
+    expect(toastAction(/Churn drivers/, 'Undo')).toBeVisible()
     await act(async () => vi.advanceTimersByTime(4200))
     await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
   })
@@ -1937,7 +1957,7 @@ describe('Inbox resolves in place', () => {
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
     await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
-    await toastShown(/^Approved/)
+    await toastShown(/Churn drivers/, 'info')
     cleanup()
     window.dispatchEvent(new Event('pagehide'))
     await waitFor(() => expect(keepalive).toEqual([true]))
@@ -1948,8 +1968,8 @@ describe('Inbox resolves in place', () => {
     mount([access()], [[]])
     await screen.findByText('Churn drivers')
     await userEvent.click(screen.getByRole('button', { name: 'Decline: Churn drivers' }))
-    await toastShown(/^Declined/)
-    clickToastAction('Declined · Lucie Novak does not get “Churn drivers”', 'Undo')
+    await toastShown(/Churn drivers/, 'info')
+    clickToastAction(/Churn drivers/, 'Undo')
     await act(async () => vi.advanceTimersByTime(6000))
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
     expect(screen.getByRole('button', { name: 'Approve: Churn drivers' })).toBeVisible()
@@ -1961,7 +1981,7 @@ describe('Inbox resolves in place', () => {
     await screen.findByText('Churn drivers')
     await userEvent.keyboard('{ArrowDown}')
     await userEvent.keyboard('a')
-    await toastShown(/^Approved/)
+    await toastShown(/Churn drivers/, 'info')
   })
 
   it('answers an agent question in a box under its row', async () => {

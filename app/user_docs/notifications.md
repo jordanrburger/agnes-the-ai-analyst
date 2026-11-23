@@ -95,7 +95,7 @@ Many rows in **Needs you** can be settled without opening anything:
 - A **failed agent task** has **Retry**.
 - An **agent that needs you** offers its one fix (**Retry**, **Allow tool**, or **Sign in again**, which opens a sign-in window) and **Done** to dismiss it.
 
-The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing. If an artifact access request closes while you are answering it, the Inbox refreshes and removes it from **Needs you**.
+The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing. For artifact access requests, the Inbox confirms the outcome when the server answers. If the request closes while you are answering it, the Inbox refreshes and removes it from **Needs you**.
 
 **J** and **K** move through the list like the arrow keys, and **Enter** acts only on the row that has focus.
 
