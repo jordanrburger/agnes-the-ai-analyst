@@ -7922,7 +7922,9 @@ class ChatManager:
         from src.computers.runner_client import ComputersRunnerUnavailable
 
         try:
-            computer = await self._computer_for_session(session, raise_resolver_errors=True)
+            computer = await self._with_runner_retries(
+                session, lambda: self._computer_for_session(session, raise_resolver_errors=True)
+            )
         except ComputerError as exc:
             raise await self._computer_start_failed(session, None, exc.code) from exc
         provider = self._computer_provider
@@ -7938,24 +7940,20 @@ class ChatManager:
             browser_missing = await asyncio.to_thread(image_has_browser, computer) is False
             if browser_missing:
                 browser = {}
-        attempt = 0
-        while True:
-            try:
-                handle = await provider.spawn(
+        try:
+            handle = await self._with_runner_retries(
+                session,
+                lambda: provider.spawn(
                     workdir=session_dir,
                     env={**env, "AGNES_SERVER": server_url, **browser},
                     argv=argv,
                     computer=computer,
                     **extra,
-                )
-                break
-            except (ComputersRunnerUnavailable, ComputerError) as exc:
-                code = getattr(exc, "code", "computers_runner_unavailable")
-                if code != "computers_runner_unavailable" or attempt >= len(_COMPUTER_RUNNER_RETRY_DELAYS):
-                    raise await self._computer_start_failed(session, computer["id"], code) from exc
-                logger.warning("computer runner unreachable for %s; retrying the start", session.id)
-                await asyncio.sleep(_COMPUTER_RUNNER_RETRY_DELAYS[attempt])
-                attempt += 1
+                ),
+            )
+        except (ComputersRunnerUnavailable, ComputerError) as exc:
+            code = getattr(exc, "code", "computers_runner_unavailable")
+            raise await self._computer_start_failed(session, computer["id"], code) from exc
         from app.chat.workspace_prompt import computer_rail
 
         self._computer_notices[session.id] = computer_rail(
@@ -8003,18 +8001,40 @@ class ChatManager:
                 raise ComputerError(500, "computer_lookup_failed", "The computer could not be looked up.") from exc
         return None
 
+    async def _with_runner_retries(self, session: ChatSession, step):
+        from src.computers.errors import ComputerError
+        from src.computers.runner_client import ComputersRunnerUnavailable
+
+        attempt = 0
+        while True:
+            try:
+                return await step()
+            except (ComputersRunnerUnavailable, ComputerError) as exc:
+                code = getattr(exc, "code", "computers_runner_unavailable")
+                if code != "computers_runner_unavailable" or attempt >= len(_COMPUTER_RUNNER_RETRY_DELAYS):
+                    raise
+                logger.warning("computer runner unreachable for %s; retrying", session.id)
+                await asyncio.sleep(_COMPUTER_RUNNER_RETRY_DELAYS[attempt])
+                attempt += 1
+
     async def _computer_start_failed(
         self, session: ChatSession, computer_id: str | None, code: str
     ) -> ComputerStartFailed:
         from src.computers.service import start_failure_message
 
         logger.warning("computer unavailable for %s (%s); the turn cannot run", session.id, code)
-        await asyncio.to_thread(
-            write_audit,
-            user_email=session.user_email,
-            action="computer.start_failed",
-            details={"session_id": session.id, "computer_id": computer_id, "reason": code},
-        )
+
+        def record() -> None:
+            from src.repositories import users_repo
+
+            user = users_repo().get_by_email(session.user_email)
+            log_safe(
+                user_id=user["id"] if user else session.user_email,
+                action="computer.start_failed",
+                params={"session_id": session.id, "computer_id": computer_id, "reason": code},
+            )
+
+        await asyncio.to_thread(record)
         return ComputerStartFailed(session.id, code, await asyncio.to_thread(start_failure_message, code))
 
     def _file_stager(self, handle):
@@ -13475,6 +13495,8 @@ class ChatManager:
                 await self._settle_pending_refusal(chat_id, row, "runner_not_ready")
             except SessionPluginsChanged:
                 await self._settle_pending_refusal(chat_id, row, "session_plugins_changed")
+            except ComputerStartFailed:
+                await self._settle_pending_refusal(chat_id, row, "computer_start_failed")
             except CompanionTurnRefused:
                 await self._settle_pending_refusal(chat_id, row, "companion_access_revoked")
             except Exception:

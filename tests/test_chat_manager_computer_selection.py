@@ -35,6 +35,7 @@ def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
     audits = []
     monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
+    monkeypatch.setattr("app.chat.manager.log_safe", lambda **kw: audits.append(kw))
     docker = FakeHandle()
     docker.sandbox_id = "docker-sbx"
     computer = FakeHandle()
@@ -182,12 +183,21 @@ def test_a_computer_that_cannot_start_fails_the_turn_instead_of_using_docker(
     assert mgr._computer_provider.spawn.await_count == attempts
     mgr._provider.spawn.assert_not_awaited()
     failed = [a for a in audits if a["action"] == "computer.start_failed"]
-    assert [(a["details"]["computer_id"], a["details"]["reason"]) for a in failed] == [("c1", reason)]
+    assert [(a["params"]["computer_id"], a["params"]["reason"]) for a in failed] == [("c1", reason)]
 
 
 def test_an_unreachable_runner_that_comes_back_starts_the_computer(wired, monkeypatch):
     mgr, _, computer, audits = wired
     monkeypatch.setattr("app.chat.manager._COMPUTER_RUNNER_RETRY_DELAYS", (0, 0, 0))
+    lookups = iter([ComputerError(503, "computers_runner_unavailable", "down"), COMPUTER])
+
+    def lookup(agent, user_id):
+        found = next(lookups)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(computers_service, "computer_for_run", lookup)
     mgr._computer_provider.spawn = AsyncMock(side_effect=[ComputersRunnerUnavailable("down"), computer])
 
     assert _spawn_on_computer(mgr) is computer
@@ -242,7 +252,7 @@ def test_a_resolver_error_fails_the_turn(wired, monkeypatch, failure, reason):
     mgr._computer_provider.spawn.assert_not_awaited()
     mgr._provider.spawn.assert_not_awaited()
     failed = [a for a in audits if a["action"] == "computer.start_failed"]
-    assert [(a["details"]["computer_id"], a["details"]["reason"]) for a in failed] == [(None, reason)]
+    assert [(a["params"]["computer_id"], a["params"]["reason"]) for a in failed] == [(None, reason)]
 
 
 def _paused(sandbox_id, minutes):

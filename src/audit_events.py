@@ -6127,6 +6127,11 @@ CATALOG: dict[str, AuditEvent] = {
     "computer.admin_read": AuditEvent(
         "computer.admin_read", "read", "An admin read another person's computer or the list of every computer."
     ),
+    "computer.fallback": AuditEvent(
+        "computer.fallback",
+        "mutation",
+        "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
+    ),
     "computer.start_failed": AuditEvent(
         "computer.start_failed",
         "mutation",
