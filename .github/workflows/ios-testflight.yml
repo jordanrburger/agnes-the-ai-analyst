@@ -238,7 +238,12 @@ jobs:
           import plistlib
           import sys
 
-          app, appex = (plistlib.load(open(path, "rb")) for path in sys.argv[1:])
+          def entitlements_in(path):
+              with open(path, "rb") as file:
+                  data = file.read()
+              return plistlib.loads(data) if data else {}
+
+          app, appex = map(entitlements_in, sys.argv[1:])
           group = ["group.com.keboola.agnes.ios"]
           problems = []
           for name, entitlements in (("app", app), ("extension", appex)):
