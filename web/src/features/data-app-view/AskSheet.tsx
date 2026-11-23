@@ -3,7 +3,7 @@ import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
 import type { ChatSession } from '../chat/useChatSession'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 export interface AskSheetProps {
   brand: string
@@ -18,6 +18,7 @@ export interface AskSheetProps {
 }
 
 export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, onClose, share, footer }: AskSheetProps) {
+  const [near, setNear] = useState<string | null>(null)
   return (
     <section
       aria-label={`${brand} conversation`}
@@ -42,7 +43,14 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
             </span>
           )}
           {chats.map((chat) => (
-            <span key={chat.id} className="tw:group tw:inline-flex tw:shrink-0 tw:items-center">
+            <span
+              key={chat.id}
+              className="tw:inline-flex tw:shrink-0 tw:items-center"
+              onMouseEnter={() => setNear(chat.id)}
+              onMouseLeave={() => setNear((current) => (current === chat.id ? null : current))}
+              onFocus={() => setNear(chat.id)}
+              onBlur={() => setNear((current) => (current === chat.id ? null : current))}
+            >
               <button
                 type="button"
                 role="tab"
@@ -58,15 +66,17 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
               >
                 <MessageSquare aria-hidden size={14} />
               </button>
-              <button
-                type="button"
-                aria-label={`Delete ${chat.title}`}
-                title="Delete conversation"
-                onClick={() => onForget(chat.id)}
-                className="tw:hidden tw:size-6 tw:items-center tw:justify-center tw:rounded-md tw:border-0 tw:bg-transparent tw:p-0 tw:text-destructive tw:hover:bg-muted tw:group-hover:inline-flex tw:group-focus-within:inline-flex"
-              >
-                <Trash2 aria-hidden size={14} />
-              </button>
+              {near === chat.id && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${chat.title}`}
+                  title="Delete conversation"
+                  onClick={() => onForget(chat.id)}
+                  className="tw:inline-flex tw:size-6 tw:items-center tw:justify-center tw:rounded-md tw:border-0 tw:bg-transparent tw:p-0 tw:text-destructive tw:hover:bg-muted"
+                >
+                  <Trash2 aria-hidden size={14} />
+                </button>
+              )}
             </span>
           ))}
         </div>

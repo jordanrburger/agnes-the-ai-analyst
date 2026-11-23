@@ -75,7 +75,7 @@ export function AskAppBar({
               </span>
             ) : undefined
           }
-          actions={
+          trailing={
             fullChatHref ? (
               <IconButton asChild label={`Open in ${brand} chat`} variant="invisible" size="icon-sm">
                 <AppLink href={fullChatHref}>
