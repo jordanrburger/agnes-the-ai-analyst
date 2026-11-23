@@ -1497,8 +1497,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
-  picks the replica with the fewest requests in flight (`lb_policy
-  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
+  takes the replicas in turn (`lb_policy round_robin`), except the MCP
+  connector's streams (see below), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
@@ -1508,7 +1508,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   response headers; Caddy's load balancer does not fail a POST that was
   already sent over to another replica. The parquet
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
-  (off), and with the default single upstream `least_conn` has nothing to
+  (off), and with the default single upstream the policy has nothing to
   choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
@@ -1530,9 +1530,15 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
-Long-lived requests (MCP streams, server-sent events) count as requests in
-flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
-connector at `/api/mcp/http` is stateless, so any replica serves any request.
+The MCP connector at `/api/mcp/http` holds its requests open for hours, so
+its proxy picks the replica with the fewest requests in flight (`lb_policy
+least_conn`) to spread those streams evenly. Caddy counts requests in flight
+per replica address across all proxies, so the open streams, about forty per
+replica on a busy instance, dominate that count. Short requests therefore do
+not use it: a replica that has just restarted lost its streams, has the
+lowest count, and would otherwise receive nearly every new request until
+clients reconnect their streams to it, which overloads it for tens of
+minutes. The connector is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
 the proxy sends both to the gateway upstream with the other surfaces that
