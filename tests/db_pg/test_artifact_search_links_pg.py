@@ -1018,11 +1018,13 @@ def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypa
     assert outcome.stats["reread"] == 2
 
 
-def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend, seeded_app_both, array_sections):
+def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
 
-    from src.artifacts import section_vectors
+    from src.artifacts import section_vectors, semantic_search
     from src.repositories import artifacts_repo
 
     sections, config = array_sections
@@ -1051,8 +1053,12 @@ def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend
     assert body["data"][0]["best_section"]["heading"] is not None
     stats = body["search_stats"]
     assert stats["dimensions"] == 4 and stats["candidates"] >= 2
-    assert stats["vectors_compared"] >= 2 and stats["compare_ms"] >= 0
+    assert "vectors_compared" not in stats and "compare_ms" not in stats
     assert "reread" not in stats
+
+    monkeypatch.setattr(semantic_search, "MIN_REPORTED_VECTORS", 1)
+    stats = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=me).json()["search_stats"]
+    assert stats["vectors_compared"] >= 2 and stats["compare_ms"] >= 0
 
 
 def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_both, array_sections):

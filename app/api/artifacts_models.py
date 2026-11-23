@@ -542,7 +542,7 @@ class ArtifactSearchStats(_Out):
         default=None,
         description=(
             "Section vectors of the whole instance the query was compared with, rounded down to two significant "
-            "digits; absent when the instance ranks in its database and does not compare them all."
+            "digits; absent below 100 vectors and when the instance ranks in its database and does not compare them all."
         ),
     )
     compare_ms: float | None = Field(default=None, description="Time that comparison took, with vectors_compared.")

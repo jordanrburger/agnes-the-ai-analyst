@@ -36,6 +36,7 @@ SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
 SNIPPET_FLOOR_MS = 50
 FALLBACK_FLOOR_MS = 500
+MIN_REPORTED_VECTORS = 100
 INDEX_CHECK_INTERVAL_SECONDS = 60.0
 
 SEMANTIC = "semantic"
@@ -284,7 +285,7 @@ def _semantic(
             with _timed(outcome, "score"):
                 scorer = snapshot.scorer(vector)
                 sections_for = scorer.sections_for(list(lexical), home_only=not _pages_enabled())
-            if scorer.usable:
+            if scorer.usable and len(snapshot.ids) >= MIN_REPORTED_VECTORS:
                 outcome.stats["vectors_compared"] = rounded_count(len(snapshot.ids))
                 outcome.stats["compare_ms"] = round(outcome.stages["score"], 1)
 
