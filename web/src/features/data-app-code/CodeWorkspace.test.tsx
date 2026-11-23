@@ -619,6 +619,7 @@ describe('CodeWorkspace', () => {
           <button type="button" onClick={() => session.setCompare(`draft:demo--me`)}>
             compare-mine
           </button>
+          <output aria-label="session notice">{session.notice ?? ''}</output>
           <CodeWorkspace session={session} view={view} isDraft />
         </>
       )
@@ -677,7 +678,7 @@ describe('CodeWorkspace', () => {
         ),
       )
       await expectOpen('public/app.js', 'public/app.js in ann\n')
-      expect(screen.queryByText(/no longer exists/)).toBeNull()
+      expect(screen.getByRole('status', { name: 'session notice' }).textContent).toBe('')
       expect(screen.queryByRole('button', { name: 'Add to the draft' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
       await switchTo('back')
@@ -691,7 +692,7 @@ describe('CodeWorkspace', () => {
           (u) => u.includes('/code/file') && u.includes('old.js') && u.includes('e'.repeat(40)),
         ),
       ).toBe(false)
-      expect(screen.queryByText(/no longer exists/)).toBeNull()
+      expect(screen.getByRole('status', { name: 'session notice' }).textContent).toBe('')
     })
 
     it('marks a file changed in both drafts', async () => {
