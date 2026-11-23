@@ -61,6 +61,14 @@ def rewind_spool(spool: IO[bytes]) -> int:
     return size
 
 
+def read_spool(spool: IO[bytes], start: int, length: int) -> bytes:
+    try:
+        spool.seek(start)
+        return spool.read(length)
+    except OSError as exc:
+        raise SpoolStorageError(f"cannot read the response spool file: {exc}") from exc
+
+
 def discard_spool(spool: IO[bytes]) -> None:
     try:
         spool.close()

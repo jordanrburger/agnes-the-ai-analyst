@@ -7,14 +7,20 @@ deserializes back. Content-Type is `application/vnd.apache.arrow.stream`.
 from __future__ import annotations
 
 import io
+import logging
 from typing import IO, Protocol
 
 import pyarrow as pa
+
+logger = logging.getLogger(__name__)
 
 CONTENT_TYPE = "application/vnd.apache.arrow.stream"
 
 
 class IpcSink(Protocol):
+    @property
+    def closed(self) -> bool: ...
+
     def write(self, data, /) -> int: ...
 
     def tell(self) -> int: ...
@@ -45,8 +51,8 @@ def write_ipc_capped(
     `.arrow()` returns) is consumed only up to the cap — an over-cap result
     is never fully materialized in memory. A batch that would cross the cap
     is sliced proportionally (avg-bytes-per-row heuristic, same approximation
-    the old Table-only truncation used), so the result can exceed the cap
-    only by per-batch IPC framing overhead.
+    the old Table-only truncation used), so the cap is approximate: rows of
+    very uneven width can carry the result well past it.
 
     Returns ``(truncated, rows_written)`` (Devin review, PR #2618, round 6):
     previously this returned only the bytes, with no signal that the
@@ -72,7 +78,8 @@ def write_ipc_capped(
     truncated = False
     rows = 0
     try:
-        with pa.ipc.new_stream(sink, source.schema) as writer:
+        writer = pa.ipc.new_stream(sink, source.schema)
+        try:
             for batch in batches:
                 budget = max_bytes - (sink.tell() - start)
                 if budget <= 0:
@@ -90,10 +97,21 @@ def write_ipc_capped(
                     break
                 writer.write_batch(batch)
                 rows += batch.num_rows
+        except BaseException:
+            close_quietly(writer)
+            raise
+        writer.close()
     finally:
         if is_reader:
             source.close()
     return truncated, rows
+
+
+def close_quietly(writer) -> None:
+    try:
+        writer.close()
+    except Exception:
+        logger.warning("closing a failed Arrow writer raised", exc_info=True)
 
 
 def parse_ipc_bytes(data: bytes | IO[bytes]) -> pa.Table:
