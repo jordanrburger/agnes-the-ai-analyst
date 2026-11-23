@@ -5,6 +5,7 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills
 65bd9e0ae7735bf6e47be220cdfb01e4d16a0841f7eec1929e14fbb341a28912  .agents/skills/api-auth-audit/SKILL.md
 151e45ab0f711db00c7ebcb6ebc24aed762d95e106fbf9b4ab10df277eb9614a  .agents/skills/app-state/SKILL.md
 d0076da566e32b423dbc59c0fe20de372ee75f6090313e80c6a809326f136425  .agents/skills/artifacts/SKILL.md
+438b088c59e502a4cc1840a6d08763d753a52611eb86d294b82c07cdce10f90b  .agents/skills/brain/SKILL.md
 807062684284691318e90c826b900ae09412d329c13ac329879d13450897dc8c  .agents/skills/c4-model/SKILL.md
 07b97d77849f3339d6a93b182742f5937c0c6daf646121403c097f4b26ae4705  .agents/skills/configuration/SKILL.md
 eaf99db27a7e6799b239bcf034fba71bfc54396b706f723746c9b6c18194249f  .agents/skills/connectors/SKILL.md
