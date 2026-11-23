@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { ListPanePage, PrimaryActionButton, StateView } from '../../patterns'
-import { SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { SPLIT_WITH_NAV_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { COMPUTERS_KEY, computerKey, computersApi } from '../../features/computers/api'
 import { ComputerDetail } from '../../features/computers/ComputerDetail'
 import { ComputersList } from '../../features/computers/ComputersList'
@@ -36,7 +36,7 @@ function ComputersRoute() {
   const navigate = Route.useNavigate()
   const { bootstrap } = Route.useRouteContext()
   const client = useQueryClient()
-  const narrow = useNarrow(SPLIT_QUERY)
+  const narrow = useNarrow(SPLIT_WITH_NAV_QUERY)
   const [creating, setCreating] = useState(false)
   const list = useQuery({ queryKey: COMPUTERS_KEY, queryFn: computersApi.list })
   const computers = list.data ? [...list.data].sort(byDefaultThenName) : undefined

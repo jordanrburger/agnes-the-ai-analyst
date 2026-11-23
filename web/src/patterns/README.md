@@ -371,7 +371,7 @@ React pieces through an island.
   too pale for the theme gets the opposite logo plate, D48); `mcpHeaderMedia`
   builds it for a connection. `tags` is a row of `TagChip`s under the
   subtitle for a record's topics (an artifact's head keywords).
-- `SideNavPage` / `SideNav`: rendered by the settings archetypes, and by `DetailPage`, `IndexPage` and `ListPanePage` when they get a `nav`.
+- `SideNavPage` / `SideNav`: rendered by the settings archetypes, and by `DetailPage`, `IndexPage` and `ListPanePage` when they get a `nav`. A `ListPanePage` with a `nav` shows one pane at a time up to 1439 px (`SPLIT_WITH_NAV_QUERY`), because the navigation column takes the width the second pane needs; a route that reads the breakpoint itself uses the same query.
 - `DetailPage` `rememberSections`: each collapsible section's open or closed choice is kept per viewer in `localStorage` (`agnes.section.<key>` = `open`/`closed`, not per record; `sectionMemoryKey` maps a section id to its key, e.g. the Jinja page's collapse key) and beats the section's default; a `#hash` still opens its section.
 - `DialogHost`: a pass-through kept for callers that still wrap a dialog; `DialogShell` stacks over a drawer or another dialog on its own.
 - `FacetToggle`, `FilterTabs`: exported but not used by any page and not
