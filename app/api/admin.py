@@ -13956,6 +13956,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "degrade to a root-relative path or fail with a named 409, per surface."
             ),
         },
+        "gateway_url": {
+            "kind": "string",
+            "hint": (
+                "Base URL a process without the gateway role uses to reach the gateway for chat and agent "
+                "calls its own MCP tools make (e.g. http://gateway:8000). Empty → the public URL. Ignored "
+                "on a process that holds the gateway role. Read on every call."
+            ),
+        },
     },
     "auth": {
         "max_rescope_ancestors": {

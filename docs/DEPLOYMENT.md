@@ -2347,7 +2347,10 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call those paths directly, not through Caddy: on
+a process without the gateway role they go to `server.gateway_url`
+(`config/instance.mtier.yaml` sets `http://gateway:8000`), or to the
+public URL when that is empty. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

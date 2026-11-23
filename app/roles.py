@@ -8,6 +8,7 @@ Spec: docs/superpowers/specs/2026-07-16-three-plane-scalable-architecture.md §3
 
 import os
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from functools import lru_cache
 
 
@@ -18,6 +19,30 @@ class Role(StrEnum):
 
 
 _ALL = frozenset({Role.API, Role.GATEWAY, Role.WORKER})
+
+GATEWAY_PATHS: tuple[str, ...] = (
+    "/api/chat/*",
+    "/api/notifications/ws",
+    "/api/slack/*",
+    "/api/teams/messages",
+    "/api/v1/chat-channel-threads/*/messages",
+    "/api/v1/agents/*/sessions",
+    "/api/v1/sessions/*",
+    "/api/v1/agents/*/responses",
+    "/api/v1/agents/*/delegate",
+    "/api/v1/agents/*/conversation",
+    "/api/artifacts/*/action-runs/*/approval",
+    "/api/artifacts/*/presence",
+    "/api/me/artifact-live-cursors",
+    "/api/broker/anthropic",
+    "/api/broker/anthropic/*",
+    "/api/kai/*",
+    "/api/admin/semantic-auto-draft-sweep",
+    "/admin/chat",
+    "/admin/chat/*",
+    "/api/mcp/sse",
+    "/api/mcp/messages/*",
+)
 
 
 def _config_role() -> str | None:
@@ -48,6 +73,19 @@ def role_enabled(role: Role) -> bool:
 
 def is_all_in_one() -> bool:
     return active_roles() == _ALL
+
+
+def is_gateway_path(path: str) -> bool:
+    return any(fnmatchcase(path, pattern) for pattern in GATEWAY_PATHS)
+
+
+def gateway_origin() -> str | None:
+    if role_enabled(Role.GATEWAY):
+        return None
+    from app.instance_config import absolute_http_origin, get_public_url, get_value
+
+    configured = absolute_http_origin(get_value("server", "gateway_url", default=""))
+    return configured or absolute_http_origin(get_public_url()) or None
 
 
 def reset_roles_cache() -> None:

@@ -75,8 +75,24 @@ def _self_call_tls() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
+async def _route_gateway_paths(request: httpx.Request) -> None:
+    from app.roles import gateway_origin, is_gateway_path
+
+    if not is_gateway_path(request.url.path):
+        return
+    origin = gateway_origin()
+    if origin is None:
+        return
+    request.url = httpx.URL(origin + request.url.raw_path.decode("ascii"))
+    request.headers["Host"] = request.url.netloc.decode("ascii")
+
+
 def _self_call_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
+    return httpx.AsyncClient(
+        verify=_self_call_tls(),
+        headers={"X-Agnes-Client": "mcp"},
+        event_hooks={"request": [_route_gateway_paths]},
+    )
 
 
 

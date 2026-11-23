@@ -1,0 +1,2 @@
+### Fixed
+- **MCP `agent_ask` no longer answers `503 chat_disabled` on a deployment split into api and gateway processes.** The MCP tools' own calls to gateway paths (agent responses, chat, session files) now go to the gateway from a process without the gateway role: to `server.gateway_url`, or to the public URL when it is empty. All-in-one instances are unchanged. Docs: `docs/DEPLOYMENT.md`, `docs/CONFIGURATION.md`.
