@@ -7532,6 +7532,60 @@ button.resource-chip:active {
   overflow-wrap: anywhere;
 }
 
+.list-row__byline {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lh-12, 16px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-row:has(.list-row__byline) .list-row__main {
+  align-items: flex-start;
+}
+
+.list-row:has(.list-row__byline) .list-row__title {
+  font-weight: var(--fw-600, 600);
+}
+
+.list-row:has(.list-row__byline) .list-row__note {
+  margin-top: 2px;
+  color: var(--ds-text-secondary);
+}
+
+.list-row:has(.list-row__byline) .list-row__note-text {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.list-row[data-action]:not([data-action-reveal]):has(.list-row__byline) {
+  display: flex;
+  align-items: center;
+}
+
+.list-row[data-action]:not([data-action-reveal]):has(.list-row__byline) .list-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.list-row[data-action]:not([data-action-reveal]):has(.list-row__byline) .list-row__action {
+  position: static;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: var(--list-row-inset);
+}
+
+.list-row[data-action]:has(.list-row__byline)
+  :is(.list-row__title, .list-row__sub, .list-row__note) {
+  padding-inline-end: 0;
+}
+
 .list-row[data-strong] .list-row__title {
   font-weight: var(--fw-500, 500);
 }

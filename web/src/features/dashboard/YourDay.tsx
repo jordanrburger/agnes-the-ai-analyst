@@ -184,6 +184,7 @@ export function NeedItemRow({
   dense = false,
   kind,
   reveal = false,
+  ask,
 }: {
   item: DayItem
   now: Date
@@ -193,8 +194,19 @@ export function NeedItemRow({
   dense?: boolean
   kind?: string
   reveal?: boolean
+  ask?: { byline: ReactNode; title?: string; note?: ReactNode }
 }) {
-  const revealed = reveal ? ('hover' as const) : undefined
+  const revealed = reveal && !ask ? ('hover' as const) : undefined
+  const asked = ask
+    ? {
+        byline: ask.byline,
+        title: ask.title ?? item.title,
+        note: ask.note,
+        sub: undefined,
+        meta: undefined,
+        actionReveal: undefined,
+      }
+    : {}
   const withKind = (sub: ReactNode) =>
     kind ? (
       <>
@@ -267,6 +279,7 @@ export function NeedItemRow({
         action={item.stage === 'in_review' ? undefined : <HelpButton task={item} />}
         actionReveal="hover"
         trailing={item.stage === 'in_review' ? chevron : undefined}
+        {...asked}
       />
     )
   }
@@ -288,6 +301,7 @@ export function NeedItemRow({
         clamp={lines}
         action={action}
         actionReveal={revealed}
+        {...asked}
       />
     ) : (
       <ListRow
@@ -298,6 +312,7 @@ export function NeedItemRow({
         clamp={lines}
         action={action}
         actionReveal={revealed}
+        {...asked}
       />
     )
   }
@@ -320,6 +335,7 @@ export function NeedItemRow({
         sub={withKind(item.context)}
         clamp={lines}
         trailing={chevron}
+        {...asked}
       />
     )
   const action = <ActionButton action={item.action} name={item.title} />
@@ -333,6 +349,7 @@ export function NeedItemRow({
       clamp={lines}
       action={action}
       actionReveal={revealed}
+      {...asked}
     />
   ) : (
     <ListRow
@@ -343,6 +360,7 @@ export function NeedItemRow({
       clamp={lines}
       action={action}
       actionReveal={revealed}
+      {...asked}
     />
   )
 }

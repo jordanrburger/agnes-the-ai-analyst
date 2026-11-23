@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DayGroup, DayItem } from './dayModel'
 import { columnOrder, columnReordered, isDefaultLayout } from './homeLayout'
-import { adminOnly, triage, upkeepLinks } from './UpNext'
+import { adminOnly, triage, workspaceArea } from './UpNext'
 
 const now = new Date('2026-11-16T09:00:00Z')
 const action = { label: 'Open', href: '/inbox' }
@@ -49,7 +49,7 @@ function task(id: string, status = 'in_progress'): DayItem {
 function agent(
   id: string,
   label: string,
-  flags: { stuck?: boolean; failed?: boolean } = {},
+  flags: { stuck?: boolean; failed?: boolean; mine?: boolean } = {},
 ): DayItem {
   return {
     kind: 'agent',
@@ -57,7 +57,7 @@ function agent(
     at: '2026-11-16T08:00:00Z',
     title: id,
     action: { label, href: '/agents' },
-    agent: { id, stuck: !!flags.stuck, failed: !!flags.failed },
+    agent: { id, stuck: !!flags.stuck, failed: !!flags.failed, mine: flags.mine ?? true },
   } as unknown as DayItem
 }
 
@@ -69,7 +69,7 @@ const group = (kind: DayGroup['kind'], items: DayItem[]): DayGroup =>
   ({ kind, source: { id: 's', name: 's' }, state: 'ready', items }) as DayGroup
 
 describe('Home triage', () => {
-  it('puts an agent asking you a question ahead of decisions that have waited for weeks', () => {
+  it('puts whoever has waited longest first', () => {
     const old = inbox('old-decision', 'artifact_access_request', 'artifact_access_request', 'r-1')
     const aged = {
       ...old,
@@ -84,11 +84,11 @@ describe('Home triage', () => {
       now,
       isAdmin: false,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['asking', 'fresh-decision', 'old-decision'])
-    expect(tiers.upkeep).toEqual([])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['old-decision', 'fresh-decision', 'asking'])
+    expect(tiers.workspace).toEqual([])
   })
 
-  it('splits what waits on you, today’s meetings, and workspace upkeep', () => {
+  it('splits what waits on you, today’s meetings and the workspace, and leaves numbers to their cards', () => {
     const tiers = triage({
       needs: group('agent', [
         inbox('decision', 'decision_request_routed'),
@@ -106,9 +106,9 @@ describe('Home triage', () => {
       ]),
       now,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['finding', 'overdue', 'decision'])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['decision', 'overdue'])
     expect(tiers.today.map((item) => item.id)).toEqual(['later'])
-    expect(tiers.upkeep.map((item) => item.id)).toEqual(['queue'])
+    expect(tiers.workspace.map((item) => item.id)).toEqual(['queue'])
   })
 
   it('keeps tasks out of Today, and leaves blocked, undated and later tasks to Linear', () => {
@@ -125,13 +125,24 @@ describe('Home triage', () => {
     expect(tiers.today).toEqual([])
   })
 
-  it('folds repeated admin upkeep of one kind into one link', () => {
-    const links = upkeepLinks([
-      inbox('a', 'admin_queue', 'store_submissions'),
-      inbox('b', 'admin_queue', 'store_submissions'),
-      inbox('c', 'admin_queue', 'proposals'),
-    ])
-    expect(links.map((link) => link.key)).toEqual(['store_submissions', 'c'])
+  it('gives an admin someone else’s agent fix in the workspace and keeps their own agent with them', () => {
+    const tiers = triage({
+      needs: group('agent', [
+        agent('theirs', 'Allow tool', { mine: false }),
+        agent('own', 'Raise budget'),
+      ]),
+      now,
+    })
+    expect(tiers.needs.map((item) => item.id)).toEqual(['own'])
+    expect(tiers.workspace.map((item) => item.id)).toEqual(['theirs'])
+  })
+
+  it('files workspace items by area', () => {
+    expect(workspaceArea(inbox('a', 'sharepoint_crawl_overdue'))).toBe('data')
+    expect(workspaceArea(inbox('b', 'connection_access_request'))).toBe('access')
+    expect(workspaceArea(inbox('c', 'admin_queue', 'agent_share_requests'))).toBe('access')
+    expect(workspaceArea(inbox('d', 'admin_queue', 'store_submissions'))).toBe('content')
+    expect(workspaceArea(agent('e', 'Allow tool', { mine: false }))).toBe('agents')
   })
 })
 
@@ -164,11 +175,11 @@ describe('What waits on you', () => {
     expect(triage({ needs, now }).needs.map((item) => item.id)).toEqual(['emea'])
   })
 
-  it('shows workspace upkeep to admins only', () => {
+  it('shows the workspace to admins only', () => {
     const needs = group('agent', [inbox('queue', 'admin_queue', 'proposals')])
-    expect(triage({ needs, now, isAdmin: false }).upkeep).toEqual([])
+    expect(triage({ needs, now, isAdmin: false }).workspace).toEqual([])
     expect(triage({ needs, now, isAdmin: false }).needs).toEqual([])
-    expect(triage({ needs, now }).upkeep.map((item) => item.id)).toEqual(['queue'])
+    expect(triage({ needs, now }).workspace.map((item) => item.id)).toEqual(['queue'])
   })
 
   it('asks an admin only for fixes a member cannot make', () => {
@@ -179,12 +190,12 @@ describe('What waits on you', () => {
 })
 
 describe('Column order', () => {
-  it('leads with numbers, then Done for you, artifacts and workspace upkeep until moved, and keeps a moved order', () => {
+  it('leads with the workspace, then numbers, Done for you and artifacts until moved, and keeps a moved order', () => {
     expect(columnOrder({ sections: {}, today: {} })).toEqual([
+      'triage',
       'numbers',
       'done',
       'pickup',
-      'triage',
     ])
     const moved = columnReordered({ sections: {}, today: {}, order: ['needs'] }, [
       'pickup',
@@ -203,6 +214,7 @@ describe('Column order', () => {
 
   it('counts dragging back to the usual order as the default again', () => {
     const moved = columnReordered({ sections: {}, today: {}, column: ['done', 'numbers'] }, [
+      'triage',
       'numbers',
       'done',
     ])

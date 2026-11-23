@@ -28,7 +28,7 @@ import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
 import { AskPrompts } from '../../patterns/AskBar'
 import { artifactStarters } from './artifactStarters'
-import { Triage, TriageWeek, WhatsNext, WorkspaceUpkeep } from './UpNext'
+import { Triage, TriageWeek, WhatsNext, WorkspaceSection } from './UpNext'
 import { DoneForYou } from './DoneForYou'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -135,6 +135,7 @@ export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) 
     needs: { group: needs.group, total: needs.total, failed: needs.failed },
     updatesUnread: needs.counts.data?.updates_unread,
     retryAgents: needs.retryAgents,
+    retryInbox: needs.retryInbox,
     retrySchedules: needs.retrySchedules,
   }
 }
@@ -828,7 +829,7 @@ export function HomeColumn({
         before={<TriageWeek />}
       />
     ) : null,
-    triage: on('triage') && isAdmin ? <WorkspaceUpkeep /> : null,
+    triage: on('triage') && isAdmin ? <WorkspaceSection /> : null,
     pickup: on('pickup') ? <PickUp client={client} onAsk={onTrack} /> : null,
   }
   const items = columnOrder(layout).flatMap((key) => {
@@ -851,6 +852,7 @@ export function HomeColumn({
         onRetryNeeds={home.retryAgents}
         onRetryMeetings={home.retryMeetings}
         onRetryTasks={home.retryTasks}
+        onRetryInbox={home.retryInbox}
         agents={summary.agents}
         schedules={summary.schedules}
         doneShown={!!blocks.done}

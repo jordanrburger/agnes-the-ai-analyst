@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { DayGroup, DayItem } from './dayModel'
-import { NEEDS_SHOWN, Triage, WhatsNext, WorkspaceUpkeep } from './UpNext'
+import { NEEDS_SHOWN, Triage, WhatsNext, WorkspaceSection } from './UpNext'
 
 const now = new Date('2026-11-16T09:00:00Z')
 
@@ -56,10 +56,12 @@ function show({
   needs = [],
   tasks = [],
   isAdmin = true,
+  inboxFailed = false,
 }: {
   needs?: DayItem[]
   tasks?: DayItem[]
   isAdmin?: boolean
+  inboxFailed?: boolean
 }) {
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -67,12 +69,12 @@ function show({
         api={createApiClient('csrf', 'http://localhost')}
         isAdmin={isAdmin}
         doneShown={false}
-        needs={group('agent', needs)}
+        needs={{ ...group('agent', needs), inboxFailed }}
         tasks={group('task', tasks)}
         now={now}
       >
         <WhatsNext />
-        <WorkspaceUpkeep />
+        <WorkspaceSection />
       </Triage>
     </QueryClientProvider>,
   )
@@ -91,31 +93,35 @@ describe('Waiting on you', () => {
   it('says plainly when nothing waits on you', () => {
     show({})
     expect(screen.queryByRole('list', { name: 'Waiting on you' })).not.toBeInTheDocument()
-    expect(
-      screen.getByText(
-        'Nothing waits on you. When Agnes or a teammate needs your call, it shows up here.',
-      ),
-    ).toBeInTheDocument()
+    expect(screen.getByText('Nothing waits on you')).toBeInTheDocument()
   })
 
-  it('puts an overdue task under Waiting on you and keeps Today for meetings', () => {
+  it('puts an overdue task under Waiting on you and leaves out Today without a calendar', () => {
     show({ tasks: [overdue('1')] })
-    expect(screen.getByRole('heading', { name: /^Today/ })).toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Waiting on you' })).toHaveTextContent('Task 1')
-    expect(screen.queryByRole('list', { name: 'Today' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /^Today/ })).not.toBeInTheDocument()
+  })
+
+  it('says so when decisions and requests did not load, instead of passing for complete', () => {
+    show({ tasks: [overdue('1')], inboxFailed: true })
+    expect(screen.getByText(/Decisions and requests didn’t load/)).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Waiting on you' })).toHaveTextContent('Task 1')
   })
 })
 
-describe('Workspace upkeep', () => {
-  it('shows admin queues to an admin as one strip of links', () => {
+describe('Needs an admin', () => {
+  it('shows an admin the role work apart from their own, by area', () => {
     show({ needs: [queue('q')] })
-    expect(screen.getByRole('heading', { name: /Workspace upkeep/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Proposals to review' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Needs an admin/ })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Store and knowledge' })).toHaveTextContent(
+      'Proposals to review',
+    )
+    expect(screen.queryByRole('list', { name: 'Waiting on you' })).not.toBeInTheDocument()
   })
 
   it('stays out of a member’s Home', () => {
     show({ needs: [queue('q')], isAdmin: false })
-    expect(screen.queryByRole('heading', { name: /Workspace upkeep/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Needs an admin/ })).not.toBeInTheDocument()
     expect(screen.queryByText('Proposals to review')).not.toBeInTheDocument()
   })
 })
