@@ -1738,13 +1738,32 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
 change, so grants and the stored `input_schema` survive. An explicit `null`
-for `original_name`, `exposed_name`, `mode`, `mutating` or `enabled` answers `422`;
+for `original_name`, `exposed_name`, `mode`, `mutating`, `admin_read_only` or `enabled` answers `422`;
 leave a field out to keep its value. `agnes admin mcp tool
-update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
-`--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
+update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--read-only/--no-read-only`,
+`--enabled/--disabled`, `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of
-`mutating`, never the description or schema text. The route has no MCP tool on
+`mutating` and `admin_read_only`, never the description or schema text. The route has no MCP tool on
 purpose: `mutating` gates approvals, so an agent must not be able to clear it.
+
+`admin_read_only` is the admin's read-only mark that chat auto-allow
+(`chat_passthrough_read_only_autoallow`) and workflows rely on; a tool counts as
+read-only only when `mutating` is false and the mark is set. The tool list, the
+tool detail and the update response return it as a boolean. How a request sets it:
+
+- `{"admin_read_only": false}` clears the mark and leaves `mutating` as it is.
+- `{"admin_read_only": true}` sets it; on a mutating tool it answers `409` and
+  changes nothing.
+- `{"mutating": …}` without `admin_read_only` sets the mark to `not mutating`,
+  as before.
+- With both fields, `admin_read_only` wins: `{"mutating": false,
+  "admin_read_only": false}` leaves a non-mutating, unmarked tool, and
+  `{"mutating": true, "admin_read_only": true}` answers `409`.
+
+The mark is stored only on the Postgres app-state backend. On the DuckDB backend
+a request that carries `admin_read_only` answers `501` with
+`error: requires_postgres_backend` and `feature: mcp_tool.admin_read_only`, and the
+responses return `admin_read_only: false`.
 
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores
@@ -5500,21 +5519,31 @@ unlink EMAIL [--unmatched ID]`, `agnes admin directory alias add|remove EMAIL AL
 directory is off and refused for anyone who is not an admin.
 
 Absences (who is away, shown in People while the `people` switch is on). `PUT
-/sources/{source}/absences` (`require_admin`, audited as `directory.absences_import`) replaces the
-approved absences of `source` inside the window from today minus 30 days to today plus 30 days. The body
+/sources/{source}/absences` (`require_admin`, audited as `directory.absences_import`) stores the
+approved absences of `source`; the source decides how much it sends, a history or a plan ahead. The body
 is `rows` (each `email`, `start_date` and `end_date` as ISO dates, the first and last day away, optional
-`start_half_day` and `end_half_day`) and an optional `dry_run`. Emails are matched case-insensitively
-against the emails and aliases of the directory; a row with a `status` other than `approved` is skipped
+`start_half_day` and `end_half_day`; at most 20,000 rows a call), an optional range `from_date` and
+`to_date`, and an optional `dry_run`. Without a range the rows replace every absence the source holds;
+with one only the source's absences overlapping it are replaced and rows wholly outside it are skipped
+(`outside_range`). Nothing is deleted on its own. Emails are matched case-insensitively against the
+emails and aliases of the directory; a row with a `status` other than `approved` is skipped
 (`not_approved`), any other field is ignored, and only the person, the source, the days and the half-day
-marks are stored, never a reason, a type of leave, a comment or an approval status. Rows wholly outside
-the window are dropped (`outside_window`), unknown emails are skipped (`unmatched`, listed sorted in
-`unmatched_emails`, at most 100), the source's absences in the window that the rows no longer list are
-deleted (`removed`), and every import deletes the absences of every source that ended before the window
-(`expired`); `stored` is what the source holds in the window afterwards. `dry_run: true` answers the same
-counts and writes nothing. `source` need not be a source that imports people; `admin` and `sync:…` are
-reserved (`422 directory_source_reserved`), and the directory switched off answers `409
-directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--dry-run] [--json]`
-(FILE is JSON or CSV; the CLI sends only the six known columns). MCP: `admin_directory_absences_import`.
+marks are stored, never a reason, a type of leave, a comment or an approval status. Unknown emails are
+skipped (`unmatched`, listed sorted in `unmatched_emails`, at most 100), the replaced absences the rows no
+longer list are deleted (`removed`), and `stored` counts what the import stored. `dry_run: true` answers
+the same counts and writes nothing. A ranged import must carry every absence that overlaps its range, also one that starts before it, or that absence is removed. `source` need not be a source that imports people; `admin` and
+`sync:…` are reserved (`422 directory_source_reserved`), and the directory switched off answers `409
+directory_disabled`. CLI: `agnes admin directory absences import FILE --source NAME [--from DATE]
+[--to DATE] [--dry-run] [--json]` (FILE is JSON or CSV; the CLI sends only the six known columns). MCP:
+`admin_directory_absences_import` (`from_date`, `to_date`).
+A scheduled job stores a source's absences with `PUT /api/directory/sources/{source}/absences`: the same
+body, range included, only for a service account token carrying `directory-import:<source>` (the token that refreshes the
+source's people), audited as `directory.absences_import` with channel `job`, and an answer of counts only,
+never `unmatched_emails`; the body is read and validated off the event loop, at most 8 MiB (`413
+payload_too_large`); a person, an admin included, is `403 token_scope_required` and a token limited to
+another source or route is `401`. CLI:
+`agnes directory import-absences FILE --source NAME [--from DATE] [--to DATE] [--dry-run] [--json]`. Not on MCP: an agent run never
+holds that token.
 A person card (`GET /api/directory/person`), a search row (`GET /api/directory/people`) and a
 reporting-lines node carry `away`: `start_date`, `end_date`, `start_half_day`, `end_half_day` and
 `today` for the absence the person is away for today, else the first one that starts within the next 14
@@ -5522,6 +5551,7 @@ days (overlapping and back-to-back absences joined), or null; `view=away` and `h
 people away today.
 
 - /api/admin/directory/sources/{source}/absences
+- /api/directory/sources/{source}/absences
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
@@ -5745,7 +5775,7 @@ Responsibility, case and accents ignored;
 people whose Responsibility matched come first with `matched_responsibility` naming the line. Everyone
 in the directory is listed plus every active account it does not know (`in_directory: false`).
 `view=my_unit` keeps the caller's unit and below (`view_unavailable: not_in_directory` when the
-directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `view=away` keeps the people who are away today (`view_counts.away` counts them; every person row carries `away`), `unit` (a path with
+directory does not know the caller), `view=leads` keeps the people someone reports to, `view=operations` keeps the people agents asked in the last 7 days, most questions first, each with `operations_count`, `view=coverage` keeps the people and agents with a gap, each with `coverage_reason` (and `coverage_detail`; `view_counts.coverage` is counted only while this view is asked for), `view=away` keeps the people who are away today (`view_counts.away` counts them; every person row carries `away`); `away_from` and `away_to` (both, ISO dates, at most 366 days apart, else `422 away_range_invalid`) add `absences` to every person row, their approved absences overlapping that range with overlapping and back-to-back ones joined, and make `view=away` and `view_counts.away` mean away at any time in the range (CLI `--from`/`--to`, MCP `directory_search` `away_from`/`away_to`), `unit` (a path with
 ` / ` between levels) keeps one unit and below. `include_agents=true` adds the agents the caller may run or
 owns (never another person's drafts) with their accountable person, parent agent, unit and trust words.
 An agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0.
@@ -10320,7 +10350,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts (`404 data_app_labels_disabled` while the `data_app_labels` switch is off). CLI `agnes app labels`.
 - /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
-- /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
+- /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. The credentials are revoked before the new owner is saved: `503 credential_revocation_failed` means the owner is unchanged and the app may already be stopped, and repeating the same request finishes the cleanup. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
 - /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
 - /api/admin/data-apps/autoscaling/passes — `POST` (Admin; fired by the scheduler on `features.data_app_autoscaling_interval_minutes`) runs one autoscaling pass over the hosted data apps and returns `{ran, reason, run_id, mode, evaluated, actions, applied, notified}`. Needs the `data_app_autoscaling` switch; with it off `ran` is `false` and nothing is read. `dry_run` and `notify_only` record and report decisions without resizing; `auto` resizes one size class and redeploys. One audit row per pass (`data_app.autoscaling_run`) and one per resize (`data_app.autoscaled`).
 - /api/admin/data-apps/autoscaling/decisions — `GET` (admin; optional `app` slug, `limit` 1-500, default 100) → `{decisions, total}`, newest first: each decision has `slug`, `run_id`, `created_at`, `mode`, `criticality`, `classification`, `action` (`none`, `scale_up`, `scale_down`, `needs_human`), `reason`, `from_size`, `to_size`, `applied` and the `signals` it used. CLI `agnes admin apps autoscaling`, MCP `admin_data_app_scaling_decisions`. The settings `PATCH /api/data-apps/{slug}` also takes `criticality` (1-3; Postgres only; author or Admin), shown on the app as `criticality`.

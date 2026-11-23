@@ -14303,6 +14303,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/sources/{source}/absences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["import_directory_absences_from_job_api_directory_sources__source__absences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/directory/unit": {
         parameters: {
             query?: never;
@@ -27862,6 +27878,12 @@ export interface components {
         AboutBody: {
             about: string;
         };
+        AbsenceOut: {
+            end_date: string;
+            end_half_day: boolean;
+            start_date: string;
+            start_half_day: boolean;
+        };
         AbsenceRow: {
             email: string;
             end_date: string;
@@ -27872,21 +27894,38 @@ export interface components {
         };
         AbsencesImport: {
             dry_run: boolean;
+            from_date?: string | null;
             rows: components["schemas"]["AbsenceRow"][];
+            to_date?: string | null;
         };
         AbsencesImportResult: {
             dry_run: boolean;
             expired: number;
+            from_date: string | null;
             not_approved: number;
+            outside_range: number;
             outside_window: number;
             received: number;
             removed: number;
             source: string;
             stored: number;
+            to_date: string | null;
             unmatched: number;
             unmatched_emails: string[];
-            window_end: string;
-            window_start: string;
+            window_end?: string | null;
+            window_start?: string | null;
+        };
+        AbsencesJobImportResult: {
+            dry_run: boolean;
+            from_date: string | null;
+            not_approved: number;
+            outside_range: number;
+            received: number;
+            removed: number;
+            source: string;
+            stored: number;
+            to_date: string | null;
+            unmatched: number;
         };
         AcceptBody: {
             consent: boolean;
@@ -30845,6 +30884,7 @@ export interface components {
             partial?: boolean | null;
             reranked?: boolean | null;
             search_mode?: ("semantic" | "degraded") | null;
+            search_stats?: components["schemas"]["ArtifactSearchStats"] | null;
             total: number;
             view: string;
         };
@@ -31129,6 +31169,13 @@ export interface components {
             id: string;
             status: string;
             title: string;
+        };
+        ArtifactSearchStats: {
+            candidates: number;
+            compare_ms?: number | null;
+            dimensions: number;
+            reread?: number | null;
+            vectors_compared?: number | null;
         };
         ArtifactSettingsContext: {
             author_slides?: number | null;
@@ -41479,6 +41526,7 @@ export interface components {
             tool_id: string;
         };
         MCPToolDetail: {
+            admin_read_only: boolean;
             created_at?: string | null;
             description?: string | null;
             enabled: boolean;
@@ -41519,6 +41567,7 @@ export interface components {
             suggested_mode: string;
         };
         MCPToolSummary: {
+            admin_read_only: boolean;
             created_at?: string | null;
             description?: string | null;
             enabled: boolean;
@@ -44692,6 +44741,8 @@ export interface components {
             view_unavailable?: "not_in_directory" | null;
         };
         PeopleSearchRow: {
+            absences?: components["schemas"]["AbsenceOut"][] | null;
+            absences_truncated?: boolean | null;
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;
@@ -52383,6 +52434,7 @@ export interface components {
             title?: string | null;
         };
         UpdateToolRequest: {
+            admin_read_only?: boolean | null;
             description?: string | null;
             enabled?: boolean | null;
             exposed_name?: string | null;
@@ -102874,6 +102926,8 @@ export interface operations {
                 include_agents?: boolean;
                 limit?: number;
                 cursor?: string | null;
+                away_from?: string | null;
+                away_to?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -103166,6 +103220,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DirectoryJobImportResult"] | components["schemas"]["DirectoryImportDryRun"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_directory_absences_from_job_api_directory_sources__source__absences_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AbsencesImport"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbsencesJobImportResult"];
                 };
             };
             401: {

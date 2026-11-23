@@ -1767,6 +1767,11 @@ _EXEMPT: dict[str, str] = {
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
         "agent run never holds; the admin tools are `admin_directory_import_plan` and `admin_directory_import_apply`"
     ),
+    "/api/directory/sources/{source}/absences": (
+        "Absences import job route — CLI-reachable via `agnes directory import-absences`, deliberately never "
+        "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
+        "agent run never holds; the admin tool is `admin_directory_absences_import`"
+    ),
     "/api/admin/artifact-guests/challenge-key/rotate": (
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
         "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "

@@ -47,9 +47,7 @@ def test_get_mcp_tool_response_shape(seeded_app):
     ToolRegistryRepository(conn).add_grant("tool_detail_typing", gid, allow_mutating=True)
     conn.close()
 
-    r = seeded_app["client"].get(
-        "/api/admin/mcp-tools/tool_detail_typing", headers=_auth(seeded_app)
-    )
+    r = seeded_app["client"].get("/api/admin/mcp-tools/tool_detail_typing", headers=_auth(seeded_app))
     assert r.status_code == 200, r.text
     body = r.json()
 
@@ -60,6 +58,7 @@ def test_get_mcp_tool_response_shape(seeded_app):
     assert body["mode"] == "passthrough"
     assert body["description"] == "does the thing"
     assert body["mutating"] is True
+    assert body["admin_read_only"] is False
     assert body["enabled"] is True
     assert body["pii_fields"] == []
     assert body["grants"] == [gid]
@@ -74,6 +73,7 @@ def test_get_mcp_tool_response_shape(seeded_app):
         "input_schema",
         "description",
         "mutating",
+        "admin_read_only",
         "pii_fields",
         "rate_limit_pm",
         "schedule",
@@ -87,8 +87,6 @@ def test_get_mcp_tool_response_shape(seeded_app):
 
 
 def test_get_mcp_tool_still_404s_for_an_unknown_id(seeded_app):
-    r = seeded_app["client"].get(
-        "/api/admin/mcp-tools/does-not-exist", headers=_auth(seeded_app)
-    )
+    r = seeded_app["client"].get("/api/admin/mcp-tools/does-not-exist", headers=_auth(seeded_app))
     assert r.status_code == 404
     assert r.json()["detail"] == "mcp_tool_not_found"
