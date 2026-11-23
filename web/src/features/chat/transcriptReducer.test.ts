@@ -496,8 +496,9 @@ describe('transcript reducer', () => {
     ['engine_error', 'boom', 'engine_error: boom'],
     ['session_plugins_changed', '', 'session_plugins_changed'],
   ])('shows %s details only when "%s" adds to the shown copy', (kind, message, details) => {
-    const [shown] = notices(run([frame({ type: 'error', kind, message })]))
-    expect(shown?.details).toBe(details)
+    const shown = notices(run([frame({ type: 'error', kind, message })]))
+    expect(shown).toHaveLength(1)
+    expect(shown[0]?.details).toBe(details)
   })
 
   it.each(['session_plugins_changed', 'session_awaiting_import'])(
