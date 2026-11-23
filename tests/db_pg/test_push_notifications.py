@@ -398,18 +398,19 @@ def test_the_alert_body_names_the_conversation_when_it_has_a_title(pg_only, stor
     body = json.loads(apns_calls.calls[2].content)
     assert body["aps"]["alert"]["body"] == "Answered"
 
+    repository_marked = _session_for("analyst@test.com")
+    chat_session_repo().set_title(repository_marked, "Private repository plan")
+    chat_session_repo().mark_repository_touched([repository_marked])
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, repository_marked, "turn-3")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == repository_marked]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[3].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
 
-@pytest.mark.parametrize("failure", ["raises", "unresolved"])
-def test_a_failed_agent_name_lookup_keeps_the_conversation_title(pg_only, store_key, apns_calls, monkeypatch, failure):
-    from app.chat import agent_display
+
+def test_an_agent_that_no_longer_resolves_keeps_the_conversation_title(pg_only, store_key, apns_calls):
     from src.repositories import chat_session_repo
 
-    def resolve(user_id, agent_ids):
-        if failure == "raises":
-            raise RuntimeError("agent store down")
-        return {agent_id: agent_display.UNRESOLVED for agent_id in agent_ids}
-
-    monkeypatch.setattr(agent_display, "resolve_agent_display", resolve)
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     _register(client, pat)

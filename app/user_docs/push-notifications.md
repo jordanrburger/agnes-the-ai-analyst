@@ -14,7 +14,7 @@ When you start a chat and leave, {{ brand }} can tell your iPhone the moment som
 - **Needs your approval** - the agent wants to run something that waits for your yes or no.
 - **Needs your answer** - the agent asked you a question and is waiting.
 
-The push notification shows the agent's name and one of those lines, followed by the chat's title, for example "Needs your approval · Q3 revenue report". A long title is shortened, and a chat that has no title yet shows the line alone. When no title could be generated for a chat, its title is the start of the first message you wrote, so the push notification can show part of what you asked. It never shows the agent's answers, its questions or the commands it wants to run; open the chat to read them.
+The push notification shows the agent's name and one of those lines, followed by the chat's title, for example "Needs your approval · Q3 revenue report". A long title is shortened, and a chat that has no title yet, or that read a Personal Knowledge Repository, shows the line alone. When no title could be generated for a chat, its title is the start of the first message you wrote, so the push notification can show part of what you asked. It never shows the agent's answers, its questions or the commands it wants to run; open the chat to read them.
 
 The chat title is visible on the lock screen unless you hide it there: in the iPhone's Settings, under Notifications, set **Show Previews** to **When Unlocked** or **Never** (for all apps, or for the {{ brand }} app only). The lock screen then shows only that a notification arrived. The push notification itself is not kept in your [Inbox](/inbox), but an approval or question that waits on you is also listed in Needs you there until it is answered.
 

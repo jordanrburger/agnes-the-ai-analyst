@@ -910,7 +910,9 @@ answering cards and the first-answer rule work with the switch off.
    with whitespace collapsed and clipped to 80 characters at a word boundary
    (a grapheme boundary when there is none) with an ellipsis, or the fixed
    line alone when the session has no title, still has the untitled default,
-   clips to nothing, or cannot be read. When no title was generated the
+   clips to nothing, cannot be read, or carries the repository mark
+   (`knowledge_repository_touched_at`, withheld as agent posting withholds it
+   from Slack). When no title was generated the
    stored title is the start of the person's first message
    (`app/chat/auto_title.py`), so the alert can show part of what they asked.
    A failed agent-name lookup only turns the alert title into `Agnes`; the

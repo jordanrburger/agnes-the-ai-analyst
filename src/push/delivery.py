@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
-import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import regex
 
 from app.worker.registry import Deferred
 from src.push import apns, presence
@@ -105,35 +106,18 @@ def _clip(text: str, limit: int) -> str:
     return cut + "\u2026" if cut else ""
 
 
-def _extends_grapheme(ch: str) -> bool:
-    code = ord(ch)
-    return (
-        unicodedata.category(ch) in ("Mn", "Mc", "Me")
-        or code == 0x200D
-        or 0xFE00 <= code <= 0xFE0F
-        or 0x1F3FB <= code <= 0x1F3FF
-        or 0xE0020 <= code <= 0xE007F
-        or 0xE0100 <= code <= 0xE01EF
-    )
-
-
-def _is_regional_indicator(ch: str) -> bool:
-    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
-
-
 def _grapheme_end(text: str, end: int) -> int:
-    while 0 < end < len(text) and (_extends_grapheme(text[end]) or text[end - 1] == "\u200d"):
-        end -= 1
-    if 0 < end < len(text) and _is_regional_indicator(text[end]):
-        run = 0
-        while end - run > 0 and _is_regional_indicator(text[end - run - 1]):
-            run += 1
-        if run % 2:
-            end -= 1
-    return end
+    kept = 0
+    for cluster in regex.finditer(r"\X", text):
+        if cluster.end() > end:
+            break
+        kept = cluster.end()
+    return kept
 
 
 def _conversation_title(session: Any) -> str:
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        return ""
     title = _clip(str(getattr(session, "title", None) or ""), CONVERSATION_TITLE_MAX)
     if not title or title.casefold() in UNTITLED:
         return ""
