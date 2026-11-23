@@ -672,11 +672,15 @@ def test_the_list_command_prints_the_page_id_with_the_address_of_a_titled_page_m
     }
     body = {"data": [row], "total": 1, "limit": 20, "offset": 0, "view": "all", "search_mode": "semantic"}
 
+    asked: list[tuple[str, dict]] = []
+
     def fake_get(path, **kwargs):
+        asked.append((path, dict(kwargs.get("params") or {})))
         return httpx.Response(200, json=body, request=httpx.Request("GET", f"http://agnes.test{path}"))
 
     monkeypatch.setattr(artifact_mod, "api_get", fake_get)
     result = CliRunner().invoke(app, ["artifact", "list", "hotels"])
 
     assert result.exit_code == 0, result.output
+    assert asked[0][0] == "/api/artifacts" and asked[0][1]["q"] == "hotels"
     assert "[sec_1 @ revision 3]" in result.output and "[page ap_page1]" in result.output
