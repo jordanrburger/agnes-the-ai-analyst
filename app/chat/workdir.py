@@ -191,6 +191,35 @@ def _stamp_texting_style(workspace: Path, state: str) -> None:
         logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
 
 
+PROMPT_SWITCH_STAMPS = {"settings_card_outcomes": "settings-card-outcomes"}
+
+
+def _prompt_switch_states() -> dict[str, str]:
+    from app.switches import switch_value
+
+    return {name: "on" if switch_value(name) else "off" for name in PROMPT_SWITCH_STAMPS}
+
+
+def _stamped_prompt_switch(workspace: Path, stamp: str) -> str:
+    try:
+        return (workspace / ".claude" / stamp).read_text(encoding="utf-8").strip()
+    except OSError:
+        return "off"
+
+
+def _prompt_switches_stale(workspace: Path) -> bool:
+    states = _prompt_switch_states()
+    return any(_stamped_prompt_switch(workspace, stamp) != states[name] for name, stamp in PROMPT_SWITCH_STAMPS.items())
+
+
+def _stamp_prompt_switches(workspace: Path, states: dict[str, str]) -> None:
+    for name, stamp in PROMPT_SWITCH_STAMPS.items():
+        try:
+            (workspace / ".claude" / stamp).write_text(states[name], encoding="utf-8")
+        except OSError:
+            logger.warning("workdir: could not stamp %s in %s", name, workspace, exc_info=True)
+
+
 def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
     """Put the caller's whole marketplace in the workspace; return plugin names.
 
@@ -685,11 +714,18 @@ class WorkdirManager:
         ws = self.user_workspace(user_email)
         ws.mkdir(parents=True, exist_ok=True)
         sentinel = ws / ".claude" / "init-complete"
-        if not sentinel.exists() or self.needs_reinit(user_email) or _texting_style_stale(ws):
+        if (
+            not sentinel.exists()
+            or self.needs_reinit(user_email)
+            or _texting_style_stale(ws)
+            or _prompt_switches_stale(ws)
+        ):
             early_admission.mark_startup("workspace_init_begin")
             texting_style = _texting_style_state()
+            prompt_switches = _prompt_switch_states()
             self.run_init(user_email, ws)
             _stamp_texting_style(ws, texting_style)
+            _stamp_prompt_switches(ws, prompt_switches)
             early_admission.mark_startup("workspace_init_done")
         sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")

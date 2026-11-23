@@ -48,13 +48,18 @@ def _agent_names(rows: list[dict[str, Any]]) -> dict[str, str]:
     return names
 
 
+def _decided_at(row: dict[str, Any]) -> datetime:
+    when = row.get("expires_at") if row["status"] == "expired" else row.get("decided_at")
+    return when or row["created_at"]
+
+
 def unsaid(session_id: str, told: dict[str, str]) -> list[dict[str, Any]]:
     from src.repositories import agent_settings_changes_repo
 
     since = datetime.now(UTC) - WINDOW
     rows = agent_settings_changes_repo().proposals_in_session(session_id, since)
     fresh = [row for row in rows if row["status"] in DECIDED and told.get(str(row["id"])) != row["status"]]
-    return fresh[:MAX_TOLD]
+    return sorted(fresh, key=_decided_at)[-MAX_TOLD:]
 
 
 def outcomes_note(rows: list[dict[str, Any]]) -> str:
