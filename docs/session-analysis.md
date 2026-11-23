@@ -664,11 +664,11 @@ call, and one chat conversation needed more than 4800 tokens on one call and
 3415 on the next with the same input. Each such attempt took 53–59s, so the 2×
 retry seldom fit in what was left of the call budget and the call timed out.
 `MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
-9600, the size the first retry already asked for, so no endpoint gets a larger
-request than before and a reply that needed it no longer pays for a cut attempt
-first. At about 55s per 4800 tokens, 9600 tokens take about 110s, close to
-the most an analyst call can run; a chat call has a longer budget, so a longer
-chat reply can still reach the cap and be retried at 2×. The cap is a
+8000: below the 8,192-token output limit that common OpenAI-compatible
+endpoints enforce, which refuse a request asking for more, and at about 55s
+per 4800 tokens about 92s of writing, near the most an analyst call can run. A
+chat call has a longer budget, so a longer chat reply can still reach the cap
+and be retried at 2×. The cap is a
 ceiling, not a charge: only the tokens produced are billed. The backfill
 estimate prices output at 2000 tokens, above the measured p90 — not at the
 cap, which would quote every conversation at its worst case.

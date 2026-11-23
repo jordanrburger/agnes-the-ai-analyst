@@ -116,7 +116,7 @@ logger = logging.getLogger(__name__)
 
 MAX_SIGNALS_PER_RUN = 200
 CONVERSATION_PAGE_SIZE = 200
-MIN_CALL_SECONDS = 30.0
+MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
 OWNER_OFFERED_KEY = "owner_offered"
@@ -799,11 +799,9 @@ class _Run:
         domain_ids = _domain_ids(decision, signal)
         scope = _proposed_scope(decision, self._author_scope(signal))
         candidates = self._combine_candidates(ranked, domain_ids, scope) if domain_ids else []
-        if not candidates:
-            return False
         remaining = self.deadline - time.monotonic()
-        if remaining < MIN_CALL_SECONDS:
-            raise _Stop
+        if not candidates or remaining < MIN_CALL_SECONDS:
+            return False
         try:
             combination = judge_combination(
                 self.extractor,
