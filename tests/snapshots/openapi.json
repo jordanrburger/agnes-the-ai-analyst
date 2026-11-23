@@ -74484,6 +74484,23 @@
         "title": "FollowItem",
         "type": "object"
       },
+      "FollowUpSuggestion": {
+        "properties": {
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          }
+        },
+        "title": "FollowUpSuggestion",
+        "type": "object"
+      },
       "FollowsResponse": {
         "properties": {
           "count": {
@@ -247009,6 +247026,71 @@
           }
         },
         "summary": "Thumbnail Session File",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/follow-up": {
+      "get": {
+        "description": "One short follow-up question for the last answer of the caller's own conversation, or ``null``.",
+        "operationId": "get_follow_up_suggestion_api_chat_sessions__chat_id__follow_up_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpSuggestion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Follow Up Suggestion",
         "tags": [
           "chat"
         ]

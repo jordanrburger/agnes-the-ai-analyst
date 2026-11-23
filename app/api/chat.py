@@ -2352,6 +2352,29 @@ def set_session_model(
     return {"id": chat_id, "model": model}
 
 
+class FollowUpSuggestion(BaseModel):
+    suggestion: str | None = None
+
+
+@router.get("/sessions/{chat_id}/follow-up", response_model=FollowUpSuggestion)
+def get_follow_up_suggestion(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """One short follow-up question for the last answer of the caller's own conversation, or ``null``."""
+    from app.chat.ask_follow_up import suggest_follow_up
+
+    _reject_restricted_principal(user, "ask for a follow-up suggestion")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
+    answer = next((m.content for m in tail if m.role == "assistant" and (m.content or "").strip()), "")
+    return {"suggestion": suggest_follow_up(answer, user.get("id"))}
+
+
 @router.put("/sessions/{chat_id}/title", response_model=SessionRenamedResponse)
 async def rename_session(
     chat_id: str,

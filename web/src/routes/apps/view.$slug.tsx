@@ -15,6 +15,7 @@ import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
 import { readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
+import { chatApi } from '../../features/chat/api'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
   ROOT_TAB,
@@ -117,6 +118,18 @@ function DataAppViewRoute() {
     tab: activeAskTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
+  const answered = ask.session.state.items.filter(
+    (item) => item.kind === 'message' && item.message.role === 'assistant',
+  ).length
+  const askIdle = ask.started && !ask.session.state.turnInFlight
+  const followUp = useQuery({
+    queryKey: ['ask-follow-up', ask.chatId, answered],
+    queryFn: () => chatApi(api).followUp(ask.chatId ?? ''),
+    enabled: canAsk && askIdle && answered > 0 && Boolean(ask.chatId),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const modelFollowUp = followUp.data ?? null
   const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug))
   const lastQuestion = useRef('')
   const [share, setShare] = useState(readShare)
@@ -225,15 +238,7 @@ function DataAppViewRoute() {
             onChange={ask.setValue}
             busy={ask.session.state.turnInFlight}
             onStop={ask.session.stop}
-            suggestion={
-              panel === ASK_PANEL && ask.started && !ask.session.state.turnInFlight
-                ? followUpSuggestion(
-                    ask.session.state.items.filter(
-                      (item) => item.kind === 'message' && item.message.role === 'assistant',
-                    ).length,
-                  )
-                : null
-            }
+            suggestion={panel === ASK_PANEL && askIdle ? (modelFollowUp ?? followUpSuggestion(answered)) : null}
             responder={panel === ASK_PANEL && ask.started ? responderName : null}
             fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
             onSubmit={(text) => {
