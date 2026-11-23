@@ -464,6 +464,36 @@ class ArtifactBestSection(_Out):
         description="The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.",
     )
     page_title: str | None = Field(default=None, description="Title of that Page; null for the home document.")
+    section_id: str | None = Field(
+        default=None,
+        description=(
+            "Section address: the id to pass to GET /api/artifacts/{id}/pages/{page}/sections/{section_id} "
+            "(page 'home' for the home document) together with `version` = `revision`. Null when "
+            "`address_unavailable` gives the reason. A locator for that revision, not a permission."
+        ),
+    )
+    revision: int | None = Field(
+        default=None, description="The revision of the home document or Page that section_id belongs to."
+    )
+    section_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the whole section (with its subsections) at that revision; pass it as expected_sha256 "
+            "to replace the section (Markdown sources only)."
+        ),
+    )
+    address_unavailable: (
+        Literal["no_markdown", "too_many_sections", "not_a_section", "no_source_access", "stale", "unavailable"] | None
+    ) = Field(
+        default=None,
+        description=(
+            "Why the section address is null: no_markdown (no retained Markdown source), too_many_sections "
+            "(over the instance's section limit), not_a_section (the match is the decision log or a Page "
+            "description), no_source_access (you may read the result but not its retained source), stale "
+            "(the index is behind the current revision; reindexing is queued), unavailable (Pages and "
+            "sections are switched off). Null when the address is set."
+        ),
+    )
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -1968,14 +1998,30 @@ class ArtifactKnowledgeArtifact(_Out):
 
 class ArtifactKnowledgeHeading(_Out):
     level: int
-    text: str
-    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+    text: str = Field(description="The heading as plain text, without Markdown markup.")
+    offset: int = Field(
+        description="Character offset (not bytes) where the heading starts in the Markdown source of the revision, "
+        "the text artifact_read returns."
+    )
+    id: str | None = Field(
+        default=None,
+        description="The section id for the page section tools; present only when the caller may read the source.",
+    )
+    parent_id: str | None = Field(
+        default=None, description="The id of the enclosing section; present together with id."
+    )
 
 
 class ArtifactKnowledgeOutline(_Out):
     version: int | None = None
+    revision: int | None = Field(default=None, description="The revision the headings and offsets belong to.")
     representation: str | None = None
     total_chars: int
+    status: Literal["ok", "no_source", "too_many", "unavailable"] | None = Field(
+        default=None,
+        description="ok when headings come from the revision's section map; no_source when the revision keeps no "
+        "Markdown source; too_many when it has more sections than the instance lists; unavailable otherwise.",
+    )
     error: str | None = None
     headings: list[ArtifactKnowledgeHeading]
 

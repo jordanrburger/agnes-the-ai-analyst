@@ -318,14 +318,18 @@ class ArtifactEditor:
         if row.get("source_type") != "html":
             raise _not_html()
         from src.artifacts.composed_publish import ComposedArtifacts
+        from src.artifacts.sections import COMPOSED_READING, HTML_COMPANION
+        from src.artifacts.span_sections import section_rows
 
         composed = ComposedArtifacts(self.artifacts)
         loaded = composed.load(artifact_id, version)
         if loaded is not None:
             self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
-            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit)
+            rows = section_rows(self.artifacts, actor, artifact, version, COMPOSED_READING)
+            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit, rows)
         document, _ = self._load(row)
-        result = text_edit.outline(document, cursor, limit, version=version)
+        rows = section_rows(self.artifacts, actor, artifact, version, HTML_COMPANION)
+        result = text_edit.outline(document, cursor, limit, version=version, sections=rows)
         self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 

@@ -6130,6 +6130,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_word_order_key",
+        purpose="rollout",
+        issue=7949,
+        introduced="2026-11-20",
+        config_keys=("features", "graph_word_order_key"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds one more rule to graph_write_time_resolution and graph_auto_reconcile: a name of three or more "
+            "words joins the Knowledge Graph Node whose name differs only in which word it starts from, such as "
+            '"Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Swapped inner words never match, a type '
+            "whose ontology marks a person's name never uses it, and different values of an Identifying Attribute "
+            "still turn the match into a Graph Review Item. It does nothing unless one of those two switches is on. "
+            "Off: no word-order key is written or looked up. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_git_github_app",
         purpose="rollout",
         issue=2762,

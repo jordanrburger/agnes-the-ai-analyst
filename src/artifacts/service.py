@@ -132,7 +132,7 @@ from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
 from src.artifacts.revision_links import record as record_links
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
-from src.artifacts.section_edit import prepare_outline, record_outline
+from src.artifacts.section_edit import prepare_outline, record_outline, resolve_kind
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
@@ -1000,6 +1000,7 @@ class ArtifactsService:
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
         look: tuple[str, str] | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -1073,10 +1074,12 @@ class ArtifactsService:
             source_bytes,
             document.source_type,
             section_hint,
+            kind_hint=section_source_kind,
             base_version=base_version,
             page_id=home_page_id(artifact_id),
             version_row=lambda number: self.repo.get_version(artifact_id, number),
             store=self.store,
+            kind_of=lambda row: resolve_kind(self, artifact_id, True, row),
         )
         self._check_retention(artifact_id, state)
 
@@ -1669,6 +1672,7 @@ class ArtifactsService:
         data_settings: dict[str, Any] | None = None,
         content_kind: str = "document",
         artifact_id: str | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
@@ -1756,6 +1760,7 @@ class ArtifactsService:
                 properties=checked_properties,
                 data_patch=data_patch,
                 content_kind=content_kind,
+                section_source_kind=section_source_kind,
             )
         except Exception:
             if cover_key is not None:
@@ -1811,6 +1816,7 @@ class ArtifactsService:
         properties: dict[str, Any] | None = None,
         data_patch: dict[str, Any] | None = None,
         content_kind: str = "document",
+        section_source_kind: str | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1865,6 +1871,7 @@ class ArtifactsService:
             snapshot_cover=snapshot_cover,
             in_version_txn=in_version_txn,
             properties=properties,
+            section_source_kind=section_source_kind,
         )
         return artifact
 
@@ -1893,6 +1900,7 @@ class ArtifactsService:
         properties: Any = None,
         inherit_design: bool = False,
         look: tuple[str, str] | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2035,6 +2043,7 @@ class ArtifactsService:
             section_hint=section_hint,
             properties=checked["properties"],
             look=look,
+            section_source_kind=section_source_kind,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(

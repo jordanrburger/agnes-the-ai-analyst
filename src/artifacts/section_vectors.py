@@ -80,7 +80,7 @@ class Scorer:
         self.order = np.argsort(-self.best, kind="stable")
 
     def sections_for(
-        self, include_ids: Collection[str], *, home_only: bool = False
+        self, include_ids: Collection[str], *, home_only: bool = False, per_artifact: int = SECTIONS_PER_ARTIFACT
     ) -> Callable[[int, bool], dict[str, Any]]:
         extra = np.empty(0, dtype=np.int64)
         if self.usable:
@@ -88,11 +88,13 @@ class Scorer:
             extra = np.asarray([lookup[a] for a in include_ids if a in lookup], dtype=np.int64)
 
         def pooled(pool: int, full: bool = False) -> dict[str, Any]:
-            return self._select(pool, extra, home_only, full)
+            return self._select(pool, extra, home_only, full, max(1, int(per_artifact)))
 
         return pooled
 
-    def _best_sections(self, chosen: np.ndarray) -> tuple[np.ndarray, list[str]]:
+    def _best_sections(
+        self, chosen: np.ndarray, per_artifact: int = SECTIONS_PER_ARTIFACT
+    ) -> tuple[np.ndarray, list[str]]:
         if not len(chosen):
             return chosen, []
         codes = self.snapshot.codes[chosen]
@@ -101,12 +103,19 @@ class Scorer:
         ranked_sims = self.sims[chosen[order]]
         starts = np.flatnonzero(np.r_[True, ranked_codes[1:] != ranked_codes[:-1]])
         sizes = np.diff(np.r_[starts, len(order)])
-        cutoffs = ranked_sims[starts + np.minimum(sizes, SECTIONS_PER_ARTIFACT) - 1]
+        cutoffs = ranked_sims[starts + np.minimum(sizes, per_artifact) - 1]
         kept = ranked_sims >= np.repeat(cutoffs, sizes)
         cut = np.add.reduceat(kept.astype(np.int64), starts) < sizes
         return chosen[order[kept]], self.snapshot.names[ranked_codes[starts[cut]]].tolist()
 
-    def _select(self, pool: int, extra: np.ndarray, home_only: bool = False, full: bool = False) -> dict[str, Any]:
+    def _select(
+        self,
+        pool: int,
+        extra: np.ndarray,
+        home_only: bool = False,
+        full: bool = False,
+        per_artifact: int = SECTIONS_PER_ARTIFACT,
+    ) -> dict[str, Any]:
         out: dict[str, Any] = {key: [] for key in SIM_KEYS}
         out["exhausted"] = True
         out["next_best"] = float("-inf")
@@ -121,7 +130,7 @@ class Scorer:
         if home_only:
             chosen = chosen[snap.pages[chosen] == ""]
         if not full:
-            chosen, out["v_truncated"] = self._best_sections(chosen)
+            chosen, out["v_truncated"] = self._best_sections(chosen, per_artifact)
         out["v_artifact"] = snap.ids[chosen].tolist()
         out["v_page"] = snap.pages[chosen].tolist()
         out["v_ordinal"] = snap.ordinals[chosen].tolist()

@@ -1058,6 +1058,10 @@ class ArtifactSearchSection(Base):
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    origin: Mapped[str | None] = mapped_column(Text, nullable=True)
+    section_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    section_sha256: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parser_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
@@ -1597,6 +1601,8 @@ class ArtifactRevisionOutline(Base):
     section_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     sections: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    source_kind: Mapped[str | None] = mapped_column(Text)
+    parser_settings: Mapped[Any | None] = mapped_column(JSONB)
 
 
 class ArtifactMediaConversion(Base):

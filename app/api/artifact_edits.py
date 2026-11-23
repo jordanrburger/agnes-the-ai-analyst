@@ -248,6 +248,11 @@ class OutlineSpan(BaseModel):
     after: str | None = None
     duplicates: int
     occurrence: int
+    section_id: str | None = Field(
+        default=None,
+        description="The home section this text belongs to, for the page section tools; null unless the caller may "
+        "read the source and the page's headings align exactly with the section map of this version.",
+    )
 
 
 class VersionOutline(BaseModel):
@@ -273,6 +278,11 @@ class ComposedOutlineBlock(BaseModel):
     dataset: str | None = None
     duplicates: int
     occurrence: int
+    section_id: str | None = Field(
+        default=None,
+        description="The home section this block belongs to, for the page section tools; null unless the caller may "
+        "read the source and the content's headings align exactly with the section map of this version.",
+    )
 
 
 class OutlineDataset(BaseModel):
@@ -468,12 +478,18 @@ def version_outline(
     (the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest
     heading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this
     is); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and
-    the start of the next one's. Text in scripts, styles, comments, attributes, the page title, form fields,
+    the start of the next one's. `section_id` names the home section the text belongs to (a heading's own text
+    belongs to its section, text before the first heading to the intro section); it is null unless the caller
+    may read the source (manage level or an agent content grant, with `artifact_knowledge_spaces` on) and every
+    heading of the page lines up with the version's section map (same count, levels and plain text, in order).
+    It is a structural pointer for the page section tools, not proof that the two texts say the same; edits still
+    go through span ids. Text in scripts, styles, comments, attributes, the page title, form fields,
     templates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers
     `404 artifact_content_and_design_separation_disabled` while the switch is off.
 
     A composed version answers `kind: "composed"` instead: its blocks with ids, tag, parent, a text preview and
-    `duplicates` with `occurrence` for repeated text,
+    `duplicates` with `occurrence` for repeated text, `section_id` under the same rule (null for a block that holds
+    text of more than one section; the generated title and Datasets sections of the reading text are never named),
     its datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,
     and the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).
 

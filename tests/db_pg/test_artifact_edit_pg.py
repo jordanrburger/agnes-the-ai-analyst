@@ -536,3 +536,33 @@ def test_paging_an_outline_charges_the_export_allowance_once_per_version(state_b
         "SELECT coalesce(sum(value), 0) FROM artifact_counters WHERE scope = 'exports' AND key LIKE :k", k=f"{aid}:%"
     )
     assert charged == 1
+
+
+def test_span_section_ids_go_to_an_editor_and_never_to_a_reader(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    from app import switches
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    real = switches.switch_value
+    on = {"artifact_content_and_design_separation", "artifact_knowledge_spaces"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, tok)
+    users_repo().create(id="reader1", email="reader1@test.com", name="Reader")
+    shared = c.put(
+        f"/api/sharing/artifact/{aid}",
+        json={"users": [{"email": "reader1@test.com", "level": "read"}]},
+        headers=tok,
+    )
+    assert shared.status_code == 200, shared.text
+    reader = _auth(create_access_token("reader1", "reader1@test.com"))
+    sections = c.get(f"/api/artifacts/{aid}/pages/home/outline", headers=tok).json()["sections"]
+    url = f"/api/artifacts/{aid}/versions/1/outline"
+
+    owner = c.get(url, headers=tok)
+    read = c.get(url, headers=reader)
+
+    assert owner.status_code == 200 and read.status_code == 200, read.text
+    assert [span["section_id"] for span in owner.json()["data"]] == [sections[0]["id"], sections[0]["id"]]
+    assert [span["section_id"] for span in read.json()["data"]] == [None, None]
