@@ -365,6 +365,12 @@ description fits it best, a model picks it and, if no model is available, the
 words of the description do, and the bar says **Responded by** that agent. Give
 each agent a description of what it is good at; that is what the choice rests on.
 
+Once an answer has finished, the bar offers a follow-up question in grey, with
+**(Tab to use)** after it, and **Tab** puts it in the box for you to send or
+edit. A light model writes it from the last answer, at most 60 characters; if no
+model is available or it fails, the bar offers one of a few general questions
+instead.
+
 The bar is switched off, with the reason beside it, until agent access is on for
 the app and its description is synced. Allow it in the app's settings first; the
 message links to them. If you can't use chat, the bar is not shown.

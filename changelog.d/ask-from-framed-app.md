@@ -25,3 +25,7 @@
   says which agent responded. With no list, the default agent answers as before.
 - **Pinned can be folded away like Chats.** The Pinned heading in the left menu
   is a button that collapses and expands the list, and Agnes remembers it.
+- **The follow-up question in the Ask bar comes from the answer.** After an
+  answer, the grey suggestion you accept with **Tab** is a short question a light
+  model writes from that answer. Without a model, or if it fails, the bar offers
+  a general question as before.

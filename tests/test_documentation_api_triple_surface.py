@@ -5903,6 +5903,10 @@ _EXEMPT: dict[str, str] = {
         "reads the transcript, and an agent sees the same fact as `status` on "
         "GET /api/chat/sessions, so no CLI verb or MCP tool"
     ),
+    "/api/chat/sessions/{chat_id}/follow-up": (
+        "the web Ask bar's Tab-accepted placeholder for a conversation under a data app; a "
+        "terminal client or agent writes its own next message, so no CLI verb or MCP tool"
+    ),
     "/api/chat/sessions/{chat_id}/turns/cancel": (
         "the web page's Stop button for a conversation that may have no live "
         "socket; reachable via `agnes chat stop <chat_id>`; no MCP tool by "
