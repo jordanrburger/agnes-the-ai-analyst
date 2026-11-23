@@ -225,13 +225,13 @@ export const TOOL_ACCESS_TEXT: Record<
   writes: {
     label: 'Writes',
     title:
-      'Changes data in the connected service. A group calls it only through a tool grant that allows mutating tools, and it always asks for approval.',
+      'Changes data in the connected service. A group calls it only through a tool grant that allows mutating tools, and chat asks for approval unless another grant allows the call.',
     color: 'amber-inverse',
   },
   'server-read-only': {
     label: 'Read-only',
     title:
-      'Registered as read-only, usually from its server’s own hint, but no admin confirmed it. Chat still asks for approval, and workflows cannot read with it.',
+      'Registered as read-only, usually from its server’s own hint, but no admin confirmed it. Chat asks for approval unless another grant allows the call, and workflows cannot read with it.',
     color: null,
   },
   'admin-read-only': {
