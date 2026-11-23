@@ -49217,7 +49217,7 @@ export interface components {
             turn_id?: string | null;
         };
         SessionSubject: {
-            kind: "artifact" | "data_app";
+            kind: "artifact" | "data_app" | "data_app_ask";
             suggested_questions?: string[];
             title: string;
             url?: string | null;

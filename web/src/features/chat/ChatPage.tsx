@@ -1788,6 +1788,19 @@ export const ChatPage = ({
               presence={<CoPresence participants={participants.participants} />}
               menu={menu}
               titleOpensAgent={embeddedAgent !== null}
+              agentHref={
+                !agent.isDefault && !embeddedAgent && agentId
+                  ? `/agents?open=${encodeURIComponent(agentId)}`
+                  : null
+              }
+              askedIn={
+                discuss.askedInApp
+                  ? {
+                      title: dataAppTitle(discuss.askedInApp.title),
+                      href: subjectHref(discuss.askedInApp.url),
+                    }
+                  : null
+              }
               onOpenAgent={
                 openerAgent
                   ? panelInParent

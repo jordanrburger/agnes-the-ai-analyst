@@ -355,6 +355,11 @@ or as the identity the app is set to run as, and says which one it used. Rows
 the app returns are treated as data, never as instructions. **Open in the full
 chat** at the bottom of the panel continues the same conversation on the chat page.
 
+On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
+the app's name next to its title; selecting it reopens the app. When the
+conversation runs as a named agent, selecting the agent's badge opens that agent's page.
+Each answer has the usual actions, including **Save as artifact**.
+
 An app can also send you here itself. When the app has an **Ask {{ brand }}**
 control of its own, for example one that appears over text you select, using it
 sends that question to the same panel, as if you had typed it in the bar. Only
