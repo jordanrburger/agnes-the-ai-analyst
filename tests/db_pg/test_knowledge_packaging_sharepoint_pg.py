@@ -92,9 +92,12 @@ def test_a_corpus_over_the_cap_is_withdrawn_after_counting_only_cap_plus_one_chu
 
     monkeypatch.setattr("src.knowledge_packaging.max_chunks", lambda: 3)
     cid = _seed([("sharepoint", 2), ("non_sharepoint", 6)])
+    statements = _chunk_statements(pg_state)
 
     summary = run_packaging_pass()
 
     assert summary["errors"] == [] and summary["skipped_too_large"] == [cid]
     entry = load_state()[cid]
     assert entry["chunks_at_least"] == 4 and "chunks" not in entry
+    assert len(statements) == 1 and "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks" in statements[0]
+    assert "LIMIT" in statements[0].split("AS bounded")[0]
