@@ -521,11 +521,13 @@ needs no caveat on either side of it.
 ## Dashboards and reports — an artifact, not an app
 
 When someone asks to find or show an existing artifact, report or dashboard,
-search the artifacts they can read with `artifact_list(q="<title or keywords>")`
-or `agnes artifact list "<title or keywords>"`. An unfiltered list shows only
-one page. If the search misses, retry with a distinctive part of the title
-to allow for a typo or extra words. Check the returned titles and share the
-matching link. If several fit, offer the closest titles so the person can choose.
+search by title or keywords with `agnes artifact list --exclude-trashed "<words>"`
+or `artifact_list(q="<words>")`. In MCP results, skip rows with status
+`trashed` and check the next page if only trashed results were returned and
+more remain. An unfiltered listing shows only one page. If none of the titles
+fits, even when the search returned related documents, retry with distinctive
+words from the title. Share the matching link. If several titles fit, offer
+those choices.
 
 When the person asks to create a dashboard or a report, build an artifact (the
 `artifact-publisher` skill): a published HTML or Markdown document, with live
