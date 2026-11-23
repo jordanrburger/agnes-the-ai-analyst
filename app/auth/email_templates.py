@@ -29,6 +29,7 @@ _DARK_CSS = (
     ".x-card{background:#15171c!important}"
     ".x-tint{background:#1d2027!important}"
     ".x-page{background:#2b2e38!important}"
+    ".x-month{color:#c2c5cf!important}"
     ".x-ink{color:#f2f3f6!important}"
     ".x-text{color:#c2c5cf!important}"
     ".x-muted,.x-muted a{color:#8f94a3!important}"
@@ -457,7 +458,7 @@ def _calendar_html(block: Calendar, theme: _Theme) -> str:
     tile = (
         f'<table role="presentation" cellpadding="0" cellspacing="0" width="48"><tr><td class="x-page" align="center" '
         f'bgcolor="#ffffff" style="background-color:#ffffff;border-radius:10px;padding:5px 0 6px;">'
-        f'<p style="margin:0;font-size:10px;line-height:12px;font-weight:700;letter-spacing:.1em;color:{theme.accent};">'
+        f'<p class="x-month" style="margin:0;font-size:10px;line-height:12px;font-weight:700;letter-spacing:.1em;color:{theme.accent};">'
         f"{month}</p>"
         f'<p class="x-ink" style="margin:1px 0 0;font-size:20px;line-height:22px;font-weight:600;color:{_INK};">'
         f"{at.day}</p></td></tr></table>"
