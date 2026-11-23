@@ -391,6 +391,29 @@ def test_the_alert_body_names_the_conversation_when_it_has_a_title(pg_only, stor
     assert body["aps"]["alert"]["body"] == "Needs your approval"
 
 
+@pytest.mark.parametrize("failure", ["raises", "unresolved"])
+def test_a_failed_agent_name_lookup_keeps_the_conversation_title(pg_only, store_key, apns_calls, monkeypatch, failure):
+    from app.chat import agent_display
+    from src.repositories import chat_session_repo
+
+    def resolve(user_id, agent_ids):
+        if failure == "raises":
+            raise RuntimeError("agent store down")
+        return {agent_id: agent_display.UNRESOLVED for agent_id in agent_ids}
+
+    monkeypatch.setattr(agent_display, "resolve_agent_display", resolve)
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    chat_session_repo().set_title(session, "Q3 revenue report")
+    _sql("UPDATE chat_sessions SET agent_id = :agent WHERE id = :id", agent="agent-gone", id=session)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    alert = json.loads(apns_calls.calls[0].content)["aps"]["alert"]
+    assert alert == {"title": "Agnes", "body": "Answered \u00b7 Q3 revenue report"}
+
+
 def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")

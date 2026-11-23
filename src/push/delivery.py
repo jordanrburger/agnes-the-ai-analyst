@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -98,7 +99,37 @@ def _clip(text: str, limit: int) -> str:
     cut = collapsed[: limit - 1]
     if " " in cut and collapsed[limit - 1] != " ":
         cut = cut.rsplit(" ", 1)[0]
+    else:
+        cut = collapsed[: _grapheme_end(collapsed, limit - 1)]
     return cut.rstrip() + "\u2026"
+
+
+def _extends_grapheme(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        unicodedata.category(ch) in ("Mn", "Mc", "Me")
+        or code == 0x200D
+        or 0xFE00 <= code <= 0xFE0F
+        or 0x1F3FB <= code <= 0x1F3FF
+        or 0xE0020 <= code <= 0xE007F
+        or 0xE0100 <= code <= 0xE01EF
+    )
+
+
+def _is_regional_indicator(ch: str) -> bool:
+    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
+
+
+def _grapheme_end(text: str, end: int) -> int:
+    while 0 < end < len(text) and (_extends_grapheme(text[end]) or text[end - 1] == "\u200d"):
+        end -= 1
+    if 0 < end < len(text) and _is_regional_indicator(text[end]):
+        run = 0
+        while end - run > 0 and _is_regional_indicator(text[end - run - 1]):
+            run += 1
+        if run % 2:
+            end -= 1
+    return end
 
 
 def _conversation_title(session: Any) -> str:
