@@ -105,6 +105,256 @@ def _nearby(c, tok, artifact_id: str, **params):
     return c.get(f"/api/artifacts/{artifact_id}/nearby", params=params, headers=tok)
 
 
+def test_template_flags_need_copies_in_enough_other_artifacts():
+    import numpy as np
+
+    from src.artifacts.section_vectors import Snapshot, template_flags
+
+    ids = np.array(["a", "a", "b", "c", "d", "e"], dtype=object)
+    names, codes = np.unique(ids, return_inverse=True)
+    matrix = np.array(
+        [[1, 0], [1, 0], [1, 0], [0.999, 0.04], [1, 0], [0, 1]],
+        dtype=np.float32,
+    )
+    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+    snapshot = Snapshot(key=(), ids=ids, names=names, codes=codes.astype(np.int64), matrix=matrix)
+    assert template_flags(snapshot, 3, 0.95).tolist() == [True, True, True, True, True, False]
+    assert template_flags(snapshot, 4, 0.95, chunk=2).tolist() == [False] * 6
+
+
+def test_template_detection_asks_for_more_neighbours_until_it_can_decide():
+    from src.artifacts.templates import CLEAR, FLAGGED, LISTED_CAP, MORE, decide, first_listed
+    from src.repositories.artifact_search_sections_pg import hnsw_ef_search
+
+    assert [hnsw_ef_search(n) for n in (12, 40, 500, 1000, 2000)] == [100, 100, 500, 1000, 1000]
+
+    assert first_listed(10) == 40 and first_listed(2) == 12 and first_listed(1000) == LISTED_CAP
+    assert decide(within=40, artifacts=10, listed=40, minimum=10) == FLAGGED
+    assert decide(within=40, artifacts=1, listed=40, minimum=10) == MORE
+    assert decide(within=39, artifacts=9, listed=40, minimum=10) == CLEAR
+    assert decide(within=0, artifacts=0, listed=40, minimum=10) == CLEAR
+    assert decide(within=LISTED_CAP, artifacts=3, listed=LISTED_CAP, minimum=10) == CLEAR
+    assert decide(within=LISTED_CAP, artifacts=10, listed=LISTED_CAP, minimum=10) == FLAGGED
+
+
+def test_every_source_section_widens_when_its_neighbours_name_too_few_artifacts():
+    from src.artifacts.nearby import NEIGHBOURS_WANTED, POOL_SIZE, widened_sections
+
+    def rows(i: int, artifacts: int, per_artifact: int) -> list[dict]:
+        return [
+            {"i": i, "artifact_id": f"art_{a}", "page_id": "", "sim": 0.9, "usable": True}
+            for a in range(artifacts)
+            for _ in range(per_artifact)
+        ]
+
+    full = {0: 100, 1: 100, 2: 100}
+    crowded = rows(0, 3, 40) + rows(1, 3, 40) + rows(2, 1, 5)
+    assert widened_sections(crowded, [0, 1, 2], False, full, 100) == [0, 1, 2]
+    assert widened_sections(crowded, [0, 1, 2], False, {0: 100, 1: 40, 2: 5}, 100) == [0]
+    spread = rows(0, POOL_SIZE, 1) + rows(1, 1, NEIGHBOURS_WANTED) + rows(2, 2, 2)
+    assert widened_sections(spread, [0, 1, 2], False, full, 100) == [2]
+    assert widened_sections(rows(0, POOL_SIZE, 1), [0], False, full, 100) == []
+    exhausted = [row for i in range(32) for row in rows(i, 20, 1)]
+    assert widened_sections(exhausted, list(range(32)), False, {i: 20 for i in range(32)}, 100) == []
+
+
+def test_template_sections_leave_the_source_unless_nothing_else_is_left():
+    from src.artifacts.nearby import SECTION, select_sources
+
+    def row(heading: str, template: bool, ordinal: int) -> dict:
+        return {
+            "page_id": "",
+            "ordinal": ordinal,
+            "heading_path": heading,
+            "text": "x" * 300,
+            "page_title": None,
+            "embedding": [1.0, 0.0],
+            "template": template,
+        }
+
+    rows = [row("Doc > Done", True, 0), row("Doc > Topic", False, 1)]
+    assert [s.heading for s in select_sources(rows, level="artifact", title="", heading=None)] == ["Doc > Topic"]
+    assert [
+        s.heading for s in select_sources(rows, level="artifact", title="", heading=None, skip_templates=False)
+    ] == [
+        "Doc > Done",
+        "Doc > Topic",
+    ]
+    only = [row("Doc > Done", True, 0)]
+    assert [s.heading for s in select_sources(only, level="page", title="", heading=None)] == ["Doc > Done"]
+    asked = select_sources(rows, level=SECTION, title="", heading="Done")
+    assert [s.heading for s in asked] == ["Doc > Done"]
+
+
+def test_the_longest_sections_are_spread_over_the_home_document_and_its_pages():
+    from src.artifacts.nearby import select_sources, spread_sources
+
+    def row(page: str, ordinal: int, chars: int) -> dict:
+        return {
+            "page_id": page,
+            "ordinal": ordinal,
+            "heading_path": f"{page or 'home'} {ordinal}",
+            "text": "x" * chars,
+            "page_title": None,
+            "embedding": [1.0, 0.0],
+        }
+
+    rows = [row("", 0, 900), row("", 1, 300), row("", 2, 800), row("pg_a", 0, 250), row("pg_a", 1, 700)]
+    rows += [row("pg_b", 0, 400)]
+    picked = [(r, len(r["text"])) for r in rows]
+    chosen = spread_sources(picked, 4)
+    assert [(r["page_id"], r["ordinal"]) for r, _ in chosen] == [("", 0), ("", 2), ("pg_a", 1), ("pg_b", 0)]
+    assert spread_sources(picked, 10) == picked
+    selected = select_sources(rows, level="artifact", title="", heading=None, max_sources=3)
+    assert [s.heading for s in selected] == ["home 0", "pg_a 1", "pg_b 0"]
+    assert [s.index for s in selected] == [0, 1, 2]
+
+
+def test_the_nearby_settings_are_read_live_and_checked_on_save(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.admin import _validate_search_section
+    from src.artifacts import search_models
+
+    for stored, expected in ((None, 0.65), ("0.7", 0.7), (0, 0.0), (1, 1.0), (1.5, 0.65), ("x", 0.65)):
+        monkeypatch.setattr(search_models, "_value", lambda *keys, _v=stored: _v)
+        assert search_models.nearby_min_score() == expected
+    for stored, expected in ((None, 10), (2, 2), ("25", 25), (1, 10), ("x", 10)):
+        monkeypatch.setattr(search_models, "_value", lambda *keys, _v=stored: _v)
+        assert search_models.nearby_template_min_artifacts() == expected
+    for stored, expected in ((None, 0.9), ("0.85", 0.85), (0.99, 0.99), (0.5, 0.9), (1, 0.9), ("x", 0.9)):
+        monkeypatch.setattr(search_models, "_value", lambda *keys, _v=stored: _v)
+        assert search_models.nearby_template_similarity() == expected
+
+    _validate_search_section({"search": {"nearby_min_score": 0.5, "nearby_template_min_artifacts": 2}})
+    _validate_search_section({"search": {"nearby_template_similarity": 0.8}})
+    _validate_search_section({"search": {"nearby_template_similarity": "0.99"}})
+    for bad in (
+        {"nearby_min_score": 1.2},
+        {"nearby_min_score": "x"},
+        {"nearby_template_min_artifacts": 1},
+        {"nearby_template_similarity": 0.79},
+        {"nearby_template_similarity": 1.0},
+        {"nearby_template_similarity": "x"},
+        {"nearby_template_similarity": True},
+    ):
+        with pytest.raises(HTTPException) as refused:
+            _validate_search_section({"search": bad})
+        assert refused.value.status_code == 422
+    for bad_count in ("abc", 2.5, True):
+        with pytest.raises(HTTPException):
+            _validate_search_section({"search": {"nearby_template_min_artifacts": bad_count}})
+
+
+def test_nearby_ignores_template_sections_and_results_below_the_minimum_score(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import nearby, templates
+    from src.repositories import artifact_search_sections_repo, artifacts_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _create(c, me, "Field guide", f"Topic|alpha{FILLER}", f"Done|omega{FILLER}")
+    copies = [_create(c, me, f"Component {n}", f"Done|omega{FILLER}", f"Other|plain{FILLER}") for n in "ABC"]
+    near_misses = [_create(c, me, f"Draft {n}", f"Shared|gamma{FILLER}") for n in "DEF"]
+    pure = _create(c, me, "Checklist", f"Done|omega{FILLER}")
+    target = _create(c, me, "Open notes", f"Here|alpha more{FILLER}")
+    _indexed(source, target, pure, *copies, *near_misses)
+    monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 3)
+    assert templates.detect(_config())["status"] == "done"
+    with artifacts_repo().engine.connect() as conn:
+        flagged = {
+            (r[0], r[1])
+            for r in conn.execute(
+                sa.text("SELECT artifact_id, heading_path FROM artifact_search_sections WHERE template")
+            ).all()
+        }
+    omega = {(a, f"{t} > Done") for a, t in [(source, "Field guide"), (pure, "Checklist")]}
+    omega |= {(a, f"Component {n} > Done") for a, n in zip(copies, "ABC", strict=True)}
+    assert flagged == omega
+    memory_index()
+
+    def ids(artifact_id: str, tuning) -> list[str]:
+        artifact = artifacts_repo().get(artifact_id)
+        body = nearby.find(
+            artifacts_repo(),
+            artifact_search_sections_repo(),
+            uid=artifact["owner_user_id"],
+            scope={"group_ids": [], "include_everyone": True},
+            artifact=artifact,
+            page_id=None,
+            heading=None,
+            limit=10,
+            pages_on=False,
+            tuning=tuning,
+        )
+        assert body["index"]["status"] == "ok"
+        return [item["artifact_id"] for item in body["data"]]
+
+    assert ids(source, nearby.Tuning(min_score=0.0)) == [target]
+    assert set(ids(source, nearby.Tuning(min_score=0.0, templates=False))) == {target, pure}
+    assert ids(pure, nearby.Tuning(min_score=0.0)) == []
+    assert set(ids(pure, nearby.Tuning(min_score=0.0, templates=False))) == {source, *copies}
+    asked = _nearby(c, me, source, heading="Done").json()
+    assert asked["level"] == "section" and asked["index"]["status"] == "ok" and asked["data"] == []
+
+    monkeypatch.setattr(nearby, "nearby_min_score", lambda: 1.01)
+    empty = _nearby(c, me, source).json()
+    assert empty["index"] == {"status": "ok", "reason": nearby.NOTHING_CLOSE_REASON, "partial": False}
+    assert empty["data"] == []
+
+    with artifact_search_sections_repo().template_lock() as held:
+        assert held
+        assert templates.detect(_config()) == {"status": "skipped"}
+    assert templates.detect(_config())["status"] == "done"
+
+
+def test_template_rows_do_not_crowd_out_a_target_on_the_memory_path(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import nearby
+    from src.repositories import artifacts_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _create(c, me, "Field guide", f"Topic|alpha{FILLER}")
+    crowd = [_create(c, me, f"Crowd {n}", f"Copy|alpha copy{FILLER}") for n in "ABC"]
+    target = _create(c, me, "Open notes", f"Here|beta{FILLER}")
+    _indexed(source, target, *crowd)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET template = TRUE WHERE artifact_id = ANY(:ids)"),
+            {"ids": crowd},
+        )
+    memory_index()
+    monkeypatch.setattr(nearby, "ANN_FIRST", 2)
+    monkeypatch.setattr(nearby, "ANN_WIDE", 2)
+
+    body = _nearby(c, me, source).json()
+    assert body["index"]["status"] == "ok"
+    assert [item["artifact_id"] for item in body["data"]] == [target]
+
+    from src.repositories import artifact_search_sections_repo
+
+    pair = _create(c, me, "Pair", f"One|plain{FILLER}", f"Two|plain too{FILLER}")
+    _indexed(pair)
+    sections = artifact_search_sections_repo()
+
+    def flag_only(ordinal: int):
+        with artifacts_repo().engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_search_sections SET template = (ordinal = :o) WHERE artifact_id = :id"),
+                {"o": ordinal, "id": pair},
+            )
+        return sections.generations()[pair]
+
+    assert flag_only(0) != flag_only(1)
+
+
 def test_short_sections_still_count_and_a_heading_resolves_by_its_last_part():
     from src.artifacts.nearby import SECTION, NearbyError, resolve_heading, select_sources
 

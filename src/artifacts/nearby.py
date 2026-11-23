@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import sqlalchemy as sa
 
-from src.artifacts.search_models import deadline_ms, embeddings_config
+from src.artifacts.search_models import deadline_ms, embeddings_config, nearby_min_score
 from src.artifacts.search_sections import HEADING_SEPARATOR, WINDOW_CHARS, section_body
 from src.artifacts.sections import OK as OUTLINE_OK
 from src.artifacts.sections import PARSER_VERSION
@@ -19,12 +19,12 @@ from src.artifacts.snippet_text import plain_markdown
 from src.db_pg import bounded_statements, exceeded_statement_bound
 
 NEARBY_MIN_SIMILARITY = 0.5
-MAX_SOURCE_SECTIONS = 64
+MAX_SOURCE_SECTIONS = 32
 SHORT_SECTION_CHARS = 200
 NEIGHBOURS_WANTED = 20
 ANN_FIRST = 100
 ANN_WIDE = 400
-POOL_SIZE = 30
+POOL_SIZE = 60
 MAX_PAIRS = 3
 SECTIONS_PER_ARTIFACT = 2
 SNIPPET_CHARS = 240
@@ -47,6 +47,7 @@ UNAVAILABLE = "unavailable"
 DEADLINE_REASON = "The comparison ran out of time; try again, or narrow it to a Page or a section."
 PAGES_OFF_REASON = "Pages are not compared while artifact Pages are off."
 OVERSIZED_REASON = "The section vectors exceed the memory ceiling of this instance."
+NOTHING_CLOSE_REASON = "Nothing close enough to show."
 
 _SLOTS = threading.BoundedSemaphore(MAX_COMPUTATIONS)
 
@@ -106,6 +107,30 @@ class SourceSection:
     heading: str
     chars: int
     vector: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class Tuning:
+    min_score: float | None = None
+    max_sources: int = MAX_SOURCE_SECTIONS
+    templates: bool = True
+
+
+def spread_sources(picked: Sequence[tuple[Mapping[str, Any], int]], limit: int) -> list[tuple[Mapping[str, Any], int]]:
+    if len(picked) <= limit:
+        return list(picked)
+    parts: dict[str, list[int]] = {}
+    for position, (row, _chars) in enumerate(picked):
+        parts.setdefault(row["page_id"], []).append(position)
+    queues = [sorted(positions, key=lambda p: (-picked[p][1], p)) for positions in parts.values()]
+    chosen: list[int] = []
+    depth = 0
+    while len(chosen) < limit:
+        for queue in queues:
+            if depth < len(queue) and len(chosen) < limit:
+                chosen.append(queue[depth])
+        depth += 1
+    return [picked[p] for p in sorted(chosen)]
 
 
 def weight(chars: int) -> float:
@@ -238,7 +263,13 @@ def resolve_heading(paths: Sequence[str], heading: str) -> str:
 
 
 def select_sources(
-    rows: Sequence[Mapping[str, Any]], *, level: str, title: str, heading: str | None
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    level: str,
+    title: str,
+    heading: str | None,
+    max_sources: int = MAX_SOURCE_SECTIONS,
+    skip_templates: bool = True,
 ) -> list[SourceSection]:
     if level == SECTION:
         path = resolve_heading([r["heading_path"] for r in rows], heading or "")
@@ -249,6 +280,8 @@ def select_sources(
                 break
             run.append(row)
         rows = run
+    elif skip_templates:
+        rows = [r for r in rows if not r.get("template")] or rows
     picked: list[tuple[Mapping[str, Any], int]] = []
     for row in rows:
         body = section_body(row["text"], row["heading_path"], _prefix(title, row["page_id"], row.get("page_title")))
@@ -264,7 +297,7 @@ def select_sources(
             chars=chars,
             vector=tuple(float(v) for v in row["embedding"]),
         )
-        for index, (row, chars) in enumerate(picked[:MAX_SOURCE_SECTIONS])
+        for index, (row, chars) in enumerate(spread_sources(picked, max(1, int(max_sources))))
     ]
 
 
@@ -281,6 +314,7 @@ class _Request:
     pages_on: bool
     level: str
     deadline: float
+    tuning: Tuning = Tuning()
     fingerprint: str = ""
     dimensions: int = 0
     partial: bool = False
@@ -292,7 +326,12 @@ class _Request:
         _remaining_ms(self.deadline)
 
     def common(self) -> dict[str, Any]:
-        return {"source": self.artifact["id"], "fingerprint": self.fingerprint, "pages": self.pages_on}
+        return {
+            "source": self.artifact["id"],
+            "fingerprint": self.fingerprint,
+            "pages": self.pages_on,
+            "templates": self.tuning.templates,
+        }
 
 
 def _pool(rows: Iterable[Mapping[str, Any]], page_level: bool) -> tuple[list[tuple[str, str]], dict[int, int], bool]:
@@ -313,6 +352,18 @@ def _pool(rows: Iterable[Mapping[str, Any]], page_level: bool) -> tuple[list[tup
     return ranked, accepted, partial
 
 
+def widened_sections(
+    rows: list[dict[str, Any]], indexes: list[int], page_level: bool, listed: Mapping[int, int], asked: int
+) -> list[int]:
+    full = [i for i in indexes if listed.get(i, 0) >= asked]
+    if not full:
+        return []
+    pool, accepted, _ = _pool(rows, page_level)
+    if len(pool) < POOL_SIZE:
+        return full
+    return [i for i in full if accepted.get(i, 0) < NEIGHBOURS_WANTED]
+
+
 def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, str], list[Match]], dict]:
     from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, vector_literal
 
@@ -325,7 +376,7 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
     literals = {s.index: vector_literal(s.vector) for s in sources}
     page_level = req.level == PAGE
 
-    def neighbours(indexes: Iterable[int], ann: int) -> list[dict[str, Any]]:
+    def neighbours(indexes: Iterable[int], ann: int) -> tuple[list[dict[str, Any]], dict[int, int]]:
         with req.bounded():
             return req.repo.nearby_neighbours(
                 req.uid,
@@ -336,11 +387,10 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
                 **req.common(),
             )
 
-    rows = neighbours(literals, ANN_FIRST)
-    _, accepted, _ = _pool(rows, page_level)
-    thin = [i for i in literals if accepted.get(i, 0) < NEIGHBOURS_WANTED]
+    rows, listed = neighbours(literals, ANN_FIRST)
+    thin = widened_sections(rows, list(literals), page_level, listed, ANN_FIRST)
     if thin:
-        rows += neighbours(thin, ANN_WIDE)
+        rows += neighbours(thin, ANN_WIDE)[0]
     pool, _, req.partial = _pool(rows, page_level)
     with req.bounded():
         exact = req.repo.nearby_exact(
@@ -422,6 +472,8 @@ def _memory_scored(
     allowed = snapshot.ids != req.artifact["id"]
     if not req.pages_on:
         allowed &= snapshot.pages == ""
+    if req.tuning.templates:
+        allowed &= ~snapshot.template_mask()
     vectors = {s.index: s.vector for s in sources}
 
     order = list(vectors)
@@ -443,8 +495,8 @@ def _memory_scored(
             )
 
     rows = neighbours(order, ANN_FIRST)
-    _, accepted, _ = _pool(rows, page_level)
-    thin = [i for i in order if accepted.get(i, 0) < NEIGHBOURS_WANTED]
+    listed = {i: len(nearest[i][0][:ANN_FIRST]) for i in order}
+    thin = widened_sections(rows, order, page_level, listed, ANN_FIRST)
     if thin:
         rows += neighbours(thin, ANN_WIDE)
     pool, _, req.partial = _pool(rows, page_level)
@@ -643,7 +695,14 @@ def _run(req: _Request) -> list[dict[str, Any]]:
     rows = state["rows"]
     if req.page_id is None and req.level == SECTION:
         rows = [r for r in rows if r["page_id"] == ""]
-    sources = select_sources(rows, level=req.level, title=state.get("title") or "", heading=req.heading)
+    sources = select_sources(
+        rows,
+        level=req.level,
+        title=state.get("title") or "",
+        heading=req.heading,
+        max_sources=req.tuning.max_sources,
+        skip_templates=req.tuning.templates,
+    )
     if not sources:
         if req.level == PAGE:
             raise _Stop(
@@ -654,7 +713,9 @@ def _run(req: _Request) -> list[dict[str, Any]]:
         in_database = req.sections.vector_enabled()
     matches, totals = _ann(req, sources) if in_database else _memory(req, sources)
     req.check()
-    data = _hydrated(req, sources, _ranked(req, sources, matches, totals))
+    floor = req.tuning.min_score if req.tuning.min_score is not None else nearby_min_score()
+    ranked = [item for item in _ranked(req, sources, matches, totals) if item[2].score >= floor]
+    data = _hydrated(req, sources, ranked)
     req.check()
     return data
 
@@ -670,6 +731,7 @@ def find(
     heading: str | None,
     limit: int,
     pages_on: bool,
+    tuning: Tuning | None = None,
 ) -> dict[str, Any]:
     if page_id is not None and not page_id.strip():
         raise NearbyError("invalid_page_id", 422, "Omit page_id to compare the home document")
@@ -688,6 +750,7 @@ def find(
         pages_on=pages_on,
         level=level,
         deadline=time.monotonic() + deadline_ms() / 1000,
+        tuning=tuning or Tuning(),
     )
     body: dict[str, Any] = {
         "level": level,
@@ -700,6 +763,8 @@ def find(
     try:
         body["data"] = _run(req)
         body["index"]["partial"] = req.partial
+        if not body["data"]:
+            body["index"]["reason"] = NOTHING_CLOSE_REASON
     except _Stop as stop:
         body["index"] = {"status": stop.status, "reason": stop.reason, "partial": False}
     except sa.exc.TimeoutError:

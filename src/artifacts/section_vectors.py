@@ -45,7 +45,7 @@ def _empty_ints() -> np.ndarray:
 @dataclass(frozen=True)
 class Snapshot:
     key: tuple
-    generations: dict[str, int] = field(default_factory=dict)
+    generations: dict[str, Any] = field(default_factory=dict)
     ids: np.ndarray = field(default_factory=_empty_ids)
     pages: np.ndarray = field(default_factory=_empty_ids)
     ordinals: np.ndarray = field(default_factory=_empty_ints)
@@ -54,6 +54,12 @@ class Snapshot:
     names: np.ndarray = field(default_factory=_empty_ids)
     codes: np.ndarray = field(default_factory=_empty_ints)
     matrix: np.ndarray = field(default_factory=lambda: np.empty((0, 0), dtype=np.float32))
+    templates: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=bool))
+
+    def template_mask(self) -> np.ndarray:
+        if len(self.templates) == len(self.ids):
+            return self.templates
+        return np.zeros(len(self.ids), dtype=bool)
 
     def scorer(self, query: Sequence[float]) -> Scorer:
         return Scorer(self, query)
@@ -165,6 +171,18 @@ def nearest_rows(
     if check is not None:
         check()
     return out
+
+
+def template_flags(snapshot: Snapshot, minimum: int, similarity: float, chunk: int = 512) -> np.ndarray:
+    count = len(snapshot.ids)
+    flags = np.zeros(count, dtype=bool)
+    for start in range(0, count, chunk):
+        sims = snapshot.matrix @ snapshot.matrix[start : start + chunk].T
+        for column in range(sims.shape[1]):
+            own = snapshot.codes[start + column]
+            copies = snapshot.codes[sims[:, column] >= similarity]
+            flags[start + column] = len(np.unique(copies[copies != own])) >= int(minimum)
+    return flags
 
 
 def row_scores(
@@ -360,6 +378,7 @@ def _build(
     new_ordinals: list[int] = []
     new_versions: list[int] = []
     new_generations: list[int] = []
+    new_templates: list[bool] = []
     filled = kept
     for start in range(0, len(changed), LOAD_CHUNK):
         for batch in sections.vectors(
@@ -374,6 +393,7 @@ def _build(
             new_ordinals.extend(r[2] for r in batch)
             new_versions.extend(r[3] for r in batch)
             new_generations.extend(r[4] for r in batch)
+            new_templates.extend(bool(r[6]) if len(r) > 6 else False for r in batch)
             filled += len(batch)
     if filled > memory_max_sections():
         _too_large(memory_max_sections())
@@ -393,6 +413,7 @@ def _build(
         names=names,
         codes=codes.astype(np.int64),
         matrix=matrix,
+        templates=np.concatenate([old.template_mask()[keep], np.array(new_templates, dtype=bool)]),
     )
     _publish(snapshot, epoch)
     _warned = False

@@ -421,7 +421,10 @@ def run_index_job(payload: dict) -> dict:
         return run_backfill(svc)
     artifact_id = payload.get("artifact_id")
     if artifact_id:
-        return {"status": index_artifact(svc, str(artifact_id))}
+        status = index_artifact(svc, str(artifact_id))
+        if status == "indexed" and semantic_indexing() is not None:
+            enqueue_index()
+        return {"status": status}
     attempted: set[str] = set()
     errors = 0
     indexed = 0
@@ -447,12 +450,22 @@ def run_index_job(payload: dict) -> dict:
         errors += section_errors
         indexed += sectioned
         if not sectioned:
+            _detect_templates(config)
             return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     elif exhausted:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     if indexed:
         enqueue_index(continuation=True)
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
+
+
+def _detect_templates(config: EmbeddingsConfig) -> None:
+    from src.artifacts import templates
+
+    try:
+        templates.detect(config)
+    except Exception:
+        log.exception("artifacts: template detection failed")
 
 
 def enqueue_page_index(artifact_id: str) -> None:

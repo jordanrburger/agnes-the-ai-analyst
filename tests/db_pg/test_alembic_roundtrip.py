@@ -11,6 +11,7 @@ fire RED on three common, dangerous mistakes:
 Per the parent plan, this is the discipline that retires the
 ``system.duckdb.pre-migrate`` snapshot dance.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,8 +66,7 @@ def test_full_chain_roundtrip(pg_engine):
     # (the version tracker itself). Snapshot excludes it.
     inspector = sa.inspect(pg_engine)
     leftover = [
-        t for t in inspector.get_table_names(schema="public")
-        if t != "alembic_version" and not t.startswith("pg_")
+        t for t in inspector.get_table_names(schema="public") if t != "alembic_version" and not t.startswith("pg_")
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
@@ -154,12 +154,8 @@ def test_pairwise_roundtrip(pg_engine, monkeypatch):
             )
 
     if aborted_at is not None:
-        failures.append(
-            f"walk aborted at {aborted_at}; later pairs were not checked"
-        )
-    assert not failures, "pairwise round-trip failures:\n" + "\n".join(
-        f"  - {f}" for f in failures
-    )
+        failures.append(f"walk aborted at {aborted_at}; later pairs were not checked")
+    assert not failures, "pairwise round-trip failures:\n" + "\n".join(f"  - {f}" for f in failures)
     assert sorted(covered) == sorted(pairs.items()), (
         "the linear walk did not cover exactly the pairs the pairing rule defines"
     )
@@ -224,7 +220,7 @@ def test_no_model_migration_drift(pg_engine):
         "model vs migration drift detected:\n"
         + "\n".join(f"  - {d}" for d in diff_real)
         + "\nFix: either run `alembic revision --autogenerate -m '...'` or "
-          "update src/db_pg.py to match the migration."
+        "update src/db_pg.py to match the migration."
     )
 
 
@@ -239,24 +235,36 @@ def _is_alembic_table_diff(diff_entry) -> bool:
     return False
 
 
-def _section_migration():
+_SECTION_TABLE_FOLLOW_UPS = ("0546_artifact_section_templates.py",)
+
+
+def _migration_module(filename: str, name: str):
     import importlib.util
 
-    path = REPO_ROOT / "migrations" / "versions" / "0481_artifact_search_sections.py"
-    spec = importlib.util.spec_from_file_location("_section_migration_0470", path)
+    path = REPO_ROOT / "migrations" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _section_migration():
+    return _migration_module("0481_artifact_search_sections.py", "_section_migration_0470")
 
 
 def _rebuild_section_table(engine, module) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
+    follow_ups = [
+        _migration_module(name, f"_section_follow_up_{n}") for n, name in enumerate(_SECTION_TABLE_FOLLOW_UPS)
+    ]
     with engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE artifact_search_sections"))
         with Operations.context(MigrationContext.configure(conn)):
             module.upgrade()
+            for follow_up in follow_ups:
+                follow_up.upgrade()
 
 
 def _embedding_type(engine) -> str | None:

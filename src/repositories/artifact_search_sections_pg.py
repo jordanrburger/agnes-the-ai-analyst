@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -43,6 +44,16 @@ def _bound(conn: sa.Connection, timeout_ms: int) -> None:
             conn.execute(sa.text("SELECT set_config(:name, :ms, true)"), {"name": name, "ms": str(int(timeout_ms))})
 
 
+def _version_at_least(text: str | None, wanted: tuple[int, ...]) -> bool:
+    parts = []
+    for part in (text or "").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts) >= wanted
+
+
 def array_literal(values: Sequence[float]) -> str:
     return "{" + ",".join(repr(float(v)) for v in values) + "}"
 
@@ -59,10 +70,18 @@ _EMBEDDING_TYPE = (
 
 HNSW_MAX_DIMENSIONS = 2000
 _INDEX_BUILD_LOCK = "hashtext('artifact_search_sections:hnsw')"
+_TEMPLATE_LOCK = "hashtext('artifact_search_sections:templates')"
 
 
 def _is_vector(kind: object) -> bool:
     return bool(kind) and str(kind).startswith("vector")
+
+
+HNSW_EF_SEARCH_MAX = 1000
+
+
+def hnsw_ef_search(listed: int) -> int:
+    return min(max(100, int(listed)), HNSW_EF_SEARCH_MAX)
 
 
 def hnsw_index_name(dimensions: int) -> str:
@@ -102,13 +121,143 @@ class ArtifactSearchSectionsPgRepository:
     def cache_key(self) -> str:
         return str(self._engine.url)
 
-    def generations(self, timeout_ms: int = 0) -> dict[str, int]:
+    def vector_index_ready(self, dimensions: int) -> bool:
+        dims = int(dimensions)
+        if not 0 < dims <= HNSW_MAX_DIMENSIONS:
+            return False
+        with self._engine.connect() as conn:
+            return hnsw_index_state(conn, dims) is True
+
+    def template_artifact_ids(self, fingerprint: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT artifact_id FROM artifact_search_sections "
+                    "WHERE model_fingerprint = :fp AND embedding IS NOT NULL ORDER BY artifact_id"
+                ),
+                {"fp": fingerprint},
+            ).all()
+        return [r[0] for r in rows]
+
+    @contextmanager
+    def template_lock(self) -> Iterator[bool]:
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            held = bool(conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_TEMPLATE_LOCK})")).scalar())
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text(f"SELECT pg_advisory_unlock({_TEMPLATE_LOCK})"))
+
+    def template_counts(
+        self,
+        *,
+        fingerprint: str,
+        dimensions: int,
+        listed: int,
+        similarity: float,
+        artifact_ids: Sequence[str] | None = None,
+        keys: Sequence[tuple[str, str, int, int]] | None = None,
+        timeout_ms: int = 0,
+    ) -> list[dict]:
+        dims = int(dimensions)
+        if keys is not None:
+            if not keys:
+                return []
+            chosen = (
+                "(s.artifact_id, s.page_id, s.ordinal, s.generation) IN (SELECT * FROM unnest("
+                "CAST(:k_ids AS varchar[]), CAST(:k_pages AS varchar[]), CAST(:k_ordinals AS int[]), "
+                "CAST(:k_generations AS bigint[])))"
+            )
+            params: dict = {
+                "k_ids": [k[0] for k in keys],
+                "k_pages": [k[1] for k in keys],
+                "k_ordinals": [int(k[2]) for k in keys],
+                "k_generations": [int(k[3]) for k in keys],
+            }
+        else:
+            if not artifact_ids:
+                return []
+            chosen = "s.artifact_id = ANY(:ids)"
+            params = {"ids": list(artifact_ids or [])}
+        params.update(fp=fingerprint, listed=int(listed), distance=1.0 - float(similarity))
+        with self._engine.begin() as conn:
+            _bound(conn, timeout_ms)
+            conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(hnsw_ef_search(listed))})
+            version = conn.execute(sa.text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
+            if _version_at_least(version, (0, 8, 0)):
+                conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        SELECT s.artifact_id, s.page_id, s.ordinal, s.generation, s.template,
+                               c.within, c.artifacts
+                          FROM artifact_search_sections s
+                          CROSS JOIN LATERAL (
+                            SELECT count(*) AS within, count(DISTINCT n.artifact_id) AS artifacts
+                              FROM (SELECT o.artifact_id,
+                                           o.embedding::vector({dims}) <=> s.embedding::vector({dims}) AS d
+                                      FROM artifact_search_sections o
+                                     WHERE vector_dims(o.embedding) = {dims} AND o.artifact_id <> s.artifact_id
+                                       AND o.model_fingerprint = :fp
+                                     ORDER BY o.embedding::vector({dims}) <=> s.embedding::vector({dims})
+                                     LIMIT :listed) n
+                             WHERE n.d <= :distance
+                          ) c
+                         WHERE {chosen} AND s.model_fingerprint = :fp
+                           AND s.embedding IS NOT NULL AND vector_dims(s.embedding) = {dims}
+                        """
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def set_templates(
+        self,
+        artifact_ids: Sequence[str],
+        page_ids: Sequence[str],
+        ordinals: Sequence[int],
+        generations: Sequence[int],
+        flags: Sequence[bool],
+        timeout_ms: int = 0,
+    ) -> int:
+        if not artifact_ids:
+            return 0
+        with self._engine.begin() as conn:
+            _bound(conn, timeout_ms)
+            return conn.execute(
+                sa.text(
+                    "UPDATE artifact_search_sections t SET template = v.flag "
+                    "FROM unnest(CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[]), "
+                    "CAST(:generations AS bigint[]), CAST(:flags AS boolean[])) "
+                    "AS v(artifact_id, page_id, ordinal, generation, flag) "
+                    "WHERE t.artifact_id = v.artifact_id AND t.page_id = v.page_id AND t.ordinal = v.ordinal "
+                    "AND t.generation = v.generation AND t.template <> v.flag"
+                ),
+                {
+                    "ids": list(artifact_ids),
+                    "pages": list(page_ids),
+                    "ordinals": [int(o) for o in ordinals],
+                    "generations": [int(g) for g in generations],
+                    "flags": [bool(f) for f in flags],
+                },
+            ).rowcount
+
+    def generations(self, timeout_ms: int = 0) -> dict[str, tuple[int, int]]:
         with self._engine.connect() as conn:
             _bound(conn, timeout_ms)
             rows = conn.execute(
-                sa.text("SELECT artifact_id, max(generation) FROM artifact_search_sections GROUP BY artifact_id")
+                sa.text(
+                    "SELECT artifact_id, max(generation), "
+                    "coalesce(sum(hashtext(page_id || ':' || ordinal::text)::bigint) FILTER (WHERE template), 0) "
+                    "FROM artifact_search_sections GROUP BY artifact_id"
+                )
             ).all()
-        return {r[0]: int(r[1]) for r in rows}
+        return {r[0]: (int(r[1]), int(r[2])) for r in rows}
 
     def count(
         self, fingerprint: str, dimensions: int, artifact_ids: Sequence[str] | None = None, timeout_ms: int = 0
@@ -139,7 +288,7 @@ class ArtifactSearchSectionsPgRepository:
             _bound(conn, timeout_ms)
             result = conn.execution_options(stream_results=True).execute(
                 sa.text(
-                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding "
+                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding, template "
                     "FROM artifact_search_sections "
                     "WHERE artifact_id = ANY(:ids) AND model_fingerprint = :fp AND embedding IS NOT NULL "
                     "AND cardinality(embedding::real[]) = :dims"

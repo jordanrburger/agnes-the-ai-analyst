@@ -546,7 +546,8 @@ def _nearby_queries(dims: int) -> str:
 def _nearby_live(where: str, pages: bool) -> str:
     return (
         f"{where} AND p.status <> 'trashed' AND s.version_number = p.head_version "
-        f"AND s.model_fingerprint = :fp AND s.embedding IS NOT NULL AND s.text <> '' AND {_page_rows_sql(pages)}"
+        f"AND s.model_fingerprint = :fp AND s.embedding IS NOT NULL AND s.text <> '' AND {_page_rows_sql(pages)} "
+        "AND NOT (CAST(:skip_templates AS boolean) AND s.template)"
     )
 
 
@@ -560,16 +561,22 @@ def _nearby_ann_sql(where: str, dims: int, pages: bool) -> str:
                      1 - (s.embedding::vector({dims}) <=> q.v) AS sim
                 FROM artifact_search_sections s
                WHERE vector_dims(s.embedding) = {dims} AND s.artifact_id <> :source
+                 AND NOT (CAST(:skip_templates AS boolean) AND s.template)
                ORDER BY s.embedding::vector({dims}) <=> q.v
                LIMIT :ann
             ) n
         )
         SELECT s.i, s.artifact_id, s.page_id, s.sim,
                COALESCE(s.version_number = p.head_version AND s.model_fingerprint = :fp
-                        AND {_page_rows_sql(pages)}, FALSE) AS usable
+                        AND {_page_rows_sql(pages)}, FALSE) AS usable,
+               CAST(NULL AS bigint) AS listed
           FROM s
           {_NEARBY_JOINS}
          WHERE {where} AND p.status <> 'trashed' AND p.id <> :source
+        UNION ALL
+        SELECT q.i, CAST(NULL AS varchar), CAST(NULL AS varchar), CAST(NULL AS float8), FALSE, count(s.i)
+          FROM q LEFT JOIN s ON s.i = q.i
+         GROUP BY q.i
     """
 
 
@@ -593,6 +600,7 @@ def _nearby_memory_sql(where: str, pages: bool) -> str:
            AND s.version_number = v.version_number AND s.generation = v.generation
           LEFT JOIN artifact_pages ap ON ap.id = v.page_id AND ap.artifact_id = v.artifact_id AND ap.kind = 'page'
          WHERE {where} AND p.status <> 'trashed' AND p.id <> :source
+           AND NOT (CAST(:skip_templates AS boolean) AND COALESCE(s.template, FALSE))
     """
 
 
@@ -1743,7 +1751,7 @@ class ArtifactsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT s.page_id, s.ordinal, s.heading_path, s.text, s.page_version, ap.title AS page_title, "
+                        "SELECT s.page_id, s.ordinal, s.heading_path, s.text, s.page_version, s.template, ap.title AS page_title, "
                         "s.embedding::real[] AS embedding FROM artifact_search_sections s "
                         "JOIN artifacts p ON p.id = s.artifact_id "
                         "LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id "
@@ -1781,10 +1789,12 @@ class ArtifactsPgRepository:
         dimensions: int,
         queries: list[tuple[int, str]],
         ann: int,
-    ) -> list[dict[str, Any]]:
+        templates: bool = True,
+    ) -> tuple[list[dict[str, Any]], dict[int, int]]:
         if not queries:
-            return []
+            return [], {}
         where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
         params.update(
             source=source,
             fp=fingerprint,
@@ -1797,7 +1807,9 @@ class ArtifactsPgRepository:
             if _supports_iterative_scan(conn):
                 conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
             rows = conn.execute(sa.text(_nearby_ann_sql(where, int(dimensions), pages)), params).mappings().all()
-        return [dict(r) for r in rows]
+        found = [dict(r) for r in rows if r["listed"] is None]
+        listed = {int(r["i"]): int(r["listed"]) for r in rows if r["listed"] is not None}
+        return found, listed
 
     def nearby_memory_neighbours(
         self,
@@ -1808,10 +1820,12 @@ class ArtifactsPgRepository:
         fingerprint: str,
         pages: bool,
         found: dict[str, list[Any]],
+        templates: bool = True,
     ) -> list[dict[str, Any]]:
         if not found.get("v_i"):
             return []
         where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
         params.update(source=source, fp=fingerprint, **found)
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(_nearby_memory_sql(where, pages)), params).mappings().all()
@@ -1830,10 +1844,12 @@ class ArtifactsPgRepository:
         pool: list[tuple[str, str]],
         page_level: bool,
         threshold: float,
+        templates: bool = True,
     ) -> list[dict[str, Any]]:
         if not queries or not pool:
             return []
         where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
         params.update(
             source=source,
             fp=fingerprint,
@@ -1860,10 +1876,12 @@ class ArtifactsPgRepository:
         fingerprint: str,
         pages: bool,
         found: dict[str, list[Any]],
+        templates: bool = True,
     ) -> list[dict[str, Any]]:
         if not found.get("v_artifact"):
             return []
         where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
         params.update(source=source, fp=fingerprint, **found)
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(_nearby_valid_sql(where, pages)), params).mappings().all()
@@ -1878,10 +1896,12 @@ class ArtifactsPgRepository:
         fingerprint: str,
         pages: bool,
         found: dict[str, list[Any]],
+        templates: bool = True,
     ) -> tuple[list[dict[str, Any]], set[str]]:
         if not found.get("v_artifact"):
             return [], set()
         where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
         params.update(source=source, fp=fingerprint, **found)
         with self._engine.connect() as conn:
             rows = [dict(r) for r in conn.execute(sa.text(_nearby_hydrate_sql(where, pages)), params).mappings()]

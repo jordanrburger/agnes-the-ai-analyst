@@ -2586,7 +2586,7 @@ results, `artifact_knowledge_spaces` (`404 artifact_knowledge_spaces_disabled` f
 `/links` otherwise), and the read is audited as `artifact.read`.
 
 **Levels.** No `page_id` or `heading`: the artifact (home sections first, then its Pages'
-sections, at most 64). `page_id`: that Page's sections. `heading`: one section, by its
+sections, at most 32). `page_id`: that Page's sections (at most 32). `heading`: one section, by its
 heading path as stored (`Plan > Risks`; `""` is text without a heading, which differs from
 omitting `heading`), of that Page with `page_id` or of the home document without it; the
 windows of its first occurrence are the source. The heading is looked up as the exact
@@ -2609,10 +2609,15 @@ of the in-memory snapshot, eight source vectors at a time, keeping the 400 neare
 then the caller's access predicate (`_list_view_where`,
 restricted agent and shared-session scope included, Admin rights never widening it), live
 head version and Page version, the current model fingerprint and non-trashed artifacts and
-Pages. A source section left with fewer than 20
-accepted neighbours is asked again once with 400; there is no full scan. Without a valid
+Pages. Only a source section whose first list came back full (100 rows before the access
+and freshness checks) can be asked again, once, with 400; a shorter list means nothing more
+exists for it. When all accepted neighbours together come from fewer than 60 distinct
+candidates (artifacts, or `(artifact, Page)` pairs at the Page level), every such section is
+asked again, because a long source's lists can all point at the same few documents;
+otherwise only those left with fewer than 20 accepted neighbours are. There is no full
+scan. Without a valid
 HNSW index for the configured dimensions the answer is `pending`, never a scan; in-memory
-candidates are checked in SQL against the stored rows and their generation. The 30 best
+candidates are checked in SQL against the stored rows and their generation. The 60 best
 candidates (artifacts, or `(artifact, Page)` pairs at the Page level) go to step two, which
 compares every source section with every live section of each candidate exactly: `m_i` is
 the best cosine similarity of source section `i` (0 below `NEARBY_MIN_SIMILARITY`, 0.5), and
@@ -2623,6 +2628,43 @@ source sections and different target sections that are not neighbouring windows 
 heading (same Page and heading path, ordinals one apart); each source section's four best
 targets are enough to decide it. The pairs shown are picked one to one, best
 similarity first. At the section level results are sections, at most two per artifact.
+
+**At most 32 source sections.** When more sections qualify, the longest are taken, spread
+over the home document and the Pages in turn (the longest of each part first, then the
+second longest of each, and so on), and compared in document order.
+
+**Template sections.** Template text (a "Definition of done" pasted into every component
+page, the same "Impact" and "Timeline" sections in every postmortem) would make every
+document of one template look close. The `artifacts-index` job marks such sections itself:
+at the end of every completed sweep it flags every section
+(`artifact_search_sections.template`, migration `0546_artifact_section_templates`) that has
+a copy (cosine similarity at least `search.nearby_template_similarity`, 0.8 to 0.99,
+default 0.90; every section text starts with its document's title, so copies of the same
+template text in two documents rarely reach 0.95) in at least
+`search.nearby_template_min_artifacts` other artifacts (default 10, at least 2, read on
+every pass, so a change applies on the next sweep). With pgvector it asks the HNSW index
+for each section's nearest sections of other artifacts with the current model, first
+`max(4 × the minimum, the minimum + 10)` of them; when every one of those is a copy but
+they come from fewer than the minimum of artifacts, it asks again with twice as many, up to
+2,000, and decides on what it saw at that cap (the pass logs how many sections reached it).
+Without pgvector it scores the in-memory snapshot. Only one pass runs at a time on the
+instance (a Postgres advisory lock); a sweep that finds it taken skips detection, and the
+next sweep, which every indexing job enqueues, runs it. Rows a write replaces start
+unflagged and are marked again on the next pass. Nearby artifacts ignores flagged sections
+as sources and as targets, before the nearest-neighbour limit on both paths (the in-memory
+snapshot carries the flag), uses them anyway when every source section is flagged, and
+always uses a section asked for with `heading`. Search ranking does not use the flag.
+
+Whether a section counts as a template is decided over **all** artifacts of the instance,
+including ones the caller cannot read, on purpose: templates are text shared across the
+whole corpus. So a section, and with it a result, can be left out because the same text
+exists in documents the caller cannot see. No ids, text, flags or counts of those documents
+are ever returned.
+
+**Minimum score.** A result whose score is below `search.nearby_min_score` (instance
+configuration, 0 to 1, default 0.65, read on every request) is not returned; at the
+section level the section's similarity is compared. When nothing is left, the status is
+still `ok`, `data` is empty and `index.reason` is "Nothing close enough to show."
 The score is directional (how much of the source the result covers) and is not a
 probability that the two are duplicates. Results are ordered by score, then artifact id and
 Page id.

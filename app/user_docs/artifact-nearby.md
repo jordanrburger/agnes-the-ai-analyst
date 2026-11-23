@@ -45,6 +45,15 @@ link.
 Only artifacts you can open are compared, and your artifact itself never
 appears. An agent gets, with each pair, the call that opens that exact place.
 
+Text that many documents share, such as a "Definition of done" in every
+component page or the same sections in every postmortem, does not make two
+documents look close: {{ brand }} recognises such template text by itself
+and leaves it out of the comparison. Results
+with a low score are not shown; an admin sets how low under Artifact search
+in the server settings. When nothing is close enough, the answer says so.
+For a long document, the comparison uses its 32 longest sections, taken from
+the main document and its pages in turn.
+
 ## When there are no results
 
 The answer then says why in one sentence:
