@@ -61,6 +61,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -3600,10 +3601,12 @@ async def run_recorded_deploy(
     try:
         owner_changed = await run_in_threadpool(_owner_changed_since, row)
     except BaseException:
-        await run_in_threadpool(release_op_lease, slug, holder)
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(release_op_lease, slug, holder)
         raise
     if owner_changed:
-        await run_in_threadpool(release_op_lease, slug, holder)
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(release_op_lease, slug, holder)
         raise HTTPException(status_code=409, detail="app_ownership_changed")
     deployment_id = await run_in_threadpool(
         _begin_deployment,
