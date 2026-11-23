@@ -33,11 +33,8 @@ import {
   DOCK_MIN_HEIGHT,
   DOCK_MIN_WIDTH,
   DOCK_STEP,
-  clampHeight,
-  clampWidth,
-  maxHeight,
-  maxWidth,
   type DockLayout,
+  type FittedDock,
 } from './designerDock'
 
 export type DesignerView = 'closed' | 'open' | 'minimized'
@@ -71,7 +68,7 @@ const DEFAULT_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
 const SIDE_GAP = 16
 
 export function dockHeight(layout: DockLayout): string {
-  return layout.height === null ? DEFAULT_HEIGHT : `min(${layout.height}px, calc(100dvh - 1rem))`
+  return layout.height === null ? DEFAULT_HEIGHT : `${layout.height}px`
 }
 
 export const DOCK_CLOSED_ROOM = '4rem'
@@ -106,7 +103,7 @@ export function DesignerBubble({
   onClose: () => void
   onMessage: (message: Record<string, unknown>, source: MessageEventSource | null) => void
   dock?: DesignerDock | null
-  layout: DockLayout
+  layout: FittedDock
   onLayout: (patch: Partial<DockLayout>) => void
   about?: DesignerAbout | null
   onAboutCleared?: () => void
@@ -221,11 +218,11 @@ export function DesignerBubble({
     const fit = () => {
       const rect = place?.getBoundingClientRect()
       if (!rect) return
-      const top = Math.max(SIDE_GAP, rect.top)
-      surface.style.setProperty('top', `${Math.round(top)}px`)
+      const top = `max(calc(var(--app-header-height, 0px) + ${SIDE_GAP}px), ${Math.round(rect.top)}px)`
+      surface.style.setProperty('top', top)
       surface.style.setProperty('left', `${Math.round(rect.left)}px`)
       surface.style.setProperty('width', `${Math.round(rect.width)}px`)
-      surface.style.setProperty('height', `${Math.round(window.innerHeight - top - SIDE_GAP)}px`)
+      surface.style.setProperty('height', `calc(100dvh - ${top} - ${SIDE_GAP}px)`)
     }
     fit()
     const watch = new ResizeObserver(fit)
@@ -248,8 +245,10 @@ export function DesignerBubble({
           panel.current?.getBoundingClientRect().height || defaultHeight(window.innerHeight),
         ))
   const resize = (next: number) => {
-    if (side) onLayout({ width: clampWidth(next, window.innerWidth) })
-    else onLayout({ height: clampHeight(next, window.innerHeight) })
+    const limit = side ? layout.maxWidth : layout.maxHeight
+    const floor = side ? DOCK_MIN_WIDTH : DOCK_MIN_HEIGHT
+    const value = Math.round(Math.min(Math.max(next, floor), limit))
+    onLayout(side ? { width: value } : { height: value })
   }
   const frameInput = (on: boolean) => {
     const frame = panel.current?.querySelector('iframe')
@@ -286,8 +285,10 @@ export function DesignerBubble({
     else return
     event.preventDefault()
   }
-  const viewport = typeof window === 'undefined' ? 0 : side ? window.innerWidth : window.innerHeight
-  const valueNow = side ? width : (layout.height ?? defaultHeight(viewport))
+  const valueNow =
+    side || typeof window === 'undefined'
+      ? width
+      : (layout.height ?? defaultHeight(window.innerHeight))
   useToastsAtTop(open)
   return (
     <div
@@ -321,7 +322,7 @@ export function DesignerBubble({
               aria-controls={panelId}
               aria-orientation={side ? 'vertical' : 'horizontal'}
               aria-valuemin={side ? DOCK_MIN_WIDTH : DOCK_MIN_HEIGHT}
-              aria-valuemax={side ? maxWidth(viewport) : maxHeight(viewport)}
+              aria-valuemax={side ? layout.maxWidth : layout.maxHeight}
               aria-valuenow={valueNow}
               className={
                 side
@@ -384,7 +385,7 @@ export function DesignerBubble({
             >
               <AgnesIcon name="new-chat" size={16} />
             </IconButton>
-            {anchored && (
+            {anchored && (side || layout.canDockRight) && (
               <IconButton
                 variant="invisible"
                 size="icon-sm"

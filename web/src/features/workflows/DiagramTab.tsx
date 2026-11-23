@@ -15,7 +15,7 @@ import {
   type DesignerQuestion,
   type DesignerView,
 } from './DesignerBubble'
-import { useDesignerDock } from './designerDock'
+import { useDesignerDock, useRoomWidth } from './designerDock'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
@@ -179,7 +179,8 @@ export function DiagramTab({
     () => setDesigner({ view: 'closed', ask: null, firstAsk: null }),
     [],
   )
-  const [dockLayout, setDockLayout] = useDesignerDock()
+  const [roomRef, room] = useRoomWidth()
+  const [dockLayout, setDockLayout] = useDesignerDock(room)
   const [clearedStep, setClearedStep] = useState<string | null>(null)
   const showDraft = useCallback(() => {
     setChosenRun(NO_RUN)
@@ -490,7 +491,10 @@ export function DiagramTab({
     )
   }
   return (
-    <div className={sideOpen ? 'tw:flex tw:items-start tw:gap-4' : 'tw:flex tw:flex-col'}>
+    <div
+      ref={roomRef}
+      className={sideOpen ? 'tw:flex tw:items-start tw:gap-4' : 'tw:flex tw:flex-col'}
+    >
       <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-6">
         {saved !== null && saved !== active && (
           <SavedVersionNote
