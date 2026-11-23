@@ -279,18 +279,23 @@ class TestAgentHandoffApproval:
         store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
         self._wire(monkeypatch, store)
         user = {"id": "u1"}
-        assert views_service.handoff_apps_for(user, "ag1", "ag2") == ["demo"]
-        assert views_service.handoff_apps_for(user, "ag1", "ag3") == []
-        assert views_service.handoff_apps_for(user, "ag3", "ag2") == []
-        assert views_service.handoff_apps_for(user, "ag1", "ag1") == []
+        assert views_service.handoff_apps_for(user, "ag1", "ag2", "demo") == ["demo"]
+        assert views_service.handoff_apps_for(user, "ag1", "ag3", "demo") == []
+        assert views_service.handoff_apps_for(user, "ag3", "ag2", "demo") == []
+        assert views_service.handoff_apps_for(user, "ag1", "ag1", "demo") == []
+
+    def test_a_conversation_bound_to_another_app_keeps_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "other") == []
 
     def test_a_caller_who_cannot_reach_the_app_or_agent_access_that_is_off_keeps_the_card(self, monkeypatch):
         store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
         self._wire(monkeypatch, store, reach=False)
-        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2") == []
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "demo") == []
         self._wire(monkeypatch, store, reach=True)
         store["a1"]["enabled"] = False
-        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2") == []
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "demo") == []
 
     def test_the_policy_only_covers_a_named_agent_ask(self, monkeypatch):
         from app.chat import approval_policy
@@ -301,13 +306,16 @@ class TestAgentHandoffApproval:
             "agents_repo",
             lambda: SimpleNamespace(get_runnable_by_slug=lambda uid, slug: {"id": "ag2", "slug": slug}),
         )
-        monkeypatch.setattr(views_service, "handoff_apps_for", lambda user, src, tgt: ["demo"])
+        monkeypatch.setattr(views_service, "handoff_apps_for", lambda user, src, tgt, app: ["demo"])
         user = {"id": "u1"}
-        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo", "prompt": "q"}, user, "ag1") == ["demo"]
-        assert approval_policy.agent_handoff_apps("agent_ask", {"prompt": "q"}, user, "ag1") == []
-        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, None) == []
-        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, None, "ag1") == []
-        assert approval_policy.agent_handoff_apps("data_app_delete", {"slug": "cfo"}, user, "ag1") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo", "prompt": "q"}, user, "ag1", "demo") == [
+            "demo"
+        ]
+        assert approval_policy.agent_handoff_apps("agent_ask", {"prompt": "q"}, user, "ag1", "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, None, "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, None, "ag1", "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, "ag1", None) == []
+        assert approval_policy.agent_handoff_apps("data_app_delete", {"slug": "cfo"}, user, "ag1", "demo") == []
 
 
 class TestBinding:

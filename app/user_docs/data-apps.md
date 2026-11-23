@@ -801,10 +801,7 @@ show them. Under it, **Only some agents** limits reading to the agents you pick
 from a list of the agents you can reach; with it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
-agent whose every mode is `all` runs with its owner's own sign-in and is not limited. Agents on that list also hand a question about the app to one another without an approval card
-each time, for example from the default agent in a chat to the app's own agent. This applies only
-between two agents on the list, only while agent access is on and only for people who can open
-the app; each agent still reads, writes and hands on only what its own access and approvals allow.
+agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
 A status line says whether the app is ready, has no description for
 agents yet, or has a changed description to sync. **Sync description** reads the
 description again after a deploy, and **More info** shows what agents know about

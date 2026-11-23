@@ -571,7 +571,7 @@ def run_view(
     )
 
 
-def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent_id: str) -> list[str]:
+def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent_id: str, app_slug: str) -> list[str]:
     from src.repositories import data_apps_repo
 
     if source_agent_id == target_agent_id:
@@ -582,7 +582,7 @@ def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent
         if source_agent_id not in allowed or target_agent_id not in allowed:
             continue
         row = data_apps_repo().get(str(stored["app_id"]))
-        if not row or row.get("trashed_at") or unsupported_row(row):
+        if not row or str(row["slug"]) != app_slug or row.get("trashed_at") or unsupported_row(row):
             continue
         try:
             if caller_can_reach_app(user, row):

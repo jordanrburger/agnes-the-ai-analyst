@@ -60,11 +60,13 @@ def _shared_with_anyone(artifact_id: str) -> bool:
     return any(g.get("resource_id") == artifact_id for g in resource_grants_repo().list_all(resource_type="artifact"))
 
 
-def agent_handoff_apps(tool: str | None, arguments: dict | None, user: Any, source_agent_id: str | None) -> list[str]:
+def agent_handoff_apps(
+    tool: str | None, arguments: dict | None, user: Any, source_agent_id: str | None, app_slug: str | None
+) -> list[str]:
     if tool != AGENT_HANDOFF_TOOL or not isinstance(arguments, dict) or not isinstance(user, dict):
         return []
     target_ref = arguments.get("slug")
-    if not source_agent_id or not isinstance(target_ref, str) or not target_ref.strip():
+    if not source_agent_id or not app_slug or not isinstance(target_ref, str) or not target_ref.strip():
         return []
     try:
         from src.data_apps import views_service
@@ -73,7 +75,7 @@ def agent_handoff_apps(tool: str | None, arguments: dict | None, user: Any, sour
         target = agents_repo().get_runnable_by_slug(str(user["id"]), target_ref.strip())
         if not target or target.get("deleted_at") is not None:
             return []
-        return views_service.handoff_apps_for(user, source_agent_id, str(target["id"]))
+        return views_service.handoff_apps_for(user, source_agent_id, str(target["id"]), app_slug)
     except Exception:
         logger.debug("agent handoff policy lookup failed; keeping the approval card", exc_info=True)
         return []

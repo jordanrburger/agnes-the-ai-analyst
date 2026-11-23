@@ -470,11 +470,12 @@ the `/agents` builder as clients, and run one-shot with
   task in the chain. A question to one of your own agents is a handoff whose result is the
   answer; a question to someone else's agent is an Agent Exchange.
   The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
-  as `app_agent_handoff:<slug>`, when the calling session's agent and the named agent are
-  both in the `allowed_agent_ids` of a data app (set with `PUT
-  /api/data-apps/{slug}/agent-access`; there is no separate switch), agent access is on, and the person can open the
-  app (`approval_policy.agent_handoff_apps`). Only the card is skipped: the target runs
-  under the same caller, access and approvals as before.
+  as `app_agent_handoff:<slug>`, only in a `data-app-ask` session bound to an app
+  (`profile_subject_id`) whose `allowed_agent_ids` hold both the session's agent and the
+  named agent, while agent access is on and the person can open the app
+  (`approval_policy.agent_handoff_apps`). There is no separate switch; plain chats and other
+  apps' conversations keep the card. Only the card is skipped: the target runs under the
+  same caller, access and approvals as before.
 
 ## Inbound triggers
 

@@ -113,7 +113,7 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
-from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, DATA_APP_ASK_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
 from app.chat.provider import (
     RUNNER_UNREACHABLE_RC,
     SandboxCapacityError,
@@ -12113,20 +12113,20 @@ class ChatManager:
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
-        if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id:
+        if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id or live.profile != DATA_APP_ASK_SLUG:
             return None
         if str(frame.get("request_id") or "") in live.critical_approvals:
             return None
         try:
-            principal = await asyncio.to_thread(
-                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
-            )
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+            principal = await asyncio.to_thread(approval_preview.lookup_principal, session, live.user_email)
             apps = await asyncio.to_thread(
                 approval_policy.agent_handoff_apps,
                 tool,
                 approval_level.frame_arguments(frame),
                 principal,
                 live.agent_id,
+                getattr(session, "profile_subject_id", None),
             )
         except Exception:
             logger.warning("app agent handoff check failed for session %s", live.chat_id, exc_info=True)
