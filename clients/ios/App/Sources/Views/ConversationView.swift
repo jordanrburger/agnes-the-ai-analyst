@@ -167,6 +167,7 @@ struct ConversationView: View {
       model.setVisible(scenePhase == .active)
     }
     .onDisappear {
+      place.moves += 1
       cancelRestore()
       model.setVisible(false)
       model.suspend()
@@ -200,6 +201,7 @@ struct ConversationView: View {
   }
 
   private func scrollToBottom(proxy: ScrollViewProxy, duration: Double) {
+    place.moves += 1
     guard restoring != nil else {
       withAnimation(.easeOut(duration: duration)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
       return
@@ -236,7 +238,7 @@ struct ConversationView: View {
       atBottom = true
       place.record(atBottom: true, height: viewportHeight)
     }
-    if place.loaderShown { await loadEarlier(proxy: proxy) }
+    if place.loaderShown { await loadEarlier(proxy: proxy, unlessMovedSince: place.moves) }
   }
 
   private func restoreOnce(_ target: TranscriptPlace.Target, proxy: ScrollViewProxy) async {
@@ -279,10 +281,11 @@ struct ConversationView: View {
     return "\(last.id)-\(last.revision)-\(last.text.count)-\(model.awaitsOutput)-\(model.activityLabel)-\(model.turnNotice ?? "")"
   }
 
-  private func loadEarlier(proxy: ScrollViewProxy) async {
+  private func loadEarlier(proxy: ScrollViewProxy, unlessMovedSince moves: Int? = nil) async {
     let anchor = ToolSteps.blocks(from: model.items).first?.id
     guard !model.loadingEarlier, model.nextCursor != nil else { return }
     await model.loadEarlier()
+    if let moves, moves != place.moves || Task.isCancelled { return }
     if let anchor { proxy.scrollTo(anchor, anchor: .top) }
   }
 }
@@ -306,6 +309,7 @@ final class TranscriptPlace {
   private var interacting = false
   private var leftByUser = false
   var loaderShown = false
+  var moves = 0
 
   var blank: Bool {
     height > 0 && !frames.values.contains { $0.maxY > 0 && $0.minY < height }
@@ -313,6 +317,7 @@ final class TranscriptPlace {
 
   func record(_ id: String, _ frame: CGRect?) {
     frames[id] = frame
+    if interacting, held == nil { settle() }
     settleSoon()
   }
 
@@ -325,11 +330,13 @@ final class TranscriptPlace {
     if atBottom || self.atBottom { lastAtBottom = Date() }
     self.atBottom = atBottom
     self.height = height
+    if leftByUser, settled == .bottom, held == nil { settle() }
     settleSoon()
   }
 
   func userScroll(_ active: Bool) {
     interacting = active
+    if active { moves += 1 }
     settling?.cancel()
     settling = nil
     settleSoon()
@@ -339,6 +346,7 @@ final class TranscriptPlace {
     if let held { return held }
     settling?.cancel()
     settling = nil
+    if leftByUser, settled == .bottom { settle() }
     held = settled
     return held
   }

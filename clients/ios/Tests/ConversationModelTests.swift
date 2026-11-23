@@ -178,6 +178,17 @@ final class ConversationModelTests: XCTestCase {
     XCTAssertEqual(drafting("b", drafts).draft, "for b")
   }
 
+  func testMovingADraftToATopicKeepsWhatWasTypedMeanwhile() {
+    let drafts = DraftStore()
+    let source = drafting("a", drafts)
+    source.draft = "carried"
+    source.draft = "carried and more"
+    drafts.clear("a", ifStill: "carried")
+    XCTAssertEqual(drafting("a", drafts).draft, "carried and more")
+    drafts.clear("a", ifStill: "carried and more")
+    XCTAssertEqual(drafting("a", drafts).draft, "")
+  }
+
   func testAMessageSavedButNotDeliveredStaysAndIsNotOfferedForResend() {
     let model = model(FakeServer())
     model.draft = "hello"

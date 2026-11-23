@@ -175,6 +175,21 @@ final class MultiServerTests: XCTestCase {
     XCTAssertNil(model.drafts.open("s1").restored)
   }
 
+  func testWorkOfAnotherAccountGetsNoDraftsAndAReturnDoesNotReviveItsStore() async {
+    let model = await makeHarness().model
+    let api = model.api!
+    let started = model.drafts(for: api)
+    XCTAssertNotNil(started)
+
+    model.select(originB)
+    XCTAssertNil(model.drafts(for: api))
+    XCTAssertFalse(model.drafts === started)
+
+    model.select(originA)
+    XCTAssertNotNil(model.drafts(for: api))
+    XCTAssertFalse(model.drafts === started)
+  }
+
   func testSigningOutOneServerKeepsPushForTheOthers() async {
     let hang = HangingTeardown()
     let harness = await makeHarness(teardown: hang)

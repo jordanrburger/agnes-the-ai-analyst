@@ -726,6 +726,11 @@ final class AppModel {
     }
   }
 
+  func drafts(for api: AgnesAPI) -> DraftStore? {
+    guard let current = self.api, current.credentialIdentity == api.credentialIdentity else { return nil }
+    return drafts
+  }
+
   func visibilityReporter() -> (String, Bool) -> Void {
     let revision = loginRevision
     return { [weak self] sessionID, visible in

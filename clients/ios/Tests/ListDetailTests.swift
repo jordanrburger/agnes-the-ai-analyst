@@ -50,8 +50,26 @@ final class ListDetailTests: XCTestCase {
     dragged.record("reading", frame)
     dragged.userScroll(true)
     dragged.record(atBottom: false, height: 400)
-    dragged.settle()
-    XCTAssertEqual(dragged.settled, .block("reading", fraction: 0.1))
+    XCTAssertEqual(dragged.hold(), .block("reading", fraction: 0.1))
+  }
+
+  @MainActor
+  func testTheListPlaceRecordsAgainWhenRowsArriveLate() async {
+    let place = ListPlace()
+    place.record("b", 10)
+    while place.top != "b" { await Task.yield() }
+    place.hold()
+    var scrolled: [String] = []
+    place.restore(firstRow: "a") { scrolled.append($0) }
+    try? await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(scrolled, [])
+    place.record("a", 10)
+    try? await Task.sleep(for: .milliseconds(1_000))
+    XCTAssertEqual(scrolled, ["b"])
+    place.record("a", 5)
+    let deadline = Date().addingTimeInterval(5)
+    while place.top != "a", Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(place.top, "a")
   }
 
   @MainActor

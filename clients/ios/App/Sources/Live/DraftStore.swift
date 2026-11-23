@@ -21,7 +21,8 @@ final class DraftStore {
     entries[sessionID] = entry
   }
 
-  func clear(_ sessionID: String) {
+  func clear(_ sessionID: String, ifStill text: String) {
+    guard entries[sessionID]?.text == text else { return }
     entries[sessionID] = nil
   }
 }

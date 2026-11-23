@@ -50,13 +50,15 @@ struct ColumnSplit: Equatable {
 final class ListPlace {
   private var tops: [String: CGFloat] = [:]
   private var settling: Task<Void, Never>?
-  private var restoring: Task<Void, Never>?
+  private var finishing: Task<Void, Never>?
+  private var pending: (() -> Void)?
   private var held = false
   private(set) var top: String?
 
   func record(_ id: String, _ minY: CGFloat?) {
     if held, minY == nil { return }
     tops[id] = minY
+    finishWhenRowsArrive()
     guard !held, settling == nil else { return }
     settling = Task {
       try? await Task.sleep(for: .milliseconds(250))
@@ -69,22 +71,31 @@ final class ListPlace {
   func hold() {
     held = true
     tops = [:]
+    finishing?.cancel()
+    finishing = nil
     settling?.cancel()
     settling = nil
   }
 
   func restore(firstRow: String?, scroll: @escaping (String) -> Void) {
-    restoring?.cancel()
-    restoring = Task {
-      for _ in 0..<20 where held {
-        try? await Task.sleep(for: .milliseconds(100))
-        guard !Task.isCancelled else { return }
-        if tops.isEmpty { continue }
-        if let top, top != firstRow { scroll(top) }
-        try? await Task.sleep(for: .milliseconds(150))
-        guard !Task.isCancelled else { return }
-        held = false
-      }
+    pending = { [weak self] in
+      guard let top = self?.top, top != firstRow else { return }
+      scroll(top)
+    }
+    finishWhenRowsArrive()
+  }
+
+  private func finishWhenRowsArrive() {
+    guard held, pending != nil, !tops.isEmpty, finishing == nil else { return }
+    finishing = Task {
+      try? await Task.sleep(for: .milliseconds(150))
+      guard !Task.isCancelled else { return }
+      pending?()
+      pending = nil
+      try? await Task.sleep(for: .milliseconds(150))
+      guard !Task.isCancelled else { return }
+      finishing = nil
+      held = false
     }
   }
 }
