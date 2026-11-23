@@ -648,3 +648,35 @@ def test_a_withheld_admin_gets_the_same_search_answer_as_the_section_read_gate(
     super_admin_on(["root@test.com"])
 
     assert [may_address_sections(svc, admin, artifact, home)] == may_address_many(svc, admin, [(artifact, home, None)])
+
+
+def test_the_list_command_prints_the_page_id_with_the_address_of_a_titled_page_match(monkeypatch):
+    import httpx
+
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    row = {
+        "id": "art_1",
+        "status": "final",
+        "title": "Handbook",
+        "best_section": {
+            "heading": "Travel > Hotels",
+            "page_id": "ap_page1",
+            "page_title": "Travel",
+            "section_id": "sec_1",
+            "revision": 3,
+            "section_sha256": "abc",
+        },
+    }
+    body = {"data": [row], "total": 1, "limit": 20, "offset": 0, "view": "all", "search_mode": "semantic"}
+
+    def fake_get(path, **kwargs):
+        return httpx.Response(200, json=body, request=httpx.Request("GET", f"http://agnes.test{path}"))
+
+    monkeypatch.setattr(artifact_mod, "api_get", fake_get)
+    result = CliRunner().invoke(app, ["artifact", "list", "hotels"])
+
+    assert result.exit_code == 0, result.output
+    assert "[sec_1 @ revision 3]" in result.output and "[page ap_page1]" in result.output
