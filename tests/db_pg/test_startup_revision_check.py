@@ -961,14 +961,15 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
 
-    from src.db_pg import ensure_pg_at_head
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
 
+    stamp = RENUMBERED_REVISION_REPAIRS[old_stamp]["stamp"]
     cfg = _alembic_config(str(pg_under_app.url))
     command.upgrade(cfg, base_revision)
     script = ScriptDirectory.from_config(cfg)
     with pg_under_app.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
-            script.get_revision("0638_settings_change_withdrawn").module.upgrade()
+            script.get_revision(stamp).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
     inspector = sa.inspect(pg_under_app)
     assert not {"source_kind", "parser_settings"} & {
@@ -998,7 +999,9 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
         if c["name"] == "ck_agent_settings_changes_status"
     )
     assert _settings_change_withdrawal_object_ids(pg_under_app) == withdrawal_objects_before
-    assert _current_revision(pg_under_app) == script.get_current_head() == "0638_settings_change_withdrawn"
+    head = script.get_current_head()
+    assert stamp in {r.revision for r in script.iterate_revisions(head, base_revision)}
+    assert _current_revision(pg_under_app) == head
 
 
 def _settings_change_withdrawal_object_ids(engine):
