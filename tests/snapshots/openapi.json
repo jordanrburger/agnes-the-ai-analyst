@@ -13396,6 +13396,26 @@
       "ArtifactBestSection": {
         "description": "The section of the current document, or of one of its Pages, that best matches a semantic search.",
         "properties": {
+          "address_unavailable": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_markdown",
+                  "too_many_sections",
+                  "not_a_section",
+                  "no_source_access",
+                  "stale",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the section address is null: no_markdown (no retained Markdown source), too_many_sections (over the instance's section limit), not_a_section (the match is the decision log or a Page description), no_source_access (you may read the result but not its retained source), stale (the index is behind the current revision; reindexing is queued), unavailable (Pages and sections are switched off). Null when the address is set.",
+            "title": "Address Unavailable"
+          },
           "heading": {
             "description": "Heading path of the section, levels joined by ' > '; empty before the first heading.",
             "title": "Heading",
@@ -13424,6 +13444,42 @@
             ],
             "description": "Title of that Page; null for the home document.",
             "title": "Page Title"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision of the home document or Page that section_id belongs to.",
+            "title": "Revision"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Section address: the id to pass to GET /api/artifacts/{id}/pages/{page}/sections/{section_id} (page 'home' for the home document) together with `version` = `revision`. Null when `address_unavailable` gives the reason. A locator for that revision, not a permission.",
+            "title": "Section Id"
+          },
+          "section_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHA-256 of the whole section (with its subsections) at that revision; pass it as expected_sha256 to replace the section (Markdown sources only).",
+            "title": "Section Sha256"
           },
           "snippet": {
             "description": "The start of the section's text, plain text.",
@@ -19486,16 +19542,41 @@
       },
       "ArtifactKnowledgeHeading": {
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The section id for the page section tools; present only when the caller may read the source.",
+            "title": "Id"
+          },
           "level": {
             "title": "Level",
             "type": "integer"
           },
           "offset": {
-            "description": "Character offset where the heading starts in the text artifact_read returns.",
+            "description": "Character offset (not bytes) where the heading starts in the Markdown source of the revision, the text artifact_read returns.",
             "title": "Offset",
             "type": "integer"
           },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the enclosing section; present together with id.",
+            "title": "Parent Id"
+          },
           "text": {
+            "description": "The heading as plain text, without Markdown markup.",
             "title": "Text",
             "type": "string"
           }
@@ -19606,6 +19687,36 @@
               }
             ],
             "title": "Representation"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision the headings and offsets belong to.",
+            "title": "Revision"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "no_source",
+                  "too_many",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ok when headings come from the revision's section map; no_source when the revision keeps no Markdown source; too_many when it has more sections than the instance lists; unavailable otherwise.",
+            "title": "Status"
           },
           "total_chars": {
             "title": "Total Chars",
@@ -24206,6 +24317,532 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactReviewLinkedFrom": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "reference",
+              "related"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind"
+        ],
+        "title": "ArtifactReviewLinkedFrom",
+        "type": "object"
+      },
+      "ArtifactReviewOpens": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unique": {
+            "title": "Unique",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "unique"
+        ],
+        "title": "ArtifactReviewOpens",
+        "type": "object"
+      },
+      "ArtifactReviewOwner": {
+        "properties": {
+          "active": {
+            "description": "False when the owner's account is deactivated.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "ArtifactReviewOwner",
+        "type": "object"
+      },
+      "ArtifactReviewResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass back as cursor for the next page; null at the end.",
+            "title": "Next Cursor"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "sort": {
+            "enum": [
+              "oldest",
+              "newest",
+              "inbound",
+              "opens",
+              "title"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ArtifactReviewSummary"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "limit",
+          "offset",
+          "has_more",
+          "sort",
+          "summary"
+        ],
+        "title": "ArtifactReviewResponse",
+        "type": "object"
+      },
+      "ArtifactReviewRow": {
+        "properties": {
+          "age_bucket": {
+            "enum": [
+              "under_90_days",
+              "90_to_365_days",
+              "1_to_3_years",
+              "over_3_years",
+              "unknown"
+            ],
+            "title": "Age Bucket",
+            "type": "string"
+          },
+          "can_trash": {
+            "description": "You may move it to the trash.",
+            "title": "Can Trash",
+            "type": "boolean"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inbound_references": {
+            "description": "References found in the home documents of other artifacts you may read. Pages are not scanned, so zero does not prove that nothing links here.",
+            "title": "Inbound References",
+            "type": "integer"
+          },
+          "last_edit_in_agnes": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last change made in Agnes: for an imported artifact null until someone publishes here; otherwise the latest of the home document and its Pages.",
+            "title": "Last Edit In Agnes"
+          },
+          "opens_180d": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactReviewOpens"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opens in the last 180 days; null where you may not see the artifact's readership."
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source system's last change, for an imported artifact.",
+            "title": "Original Updated At"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ArtifactReviewOwner"
+          },
+          "related_links": {
+            "description": "Related links to or from other artifacts you may read.",
+            "title": "Related Links",
+            "type": "integer"
+          },
+          "same_title": {
+            "$ref": "#/components/schemas/ArtifactReviewSameTitle"
+          },
+          "spaces": {
+            "description": "The Spaces it is in that you may read.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewSpace"
+            },
+            "title": "Spaces",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "owner",
+          "spaces",
+          "age_bucket",
+          "inbound_references",
+          "related_links",
+          "same_title",
+          "can_trash"
+        ],
+        "title": "ArtifactReviewRow",
+        "type": "object"
+      },
+      "ArtifactReviewSameTitle": {
+        "properties": {
+          "count": {
+            "description": "Other artifacts you may read with the same title, ignoring case and spaces.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "ids": {
+            "description": "Up to 5 of their ids.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "count",
+          "ids",
+          "truncated"
+        ],
+        "title": "ArtifactReviewSameTitle",
+        "type": "object"
+      },
+      "ArtifactReviewSpace": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ArtifactReviewSpace",
+        "type": "object"
+      },
+      "ArtifactReviewSpaceCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "count"
+        ],
+        "title": "ArtifactReviewSpaceCount",
+        "type": "object"
+      },
+      "ArtifactReviewSummary": {
+        "properties": {
+          "by_age": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Age",
+            "type": "object"
+          },
+          "by_origin": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Origin",
+            "type": "object"
+          },
+          "by_space": {
+            "description": "The 20 Spaces you may read holding most rows.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewSpaceCount"
+            },
+            "title": "By Space",
+            "type": "array"
+          },
+          "owner_active": {
+            "title": "Owner Active",
+            "type": "integer"
+          },
+          "owner_inactive": {
+            "title": "Owner Inactive",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "with_same_title": {
+            "title": "With Same Title",
+            "type": "integer"
+          },
+          "zero_inbound_references": {
+            "title": "Zero Inbound References",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_origin",
+          "owner_active",
+          "owner_inactive",
+          "by_age",
+          "zero_inbound_references",
+          "with_same_title",
+          "by_space"
+        ],
+        "title": "ArtifactReviewSummary",
+        "type": "object"
+      },
+      "ArtifactReviewTrashItem": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "linked_from": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactReviewLinkedFrom"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry run only: up to 10 artifacts you may read that link to it.",
+            "title": "Linked From"
+          },
+          "linked_from_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry run only: true when the links could not be read; linked_from is then null.",
+            "title": "Linked From Error"
+          },
+          "linked_from_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked From Truncated"
+          },
+          "result": {
+            "enum": [
+              "trashed",
+              "would_trash",
+              "already_trashed",
+              "forbidden",
+              "not_found",
+              "error"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryable"
+          }
+        },
+        "required": [
+          "id",
+          "result"
+        ],
+        "title": "ArtifactReviewTrashItem",
+        "type": "object"
+      },
+      "ArtifactReviewTrashRequest": {
+        "description": "``ids`` (1-100, unique) to move to the trash; ``dry_run`` reports what would happen and changes nothing.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "ids": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "ArtifactReviewTrashRequest",
+        "type": "object"
+      },
+      "ArtifactReviewTrashResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewTrashItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dry_run",
+          "data",
+          "counts"
+        ],
+        "title": "ArtifactReviewTrashResponse",
         "type": "object"
       },
       "ArtifactSearchStats": {
@@ -43221,6 +43858,18 @@
               }
             ],
             "title": "Parent"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The home section this block belongs to, for the page section tools; null unless the caller may read the source and the content's headings align exactly with the section map of this version.",
+            "title": "Section Id"
           },
           "tag": {
             "title": "Tag",
@@ -110832,6 +111481,18 @@
             "title": "Path",
             "type": "string"
           },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The home section this text belongs to, for the page section tools; null unless the caller may read the source and the page's headings align exactly with the section map of this version.",
+            "title": "Section Id"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -113446,6 +114107,22 @@
             },
             "title": "Sections",
             "type": "array"
+          },
+          "source_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "markdown",
+                  "html_companion",
+                  "composed_reading"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Kind"
           },
           "source_sha256": {
             "anyOf": [
@@ -135194,6 +135871,22 @@
           },
           "section": {
             "$ref": "#/components/schemas/SectionEntry"
+          },
+          "source_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "markdown",
+                  "html_companion",
+                  "composed_reading"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Kind"
           },
           "source_sha256": {
             "anyOf": [
@@ -229915,7 +230608,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title, section_id, revision,\nsection_sha256, address_unavailable}``, ``page_id`` null for the home\ndocument; the section address (``section_id`` at ``revision``, read through\nthe Page section routes with page ``home`` for the home document) is set only\nwhen the caller may read the retained source and the index matches the\ncurrent revision, else ``address_unavailable`` names the reason; for the\nfirst five results the re-ranking model picks the best section among up to\neight matching passages;\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -231354,6 +232047,292 @@
           }
         },
         "summary": "Search People",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/review": {
+      "get": {
+        "description": "Content review: the artifacts you may read, with the signals that help decide what to keep.\n\nEvery row carries ``origin``, ``owner`` ``{id, name, active}``, the readable\n``spaces`` it is in, ``original_updated_at`` (imports),\n``last_edit_in_agnes`` (null for an untouched import; for an artifact made\nhere the latest of the home document and its Pages),\n``effective_updated_at`` and its ``age_bucket``, ``inbound_references``\n(references found in the home documents of other artifacts you may read;\nPages are not scanned, so zero does not prove nothing links here),\n``related_links``, ``opens_180d`` ``{total, unique}`` (null where you may\nnot see the readership), ``same_title`` ``{count, ids, truncated}`` (other\nreadable artifacts with the same title) and ``can_trash``. Filters:\n``origin`` (read from the artifact, without needing the Confluence import),\n``space`` (a Space you may read; any other id gives an empty result),\n``owner_inactive``, ``older_than_days`` (artifacts of unknown age are left\nout), ``max_inbound_links`` and ``q`` (title only). Counts always use every\nartifact you may read, whatever the filters. ``summary`` counts every\nfiltered row, also when ``offset`` is past the end; ``sort`` is\n``oldest`` (default), ``newest``, ``inbound`` (fewest first), ``opens``\n(fewest first, hidden counts last) or ``title``, each ending on the id.\n``has_more`` says whether more rows follow; pass ``next_cursor`` back as\n``cursor`` for the next page (it takes the place of ``offset``; a cursor\nthis route did not issue answers ``400 invalid_cursor``). Answers ``404 better_search_disabled`` while the ``better_search`` switch is\noff and ``422 invalid_origin`` for an origin that is not a lowercase slug.",
+        "operationId": "review_artifacts_api_artifacts_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner_inactive",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner Inactive"
+            }
+          },
+          {
+            "in": "query",
+            "name": "older_than_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 36500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Older Than Days"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_inbound_links",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Inbound Links"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest",
+                "inbound",
+                "opens",
+                "title"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Artifacts",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/review/trash": {
+      "post": {
+        "description": "Move up to 100 artifacts to the trash at once, or with ``dry_run`` see what would happen.\n\nAuthorization is per artifact, checked again right before each one moves:\neach item answers ``trashed``, ``would_trash`` (dry run, with\n``linked_from``: up to 10 artifacts you may read that link to it, and\n``linked_from_truncated``; when the links could not be read,\n``linked_from`` is null and ``linked_from_error`` true), ``already_trashed`` (it is in the trash and you\nmay still see it, or it was moved by someone else just before this call), ``forbidden`` (you may read it but not edit it) or\n``not_found`` (missing or not readable by you, never told apart), or\n``error`` with ``code`` and ``retryable`` (``trash_failed`` when the move\nfailed unexpectedly; the other items still run). A retry is safe: what was\nalready moved answers ``already_trashed`` to its owner and admins, and\n``not_found`` to an Editor, who no longer sees a trashed artifact. Only an\nactual move writes ``artifact.trash`` to the audit log; the request itself\nis logged as ``artifact.review.trash`` with counts. ``ids`` holds 1-100\nunique ids (``422 duplicate_ids`` otherwise). Answers\n``404 better_search_disabled`` while the ``better_search`` switch is off.",
+        "operationId": "review_trash_api_artifacts_review_trash_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactReviewTrashRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReviewTrashResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Trash",
         "tags": [
           "artifacts"
         ]
@@ -237218,7 +238197,7 @@
     },
     "/api/artifacts/{artifact_id}/knowledge": {
       "get": {
-        "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version (each heading\nwith the character offset ``GET .../content`` starts it at), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version from its\nsection map (each heading as plain text with the character offset\n``GET .../content`` starts it at, plus its section ``id`` and\n``parent_id`` when the caller may read the source), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
         "operationId": "get_knowledge_api_artifacts__artifact_id__knowledge_get",
         "parameters": [
           {
@@ -241645,7 +242624,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. `section_id` names the home section the text belongs to (a heading's own text\nbelongs to its section, text before the first heading to the intro section); it is null unless the caller\nmay read the source (manage level or an agent content grant, with `artifact_knowledge_spaces` on) and every\nheading of the page lines up with the version's section map (same count, levels and plain text, in order).\nIt is a structural pointer for the page section tools, not proof that the two texts say the same; edits still\ngo through span ids. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text, `section_id` under the same rule (null for a block that holds\ntext of more than one section; the generated title and Datasets sections of the reading text are never named),\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {

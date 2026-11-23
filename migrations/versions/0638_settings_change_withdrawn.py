@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0636_settings_change_withdrawn"
-down_revision = "0635_session_facets_rule_version"
+revision = "0638_settings_change_withdrawn"
+down_revision = "0637_search_section_origin"
 branch_labels = None
 depends_on = None
 

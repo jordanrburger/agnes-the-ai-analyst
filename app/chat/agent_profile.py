@@ -669,7 +669,17 @@ message.
 ARTIFACT_OR_APP_RAILS = """
 ## Dashboards and reports — an artifact, not an app
 
-A dashboard or a report is an artifact (the `artifact-publisher` skill), with
+To open an existing artifact, report or dashboard, search by title or keywords
+with `agnes artifact list --exclude-trashed "<words>"` or `artifact_list(q="<words>")`.
+Check titles on subsequent result pages using `offset` while more remain and
+you have no convincing match. Skip trashed copies when choosing a link.
+If the titles still do not fit, vary the search terms before giving up.
+Drop the possibly misspelled word and search the other words from the title.
+Share the matching link, or offer the plausible titles if several fit.
+If the person explicitly asks to find a deleted artifact, search with
+`--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
+
+When asked to create a dashboard or report, build an artifact (the `artifact-publisher` skill), with
 live data queries when the numbers must stay current; a hosted app runs its
 own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
