@@ -592,3 +592,54 @@ def test_kill_of_a_session_the_sidecar_no_longer_knows_logs_no_warning(wired, ca
     caplog.clear()
     asyncio.run(run())
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+@pytest.mark.parametrize("home_state", ["installed", "empty", "unreadable_settings"])
+def test_clearing_plugin_installs_leaves_no_user_scope_plugin_in_the_computer_home(wired, tmp_path, home_state):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    provider, client, *_ = wired
+    home = tmp_path / "agent-home"
+    plugins = home / ".claude" / "plugins"
+    settings = home / ".claude" / "settings.json"
+    home.mkdir()
+    if home_state != "empty":
+        for name in ("alpha", "revoked"):
+            (plugins / "cache" / "agnes" / name / "skills").mkdir(parents=True)
+        (plugins / "installed_plugins.json").write_text('{"plugins": {"revoked@agnes": []}}')
+        (plugins / "known_marketplaces.json").write_text('{"agnes": {}}')
+        settings.write_text(
+            json.dumps(
+                {
+                    "enabledPlugins": {"alpha@agnes": True, "revoked@agnes": True},
+                    "extraKnownMarketplaces": {"agnes": {}, "own": {}},
+                    "model": "kept",
+                }
+            )
+        )
+    if home_state == "unreadable_settings":
+        settings.write_text("{not json")
+
+    def run_in_guest(name, cmd, timeout=60):
+        client.calls.append(("exec", name, cmd[:2]))
+        assert cmd[0] == "python3"
+        done = subprocess.run(
+            [sys.executable, *cmd[1:]], env={**os.environ, "HOME": str(home)}, capture_output=True, timeout=timeout
+        )
+        return done.returncode, done.stdout, done.stderr
+
+    client.exec = run_in_guest
+    cleared = asyncio.run(provider.clear_plugin_installs({**COMPUTER, "status": "stopped"}))
+
+    assert ("exec", "agnes-c-1", ["python3", "-c"]) in client.calls
+    if home_state == "unreadable_settings":
+        assert cleared is False
+        return
+    assert cleared is True
+    assert not plugins.exists()
+    assert "revoked" not in "".join(str(path) for path in home.rglob("*"))
+    if home_state == "installed":
+        assert json.loads(settings.read_text()) == {"extraKnownMarketplaces": {"own": {}}, "model": "kept"}

@@ -6344,11 +6344,38 @@ class ChatManager:
             return False
         if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
             return False
-        if session.is_co_session or self._is_computer_session(None, session):
+        if session.is_co_session:
             logger.warning(
                 "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
             )
             raise SessionPluginsChanged(session.id)
+        return True
+
+    async def _computer_plugins_cleared(self, session: ChatSession) -> bool:
+        from app.chat.computer_provider import parse_sandbox_id
+
+        if self._computer_provider is None or not self._is_computer_session(None, session):
+            return False
+        try:
+            computer_id, _ = parse_sandbox_id(str(session.sandbox_id))
+        except ValueError:
+            return False
+        target = await self._computer_for_session(session)
+        if target is None or str(target.get("id")) != computer_id:
+            logger.warning(
+                "session plugins: %s would not respawn on computer %s; replacing it on docker", session.id, computer_id
+            )
+            return False
+        if not await self._computer_provider.clear_plugin_installs(target):
+            logger.warning(
+                "session plugins: plugin installs on computer %s not cleared for %s; replacing it on docker",
+                computer_id,
+                session.id,
+            )
+            return False
+        logger.info(
+            "session plugins: cleared plugin installs on computer %s for %s; respawning there", computer_id, session.id
+        )
         return True
 
     def _retire_native_refs(self, chat_id: str) -> None:
@@ -6434,11 +6461,12 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
+                    stays_on_computer = plugins_stale and await self._computer_plugins_cleared(session)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
-                    if plugins_stale:
+                    if plugins_stale and not stays_on_computer:
                         await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
@@ -6832,8 +6860,10 @@ class ChatManager:
         if plugins_stale:
             from app.chat.critical_threads import critical_thread
 
+            stays_on_computer = await self._computer_plugins_cleared(session)
             refs_cleared = await self._destroy_old_sandbox(session)
-            await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
+            if not stays_on_computer:
+                await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             if not refs_cleared:
                 await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):

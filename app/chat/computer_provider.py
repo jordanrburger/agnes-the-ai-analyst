@@ -40,6 +40,37 @@ NOT_READY_BUDGET = 120.0
 SESSION_EXISTS = "session_exists"
 ORPHAN_EXIT_POLLS = 20
 ORPHAN_EXIT_POLL_SECONDS = 0.25
+PLUGIN_RESET_DONE = "agnes-plugin-installs-cleared"
+PLUGIN_RESET_SCRIPT = r"""
+import json, os, shutil, sys
+marketplace = sys.argv[1]
+claude_dir = os.path.join(os.environ["HOME"], ".claude")
+plugins = os.path.join(claude_dir, "plugins")
+settings_path = os.path.join(claude_dir, "settings.json")
+if os.path.islink(plugins) or os.path.isfile(plugins):
+    os.unlink(plugins)
+elif os.path.lexists(plugins):
+    shutil.rmtree(plugins)
+if os.path.lexists(settings_path):
+    with open(settings_path, encoding="utf-8") as fh:
+        settings = json.load(fh)
+    settings.pop("enabledPlugins", None)
+    known = settings.get("extraKnownMarketplaces")
+    if isinstance(known, dict):
+        known.pop(marketplace, None)
+    staged = settings_path + ".agnes-tmp"
+    with open(staged, "w", encoding="utf-8") as fh:
+        json.dump(settings, fh, indent=2)
+    os.replace(staged, settings_path)
+    with open(settings_path, encoding="utf-8") as fh:
+        settings = json.load(fh)
+    known = settings.get("extraKnownMarketplaces")
+    if "enabledPlugins" in settings or (isinstance(known, dict) and marketplace in known):
+        sys.exit(3)
+if os.path.lexists(plugins):
+    sys.exit(4)
+print("%s")
+""" % PLUGIN_RESET_DONE
 
 
 def boot_dir_for(session_id: str) -> str:
@@ -401,17 +432,12 @@ class ComputerSandboxProvider:
                 waited += delay
                 attempt += 1
 
-    async def _clear_boot_dir(self, name: str, session_id: str) -> None:
-        if not SESSION_DIR_ID.fullmatch(session_id):
-            raise RuntimeError(f"invalid session id for a computer boot dir: {session_id!r}")
+    async def _exec_when_ready(self, name: str, cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:
         waited = 0.0
         attempt = 0
         while True:
             try:
-                code, _, err = await asyncio.to_thread(
-                    self._client.exec, name, ["rm", "-rf", "--", boot_dir_for(session_id)], 30
-                )
-                break
+                return await asyncio.to_thread(self._client.exec, name, cmd, timeout)
             except ComputersRunnerError as exc:
                 if exc.status_code != 503 or exc.detail != NOT_READY:
                     raise _runner_error(exc) from exc
@@ -421,6 +447,11 @@ class ComputerSandboxProvider:
                 await self._sleep(delay)
                 waited += delay
                 attempt += 1
+
+    async def _clear_boot_dir(self, name: str, session_id: str) -> None:
+        if not SESSION_DIR_ID.fullmatch(session_id):
+            raise RuntimeError(f"invalid session id for a computer boot dir: {session_id!r}")
+        code, _, err = await self._exec_when_ready(name, ["rm", "-rf", "--", boot_dir_for(session_id)], 30)
         if code != 0:
             raise ComputerError(
                 502,
@@ -579,6 +610,28 @@ class ComputerSandboxProvider:
         if state in ("running", "stopped"):
             return False
         return None
+
+    async def clear_plugin_installs(self, computer: dict) -> bool:
+        from app.chat.marketplace_payload import MARKETPLACE_NAME
+
+        try:
+            if computer.get("status") != "running":
+                computer = await asyncio.to_thread(computers_service.start, computer)
+            code, out, err = await self._exec_when_ready(
+                str(computer["incus_name"]), ["python3", "-c", PLUGIN_RESET_SCRIPT, MARKETPLACE_NAME], 60
+            )
+        except Exception:
+            logger.warning("clearing plugin installs on computer %s failed", computer.get("id"), exc_info=True)
+            return False
+        if code != 0 or out.strip() != PLUGIN_RESET_DONE.encode():
+            logger.warning(
+                "clearing plugin installs on computer %s was not confirmed (exit %s): %s",
+                computer.get("id"),
+                code,
+                err.decode(errors="replace").strip()[-500:],
+            )
+            return False
+        return True
 
     async def stage_file(self, handle: ComputerSessionHandle, path: str, data: bytes | str) -> None:
         await handle.files.write(path, data)
