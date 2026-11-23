@@ -978,10 +978,8 @@ def _make_streamable_app() -> ASGIApp:
         required_scopes=["read"],
     )
 
-    from app.instance_config import get_instance_brand
-
     mcp = MCPServer(
-        get_instance_brand(),
+        "Agnes",
         instructions=SERVER_INSTRUCTIONS,
         auth=auth,
         auth_server_provider=provider,
