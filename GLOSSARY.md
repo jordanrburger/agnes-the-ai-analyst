@@ -1626,7 +1626,7 @@ An App job started by an Instance Workflow shares the workflow's failure notific
 _Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
-A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent and one fixed line, never quotes the content, and is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
+A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent, a fixed line and the conversation's title, which may be the start of the person's first message, never the agent's answers, questions or commands; a conversation that read a Personal Knowledge Repository shows the fixed line alone. It is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
 _Avoid_: Alert, push alert, push message
 
 **Push device**:

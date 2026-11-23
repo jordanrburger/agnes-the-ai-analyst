@@ -139,6 +139,7 @@ server = [
     "resvg-py>=0.5.0",
     "ironcalc==0.9.1+agnes.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "websockets>=13",
+    "regex>=2026.5.9",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release
