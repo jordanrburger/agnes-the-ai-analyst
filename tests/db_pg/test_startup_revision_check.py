@@ -909,6 +909,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
         }
         for row in before["chat_sessions"]:
             row.update(shared_reads=None, model=None)
+            row.pop("is_co_session", None)
         for row in before["chat_messages"]:
             row["spend_usd"] = None
         for row in before["users"]:

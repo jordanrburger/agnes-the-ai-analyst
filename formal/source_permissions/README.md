@@ -67,8 +67,8 @@ code.
 ## Where a passthrough result goes (`SessionFlow.tla`)
 
 A chat session in which the starter's delegated credential reads rows, and
-the people who could drive or read that session: a foreign driver, an
-invitee, the shared agent's owner and its agent PAT, plus one `@delegate`
+the people who could drive or read that session: a foreign driver, the
+shared agent's owner and its agent PAT, plus one `@delegate`
 child: the child's agent owner reads the child while it is not private, and
 the child's answer lands in the parent. The model notes below map each action to the
 code.
@@ -76,9 +76,8 @@ code.
 | Config | Verdict | What it pins |
 |---|---|---|
 | `SessionFlow.cfg` | clean | the code: a session is claimed private before its first delegated read, a private session is the starter's alone, it delegates only to the starter's own agent into a private child, and a child reads only under a parent private to the same starter (`NoForeignRequester`, `NoResultLeak`) |
-| `SessionFlow__codrive.cfg` | `EXPECT: violation NoForeignRequester` | pre-fix: a foreign driver's turn read under the starter's credential (the web co-drive path that once did this is removed; the API drive path remains) |
+| `SessionFlow__foreign_drive.cfg` | `EXPECT: violation NoForeignRequester` | pre-fix: a foreign driver's turn (the API drive path) read under the starter's credential |
 | `SessionFlow__owner_reads.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: the agent owner or its agent PAT read a grantee's transcript |
-| `SessionFlow__join_after_read.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: someone invited after the read saw the rows in the shared transcript |
 | `SessionFlow__delegation.cfg` | `EXPECT: violation NoResultLeak` | pre-fix: a private session delegated its rows to another person's agent, or a child on the starter's own agent read rows into a parent on someone else's agent |
 | `SessionFlow__memory.cfg` | `EXPECT: violation NoResultLeak` | accepted limit: an agent memory note carries rows to the agent's next caller, private session or not |
 
