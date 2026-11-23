@@ -2112,8 +2112,10 @@ def get_knowledge(
 ) -> dict:
     """Everything a reader may see about one artifact, in one read, for an agent.
 
-    The artifact's metadata, the outline of its current version (each heading
-    with the character offset ``GET .../content`` starts it at), its current
+    The artifact's metadata, the outline of its current version from its
+    section map (each heading as plain text with the character offset
+    ``GET .../content`` starts it at, plus its section ``id`` and
+    ``parent_id`` when the caller may read the source), its current
     decisions, its comments (all open threads and the most recent closed ones,
     as the caller may see them), its links, its latest versions and its live
     data queries. ``max_chars`` bounds the JSON size: sections are filled in

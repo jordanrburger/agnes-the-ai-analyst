@@ -1268,7 +1268,11 @@ To see what can be changed, list the text of a version with `agnes artifact outl
 (without `--version` it lists the version readers see). Each line starts with a span id you can pass
 instead of the text: `--span <id> --span-new "Q4 revenue"`. Under it you see where the text sits: the
 enclosing elements, the nearest heading and, when the same words appear more than once, which occurrence
-it is and the text just before and after it. Anyone who can read the artifact can list it.
+it is and the text just before and after it. Anyone who can read the artifact can list it. Where knowledge
+spaces are turned on and you may read the source (Editors, and assistants with a content grant), each text
+also names the section of the page it belongs to, which you can read on its own with
+`agnes artifact page section <id> home <section>`. It is left out when the page's headings do not match its
+Markdown companion exactly.
 
 - `--base-version` is the newest version; it makes sure nobody published in the meantime.
 - `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
@@ -2479,6 +2483,11 @@ and recent comments, linked artifacts, the latest versions and the names of
 its live data queries. It sees only what you may see: comments that are
 hidden from you stay hidden, and query SQL is shown only to Editors. When
 there is more than fits, it is told what was left out and how to read it.
+The outline lists the same sections as the page outline (headings without text are left out): each heading as plain
+text with the character position where it starts in the Markdown, and, for
+people who may read the source (Editors, and assistants with a content grant),
+the section id to read that section on its own. A version without Markdown,
+such as an HTML page without a companion, has no headings in the outline.
 From a terminal:
 
 ```bash

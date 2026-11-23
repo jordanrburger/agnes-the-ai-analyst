@@ -19486,16 +19486,41 @@
       },
       "ArtifactKnowledgeHeading": {
         "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The section id for the page section tools; present only when the caller may read the source.",
+            "title": "Id"
+          },
           "level": {
             "title": "Level",
             "type": "integer"
           },
           "offset": {
-            "description": "Character offset where the heading starts in the text artifact_read returns.",
+            "description": "Character offset (not bytes) where the heading starts in the Markdown source of the revision, the text artifact_read returns.",
             "title": "Offset",
             "type": "integer"
           },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id of the enclosing section; present together with id.",
+            "title": "Parent Id"
+          },
           "text": {
+            "description": "The heading as plain text, without Markdown markup.",
             "title": "Text",
             "type": "string"
           }
@@ -19606,6 +19631,36 @@
               }
             ],
             "title": "Representation"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision the headings and offsets belong to.",
+            "title": "Revision"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "no_source",
+                  "too_many",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ok when headings come from the revision's section map; no_source when the revision keeps no Markdown source; too_many when it has more sections than the instance lists; unavailable otherwise.",
+            "title": "Status"
           },
           "total_chars": {
             "title": "Total Chars",
@@ -43221,6 +43276,18 @@
               }
             ],
             "title": "Parent"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The home section this block belongs to, for the page section tools; null unless the caller may read the source and the content's headings align exactly with the section map of this version.",
+            "title": "Section Id"
           },
           "tag": {
             "title": "Tag",
@@ -110823,6 +110890,18 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The home section this text belongs to, for the page section tools; null unless the caller may read the source and the page's headings align exactly with the section map of this version.",
+            "title": "Section Id"
           },
           "text": {
             "title": "Text",
@@ -236936,7 +237015,7 @@
     },
     "/api/artifacts/{artifact_id}/knowledge": {
       "get": {
-        "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version (each heading\nwith the character offset ``GET .../content`` starts it at), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "description": "Everything a reader may see about one artifact, in one read, for an agent.\n\nThe artifact's metadata, the outline of its current version from its\nsection map (each heading as plain text with the character offset\n``GET .../content`` starts it at, plus its section ``id`` and\n``parent_id`` when the caller may read the source), its current\ndecisions, its comments (all open threads and the most recent closed ones,\nas the caller may see them), its links, its latest versions and its live\ndata queries. ``max_chars`` bounds the JSON size: sections are filled in\nthat order and whatever does not fit, or is capped or truncated, is listed\nin ``omitted`` with the call that reads it. Answers ``404\nartifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
         "operationId": "get_knowledge_api_artifacts__artifact_id__knowledge_get",
         "parameters": [
           {
@@ -241363,7 +241442,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text,\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. `section_id` names the home section the text belongs to (a heading's own text\nbelongs to its section, text before the first heading to the intro section); it is null unless the caller\nmay read the source (manage level or an agent content grant, with `artifact_knowledge_spaces` on) and every\nheading of the page lines up with the version's section map (same count, levels and plain text, in order).\nIt is a structural pointer for the page section tools, not proof that the two texts say the same; edits still\ngo through span ids. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text, `section_id` under the same rule (null for a block that holds\ntext of more than one section; the generated title and Datasets sections of the reading text are never named),\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {

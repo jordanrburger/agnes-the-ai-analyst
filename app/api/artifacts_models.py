@@ -1849,14 +1849,30 @@ class ArtifactKnowledgeArtifact(_Out):
 
 class ArtifactKnowledgeHeading(_Out):
     level: int
-    text: str
-    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+    text: str = Field(description="The heading as plain text, without Markdown markup.")
+    offset: int = Field(
+        description="Character offset (not bytes) where the heading starts in the Markdown source of the revision, "
+        "the text artifact_read returns."
+    )
+    id: str | None = Field(
+        default=None,
+        description="The section id for the page section tools; present only when the caller may read the source.",
+    )
+    parent_id: str | None = Field(
+        default=None, description="The id of the enclosing section; present together with id."
+    )
 
 
 class ArtifactKnowledgeOutline(_Out):
     version: int | None = None
+    revision: int | None = Field(default=None, description="The revision the headings and offsets belong to.")
     representation: str | None = None
     total_chars: int
+    status: Literal["ok", "no_source", "too_many", "unavailable"] | None = Field(
+        default=None,
+        description="ok when headings come from the revision's section map; no_source when the revision keeps no "
+        "Markdown source; too_many when it has more sections than the instance lists; unavailable otherwise.",
+    )
     error: str | None = None
     headings: list[ArtifactKnowledgeHeading]
 

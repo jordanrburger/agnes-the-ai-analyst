@@ -7932,6 +7932,28 @@ any JSON and are checked by the server alone.
   another version answers `400 invalid_cursor` with `cursor_version`, so a publish between two pages cannot mix
   versions, and the CLI's continuation hint repeats `--version`. Without a version the CLI and the MCP tool list the
   head version (the answer's `version` says which). A composed outline adds `duplicates` and `occurrence` to its blocks.
+  With `artifact_knowledge_spaces` on, each span and block also carries `section_id`, the home section it belongs to
+  in the version's stored section map (`src/artifacts/span_sections.py`; the map is only looked up, never built or
+  written here, so a revision without a stored map, or a map that cannot be read, gives null). It is null unless the caller passes `may_address_sections` (manage level or an agent content
+  grant; Readers, guests and restricted agents without a grant always get null) and the mapping is reliable. The
+  mapping is computed over the whole document before paging. For a plain HTML version (map `source_kind`
+  `html_companion`) the page's `h1`..`h6` (their text nodes joined, whitespace collapsed) must line up one to one with
+  the map's level 1-6 sections: same count, same level and the same plain heading text in order; otherwise every
+  `section_id` is null, never a best guess. Every `h1`..`h6` start tag counts, including headings with no listed text
+  (empty, an image only, text only in a button). When the page has a heading the outline cannot count (inside a
+  button, `select`, `datalist` or another form control, a `template`, `svg` or `math`, or a `noscript`) or a heading
+  opened inside another heading, every `section_id` is null. The comparison is case-sensitive; the only folding maps what
+  the Markdown typographer produced back to its source spelling (curly quotes to straight ones, en dash to `--`, em
+  dash to `---`, ellipsis to `...`, `©` `®` `™` `±` to `(c)` `(r)` `(tm)` `+-`). Section boundaries are the heading
+  start tags: a heading's own text belongs to its section, other text to the section of the last heading start tag
+  before it (also when that heading has no text), text before the first heading to the level 0 intro section when the
+  map has one. For a composed version (map
+  `source_kind` `composed_reading`) the content's heading blocks are aligned the same way after removing the sections
+  the reading text generates, located from the generation inputs (`composed.generated_headings`): the title heading
+  added when the content has no `h1` and the trailing `Datasets` subtree when the version has datasets, never by their
+  words. A block whose text falls into more than one section (a container around two headings) gets null. The
+  alignment is structural evidence only: it does not prove that the companion says the same as the page, so reading
+  goes through the section read and edits still go through span and block ids.
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
   `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
   text nodes compared after the re-scan), the number of text changes and the version readers still see when the head
@@ -8450,12 +8472,25 @@ opens `artifact_read`, does not open it.
   `latest_version` (the newest live version), head summary and keywords,
   design system, document type and writing style refs, `data_mode`,
   `updated_at`, reader link.
-- `outline` — the headings of the head version's agent text (the text
-  `artifact_read` returns), each with `level`, `text` and the character
-  `offset` it starts at, so the agent continues with
-  `artifact_read(offset=…)`. ATX headings (up to three spaces of indent) and
-  underlined (Setext) headings count; front matter and fenced code are
-  skipped. When the text cannot be read, `omitted` says so.
+- `outline` — the headings of the head revision's stored section map (the
+  same map the page outline and section tools use; looked up, built only when
+  the revision has none yet). `revision` names the revision, `status` is `ok`,
+  `no_source` (the revision keeps no Markdown source, such as an HTML page
+  without a companion: `headings` is empty, `artifact_read` still returns the
+  converted text), `too_many` (more sections than
+  `max_sections_per_revision`; `omitted` lists `outline.headings` with reason
+  `too_many` and the map's section count) or `unavailable` (`omitted` names the
+  reason: the error code, `map_unavailable` when the map cannot be read or
+  built, including a database error, `not_markdown` or `source_mismatch`). It
+  lists every section of the map, so a composed artifact's generated title and
+  `Datasets` sections are listed too. Each heading has `level`, `text` (plain heading
+  text, without Markdown markup) and `offset`, the character (not byte) offset
+  where the heading starts in the revision's Markdown source, which is the text
+  `artifact_read` returns, so the agent continues with `artifact_read(offset=…)`.
+  The level 0 intro and headings whose plain text is empty are not listed. `id` and `parent_id` are added only when the
+  caller may read the home source (`may_address_sections`: manage level or an
+  agent content grant; a restricted agent without a grant, guests and Readers
+  get none). When the text cannot be read, `omitted` says so.
 - `decisions` — current (not superseded) decisions, newest first, the
   statement cut at 500 characters, plus `superseded_count`.
 - `comments` — every open thread and the 20 most recent addressed or

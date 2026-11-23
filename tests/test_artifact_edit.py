@@ -395,3 +395,103 @@ def test_an_outline_cursor_only_continues_the_version_it_was_issued_for():
     with pytest.raises(ArtifactError) as odd:
         outline(document, "dDp2Nx_Csg", 1, version=7)
     assert (odd.value.code, odd.value.status) == ("invalid_cursor", 400)
+
+
+def _map(markdown: str) -> list[dict]:
+    from src.artifacts.sections import build_rows, outline_of
+
+    return build_rows(outline_of(markdown.encode("utf-8"), "markdown", {"math": False}), [], None, "ap_x", 1, True)
+
+
+def _ids(rows: list[dict]) -> dict[str, str]:
+    return {row["plain"] or "intro": row["id"] for row in rows}
+
+
+def test_aligned_headings_map_every_span_to_its_section_on_every_page_of_the_outline():
+    document = "<p>Intro</p><h1>Alpha</h1><p>one</p><h2>Child</h2><p>kid</p><h1>Beta</h1><p>two</p>"
+    rows = _map("intro\n# Alpha\none\n## Child\nkid\n# Beta\ntwo\n")
+    ids = _ids(rows)
+
+    whole = outline(document, None, 50, version=1, sections=rows)["data"]
+    first = outline(document, None, 3, version=1, sections=rows)
+    paged = first["data"] + outline(document, first["next_cursor"], 50, version=1, sections=rows)["data"]
+
+    expected = ["intro", "Alpha", "Alpha", "Child", "Child", "Beta", "Beta"]
+    assert [span["section_id"] for span in whole] == [ids[name] for name in expected]
+    assert [(span["text"], span["section_id"]) for span in paged] == [
+        (span["text"], span["section_id"]) for span in whole
+    ]
+
+
+@pytest.mark.parametrize(
+    ("document", "markdown"),
+    [
+        ("<h2>A</h2><p>x</p><h2>B</h2><p>y</p>", "## B\n\ny\n\n## A\n\nx\n"),
+        ("<h2>A</h2><p>x</p><h2>a</h2><p>y</p>", "## a\n\ny\n\n## A\n\nx\n"),
+    ],
+)
+def test_headings_that_do_not_line_up_with_the_map_leave_every_span_without_a_section(document, markdown):
+    spans = outline(document, None, 50, sections=_map(markdown))
+
+    assert [span["section_id"] for span in spans["data"]] == [None, None, None, None]
+
+
+@pytest.mark.parametrize(
+    ("document", "markdown"),
+    [
+        ("<h2><strong>Revenue</strong></h2><p>Up 4%.</p>", "## **Revenue**\n\nUp 4%.\n"),
+        ("<h2>Q3 -- &quot;plan&quot; (c)...</h2><p>x</p>", '## Q3 -- "plan" (c)...\n\nx\n'),
+    ],
+)
+def test_a_heading_aligns_across_inline_markup_and_typographer_output(document, markdown):
+    rows = _map(markdown)
+    spans = outline(document, None, 50, sections=rows)["data"]
+
+    assert [span["section_id"] for span in spans] == [rows[0]["id"], rows[0]["id"]]
+
+
+def test_without_a_map_no_span_names_a_section():
+    spans = outline("<h1>Alpha</h1><p>one</p>", None, 50)["data"]
+
+    assert [span["section_id"] for span in spans] == [None, None]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "<h2>A</h2><h2></h2><p>after</p>",
+        "<h2>A</h2><p>a</p><h2><img alt=Pricing></h2><p>p</p><h2>B</h2><p>b</p>",
+        "<h2>A</h2><p>a</p><h2><button>Pricing</button></h2><h2>B</h2><p>b</p>",
+    ],
+)
+def test_a_heading_without_text_still_counts_so_the_page_does_not_align(document):
+    rows = _map("## A\n\na\n\n## B\n\nb\n" if "B" in document else "## A\n")
+
+    assert {span["section_id"] for span in outline(document, None, 50, sections=rows)["data"]} == {None}
+
+
+def test_text_after_a_heading_without_text_belongs_to_that_headings_section():
+    rows = _map("## A\n\na\n\n##\n\nafter\n")
+    spans = outline("<h2>A</h2><p>a</p><h2></h2><p>after</p>", None, 50, sections=rows)["data"]
+
+    assert [(span["text"], span["section_id"]) for span in spans] == [
+        ("A", rows[0]["id"]),
+        ("a", rows[0]["id"]),
+        ("after", rows[1]["id"]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "<h2>A</h2><button><h2>B</h2></button><p>after</p>",
+        "<h2>A<span><h3>B</h3>C</span></h2>",
+        "<h2>A</h2><template><h2>B</h2></template><p>after</p>",
+        "<h2>A</h2><svg><h2>B</h2></svg><p>after</p>",
+        "<h2>A</h2><noscript><h2>B</h2></noscript><p>after</p>",
+    ],
+)
+def test_a_heading_the_outline_cannot_count_leaves_every_span_without_a_section(document):
+    spans = outline(document, None, 50, sections=_map("## A\n\nafter\n"))["data"]
+
+    assert {span["section_id"] for span in spans} == {None}

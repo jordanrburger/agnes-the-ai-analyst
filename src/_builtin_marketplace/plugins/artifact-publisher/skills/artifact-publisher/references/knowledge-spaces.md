@@ -41,6 +41,12 @@ as a fallback replacement for its HTML.
 1. Use `artifact_knowledge(artifact_id=ID, max_chars=30000)` when available.
    Inspect `space.home_mode`, `index_layout`, `revision`, readable
    `members`, `index_mcp`, `index_cli`, `next_offset`, and `omitted`.
+   Its `outline` lists the head revision's sections: plain `text`, `offset`
+   in characters of the Markdown source (pass it to `artifact_read`), and
+   `id`/`parent_id` only when you may read the source; read such a section
+   with `artifact_page_section_read(page_id="home", section_id=ID,
+   version=<outline.revision>)`. `status: "no_source"` with no headings means
+   the version keeps no Markdown; read it whole with `artifact_read`.
 2. When its tool is available, read the current effective space index from zero:
    `artifact_space_index(artifact_id=ID, representation="markdown",
    limit=50, offset=0)`. Follow the returned `next_offset` only when needed.

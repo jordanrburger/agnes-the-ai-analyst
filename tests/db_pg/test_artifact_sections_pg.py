@@ -1064,3 +1064,160 @@ def test_a_too_many_map_that_fits_the_current_limit_is_stale_and_rebuilt(state_b
 
     assert (outline["status"], outline["section_count"]) == ("ok", 4)
     assert _stored(page, 1)["status"] == "ok"
+
+
+def _knowledge_outline(c, tok, aid: str) -> dict:
+    response = c.get(f"/api/artifacts/{aid}/knowledge", headers=tok)
+    assert response.status_code == 200, response.text
+    return response.json()["outline"]
+
+
+def test_knowledge_lists_the_map_and_gives_ids_only_to_a_caller_who_may_read_the_source(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app.artifacts import knowledge
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.content_access import ArtifactContentAccess
+    from src.repositories import agents_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _setup(c, tok, "home")
+    sections = _outline(c, tok, aid, "home")["sections"]
+    owner = _knowledge_outline(c, tok, aid)
+    assert (owner["status"], owner["revision"], owner["representation"]) == ("ok", 1, "author_markdown")
+    assert [(h["level"], h["text"], h["offset"]) for h in owner["headings"]] == [
+        (row["level"], row["heading"], row["start"]) for row in sections if row["level"] > 0
+    ]
+    assert [(h["id"], h["parent_id"]) for h in owner["headings"]] == [
+        (row["id"], row["parent_id"]) for row in sections if row["level"] > 0
+    ]
+
+    agents_repo().create(id="map-agent", owner_user_id="analyst1", name="Map agent", slug="map-agent")
+    principal = AgentPrincipal(
+        session_id="test",
+        agent_id="map-agent",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"artifact": frozenset({aid})},
+    )
+    agent = {"id": "analyst1", "agent_id": "map-agent", "principal": principal}
+    pub = _service().repo.get(aid)
+    meta, headings = knowledge._outline_block(_service(), pub, agent)
+    assert meta["status"] == "ok" and [h["text"] for h in headings] == ["Alpha", "Child", "Beta"]
+    assert all("id" not in h and "parent_id" not in h for h in headings)
+
+    ArtifactContentAccess(_service()).grant(actor=OWNER, artifact_id=aid, agent_id="map-agent")
+    _, granted = knowledge._outline_block(_service(), pub, agent)
+    assert [h["id"] for h in granted] == [h["id"] for h in owner["headings"]]
+
+
+def test_knowledge_of_an_html_only_artifact_has_no_source_and_no_headings(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post("/api/artifacts", json={"html": "<h1>Alpha</h1><p>one</p><h2>Beta</h2>"}, headers=tok)
+    assert made.status_code == 201, made.text
+
+    outline = _knowledge_outline(c, tok, made.json()["id"])
+
+    assert (outline["status"], outline["headings"], outline["representation"]) == ("no_source", [], "converted_text")
+
+
+def test_knowledge_of_an_html_companion_and_a_composed_artifact_lists_the_headings_of_their_map(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _config(monkeypatch, artifact_knowledge_spaces=True, artifact_content_and_design_separation=True)
+    from tests.db_pg.test_artifact_composed_pg import PARTS
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    companion, _ = _html_home(c, tok)
+    made = c.post("/api/artifacts", json={"title": "Plan", "parts": PARTS}, headers=tok)
+    assert made.status_code == 201, made.text
+    composed = made.json()["id"]
+
+    for aid, expected in (
+        (companion, [(1, "Alpha"), (2, "Child"), (1, "Beta")]),
+        (composed, [(1, "Delivery plan"), (2, "Datasets"), (3, "phases")]),
+    ):
+        outline = _knowledge_outline(c, tok, aid)
+        text = c.get(f"/api/artifacts/{aid}/content", headers=tok).json()["content"]
+        assert outline["status"] == "ok" and outline["representation"] == "author_markdown"
+        assert [(h["level"], h["text"]) for h in outline["headings"]] == expected
+        assert all(text[h["offset"] :].startswith("#" * h["level"] + " " + h["text"]) for h in outline["headings"])
+
+
+def test_a_newer_parser_map_makes_knowledge_and_the_span_outline_unaddressed_not_failed(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _config(monkeypatch, artifact_knowledge_spaces=True, artifact_content_and_design_separation=True)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, canonical = _html_home(c, tok, "# Alpha\n")
+    assert c.get(f"/api/artifacts/{aid}/versions/1/outline", headers=tok).json()["data"][0]["section_id"]
+    _sql("UPDATE artifact_revision_outlines SET parser_version = 99 WHERE page_id = :p", p=canonical)
+
+    outline = _knowledge_outline(c, tok, aid)
+    spans = c.get(f"/api/artifacts/{aid}/versions/1/outline", headers=tok)
+
+    assert (outline["status"], outline["headings"]) == ("unavailable", [])
+    assert spans.status_code == 200 and [span["section_id"] for span in spans.json()["data"]] == [None]
+
+
+def test_a_database_error_on_the_map_degrades_knowledge_and_the_span_outline(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _config(monkeypatch, artifact_knowledge_spaces=True, artifact_content_and_design_separation=True)
+    from sqlalchemy.exc import OperationalError
+
+    from src.artifacts import section_edit
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _html_home(c, tok, "# Alpha\n")
+
+    class Down:
+        def __getattr__(self, name):
+            raise OperationalError("SELECT 1", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(section_edit, "_repo", lambda: Down())
+    knowledge = c.get(f"/api/artifacts/{aid}/knowledge", headers=tok)
+    spans = c.get(f"/api/artifacts/{aid}/versions/1/outline", headers=tok)
+
+    assert knowledge.status_code == 200, knowledge.text
+    body = knowledge.json()
+    assert (body["outline"]["status"], body["outline"]["headings"]) == ("unavailable", [])
+    cut = next(o for o in body["omitted"] if o["section"] == "outline.headings")
+    assert cut["reason"] == "map_unavailable"
+    assert spans.status_code == 200 and [span["section_id"] for span in spans.json()["data"]] == [None]
+
+
+def test_the_span_outline_only_looks_maps_up_and_never_builds_one(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _config(monkeypatch, artifact_knowledge_spaces=True, artifact_content_and_design_separation=True)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, canonical = _html_home(c, tok, "# Alpha\n")
+    _sql("DELETE FROM artifact_revision_outlines WHERE page_id = :p", p=canonical)
+
+    spans = c.get(f"/api/artifacts/{aid}/versions/1/outline", headers=tok).json()["data"]
+
+    assert [span["section_id"] for span in spans] == [None]
+    assert _sql(OUTLINE_ROW, p=canonical, r=1) == []
+
+
+def test_knowledge_over_the_section_limit_reports_how_many_sections_it_left_out(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _ = _setup(c, tok, "home")
+    _config(monkeypatch, max_sections=1, artifact_knowledge_spaces=True)
+
+    body = c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()
+
+    assert (body["outline"]["status"], body["outline"]["headings"]) == ("too_many", [])
+    cut = next(o for o in body["omitted"] if o["section"] == "outline.headings")
+    assert (cut["reason"], cut["count"]) == ("too_many", 4)
