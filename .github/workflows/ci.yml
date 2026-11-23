@@ -124,13 +124,22 @@ jobs:
         if: (github.event_name == 'pull_request' && vars.PR_SELECTION == 'coverage') || (github.event_name == 'merge_group' && vars.MERGE_QUEUE_SCOPE == 'selected')
         env:
           GH_TOKEN: ${{ github.token }}
+          COVERAGE_MAP_MAX_AGE_DAYS: ${{ vars.COVERAGE_MAP_MAX_AGE_DAYS || '2' }}
         run: |
           mapdir="$RUNNER_TEMP/coverage-map"
           mkdir -p "$mapdir"
-          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+          for row in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow coverage-map.yml --branch main --status success --limit 5 --json databaseId,createdAt --jq '.[] | "\(.databaseId),\(.createdAt)"' 2>/dev/null); do
+            run_id=${row%%,*}
+            created=${row#*,}
             if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name coverage-map --dir "$mapdir" 2>/dev/null && [ -s "$mapdir/coverage-map.json.gz" ]; then
-              echo "coverage map from run $run_id"
+              echo "coverage map from run $run_id, started $created"
               echo "path=$mapdir/coverage-map.json.gz" >> "$GITHUB_OUTPUT"
+              age_days=$(( ($(date -u +%s) - $(date -u -d "$created" +%s)) / 86400 ))
+              if [ "$age_days" -gt "$COVERAGE_MAP_MAX_AGE_DAYS" ]; then
+                message="the newest usable coverage map is $age_days days old (run $run_id, $created), over the $COVERAGE_MAP_MAX_AGE_DAYS-day limit; check the nightly coverage-map workflow on main"
+                echo "::warning title=Stale coverage map::$message"
+                echo "- Stale coverage map: $message" >> "$GITHUB_STEP_SUMMARY"
+              fi
               exit 0
             fi
           done
@@ -372,7 +381,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-24.04' }}
     permissions:
       contents: read
       actions: write
