@@ -53,10 +53,10 @@ enum BadgeDelivery {
 
   static func serverLabel(for userInfo: [AnyHashable: Any], store: BadgeStoring?) -> String? {
     guard let store, let key = BadgePush.key(userInfo), let rows = store.activeRows(),
-      let row = rows.first(where: { $0.key == key }), Set(rows.map(\.account)).count >= 2,
-      let host = URL(string: row.account)?.host, !host.isEmpty
+      let row = rows.first(where: { $0.key == key }), Set(rows.map(\.account)).count >= 2
     else { return nil }
-    return host
+    let label = ServerDisplay.host(row.account)
+    return label.isEmpty ? nil : label
   }
 
   static func labeled(_ original: UNNotificationContent, store: BadgeStoring?) -> UNNotificationContent {

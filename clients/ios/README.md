@@ -303,15 +303,18 @@ count and sets the notification's badge to the new sum. For an unknown or
 tombstoned binding, or a push without the fields (an older server), it does
 not apply anything but still sets the badge to the current sum, so a late push
 of a signed-out server cannot put its own `aps.badge` on the icon. Only when
-the store cannot be opened or written, or the extension runs out of time
-(`serviceExtensionTimeWillExpire`), does the original content go through and
-iOS shows that server's `aps.badge`. After the badge is computed (and handed
-to the expiry fallback), the extension reads the active rows once more; when
-the alert's binding is among them and they span two or more accounts, it sets
-the alert's subtitle to the host of that binding's account origin, taken from
-the store and never from the payload. With one account, or for an unknown or
-tombstoned binding, the subtitle stays as it arrived. Foreground alerts are system banners of the same extension-modified
-content, so they carry the same label. The app activates a binding in the store
+the store cannot be opened or written does the original content go through and
+iOS shows that server's `aps.badge`. Once the badge is computed, the extension
+reads the active rows once more; when the alert's binding is among them and
+they span two or more accounts, it sets the alert's subtitle to that binding's
+account origin formatted like the account switcher (host, plus the port when
+it is not the default), taken from the store and never from the payload. With
+one account, or for an unknown or tombstoned binding, the subtitle stays as it
+arrived. If the extension runs out of time (`serviceExtensionTimeWillExpire`)
+before the badge is computed, the original content goes through; after that,
+the computed badge is delivered and only the label is skipped. Foreground
+alerts are system banners of the same extension-modified content, so they
+carry the same label. The app activates a binding in the store
 when a push registration succeeds, seeding the count from its latest reading
 of that server (with its `as_of`) and tombstoning the older bindings of the
 same account; a binding loaded from the Keychain at launch is added if it is

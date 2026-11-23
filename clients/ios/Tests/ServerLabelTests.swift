@@ -36,17 +36,17 @@ final class ServerLabelTests: XCTestCase {
 
   private func twoAccounts() -> SQLiteBadgeStore {
     let store = makeStore()
-    XCTAssertTrue(store.activate(keyA, account: "https://agnes.keboola.dev", seed: nil, reactivate: true))
-    XCTAssertTrue(store.activate(keyB, account: "https://other.example.com", seed: nil, reactivate: true))
+    XCTAssertTrue(store.activate(keyA, account: "https://a.example.com", seed: nil, reactivate: true))
+    XCTAssertTrue(store.activate(keyB, account: "https://b.example.com", seed: nil, reactivate: true))
     return store
   }
 
   func testWithTwoAccountsTheSubtitleIsTheBindingsHostEvenWhenThePayloadNamesAnother() {
     let store = twoAccounts()
-    let delivered = BadgeDelivery.labeled(alert(keyA, instanceName: "other.example.com"), store: store)
-    XCTAssertEqual(delivered.subtitle, "agnes.keboola.dev")
+    let delivered = BadgeDelivery.labeled(alert(keyA, instanceName: "b.example.com"), store: store)
+    XCTAssertEqual(delivered.subtitle, "a.example.com")
     XCTAssertEqual(delivered.title, "Agent answered")
-    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "other.example.com")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "b.example.com")
   }
 
   func testTheLabelKeepsTheComputedBadge() {
@@ -56,19 +56,27 @@ final class ServerLabelTests: XCTestCase {
     XCTAssertEqual(BadgeDelivery.labeled(badged, store: store).badge, badged.badge)
   }
 
+  func testTwoServersOnOneHostAreLabelledWithTheirPorts() {
+    let store = makeStore()
+    XCTAssertTrue(store.activate(keyA, account: "https://a.example.com:8443", seed: nil, reactivate: true))
+    XCTAssertTrue(store.activate(keyB, account: "https://a.example.com:9443", seed: nil, reactivate: true))
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyA), store: store).subtitle, "a.example.com:8443")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "a.example.com:9443")
+  }
+
   func testWithOneAccountTheSubtitleIsUnchanged() {
     let store = makeStore()
-    XCTAssertTrue(store.activate(keyA, account: "https://agnes.keboola.dev", seed: nil, reactivate: true))
+    XCTAssertTrue(store.activate(keyA, account: "https://a.example.com", seed: nil, reactivate: true))
     XCTAssertEqual(BadgeDelivery.labeled(alert(keyA, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
   }
 
   func testAnUnknownOrTombstonedBindingKeepsTheSubtitle() {
     let store = twoAccounts()
-    XCTAssertTrue(store.activate(keyC, account: "https://third.example.com", seed: nil, reactivate: true))
-    XCTAssertTrue(store.tombstone(keyB, account: "https://other.example.com"))
+    XCTAssertTrue(store.activate(keyC, account: "https://c.example.com", seed: nil, reactivate: true))
+    XCTAssertTrue(store.tombstone(keyB, account: "https://b.example.com"))
     let unknown = BadgeKey(registrationID: "dev-x", generation: 1)
     XCTAssertEqual(BadgeDelivery.labeled(alert(unknown, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
     XCTAssertEqual(BadgeDelivery.labeled(alert(keyB, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
-    XCTAssertEqual(BadgeDelivery.labeled(alert(keyC), store: store).subtitle, "third.example.com")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyC), store: store).subtitle, "c.example.com")
   }
 }
