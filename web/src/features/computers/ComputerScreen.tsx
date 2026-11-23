@@ -5,7 +5,7 @@ import { ApiError } from '../../api/errors'
 import { sessionFetch } from '../../api/sessionExpiry'
 import { Segmented, StateView } from '../../patterns'
 import { computerKey, screenProbeKey, useStartComputer } from './api'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   COMPUTER_WORDS,
   OWN_ASLEEP_LINE,
@@ -74,6 +74,18 @@ export function ComputerScreen({
     ? screenSrc({ id: computer.id, view_path: shown.view_path }, false)
     : screenSrc(computer, Boolean(computer.held))
   const serving = useScreenServing(computer, src, reachable)
+  const frame = useRef<HTMLDivElement>(null)
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    const sync = () => setFull(document.fullscreenElement === frame.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  const canFill = typeof document !== 'undefined' && document.fullscreenEnabled === true
+  const toggleFull = () => {
+    if (full) void document.exitFullscreen()
+    else void frame.current?.requestFullscreen()
+  }
   useEffect(() => {
     if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })
   }, [reachable, client, computer.id])
@@ -127,32 +139,59 @@ export function ComputerScreen({
       />
     )
   return (
-    <>
-      {screens.length > 0 ? (
-        <Segmented
-          type="single"
-          size="small"
-          aria-label="Screen to watch"
-          value={shown ? picked : OWNER_SCREEN}
-          onValueChange={(value) => {
-            if (value) setChoice(value)
-          }}
-        >
-          <Segmented.Item value={OWNER_SCREEN}>Your screen</Segmented.Item>
-          {screens.map((screen) => (
-            <Segmented.Item key={screen.display} value={screen.display}>
-              {screenName(screen.display)}
-            </Segmented.Item>
-          ))}
-        </Segmented>
-      ) : null}
+    <div
+      ref={frame}
+      style={
+        full
+          ? {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              height: '100%',
+              padding: 12,
+              background: 'var(--ds-surface)',
+            }
+          : { display: 'flex', flexDirection: 'column', gap: 8 }
+      }
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {screens.length > 0 ? (
+          <Segmented
+            type="single"
+            size="small"
+            aria-label="Screen to watch"
+            value={shown ? picked : OWNER_SCREEN}
+            onValueChange={(value) => {
+              if (value) setChoice(value)
+            }}
+          >
+            <Segmented.Item value={OWNER_SCREEN}>Your screen</Segmented.Item>
+            {screens.map((screen) => (
+              <Segmented.Item key={screen.display} value={screen.display}>
+                {screenName(screen.display)}
+              </Segmented.Item>
+            ))}
+          </Segmented>
+        ) : null}
+        {canFill ? (
+          <span style={{ marginLeft: 'auto' }}>
+            <Button size="small" onClick={toggleFull}>
+              {full ? 'Exit full screen' : 'Full screen'}
+            </Button>
+          </span>
+        ) : null}
+      </div>
       <iframe
         key={src}
         src={src}
         title={shown ? `Screen of ${screenName(shown.display)}` : `Screen of ${computer.name}`}
         sandbox="allow-scripts allow-same-origin"
-        style={{ aspectRatio: '16 / 9', width: '100%', border: 0 }}
+        style={
+          full
+            ? { flex: '1 1 auto', minHeight: 0, width: '100%', border: 0 }
+            : { aspectRatio: '16 / 9', width: '100%', border: 0 }
+        }
       />
-    </>
+    </div>
   )
 }
