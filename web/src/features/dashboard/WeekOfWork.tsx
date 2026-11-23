@@ -55,8 +55,12 @@ export function WeekOfWork({
   agents,
   schedules,
   now,
+  start,
+  lastWeek = false,
   truncated = false,
 }: {
+  start?: Date
+  lastWeek?: boolean
   truncated?: boolean
   dots: WeekDot[]
   agents: AgentIndexRow[] | null | undefined
@@ -68,7 +72,8 @@ export function WeekOfWork({
   const [pickedKey, setPickedKey] = useState<string | null>(null)
   const picked = shown.find((dot) => dot.key === pickedKey) ?? firstPick(shown)
   if (lanes.length === 0) return null
-  const start = weekStart(now)
+  const from = start ?? weekStart(now)
+  const period = lastWeek ? 'last week' : 'this week'
   const tally = weekTally(dots)
   const pickedLane = picked && lanes.find((lane) => lane.agentId === picked.agentId)
   const facts = [
@@ -77,7 +82,7 @@ export function WeekOfWork({
       count: tally.runs,
       label:
         pluralWord(tally.runs, 'run', 'runs') +
-        (truncated ? ', the latest this week' : ' this week'),
+        (truncated ? `, the latest ${period}` : ` ${period}`),
     },
     { key: 'reports', count: tally.reports, label: pluralWord(tally.reports, 'report', 'reports') },
     {
@@ -89,14 +94,14 @@ export function WeekOfWork({
   ].filter((fact) => fact.key === 'runs' || fact.count > 0)
   return (
     <WeekTimeline
-      label="This week, your agents"
+      label={lastWeek ? 'Last week, your agents' : 'This week, your agents'}
       facts={facts}
       legend={(['done', 'report', 'needs', 'running', 'next'] as const).map((mark) => ({
         mark,
         label: MARK_WORD[mark],
       }))}
-      today={(now.getDay() + 6) % 7}
-      now={weekShare(now, start)}
+      today={lastWeek ? undefined : (now.getDay() + 6) % 7}
+      now={lastWeek ? undefined : weekShare(now, from)}
       picked={picked?.key}
       announce={pickedKey !== null}
       onPick={setPickedKey}
@@ -106,7 +111,7 @@ export function WeekOfWork({
         avatar: <Avatar lane={lane} size={22} />,
         dots: lane.dots.map((dot) => ({
           key: dot.key,
-          share: weekShare(dot.at, start),
+          share: weekShare(dot.at, from),
           mark: dot.mark,
           label: `${lane.name}, ${when(dot.at)}, ${MARK_WORD[dot.mark]}: ${dot.title}`,
           hint: `${MARK_WORD[dot.mark]} · ${when(dot.at)} · ${dot.title}`,

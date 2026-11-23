@@ -27,7 +27,7 @@ import { lastShape, useRememberShape } from './lastShape'
 import { buildDigest, type DigestLine } from '../agent-fixes/digest'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
-import { WEEK_RUNS_KEY, weekDots, weekStart, type WeekDot } from './week'
+import { WEEK_RUNS_KEY, lastWeekStart, weekDots, weekStart, type WeekDot } from './week'
 import { WeekOfWork } from './WeekOfWork'
 
 export const NEEDS_SHOWN = 5
@@ -649,6 +649,8 @@ interface WeekWork {
   lines: DigestLine[]
   dots: WeekDot[]
   truncated: boolean
+  start: Date
+  lastWeek: boolean
 }
 
 function useWeekWork(
@@ -657,7 +659,7 @@ function useWeekWork(
   agents: AgentIndexRow[] | null | undefined,
   schedules: ScheduleRow[] | null | undefined,
 ): WeekWork | typeof WEEK_FAILED | null | undefined {
-  const since = weekStart(now).toISOString()
+  const since = lastWeekStart(now).toISOString()
   const query = useQuery({
     queryKey: [WEEK_RUNS_KEY, since],
     queryFn: () =>
@@ -673,10 +675,16 @@ function useWeekWork(
   if (query.isError)
     return query.error instanceof ApiError && query.error.status === 404 ? null : WEEK_FAILED
   const lines = buildDigest(query.data.data, agents, schedules, true).lines
+  const thisWeek = weekDots(lines, schedules, now)
+  const quiet = !thisWeek.some((dot) => dot.mark !== 'next')
+  const start = quiet ? lastWeekStart(now) : weekStart(now)
+  const dots = quiet ? weekDots(lines, schedules, now, start) : thisWeek
   return {
     lines,
-    dots: weekDots(lines, schedules, now),
+    dots,
     truncated: query.data.data.length >= WEEK_RUN_LIMIT,
+    start,
+    lastWeek: quiet && dots.length > 0,
   }
 }
 
@@ -894,6 +902,8 @@ export function TriageWeek() {
       agents={agents}
       schedules={schedules}
       now={now}
+      start={week.start}
+      lastWeek={week.lastWeek}
       truncated={week.truncated}
     />
   )

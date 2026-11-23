@@ -44,8 +44,8 @@ export function WeekTimeline({
   label: string
   facts: WeekTimelineFact[]
   legend: { mark: WeekTimelineMark; label: string }[]
-  today: number
-  now: number
+  today?: number
+  now?: number
   lanes: WeekTimelineLane[]
   picked?: string
   onPick: (key: string) => void
@@ -112,13 +112,18 @@ export function WeekTimeline({
               </span>
               <div
                 className="week-timeline__track"
-                style={{ '--week-today': today } as CSSProperties}
+                style={
+                  today === undefined ? undefined : ({ '--week-today': today } as CSSProperties)
+                }
+                data-past={today === undefined ? '' : undefined}
               >
-                <span
-                  className="week-timeline__now"
-                  style={{ left: `${now * 100}%` }}
-                  aria-hidden="true"
-                />
+                {now !== undefined && (
+                  <span
+                    className="week-timeline__now"
+                    style={{ left: `${now * 100}%` }}
+                    aria-hidden="true"
+                  />
+                )}
                 {lane.dots.map((dot) => (
                   <button
                     key={dot.key}

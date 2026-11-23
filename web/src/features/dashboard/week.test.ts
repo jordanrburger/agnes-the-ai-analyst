@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { DigestLine } from '../agent-fixes/digest'
 import type { ScheduleRow } from '../agent-schedules/types'
-import { firstPick, markOf, weekDots, weekLanes, weekShare, weekStart, weekTally } from './week'
+import {
+  firstPick,
+  lastWeekStart,
+  markOf,
+  weekDots,
+  weekLanes,
+  weekShare,
+  weekStart,
+  weekTally,
+} from './week'
 
 const NOW = new Date(2026, 10, 19, 13, 0)
 
@@ -40,6 +49,24 @@ describe('the week of agent work', () => {
     expect(weekStart(NOW)).toEqual(new Date(2026, 10, 16))
     expect(weekStart(new Date(2026, 10, 22, 23))).toEqual(new Date(2026, 10, 16))
     expect(weekShare(new Date(2026, 10, 19, 12), weekStart(NOW))).toBeCloseTo(3.5 / 7)
+  })
+
+  it('reads last week on a Monday before anything has run, without this week’s schedule', () => {
+    const monday = new Date(2026, 10, 23, 8)
+    const lines = [line('a', 2, 7), line('a', 7, 9, {}, 'running')]
+    const schedules = [
+      {
+        id: 's1',
+        agent_id: 'a',
+        name: 'Daily scan',
+        enabled: true,
+        next_run_at: new Date(2026, 10, 23, 12).toISOString(),
+      },
+    ] as unknown as ScheduleRow[]
+    expect(lastWeekStart(monday)).toEqual(new Date(2026, 10, 16))
+    expect(weekDots(lines, schedules, monday, lastWeekStart(monday)).map((dot) => dot.key)).toEqual(
+      ['a-2-7'],
+    )
   })
 
   it('marks reports, runs that need you and running work', () => {

@@ -52,18 +52,24 @@ export function markOf(line: DigestLine): WeekMark {
 
 const runTime = (line: DigestLine) => line.run.started_at ?? line.run.finished_at
 
+export const lastWeekStart = (now: Date) => {
+  const start = weekStart(now)
+  start.setDate(start.getDate() - 7)
+  return start
+}
+
 export function weekDots(
   lines: DigestLine[],
   schedules: ScheduleRow[] | null | undefined,
   now: Date,
+  start: Date = weekStart(now),
 ): WeekDot[] {
-  const start = weekStart(now)
   const end = start.getTime() + WEEK_MS
   const ran = lines.flatMap((line): WeekDot[] => {
     const at = runTime(line)
     if (!at) return []
     const when = new Date(at)
-    if (when < start) return []
+    if (when < start || when.getTime() >= end) return []
     return [
       {
         key: line.key,

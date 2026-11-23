@@ -104,6 +104,10 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
 
+export const LastWeek: Story = {
+  args: { label: 'Last week, your agents', today: undefined, now: undefined },
+}
+
 export const Narrow: Story = {
   decorators: [
     (Story) => (

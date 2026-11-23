@@ -123,6 +123,10 @@
   white-space: nowrap;
 }
 
+.week-timeline__track[data-past] {
+  --week-today: -2;
+}
+
 .week-timeline__track {
   position: relative;
   align-self: stretch;
