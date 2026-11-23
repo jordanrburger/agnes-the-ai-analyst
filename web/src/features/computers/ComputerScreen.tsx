@@ -155,22 +155,13 @@ export function ComputerScreen({
       aria-modal={full ? true : undefined}
       aria-label={full ? `Screen of ${computer.name}` : undefined}
       onKeyDown={keepFocus}
-      style={
+      className={
         full
-          ? {
-              position: 'fixed',
-              inset: 0,
-              zIndex: 1000,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              padding: 12,
-              background: 'var(--ds-surface)',
-            }
-          : { display: 'flex', flexDirection: 'column', gap: 8 }
+          ? 'tw:fixed tw:inset-0 tw:z-[1000] tw:flex tw:flex-col tw:gap-2 tw:bg-background tw:p-3'
+          : 'tw:flex tw:flex-col tw:gap-2'
       }
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div className="tw:flex tw:items-center tw:gap-2">
         {screens.length > 0 ? (
           <Segmented
             type="single"
@@ -190,7 +181,7 @@ export function ComputerScreen({
           </Segmented>
         ) : null}
         {full || (!waiting && !serving.isError) ? (
-          <span data-enlarge style={{ marginLeft: 'auto' }}>
+          <span data-enlarge className="tw:ml-auto">
             <Button
               variant="invisible"
               size="small"
@@ -221,10 +212,10 @@ export function ComputerScreen({
           src={src}
           title={shown ? `Screen of ${screenName(shown.display)}` : `Screen of ${computer.name}`}
           sandbox="allow-scripts allow-same-origin"
-          style={
+          className={
             full
-              ? { flex: '1 1 auto', minHeight: 0, width: '100%', border: 0 }
-              : { aspectRatio: '16 / 9', width: '100%', border: 0 }
+              ? 'tw:min-h-0 tw:w-full tw:flex-1 tw:border-0'
+              : 'tw:aspect-video tw:w-full tw:border-0'
           }
         />
       )}
