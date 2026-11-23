@@ -351,7 +351,7 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     """A group id or name as the person knows it: its name when it is one
     of the audiences they may share into (the Share dialog's own list),
     otherwise the reference as given. Only a plain user row is looked up —
-    a co-session or scoped agent sees the reference."""
+    a scoped agent sees the reference."""
     if not isinstance(ref, str) or not ref.strip():
         return None
     ref = ref.strip()

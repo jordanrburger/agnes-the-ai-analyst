@@ -12383,86 +12383,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/chat/{session_id}/fork": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["fork_api_chat__session_id__fork_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chat/{session_id}/invite": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["invite_api_chat__session_id__invite_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chat/{session_id}/join-ticket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["join_ticket_api_chat__session_id__join_ticket_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chat/{session_id}/leave": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["leave_api_chat__session_id__leave_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/chat/{session_id}/messages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["co_session_messages_api_chat__session_id__messages_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/collections": {
         parameters: {
             query?: never;
@@ -26495,6 +26415,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{artifact_id}/edits/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_workflow_edits_api_workflows__artifact_id__edits_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{artifact_id}/event-webhook": {
         parameters: {
             query?: never;
@@ -33347,7 +33283,6 @@ export interface components {
             all: number;
             archived: number;
             pinned: number;
-            shared: number;
         };
         ChatFacetOption: {
             key: string;
@@ -33479,10 +33414,8 @@ export interface components {
             href: string;
             id: string;
             last_message_preview: string;
-            owned: boolean;
             pinned: boolean;
             search: string;
-            shared: boolean;
             status: string;
             surface: string;
             surface_label: string;
@@ -33730,38 +33663,6 @@ export interface components {
         ClusteringAvailability: {
             available: boolean;
             reason: string | null;
-        };
-        CoSessionForked: {
-            session_id: string;
-        };
-        CoSessionInvited: {
-            is_co_session: true;
-            session_id: string;
-        };
-        CoSessionJoinTicket: {
-            ticket: string;
-            ws: string;
-        };
-        CoSessionLeft: {
-            ok: true;
-        };
-        CoSessionMessage: {
-            content?: string | null;
-            created_at?: string | null;
-            id: string;
-            role: string;
-            sender_email?: string | null;
-            tool_calls?: components["schemas"]["CoSessionToolCall"][] | null;
-        };
-        CoSessionToolCall: {
-            args?: {
-                [key: string]: components["schemas"]["JsonValue"];
-            } | null;
-            interrupted?: boolean | null;
-            reason?: string | null;
-            tool?: string | null;
-        } & {
-            [key: string]: unknown;
         };
         CodeChangesOut: {
             base_sha: string;
@@ -37339,10 +37240,10 @@ export interface components {
                 [key: string]: unknown;
             }[];
             dsl_version: number;
-            editor: components["schemas"]["WorkflowEditorCatalogue"];
-            json_schema: {
+            editor?: components["schemas"]["WorkflowEditorCatalogue"] | null;
+            json_schema?: {
                 [key: string]: unknown;
-            };
+            } | null;
         };
         DuplicatedAgentOut: {
             dropped?: components["schemas"]["DroppedKind"][];
@@ -40108,9 +40009,6 @@ export interface components {
         };
         InvitationsOut: {
             invitations: components["schemas"]["InvitationOut"][];
-        };
-        InviteBody: {
-            invitee_email: string;
         };
         InvokeImage: {
             data: string;
@@ -53909,6 +53807,15 @@ export interface components {
             valid: boolean;
             warnings: components["schemas"]["IssueOut"][];
             yaml: string;
+        };
+        WorkflowEditProposalIn: {
+            ops: (components["schemas"]["WorkflowEditSet"] | components["schemas"]["WorkflowEditSetBinding"] | components["schemas"]["WorkflowEditRemoveBinding"] | components["schemas"]["WorkflowEditInsert"] | components["schemas"]["WorkflowEditMove"] | components["schemas"]["WorkflowEditDelete"] | components["schemas"]["WorkflowEditAddCase"] | components["schemas"]["WorkflowEditRemoveCase"] | components["schemas"]["WorkflowEditAddBranch"] | components["schemas"]["WorkflowEditRemoveBranch"])[];
+        };
+        WorkflowEditProposalOut: {
+            checked: boolean;
+            handed_to_page: boolean;
+            message: string;
+            ops: number;
         };
         WorkflowEditRemoveBinding: {
             name: string;
@@ -96804,225 +96711,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuestionOfferEnvelope"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    fork_api_chat__session_id__fork_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoSessionForked"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    invite_api_chat__session_id__invite_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InviteBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoSessionInvited"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    join_ticket_api_chat__session_id__join_ticket_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoSessionJoinTicket"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    leave_api_chat__session_id__leave_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoSessionLeft"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    co_session_messages_api_chat__session_id__messages_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CoSessionMessage"][];
                 };
             };
             401: {
@@ -142558,6 +142246,8 @@ export interface operations {
         parameters: {
             query?: {
                 instance?: boolean;
+                contract?: string[] | null;
+                brief?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -143247,6 +142937,59 @@ export interface operations {
                 content?: never;
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_workflow_edits_api_workflows__artifact_id__edits_propose_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowEditProposalIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowEditProposalOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

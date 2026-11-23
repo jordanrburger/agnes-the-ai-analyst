@@ -794,11 +794,6 @@ POSTURE: dict[str, str] = {
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
     "PUT /api/chat/sessions/{chat_id}/title": "chat.session.title_update",
     "PUT /api/chat/sessions/{chat_id}/model": "chat.session.model_set",
-    # -- app.api.chat_copresence -----------------------------------------------
-    "POST /api/chat/{session_id}/fork": "chat.copresence.fork",
-    "POST /api/chat/{session_id}/invite": "chat.copresence.invite",
-    "POST /api/chat/{session_id}/join-ticket": "chat.copresence.join",
-    "POST /api/chat/{session_id}/leave": "chat.copresence.leave",
     # -- app.api.chat_session_files --------------------------------------------
     "POST /api/chat/sessions/{chat_id}/files/save-artefact": "chat.session_file.save_artefact",
     # -- app.api.chat_uploads --------------------------------------------------
@@ -1502,6 +1497,7 @@ POSTURE: dict[str, str] = {
     "POST /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": "workflow.invocation.reconcile",
     "POST /api/workflows/validate": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/edits/preview": "exempt:ui_support",
+    "POST /api/workflows/{artifact_id}/edits/propose": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/recipients-preview": "workflow.recipients.preview",
     "POST /api/workflows/bpmn-drafts": "exempt:ui_support",
     "POST /api/workflows/{artifact_id}/versions": "workflow.version.create",
@@ -2322,8 +2318,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/landing": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     "GET /api/chat/suggestions": "exempt:ui_support",
-    # -- app.api.chat_copresence --
-    "GET /api/chat/{session_id}/messages": "exempt:self",
     # -- app.api.chat_session_files --
     "GET /api/chat/sessions/{chat_id}/files": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/files/download": "chat.session_file.download",
@@ -3284,11 +3278,7 @@ WS_POSTURE: dict[str, str] = {
     # `chat.session.tail_rejected` on a refused ticket), independent of this
     # map -- the middleware never intercepts websocket scopes.
     "WS /admin/chat/{chat_id}/tail": "chat.session.tail_view",
-    # -- app.api.chat / app.api.chat_copresence ----------------------------------
-    # Deliberately not auditing chat message CONTENT (policy, not a gap -- see the
-    # wave 2 plan's self-review notes); both streams are owner/participant-scoped.
     "WS /api/chat/sessions/{chat_id}/stream": "exempt:self",
-    "WS /api/chat/sessions/{session_id}/join": "exempt:self",
     # The caller's OWN conversations' status changes (running / awaiting input /
     # idle) — no content, no other user's data; its ticket issuance is audited.
     "WS /api/chat/status/stream": "exempt:self",

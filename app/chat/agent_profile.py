@@ -1342,17 +1342,6 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 def memory_reader_ids(session: Any) -> list[str]:
     try:
-        if getattr(session, "is_co_session", False):
-            from src.repositories import chat_session_participants_repo
-
-            live = [
-                p
-                for p in chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-                if getattr(p, "left_at", None) is None
-            ]
-            if not all(p.user_id for p in live):
-                return []
-            return [str(p.user_id) for p in live]
         email = getattr(session, "user_email", None)
         if not email:
             return []

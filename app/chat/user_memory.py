@@ -109,7 +109,6 @@ def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_use
 
     return bool(
         session is not None
-        and not getattr(session, "is_co_session", False)
         and not memory_audience_is_public(session)
         and not getattr(session, "profile", None)
         and agent
@@ -179,7 +178,7 @@ def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | No
     if not session_id or not subject or claims.get("typ") not in (None, "session"):
         return None, "not_a_chat_session", claims
     session = _session(str(session_id))
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return None, "not_a_chat_session", claims
     agent_id = getattr(session, "agent_id", None)
     agent = _agent(agent_id) if agent_id else None
@@ -398,7 +397,7 @@ def _chatted_since(user_email: str, since: datetime) -> list[datetime]:
 
     repo = chat_session_repo()
     active = repo.recently_active_session_ids(user_email, since)
-    sessions = [session_id for session_id, _agent, co_session in active if not co_session]
+    sessions = [session_id for session_id, _agent in active]
     return list(repo.last_message_at_for(sessions).values())
 
 

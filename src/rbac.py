@@ -318,7 +318,7 @@ def can_access_table(
     """True iff the user can read ``table_id``.
 
     Three sources of access (in precedence order):
-      1. Principal callers (co-session / agent-session) — see the branch
+      1. Principal callers (agent-session) — see the branch
          below, including the deliberate internal-table carve-out.
       2. Admin god-mode — members of the Admin system group see every
          registered table (dict users only; a Principal is never admin).
@@ -570,7 +570,7 @@ def get_accessible_ids(
     must not be used for ``table`` access (see :func:`can_access_table` /
     :func:`get_accessible_tables` for that).
 
-    For a ``Principal`` (co-session or agent-session), returns the
+    For a ``Principal`` (agent-session), returns the
     intersection id-set for ``resource_type`` — never ``None``: no admin
     god-mode for a restricted principal, not even one whose owner is an admin.
     """

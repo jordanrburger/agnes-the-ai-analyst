@@ -6761,7 +6761,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty keeps search to word matching.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7102,6 +7102,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
+        "control": "toggle",
+    },
+    "features.graph_word_order_key": {
+        "label": "Match names that only start from a different word",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {

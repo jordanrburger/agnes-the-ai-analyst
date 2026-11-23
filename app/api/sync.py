@@ -2825,7 +2825,7 @@ def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
 
     Defensive: a manifest build must never fail FOR THE WHOLE CALLER
     because ONE table's fingerprint computation raised (an unresolvable
-    principal shape — a co-drive ``SessionPrincipal`` reaching this via
+    principal shape reaching this via
     some future caller — or a registry race). The direct caller here
     (``_build_data_packages_section``) is itself wrapped by a coarse
     ``try/except`` in ``_build_manifest_for_user`` that would otherwise
@@ -4069,7 +4069,7 @@ def update_sync_settings(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot mutate user settings")
+        raise HTTPException(403, "restricted principal cannot mutate user settings")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
 
@@ -4125,7 +4125,7 @@ def update_table_subscriptions(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        raise HTTPException(403, "co_session cannot mutate user settings")
+        raise HTTPException(403, "restricted principal cannot mutate user settings")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
 

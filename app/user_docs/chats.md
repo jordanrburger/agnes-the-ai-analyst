@@ -410,10 +410,13 @@ A conversation you come back to after a while keeps working when the plugins
 you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
-installed again. A conversation stops and asks you to start a new one when its
+installed again. A conversation whose agent works on a computer continues on that
+computer: {{ brand }} removes the plugins it installed in the computer's home folder
+and starts the conversation there again with your current plugins, keeping the
+computer's files. If that cleanup cannot be confirmed, your message is not answered
+and the chat says so; send it again in a minute. A conversation stops and asks you to start a new one when its
 plugins cannot be matched to your current plugin access, for example when they
-change while it is still active, or when it runs on your computer or is
-co-driven with someone else.
+change while it is still active.
 
 ### If the sandbox stops while an answer is being written
 
@@ -567,7 +570,7 @@ up.
 
 - **Search** by title, agent name or where the conversation happened.
 - **Tabs** pick which conversations you see: **Active** (the default),
-  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  **Pinned** once you have some, **Archived**, or **All**.
   Search looks inside the open tab and offers to show matches from All.
 - **Filter** narrows by agent or by where the conversation happened, when
   there is more than one.
@@ -591,8 +594,6 @@ Labels on a row tell you more about it:
 | Label | Meaning |
 |---|---|
 | Archived | Put away; restore it from the archived view. |
-| Shared with you | A shared (co-drive) conversation someone else owns and invited you into. Only its owner can pin, rename, archive or delete it. |
-| Shared | A shared conversation of yours that other people have joined. |
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
@@ -812,16 +813,12 @@ in two places:
   page the same artifacts head the agent panel's **Files** tab, above the
   conversation's files and the files from its runs.
 
-Both only ever show an artifact you are allowed to open. In a shared
-(co-drive) conversation an artifact appears only if everyone in it can read
-it; otherwise nothing about it — not even its title — is shown.
+Both only ever show an artifact you are allowed to open; otherwise nothing
+about it — not even its title — is shown.
 
 ## Sharing a conversation
 
-Other users cannot open your conversations. A shared (co-drive)
-conversation is a new, separate conversation that everyone in it can see;
-it carries over only the original conversation's title, not its messages.
-Admins, or on an instance that uses super admin mode only the people given
+Other users cannot open your conversations. Admins, or on an instance that uses super admin mode only the people given
 Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:

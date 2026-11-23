@@ -954,6 +954,18 @@ class ComputerStartFailed(SessionRuntimeUnavailable):
         super().__init__(message)
 
 
+def _forwarded_refusal_frame(exc: SessionRuntimeUnavailable, entry: dict) -> dict:
+    return {
+        "type": "error",
+        "kind": exc.code,
+        "message": str(exc),
+        "turn_id": entry.get("turn_id"),
+        "persisted": True,
+        "persisted_message_id": entry.get("message_id"),
+        "client_msg_id": entry.get("client_msg_id"),
+    }
+
+
 class SessionAwaitingImport(SessionRuntimeUnavailable):
     code = "session_awaiting_import"
 
@@ -1152,7 +1164,7 @@ class SinkEntry:
     """One output target for a live session's frames. Duck-typed sink:
     a web WebSocket or a SlackSinkBridge — both expose ``send_json`` and
     ``close``. ``participant_email`` attributes the sink to a principal so
-    leave/teardown can drop exactly one sink (used by co-drive in 5b)."""
+    teardown can drop exactly one sink."""
 
     participant_email: str
     sink: object
@@ -1497,10 +1509,6 @@ class LiveSession:
     #: Orders "read the persisted title, then broadcast it" (``announce_title``)
     #: so two overlapping renames can never deliver the older name last.
     _title_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    # Live participant emails for co-sessions. Populated by attach() from
-    # chat_session_participants WHERE left_at IS NULL; updated by leave_session()
-    # when a participant leaves. Empty for non-co sessions.
-    participant_emails: list[str] = field(default_factory=list)
     # Inbound-stream consumer task (wave-2F task 4, app.chat.inbound): feeds
     # chat-in:{chat_id} entries published by OTHER gateways into this
     # session's local runner stdin. Started once per LiveSession object
@@ -2304,25 +2312,13 @@ class ChatManager:
     def _turn_actor_email(live: LiveSession, sender_email: str | None) -> str | None:
         """Who actually typed this turn, or ``None`` when that is unknowable.
 
-        ``live.user_email`` is the session's OWNER, and it is the sender only
-        when the session has no other participants. In a co-session it is a
-        different person, and the ``agent_runs`` row must not mistake one for
-        the other: both of the run's owner-conditioned rules
-        (``app/chat/agent_run_chat.py``) key on whether the person driving
-        the turn is the AGENT's owner, so handing a participant's turn the
-        session owner's identity would publish their message to every
-        grantee of that agent and let it acknowledge a failure the owner
-        never watched.
-
-        An unattributed delivery on a co-session therefore answers ``None``
-        — the careful side, treated exactly like a Slack-only address with
-        no ``users`` row — rather than guessing the owner. On an ordinary
-        single-participant session the owner IS the only possible sender, so
-        naming them there is exact, not a guess.
+        ``live.user_email`` is the session's OWNER, and the only possible
+        sender when the delivery carries no attribution, so naming them is
+        exact, not a guess.
         """
         if sender_email:
             return sender_email
-        return None if live.participant_emails else live.user_email
+        return live.user_email
 
     def _open_turn(
         self,
@@ -2461,8 +2457,7 @@ class ChatManager:
         one here would file every API run twice.
 
         ``user_id`` is the SESSION OWNER's, resolved once by ``_open_turn``
-        for the turn span — so in a co-session a participant's turn is
-        attributed to the owner rather than to whoever typed it. Same
+        for the turn span — so the turn is attributed to the owner. Same
         attribution the span and the ``usage_turns`` row already use, and
         the same reason: an assistant turn has no sender of its own, and
         one definition across the three is worth more than a better one in
@@ -3432,10 +3427,6 @@ class ChatManager:
             or not runtime_handoff.is_engine_born(session.id)
         )
 
-    def _prepare_co_session_dir(self, session: ChatSession, emails, intersection) -> Path:
-        options = {"reuse": True} if self._preserve_runtime_workspace(session) else {}
-        return self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, intersection, **options)
-
     def _prepare_channel_session_dir(self, session: ChatSession) -> Path:
         from app.chat.channel_turns import channel_claude_md
 
@@ -3939,14 +3930,12 @@ class ChatManager:
         count cannot.
 
         Local sessions keep the exact process-local predicate this has
-        always had (NEW/ACTIVE/IDLE states, owner or live co-participant, so
-        the cap applies to every co-driver). On top of that, sessions of this
+        always had (NEW/ACTIVE/IDLE states, owner). On top of that, sessions of this
         user that are NOT in this process's ``self._live`` but whose
         ``chat:{id}`` routing lease is positively held by a DIFFERENT gateway
         belong here too — that is the lease-derived cross-replica term the
         routing leases (wave-2F task 1) finally enable. Enumeration goes
-        through the user's non-archived session rows (owned + participant),
-        one ``owner_of`` read each — bounded by the per-user session count,
+        through the user's non-archived session rows, one ``owner_of`` read each — bounded by the per-user session count,
         which the empty-session GC in ``create_session`` keeps small; chosen
         over a coordination counter because it has no increment/decrement
         drift to reconcile after crashes.
@@ -3977,8 +3966,7 @@ class ChatManager:
         open_ids = {
             chat_id
             for chat_id, s in live.items()
-            if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
-            and (s.user_email == user_email or user_email in getattr(s, "participant_emails", []))
+            if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE) and s.user_email == user_email
         } | running_session_ids(user_email)
         try:
             open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
@@ -4562,12 +4550,7 @@ class ChatManager:
         until it wants to disconnect, then calling detach_sink().
 
         The decision tree itself lives in ``_ensure_live_locked`` — shared
-        with ``add_sink(..., ensure_live=True)`` (the co-drive participant
-        join path, which needs the exact same "spawn/resume/take-over a cold
-        session" behavior a bare ``add_sink`` never had: review on
-        #2466, a participant opening a shared link before the owner ever
-        had, got a 4404 because ``add_sink`` only ever seated a sink onto an
-        ALREADY-live session).
+        with ``add_sink(..., ensure_live=True)``.
         """
         async with self._get_session_lock(chat_id):
             if not isinstance(ws, ChannelBufferSink) and await self._is_channel_seat_session(chat_id):
@@ -4626,10 +4609,8 @@ class ChatManager:
         Inside the lock, so a caller that wins the lock just as the drain
         arms the gate still sees it: every branch below either spawns/
         resumes a sandbox or hands back one the drain is about to tear
-        down. Shared by both callers that can make a session live — a
-        primary ``attach()`` and a participant ``add_sink(...,
-        ensure_live=True)`` — so the refusal covers both, not just the
-        owner path.
+        down. Shared by both callers that can make a session live —
+        ``attach()`` and ``add_sink(..., ensure_live=True)``.
         """
         self._refuse_if_shutting_down("attach to a session")
 
@@ -5184,7 +5165,6 @@ class ChatManager:
         session_path = self._workdir_mgr.user_sessions_root(session.user_email) / session.id
         skip_personal_marketplace = bool(
             session.surface == Surface.WEB
-            and not session.is_co_session
             and not is_action_mode_session(session)
             and not getattr(session, "channel_thread_id", None)
             and session.sandbox_id is None
@@ -5205,7 +5185,6 @@ class ChatManager:
                 and stored_session.user_email == session.user_email
                 and stored_session.agent_id == session.agent_id
                 and stored_session.surface == Surface.WEB
-                and not stored_session.is_co_session
                 and stored_session.sandbox_id is None
             )
         early_admission.mark_startup("ensure_user_workdir_begin")
@@ -5279,11 +5258,7 @@ class ChatManager:
             except CompanionRefused as refused:
                 self._audit_companion_denied(session, refused.reason, stage="resume")
                 raise
-        if (
-            not session.is_co_session
-            and not is_action_mode_session(session)
-            and self._is_kai_session(session) is not True
-        ):
+        if not is_action_mode_session(session) and self._is_kai_session(session) is not True:
             agent_row = self._load_agent_row(session.agent_id, session)
             return self._resolve_native_persona(
                 session, agent_row, profile_slug=slug, profile_context=context, resolved_inputs=True
@@ -5374,21 +5349,11 @@ class ChatManager:
         early_admission.mark_startup("load_agent_done")
         companion: CompanionResolution | None = None
         channel_seat = bool(getattr(session, "channel_thread_id", None))
-        if session.is_co_session:
-            parts = self._repo.get_session_participants(chat_id)
-            emails = [p.user_email for p in parts if p.left_at is None]
-            from src.grant_intersection import compute_grant_intersection
-
-            inter = compute_grant_intersection(emails, self._repo._conn)
-            session_dir = self._prepare_co_session_dir(session, emails, inter)
-        elif is_action_mode_session(session):
-            emails = []
+        if is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session)
         elif getattr(session, "channel_thread_id", None):
-            emails = []
             session_dir = self._prepare_channel_session_dir(session)
         else:
-            emails = []  # participant_emails is empty for single-user sessions
             prepared_session = copy.deepcopy(session)
             prepared_agent = copy.deepcopy(agent_row)
             slug = self._session_profiles.get(chat_id)
@@ -5487,7 +5452,6 @@ class ChatManager:
                 last_activity=datetime.now(UTC),
                 surface=getattr(session.surface, "value", str(session.surface)),
                 sinks=[],
-                participant_emails=emails,
                 session_dir=session_dir,
                 active_since=_t.monotonic(),
                 agent_id=session.agent_id,
@@ -5571,7 +5535,7 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                agent_profile.record_snapshot(chat_id, agent_row, None if session.is_co_session else session.user_email)
+                agent_profile.record_snapshot(chat_id, agent_row, session.user_email)
             return live
         except BaseException:
             contract = getattr(self, "_copilot_contracts", {}).get(chat_id)
@@ -5770,7 +5734,6 @@ class ChatManager:
             or session.user_email != user_email
             or getattr(session.surface, "value", session.surface) != Surface.WEB.value
             or session.archived
-            or session.is_co_session
             or getattr(session, "channel_thread_id", None) is not None
         ):
             return False
@@ -6349,14 +6312,25 @@ class ChatManager:
             or is_action_mode_session(session)
         ):
             return False
-        if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
-            return False
-        if session.is_co_session or self._is_computer_session(None, session):
-            logger.warning(
-                "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
+        return await self._marketplace_snapshot_stale(session, session.sandbox_id)
+
+    async def _clear_plugins_on_computer(self, session: ChatSession, computer: dict) -> None:
+        from app.chat.durable_turns import owner_lease_seconds
+
+        lease_seconds = await asyncio.to_thread(owner_lease_seconds)
+        try:
+            cleared = await asyncio.wait_for(
+                self._computer_provider.clear_plugin_installs(computer), timeout=lease_seconds / 2
             )
-            raise SessionPluginsChanged(session.id)
-        return True
+        except TimeoutError:
+            cleared = False
+        if not cleared:
+            raise await self._computer_start_failed(session, str(computer.get("id")), "computer_plugins_not_cleared")
+        logger.info(
+            "session plugins: cleared plugin installs on computer %s for %s; spawning there",
+            computer.get("id"),
+            session.id,
+        )
 
     def _retire_native_refs(self, chat_id: str) -> None:
         self._revoke_native_tickets(chat_id)
@@ -6441,12 +6415,12 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.require_computer_plugin_clear, session.id)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
-                    if plugins_stale:
-                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
@@ -6839,8 +6813,8 @@ class ChatManager:
         if plugins_stale:
             from app.chat.critical_threads import critical_thread
 
+            await critical_thread(self._workdir_mgr.require_computer_plugin_clear, session.id)
             refs_cleared = await self._destroy_old_sandbox(session)
-            await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             if not refs_cleared:
                 await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
@@ -6876,19 +6850,7 @@ class ChatManager:
             return await self._spawn_live(session)
         import time as _t
 
-        emails = []
-        native_workspace = self._is_kai_session(session) is not True
-        if session.is_co_session:
-            parts = self._repo.get_session_participants(session.id)
-            emails = [p.user_email for p in parts if p.left_at is None]
-            if native_workspace:
-                from src.grant_intersection import compute_grant_intersection
-
-                inter = compute_grant_intersection(emails, self._repo._conn)
-                session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter, reuse=True)
-                await asyncio.to_thread(self._workdir_mgr.refresh_session_marketplace, session, session_dir)
-        if not session.is_co_session and not is_action_mode_session(session):
-            emails = []
+        if not is_action_mode_session(session):
             prepared_session = copy.deepcopy(session)
             prepared_agent = copy.deepcopy(agent_row)
             session_dir = await self._run_workspace_preparation(
@@ -6912,13 +6874,7 @@ class ChatManager:
             if not refs_cleared:
                 self._repo.clear_sandbox_ref(session.id)
             return None
-        if session.is_co_session and not native_workspace:
-            from src.grant_intersection import compute_grant_intersection
-
-            inter = compute_grant_intersection(emails, self._repo._conn)
-            session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter)
-        if not session.is_co_session and is_action_mode_session(session):
-            emails = []
+        if is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session, reuse=True)
         live = LiveSession(
             chat_id=session.id,
@@ -6931,7 +6887,6 @@ class ChatManager:
             sinks=[],
             session_dir=session_dir,
             active_since=_t.monotonic(),
-            participant_emails=emails,
             agent_id=session.agent_id,
             profile=getattr(session, "profile", None),
             # Unknown: this process never spawned the runner it just
@@ -7189,21 +7144,11 @@ class ChatManager:
         # pushed).
         if not refs_cleared:
             self._revoke_native_tickets(chat_id)
-        if session.is_co_session:
-            parts = self._repo.get_session_participants(chat_id)
-            emails = [p.user_email for p in parts if p.left_at is None]
-            from src.grant_intersection import compute_grant_intersection
-
-            inter = compute_grant_intersection(emails, self._repo._conn)
-            session_dir = self._prepare_co_session_dir(session, emails, inter)
-        elif is_action_mode_session(session):
-            emails = []
+        if is_action_mode_session(session):
             session_dir = self._prepare_action_session_dir(session)
         elif getattr(session, "channel_thread_id", None):
-            emails = []
             session_dir = self._prepare_channel_session_dir(session)
         else:
-            emails = []
             prepared_session = copy.deepcopy(session)
             session_dir = await self._run_workspace_preparation(
                 session, lambda: self._prepare_user_session_dir(prepared_session, ensure=True)
@@ -7217,7 +7162,6 @@ class ChatManager:
             last_activity=datetime.now(UTC),
             surface=getattr(session.surface, "value", str(session.surface)),
             sinks=[],
-            participant_emails=emails,
             session_dir=session_dir,
             agent_id=session.agent_id,
             profile=getattr(session, "profile", None),
@@ -7332,22 +7276,18 @@ class ChatManager:
         attach needs — Slack has no separate REST history-load step, so
         this replay is the ONLY way it ever sees prior messages.
 
-        The web client's co-drive join (``ws_join`` in app/api/chat.py) must
-        pass ``replay_history=False``: it always loads history via
-        ``GET /sessions/{id}/messages`` BEFORE opening the socket (mirroring
-        ``attach()``'s own ``_seat_sink``, which never replays persisted
-        history for the identical reason), so replaying it again here
-        duplicated every existing message (review on #2466).
+        A caller that already loaded history through
+        ``GET /sessions/{id}/messages`` before opening its socket must pass
+        ``replay_history=False``, as ``attach()``'s own ``_seat_sink`` does.
 
         ``ensure_live`` (default False, unchanged existing behavior): when
         True, runs the same spawn/resume/take-over decision tree
         ``attach()`` uses (``_ensure_live_locked``, under the same per-
         chat_id lock) instead of requiring an already-live session. Without
-        it, a participant opening a shared session before its owner ever
-        had got a bare 404 (``SessionNotFound``) — the WS closes 4404 — even
-        though the co-drive backend fully supports them (review on
-        #2466). Slack cross-surface attach doesn't need this: it only ever
-        joins a session already running for the primary surface.
+        it, an add on a session that is not live is a bare 404
+        (``SessionNotFound``). Slack cross-surface attach doesn't need this:
+        it only ever joins a session already running for the primary
+        surface.
         """
         if await self._is_channel_seat_session(chat_id):
             raise ChannelSeatRefused("channel_seat_not_attachable")
@@ -7368,13 +7308,6 @@ class ChatManager:
         above — split out only so ``ensure_live=True`` can run it under the
         same lock ``_ensure_live_locked`` already holds."""
         chat_id = live.chat_id
-        # SR-9: for co-sessions, membership re-verify — only live participants
-        # may join. Non-co-session add_sink (e.g. Slack cross-surface) bypasses
-        # this check because participant rows don't exist for single-user sessions.
-        if live.participant_emails:  # truthy only for co-sessions
-            parts = self._repo.get_session_participants(chat_id)
-            if not any(p.user_email == participant_email and p.left_at is None for p in parts):
-                raise PermissionError(f"{participant_email} is not a live participant of {chat_id}")
         if replay_history:
             for msg in self._repo.list_messages(chat_id):
                 await sink.send_json(
@@ -7430,10 +7363,6 @@ class ChatManager:
         msgs = list(reversed(runtime_handoff.history_messages(self._repo, session)))
         if not msgs:
             return None, None
-        allowed: set[str] | None = None
-        if session.is_co_session:
-            parts = self._repo.get_session_participants(session.id)
-            allowed = {p.user_email for p in parts if p.left_at is None}
         blocks: list[str] = []
         total = 0
         excerpt_full = False
@@ -7441,10 +7370,7 @@ class ChatManager:
             if msg.role == "user":
                 from app.chat.steering_state import steering_of
 
-                author = getattr(msg, "sender_email", None) or session.user_email
-                if allowed is not None and author not in allowed:
-                    continue
-                label = f"User ({author})" if session.is_co_session else "User"
+                label = "User"
                 if steering_of(msg) is not None:
                     label = "User update (delivered)"
             elif msg.role == "assistant":
@@ -7493,8 +7419,7 @@ class ChatManager:
         a crash notice followed by silence (Devin review on #1030). Exactly
         ONE live turn is re-sent — and only when the last persisted message
         is an unanswered user turn; the old 3-turn replay re-answered
-        already-answered questions as a side effect. SR-11: a departed
-        co-session participant's pending turn is not re-delivered. Goes
+        already-answered questions as a side effect. Goes
         through ``_deliver_local_user_message`` (not a bare stdin write) so
         this redelivery sets ``turn_in_flight`` like any other live turn —
         without it, ``_linger_then_pause`` doesn't know a turn is in
@@ -7528,9 +7453,6 @@ class ChatManager:
         last = msgs[0]
         if last.turn_id and any(row.turn_id and row.turn_id != last.turn_id for row in crashed):
             return
-        author = getattr(last, "sender_email", None) or live.user_email
-        if live.participant_emails and author not in set(live.participant_emails):
-            return  # SR-11
         if use_pg() and last.turn_id:
             admitted = await asyncio.to_thread(chat_turns_repo().get_turn, live.chat_id, last.turn_id)
             if admitted is not None and admitted.get("admission_payload") is not None:
@@ -7596,7 +7518,7 @@ class ChatManager:
             raise
 
     async def _spawn_runner_unnoted(self, session: ChatSession, session_dir: Path, *, refresh_standing: bool = True):
-        from app.auth.access import mint_co_session_jwt, mint_session_jwt
+        from app.auth.access import mint_session_jwt
         from app.chat.copilot_policy import (
             FAST_CONVERSATION_PROTOCOL_VERSION,
             fast_conversation_allowed,
@@ -7647,16 +7569,6 @@ class ChatManager:
 
         if getattr(session, "channel_thread_id", None):
             pass
-        elif session.is_co_session:
-            # SR-5: NO seed fallback for co-sessions. A mint failure re-raises
-            # and aborts the spawn — never inject a seed token (which carries no
-            # co claims and could resolve to admin via the normal user path).
-            # The JWT itself is no longer forwarded into the sandbox env (see
-            # below) — it is minted here purely for its validation side
-            # effect (aborting the spawn on a bad co-session); the real
-            # session credential now flows to the runner via the ticket
-            # broker (_push_ticket_frame), never as a raw env var.
-            mint_co_session_jwt(session.id)
         else:
             try:
                 mint_session_jwt(session.user_email, session.id)
@@ -7931,6 +7843,9 @@ class ChatManager:
         provider = self._computer_provider
         if computer is None or provider is None:
             return None
+        if await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_required, session.id):
+            await self._clear_plugins_on_computer(session, computer)
+            await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_done, session.id)
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
@@ -7971,13 +7886,10 @@ class ChatManager:
     async def _computer_for_session(self, session: ChatSession, *, raise_resolver_errors: bool = False) -> dict | None:
         if (
             self._computer_provider is None
-            or session.is_co_session
             or getattr(session, "channel_thread_id", None)
             or is_action_mode_session(session)
             or self._current_runtime() != "docker"
         ):
-            return None
-        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
             return None
         from src.computers import service as computers_service
         from src.computers.errors import ComputerError
@@ -8134,13 +8046,6 @@ class ChatManager:
         identity alone silently flipped approvals back ON after any resume);
         the sandbox providers ignore env on resume.
 
-        ``AGNES_CO_SESSION`` rides along for one reason: that provider
-        delivers the caller's chat uploads into its sandbox, and a co-drive
-        session has no personal workspace to deliver (the native side links
-        none — ``prepare_ephemeral_session_dir``). ``spawn`` reads that off
-        the session dir it is handed; ``resume`` is handed only env, and
-        resolving uploads from ``user_email`` alone would hand a co-session
-        its OWNER's files.
         """
         from app.instance_config import get_instance_brand_short
 
@@ -8154,7 +8059,6 @@ class ChatManager:
             # is resolved here and forwarded.
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
             "AGNES_APPROVALS": self._approvals_env(session),
-            "AGNES_CO_SESSION": "1" if session.is_co_session else "",
             runner.TIMEOUT_REPLY_ENV: approval_timeout_reply(session.surface),
         }
 
@@ -9718,8 +9622,8 @@ class ChatManager:
         Stamps ``seq``/``id`` onto ``frame`` (wave-2F task 2 — see
         app.chat.frame_seq) BEFORE fanning out, so this is the single seam
         every runner frame and every manager-originated broadcast (ready /
-        error / cancelled / session_renamed) shares — Slack, web, and
-        co-drive sinks all see the same stamped envelope. ``frame`` is
+        error / cancelled / session_renamed) shares — Slack and web
+        sinks all see the same stamped envelope. ``frame`` is
         mutated in place: callers that also stash it (e.g.
         ``_pump_subprocess_to_ws`` appending to ``live.turn_buffer`` after
         this returns) see the stamped version too, so a later turn-buffer
@@ -10219,8 +10123,8 @@ class ChatManager:
         ``ClaudeAgentOptions`` construction, and never again
         (``app/chat/runner.py``).
 
-        Mirrors ``_respawn_co_runner``'s kill-then-spawn-then-swap-tasks
-        shape and reasons — cancel the crash-respawn watcher BEFORE the kill
+        Kills the runner, spawns a new one and swaps the tasks,
+        for these reasons — cancel the crash-respawn watcher BEFORE the kill
         so it never mistakes this intentional exit for a crash and
         double-respawns; conversation continuity travels via the
         restored-context transcript ``_spawn_runner`` uploads, never a stdin
@@ -10457,8 +10361,7 @@ class ChatManager:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
 
-        ``sender_email`` is who actually typed it, which in a co-session is
-        NOT ``live.user_email`` — see :meth:`_turn_actor_email` for why the
+        ``sender_email`` is who actually typed it — see :meth:`_turn_actor_email` for why the
         run record cannot use the owner as a stand-in.
 
         The common tail shared by send_user_message's direct-owner path and
@@ -12836,15 +12739,20 @@ class ChatManager:
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
             return None
-        for entry in live.sinks:
-            if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
-                return None
+        def covered() -> bool:
+            return any(isinstance(e.sink, SlackSinkBridge) and e.sink._channel == channel for e in live.sinks)
+
+        if covered():
+            return None
+        public_url = await asyncio.to_thread(get_public_url)
+        if covered():
+            return None
         sink = SlackSinkBridge(
             channel=channel,
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
             chat_id=live.chat_id,
             owner=live.user_email,
-            web_base=(get_public_url() or os.environ.get("SERVER_URL", "").rstrip("/")),
+            web_base=(public_url or os.environ.get("SERVER_URL", "").rstrip("/")),
             is_dm=(live.surface == Surface.SLACK_DM.value),
         )
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
@@ -12943,6 +12851,15 @@ class ChatManager:
             reply_origin=reply_origin,
             **({"response_format": response_format} if response_format is not None else {}),
         )
+
+    async def _ensure_forwarded_reply_sink(self, live: LiveSession, entry: dict):
+        slack_origin = entry.get("slack")
+        if slack_origin:
+            return await self._ensure_slack_sink(live, slack_origin)
+        reply_origin = entry.get("reply_origin")
+        if reply_origin:
+            return await self._ensure_reply_origin_sink(live, reply_origin)
+        return None
 
     async def _inbound_consumer_loop(self, live: LiveSession) -> None:
         """Feed ``chat-in:{chat_id}`` stream entries into this (owning)
@@ -13185,7 +13102,13 @@ class ChatManager:
                             # to tear down. The message stays in the stream
                             # (the cursor is not advanced) for the successor.
                             return
-                        await self._resume_live(live)
+                        try:
+                            await self._resume_live(live)
+                        except SessionRuntimeUnavailable as exc:
+                            await self._ensure_forwarded_reply_sink(live, entry)
+                            await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
+                            live.inbound_last_seq = seq
+                            continue
                     if live.handle is None:
                         live.inbound_last_seq = seq
                         continue
@@ -13230,18 +13153,7 @@ class ChatManager:
                             ),
                         )
                     except SessionRuntimeUnavailable as exc:
-                        await self._broadcast(
-                            live,
-                            {
-                                "type": "error",
-                                "kind": exc.code,
-                                "message": str(exc),
-                                "turn_id": entry.get("turn_id"),
-                                "persisted": True,
-                                "persisted_message_id": entry.get("message_id"),
-                                "client_msg_id": entry.get("client_msg_id"),
-                            },
-                        )
+                        await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
                         # _ensure_slack_sink withheld a pending
@@ -13890,104 +13802,6 @@ class ChatManager:
             return "released"
         return "busy"
 
-    async def leave_session(self, chat_id: str, participant_email: str) -> None:
-        """SR-9: atomically stamp left_at, remove+close the leaver's sink,
-        refresh live.participant_emails, then respawn under the narrowed
-        intersection. After this method returns, zero frames will reach the
-        removed sink — the sink is removed from live.sinks BEFORE _broadcast
-        is called again, and we await its close() before returning."""
-        live = self._live.get(chat_id)
-        if live is None:
-            return
-        self._repo.remove_participant(chat_id, participant_email)  # stamps left_at
-        leaving = [s for s in live.sinks if s.participant_email == participant_email]
-        live.sinks = [s for s in live.sinks if s.participant_email != participant_email]
-        await self._push.sync_presence(live)
-        for s in leaving:
-            try:
-                await s.sink.close()
-            except Exception:
-                logger.exception("close leaver sink failed for %s", chat_id)
-        parts = self._repo.get_session_participants(chat_id)
-        live.participant_emails = [p.user_email for p in parts if p.left_at is None]
-        await self._respawn_co_runner(live)
-
-    async def _respawn_co_runner(self, live: LiveSession) -> None:
-        """Recompute intersection for remaining participants and re-spawn runner.
-
-        Called after a participant leaves (SR-7). Kills the current handle,
-        rebuilds the ephemeral workspace under the new (narrower) intersection,
-        spawns a fresh runner, and replaces live.current_pump. If no participants
-        remain, kills the session entirely."""
-        if not live.participant_emails:
-            await self.kill(live.chat_id, reason="all_participants_left")
-            return
-        session = self._repo.get_session(live.chat_id)
-        if session is None:
-            return
-        from src.grant_intersection import compute_grant_intersection
-
-        inter = compute_grant_intersection(live.participant_emails, self._repo._conn)
-        session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(
-            live.chat_id,
-            live.participant_emails,
-            inter,
-        )
-        # Cancel the crash-respawn wait task BEFORE killing the handle: this
-        # respawn is intentional, and a running _wait_for_exit_and_respawn
-        # would otherwise see the kill's non-zero exit as a crash and respawn
-        # a second time (double-respawn race → multiple concurrent runners).
-        # A fresh wait task bound to the new session_dir is started below.
-        old_wait = live.current_wait
-        if old_wait is not None and not old_wait.done():
-            old_wait.cancel()
-            try:
-                await old_wait
-            except (asyncio.CancelledError, Exception):
-                pass
-        if old_wait is not None and old_wait in live.tasks:
-            live.tasks.remove(old_wait)
-        live.current_wait = None
-        if live.handle is not None:
-            try:
-                await live.handle.kill()
-            except Exception:
-                logger.exception("_respawn_co_runner: kill old handle failed")
-        tool_fingerprint = _current_tool_fingerprint()
-        new_handle = await self._spawn_runner(session, session_dir)
-        await self._install_runner(live, new_handle, fresh_runner=True)
-        live.tool_set_fingerprint = tool_fingerprint
-        live.state = SessionState.ACTIVE
-        # Same stale-ref hazard as the crash-respawn path: persist the new
-        # sandbox identity for later pause/resume.
-        if await self._push_respawned_runner_tickets(live):
-            await self._broadcast(live, {"type": "ready"})
-        # Conversation continuity for the fresh runner now travels as a
-        # restored-context transcript uploaded in _spawn_runner (see
-        # _build_restore_context) — full user+assistant history appended
-        # to the agent's system prompt, instead of replaying the last 3
-        # raw user messages over stdin (which dropped assistant/tool
-        # context and ran one full LLM turn per replayed message).
-        old_pump = live.current_pump
-        if old_pump is not None and not old_pump.done():
-            old_pump.cancel()
-            try:
-                await old_pump
-            except (asyncio.CancelledError, Exception):
-                pass
-        if old_pump is not None and old_pump in live.tasks:
-            live.tasks.remove(old_pump)
-        new_pump = asyncio.create_task(self._pump_subprocess_to_ws(live))
-        live.current_pump = new_pump
-        live.tasks.append(new_pump)
-        # Start a fresh crash-respawn watcher bound to the NEW handle and the
-        # NEW (narrowed-intersection) session_dir, so a genuine later crash
-        # respawns with the correct workspace — not the pre-leave wider one.
-        new_wait = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
-        live.current_wait = new_wait
-        live.tasks.append(new_wait)
-        await self._redeliver_pending_question(live)
-
     def current_turn_id(self, chat_id: str) -> str | None:
         """The id of the turn most recently DELIVERED for ``chat_id``, or
         ``None`` when no live session/turn is held here.
@@ -14468,7 +14282,7 @@ class ChatManager:
         Deadlock audit: no caller of kill() holds this session lock —
         REST/Slack teardown handlers, ``shutdown()``, the reaper
         (``_reap_once``), ``_pause_live``'s failure fallback,
-        ``_respawn_co_runner``, ``_on_all_sinks_gone`` (fires kill as a
+        ``_on_all_sinks_gone`` (fires kill as a
         detached task), and the inbound consumer's ``control:kill`` branch
         all call in lock-free; attach()/send_user_message (the lock's other
         holders) never call kill() while holding it.
@@ -14658,7 +14472,7 @@ class ChatManager:
         ``live.handle.kill()`` a few lines after this call is about to
         cancel that very sleeper before it gets there — reachable because
         several of ``kill()``'s triggers (idle reap, an explicit session
-        delete, ws-disconnect, server_shutdown, all_participants_left) fire
+        delete, ws-disconnect, server_shutdown) fire
         with no regard for a pending card. Detected here as
         ``live.pending_questions`` / ``live.pending_approvals`` still being
         non-empty — accurate at this exact point because it is read BEFORE
@@ -14882,7 +14696,7 @@ class ChatManager:
         every sink of its live session hosted in THIS process. Returns
         ``False`` (and does nothing) when the session is not live here or has
         no title. After a rename the initiating browser updates itself from
-        the HTTP response; this is what keeps a co-driver's or a second tab's
+        the HTTP response; this is what keeps a second tab's
         sidebar current.
 
         Callers pass no title on purpose: the row is re-read under the
@@ -16214,8 +16028,6 @@ def foreign_lease_session_ids(repo: ChatRepository, user_email: str, *, skip_cha
     # conversation held by another gateway is as live as any other and must
     # count here, or its turns route to a gateway that is not holding it.
     candidates = {s.id for s in repo.list_sessions(user_email, include_profiled=True)}
-    for s in repo.list_sessions_for_participant(user_email):
-        candidates.add(s.id)
     for chat_id in candidates:
         if chat_id in skip_chat_ids:
             continue  # already governed by the caller's local predicate

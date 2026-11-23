@@ -4924,7 +4924,7 @@ only what that agent bought for the run's funding user (`scope.kind` is
 `agent`); only a session not bound to an agent gets the person view. Asking
 for another agent is `403 wallet_history_agent_scope`. A durable agent PAT is refused (`401`, the
 agent-PAT route allowlist; the resolver also answers `403
-wallet_history_agent_token`), as is a co-drive or data-app credential
+wallet_history_agent_token`), as is a data-app credential
 (`403 wallet_history_not_available`). Answers `404 wallet_disabled` while the
 `wallet` switch is off and `501 requires_postgres_backend` on DuckDB.
 
@@ -6854,7 +6854,7 @@ page.
 - /api/admin/ui-previews/{key}/feedback
 
 Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
-(`403 person_required` for an agent or co-session credential), gated by the
+(`403 person_required` for an agent credential), gated by the
 switch its key names in `app/api/ui_previews.py` `PREVIEW_SWITCHES`
 (`404 preview_disabled`; an unknown key is `404 unknown_preview` and wins). No
 preview is registered at the moment, so every key answers `404 unknown_preview`.
@@ -7380,11 +7380,12 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/action-runs/{run_id} — `GET` one earlier action run (kept as history): `status` (`prepared`, `running`, `succeeded`, `failed`, `unknown`, `cancelled`, `expired`), `external_link`, and for the reader who confirmed it the frozen `task`, `inputs` and `session_id`. Another reader sees a shared-context run's status only. CLI `agnes artifact actions --run`, MCP `artifact_actions`.
 - /api/artifacts/{artifact_id}/decisions — `GET` the decisions recorded on the artifact, newest first: `{data, may_manage, artifact_status}`; every reader may list them. `POST {title, statement?, rationale?, outcome?, decided_by_name?, decided_by_user_id?, decided_at?, page_id?, version_number?, source_thread_ids?, supersedes_id?}` records one (`page_id` is `home` or a page id; with a revision and no page it is the home page, with neither it stays about the whole artifact; a page id needs the knowledge-spaces switch) (Editor, `403 insufficient_level` otherwise), also while the artifact is `final`, refused only in the bin. `outcome` is `accepted` (default), `rejected` or `deferred`; `supersedes_id` names an accepted, not yet superseded decision of the same artifact, which then reads `superseded: true` (derived, never stored; deleting the newer decision frees it again). Each row carries `source_threads`: `{available, id, kind, label, url, version_number}` for a comment thread the caller may see and `{available: false}` for one they may not (or one that is gone), so a private comment's existence is not revealed. `400 invalid_content` for a bad field, `429 quota_exceeded` past 500 decisions. CLI `agnes artifact decision list|add`, MCP `artifact_decisions`, `artifact_decision_add`.
 - /api/artifacts/{artifact_id}/decisions/{decision_id} — `GET` one decision (`404 not_found` for an unknown id); `PATCH` changes only the fields sent (Editor; an explicit `null` clears an optional one; `supersedes_id` supersedes an older decision); `DELETE` removes it (Editor, `204`). CLI `agnes artifact decision update|delete`, MCP `artifact_decision_update`, `artifact_decision_delete`.
-- /api/workflows/dsl — `GET` the workflow language: `{dsl_version, json_schema, contracts, editor}`, the JSON Schema of a definition, every action contract a `call` step may use (effect, retry class, destination fields, input with each input's `label`, `help` and `control`, fingerprint) and the diagram editor's field catalogue: `editor: {workflow: {fields, structure, yaml_only}, kinds: {<kind>: {label, fields, structure, yaml_only}}, insertable: [{kind, label, category, icon, description}], action_groups: [{label, icon, description, actions}], unavailable_actions: [{name, label, service, service_icon, description, reason}]}`, each field `{key, label, help, control, required, limits?, binding_kinds?, options?}`, each option `{value, label, group?}`. Behind the `agent_workflows` switch: `404 feature_disabled` while it is off. CLI `agnes workflow dsl`, MCP `workflow_dsl`.
+- /api/workflows/dsl — `GET` (`?brief=true`, `?contract=<name>` repeatable) the workflow language: `{dsl_version, json_schema, contracts, editor}`; `brief` returns each contract as `{name, title, effect, description}` and no `editor`, `contract` returns only those contracts in full and no `json_schema` or `editor`; the JSON Schema of a definition, every action contract a `call` step may use (effect, retry class, destination fields, input with each input's `label`, `help` and `control`, fingerprint) and the diagram editor's field catalogue: `editor: {workflow: {fields, structure, yaml_only}, kinds: {<kind>: {label, fields, structure, yaml_only}}, insertable: [{kind, label, category, icon, description}], action_groups: [{label, icon, description, actions}], unavailable_actions: [{name, label, service, service_icon, description, reason}]}`, each field `{key, label, help, control, required, limits?, binding_kinds?, options?}`, each option `{value, label, group?}`. Behind the `agent_workflows` switch: `404 feature_disabled` while it is off. CLI `agnes workflow dsl`, MCP `workflow_dsl`.
 - /api/workflows/templates — `GET` (`?department=`) the curated workflow templates, starting points the designer adapts to a case: `{templates: [{id, title, department, summary, actions, missing, available}], departments}`, grouped by department. `actions` are the contract titles the template uses, `missing` the actions it uses that are off on this instance, and `available` is true when nothing is missing. Shipped in the image with the `workflow-designer` skill; nothing per instance. Same gate as `/api/workflows/dsl` (`404 feature_disabled` while `agent_workflows` is off). CLI `agnes workflow templates`, MCP `workflow_templates`.
 - /api/workflows/templates/{template_id} — `GET` one template with its `definition` (object) and `yaml`; `404 template_not_found` for an unknown id. Nothing is saved: the definition has placeholder bindings and tables to replace. CLI `agnes workflow template <id>`, MCP `workflow_template_get`.
 - /api/workflows/{artifact_id}/recipients-preview — `POST {step, version?}` who an `agnes.recipients` step would contact if the workflow ran now: its query runs read-only with the owner's data access and the run's rules (addresses checked and normalised, rows with no key, no valid address or a duplicate skipped, the step's `max` cut to `workflows.recipients_max_per_run`). Answers `{step, count, cap, over_cap, truncated, recipients: [{key, name, email, phone}] (first 100), skipped: [{key, reason}] (first 100), skipped_count, sources}`. Nothing is sent and nothing is stored. The owner only (`403 not_owner`); `404 step_not_recipients`, `404 version_not_found`, `409` with the query's refusal code (`sql_refused`, `data_table_access`, `feature_disabled`, ...). CLI `agnes workflow recipients <id> --step <name>`, MCP `workflow_recipients_preview`.
 - /api/workflows/validate — `POST {definition?, yaml?}` (exactly one) checks a definition and saves nothing: `{valid, errors: [{code, path, message}], warnings, digest, contracts, nested, disclosure, normalized}`. `400 invalid_content` when neither or both of `definition` and `yaml` are sent, or the YAML does not parse. CLI `agnes workflow validate`, MCP `workflow_validate`.
+- /api/workflows/{artifact_id}/edits/propose — `POST {ops: [...]}` hands a designer's edit operations for a service workflow to that workflow's diagram editor, unchecked: `{handed_to_page: true, checked: false, ops, message}`. It reads and saves nothing. Only the credential of that workflow's own designer chat session (`chat_session_id` of a `workflow-designer` session whose subject is this workflow), owned by the caller, who is still in the Admin group (a super admin in super admin mode), with service operations on (`agent_workflows_engine`) and the workflow a live service workflow, gets an answer; every other caller gets `404 artifact_not_found`. The page then checks and applies the operations through `edits/preview` with the admin's web session. MCP `workflow_edit_preview` falls back to it when the preview refuses the chat's credential; no CLI (a CLI never holds a designer chat's credential).
 - /api/workflows/{artifact_id}/edits/preview — `POST {base_version?, definition?, yaml?, ops: [...], scope_for: [names], made_on?: {version, count}}` applies edit operations to a workflow and checks the result without saving it; the diagram editor and the designer use it. It starts from `definition` or `yaml` when one is sent (at most one), otherwise from `base_version` (the newest version when omitted), and validates in the workflow's own context, as saving a version does. Operations name steps by their names and run in order: `set {step, field, value}` (a dotted `field` such as `title`, `input.channel`, `budget.usd` or `switch.0.when`; `step` null for the workflow; `value` null clears it), `set_binding {name, value}`, `remove_binding {name}`, `insert {slot, kind, title?, name?}` (the name is made from the title when not given), `move {step, slot}`, `delete {step}`, `add_case {step, when?, at?}`, `remove_case {step, index}`, `add_branch {step, branch, kind?}`, `remove_branch {step, branch}`; a slot is `{list: {owner, part: do | case:<N> | default}, after}`. A step is renamed by setting its `title`. An operation that cannot apply is reported and skipped. `made_on` says that the first `count` operations were written against an older `version`; replayed on a newer base with no `definition` or `yaml`, a case edit (`add_case`, `remove_case`, a `switch.<N>` field or a `case:<N>` slot) of a decision whose cases changed in between is skipped with that reason. Answers `{base_version, head_version, definition (normalized when valid), valid, errors, warnings, yaml, changes: {steps: [{name, change}], other}, ops: [{index, applied, reason, name}], scope: {<step>: {bindings, run, steps, loop, rework}}}`; `changes` compares with `base_version`. Editors only (`403 insufficient_level`), an admin for a service workflow; `409 invalid_state` for a workflow in the bin, `404 version_not_found`, `400 invalid_content` (both `definition` and `yaml`, YAML that does not parse or is not an object), `400 too_large` (a definition or the operations over 256 KB), `400 too_deep`, `422` for more than 500 operations, more than 5 `scope_for` names or a name that is not a step name. Nothing is saved. CLI `agnes workflow edit-preview <id> --ops FILE [--made-on N]`, MCP `workflow_edit_preview` (`made_on_version`).
 - /api/workflows/bpmn-drafts — `POST {xml, process?}` converts a BPMN 2.0 file (at most 1 MB; DTDs, entities and external references are refused) into a workflow draft and saves nothing: `{draft, yaml, report: {process, summary, elements: [{id, type, name, outcome, became, reason, step, needs_binding}], bindings_to_fill: [{name, kind, placeholder, lane, used_by, hints}], notes}, validation}` (`yaml` is null when the draft is not valid). `outcome` is `mapped`, `approximated`, `not_carried` or `ignored`; every binding in `bindings_to_fill` holds a placeholder the owner replaces before saving. `400 invalid_bpmn` for a file that is not readable BPMN. Save the draft with `POST /api/workflows`. CLI `agnes workflow import-bpmn`, MCP `workflow_import_bpmn`.
 - /api/workflows — `GET` the workflows the caller can open, newest change first, leaving out every workflow in the bin (for its owner and its deputies too): `{data: [{artifact_id, title, owner_user_id, owner_name, owner_email, latest_version, active_version, paused_reason, updated_at}]}` (`?limit=`, 1 to 10000, default 10000, one pass over the workflows; service workflows are listed only to admins; `truncated` is true when the list may be incomplete (the limit or the scan budget was reached); the owner's name and email are for display and may be null). `POST {definition?, yaml?, title?}` validates and saves a new workflow as an Artifact owned by the caller (a person or their agent): `201 {artifact_id, version_number, digest, warnings}`, or `422 invalid_definition` with every problem. Nothing is activated. CLI `agnes workflow list|create`, MCP `workflow_list`, `workflow_create`.
@@ -8964,8 +8965,7 @@ field ever being non-empty.
 - /api/chat/citation
 - /api/chat/landing — `GET`. The chat empty state for the caller, the same data the Jinja `/chat` renders: `admin_notice`, `admin_setup` and `connect_options` (an admin on an instance with no company tables), `home_returning`, `home_offer_tools`, `home_no_reach`, `chat_capabilities` (`tables_total`, `null` when unreadable, and `is_admin`), and `chat_agent_reach` keyed by agent slug (`__default__` is the plain chat): what each agent reaches, its skills, its starter questions (`{{blank}}` marks a word the reader fills in), its `state` and connection issues. `?preview=` is the local-dev render preview and is ignored elsewhere.
 - /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
-  conversations (archived included) and the co-drive conversations shared
-  with them, each with its agent, surface and lifecycle state, plus the
+  conversations (archived included), each with its agent, surface and lifecycle state, plus the
   tallies (`counts`, `agent_options`, `surface_options`) the page's filters
   offer.
 - /api/chat/journey
@@ -9156,8 +9156,8 @@ field ever being non-empty.
   answer still being written": `{state, last_assistant_message_id}` with `state`
   one of `running`, `possibly_running`, `uncertain` or `idle`. A busy snapshot
   counts only while fresh; an expired one is `uncertain`, never `idle`, unless a
-  newer persisted answer proves the turn ended. Owner or live participant only;
-  anyone else, an agent or co-session credential, or a conversation hidden under
+  newer persisted answer proves the turn ended. Owner only;
+  anyone else, an agent credential, or a conversation hidden under
   view-as gets `404`. The ticket response carries the same value as `turn_status`.
   With `chat_durable_turns` on, the answer also carries `turns`: every pending
   turn plus the ones named in `turn_ids` (comma separated, at most 20, more is
@@ -9217,7 +9217,7 @@ field ever being non-empty.
   durable turns do not track (`422` otherwise); it answers `turns: []` and
   `signal`: `delivered` or `forwarded` (`202`, the stop reached the running
   turn), `no_runner`, `not_running` or `not_running_here` (`200`, nothing was running; an idle session is never marked cancelled), or
-  `pending_retry` (`200`, the signal could not be sent). Owner or live participant only; anyone else, any
+  `pending_retry` (`200`, the signal could not be sent). Owner only; anyone else, any
   restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions
@@ -9239,13 +9239,6 @@ field ever being non-empty.
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
   visibility into another of the caller's own chats (no file copy); `409` when
   that chat already has a different file of the same name
-- /api/chat/{session_id}/fork
-- /api/chat/{session_id}/invite: `POST`, owner only; inviting your own address (in any
-  letter case) answers `422` with `detail.error: "invitee_is_you"` before the chat is
-  marked shared
-- /api/chat/{session_id}/join-ticket
-- /api/chat/{session_id}/leave
-- /api/chat/{session_id}/messages
 
 ### `/api/agents/{agent_id}/builder/turn` — Agent-builder assistant
 
@@ -9639,7 +9632,7 @@ under the Document read model a folder the caller cannot open)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
 be used to probe for folders; the reason goes to the server log. An agent
 principal is authorized through its own effective scope for every destination
-collection, and the audit record names the agent; `403` for a co-session or
+collection, and the audit record names the agent; `403` for a
 data-app viewer principal, `502 sharepoint_unavailable` when Graph does
 not answer, `501` on the DuckDB app-state backend. A second request for the
 same folder while one is queued or running returns that job.
@@ -10755,7 +10748,7 @@ CLI `agnes app readiness` and the MCP tool `data_app_readiness`; `POST
 app owner's repository. The URL depends on the caller, on both this route
 and `POST /{slug}/drafts`:
 
-- A chat-sandbox caller (`scope=chat`, or token type `co_session` or
+- A chat-sandbox caller (`scope=chat`, or token type
   `agent_session`) gets the credential-free relay URL
   `$AGNES_SERVER_BASE/data-apps.git/<slug>`; no push credential is minted.
   A plain `session` token alone does not select the relay.
@@ -11049,8 +11042,7 @@ the engine exposes nothing.
   (`github.com` only) with the session's agent's own `git` credential attached
   server-side as `Basic x-access-token:<token>`. Streamed both ways, no
   redirects, request body capped at 512 MiB (`413`). `403
-  git_credential_missing` / `git_repo_not_allowed` /
-  `git_not_available_to_co_session`; audited as `agent.git.fetch` /
+  git_credential_missing` / `git_repo_not_allowed` ; audited as `agent.git.fetch` /
   `agent.git.push`. The engine reaches it at `HOST_BROKER_GIT_URL`. Full
   reference: [agent-credentials.md](agent-credentials.md#git-broker).
 - /api/broker/knowledge-repository/{path} — `GET`/`POST`, authenticated by a
@@ -11061,8 +11053,7 @@ the engine exposes nothing.
   `git-receive-pack` POST) to the session owner's own Personal Knowledge
   Repository, served in-process with no credential in the sandbox. The
   session must run an agent its starter owns (`403
-  knowledge_repository_not_your_agent`, a co-session `403
-  knowledge_repository_not_available_to_co_session`) and be one that can be
+  knowledge_repository_not_your_agent`) and be one that can be
   private to its starter, which the first call makes it (`403
   session_not_private`), and one that reads private notes (a Slack DM, which
   reads non-private notes only, is `403
@@ -11100,8 +11091,7 @@ the engine exposes nothing.
   not its owner) instead gets a registered `agent_session` token: the
   resolver rebuilds owner-grants ∩ agent-scope live per request
   (`AgentPrincipal`), the same narrowed identity the native broker replay
-  mints. A co-session is refused (`403 mcp_not_available_to_co_session`)
-  rather than resolved to its stored owner. Point the engine's
+  mints. Point the engine's
   `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
 - /api/broker/agnes-foundation — `POST`, authenticated by a
   **`foundation_mcp`-scoped broker ticket**, minted per native (`docker`)
@@ -11117,8 +11107,7 @@ the engine exposes nothing.
   as the chat's own user on the stack data surface (the same `scope=chat`
   identity the `agnes-api` replay uses, so the per-session scan budget and the
   wallet's session resolution apply unchanged); a scope-limited agent session
-  runs as its `AgentPrincipal`; a co-session is refused
-  (`403 mcp_not_available_to_co_session`). Every `require_admin` route is
+  runs as its `AgentPrincipal`; every `require_admin` route is
   closed to the brokered token — an admin's chat agent gets
   `403 Admin access required` from the `admin_*` tools exactly as the broker
   refuses admin mutations over `agnes-api` and `agnes-mcp`. Not served by the
@@ -11160,10 +11149,7 @@ the engine exposes nothing.
   git-template override mode the registered template's `CLAUDE.md` wins
   verbatim (the git override and the admin Workspace Prompt are mutually
   exclusive by design — see
-  [initial-workspace-override.md](initial-workspace-override.md)), and a
-  co-session gets the un-filtered bundled text, because the rendered document
-  describes one identity's reachable tables and skills and a co-session has
-  no single one. A session bound to an agent additionally carries the agent
+  [initial-workspace-override.md](initial-workspace-override.md)). A session bound to an agent additionally carries the agent
   overlay — the persona `CLAUDE.md` (which replaces the rendered prompt,
   native parity with `WorkdirManager._materialize_profile`), the identity
   skill, and the active memories at `.claude/rules/agent_memory.md`; its flattened
@@ -11648,7 +11634,7 @@ linked Entra identity (the self-service twin of `POST
 person: `429 {"detail": {"error": "rate_limited", "retry_after_seconds": N}}`
 with a `Retry-After` header. `409` with `feature_disabled` (SharePoint off),
 `document_read_model_off`, `no_linked_entra_identity` or
-`no_sharepoint_connection_for_tenant`; `403` for a co-session token or in
+`no_sharepoint_connection_for_tenant`; `403` in
 view-as. Audit `sharepoint.membership_refresh_self`. CLI: `agnes auth
 sharepoint-refresh`.
 
@@ -11898,7 +11884,7 @@ after every change of `main` (a push, or a server commit that removes newly
 Local-Only files). The three reads below work with the person's own token or
 browser session, or inside a chat session that is theirs alone: no agent or an
 agent they own, origin `session`, `user_pat`, `schedule` or `slack_dm` (a Slack DM reads non-private notes only, `private_notes_excluded: true`), never an
-agent-to-agent origin (`cos_thread`, `cos_helper`), not a co-session, not a
+agent-to-agent origin (`cos_thread`, `cos_helper`), not a
 channel or Slack channel thread, and not delegated from a session private to
 someone else. The first read in such a session makes it private to them (as a
 passthrough read does) and marks it as having read the repository; anywhere
@@ -12331,7 +12317,7 @@ answered meanwhile.
 - /api/memory/signals
 
 `GET /api/memory/received` lists the memory items that reach the signed-in
-person (any person's session or own PAT; an agent or co-session token gets
+person (any person's session or own PAT; an agent token gets
 `403`): `{items: [{id, revision, title, statement, domain_ids, domain_names,
 scope, audience, evidence_count, dismissed, disputed, updated_at}]}` (`audience` is the
 deprecated name of `scope`, kept for one release), where `evidence_count` is
@@ -12342,7 +12328,7 @@ A disputed item is still delivered, marked disputed in the chat rules, the
 selection their chat rules, `agnes pull` bundles and `knowledge_search` use.
 `include_dismissed=true` also lists the items they dismissed, with `dismissed:
 true`. `PUT /api/memory/received/{item_id}/dismissal` dismisses an item for the
-caller alone and returns it; `DELETE` restores it (`204`). In a co-session or an
+caller alone and returns it; `DELETE` restores it (`204`). In an
 agent session an item is left out only when every person behind the session
 dismissed it. `POST /api/memory/received/{item_id}/reports` with `{"note"}`
 (1-2000 characters) records the note as a `user_corrected` memory signal for
@@ -12783,8 +12769,8 @@ checks that decide what goes into its own memory.
 
 Every proposal, item and check route here needs a person's own credential: a browser session or the
 person's own personal access token. A credential acting for someone — a web-chat
-runner or brokered chat token, an MCP-OAuth connector token, an agent or
-co-session token, an agent PAT, a delegated PAT, a service account, the
+runner or brokered chat token, an MCP-OAuth connector token, an agent
+token, an agent PAT, a delegated PAT, a service account, the
 scheduler's identity, or the `X-StorageApi-Token` header — gets `403` with a
 plain-string `detail` naming the person-credential requirement, even when its
 owner is an admin, so an agent never decides what goes into its own memory.
@@ -13643,7 +13629,7 @@ earlier keep working under their own gates and are listed in the history.
 `POST /api/chat/sessions/{chat_id}/feedback` records a thumbs up/down on one
 completed chat turn (`{turn_id, verdict: "up"|"down", comment?}`) — the LLM
 observability design's quality signal (§3.5). Gated like the session's other
-routes: the owner or a live participant, 404 for a stranger (never 403), and
+routes: the owner only, 404 for a stranger (never 403), and
 the turn must be one of THIS session's turns — one the session's own
 messages carry — else 404 as well, so rating one conversation never lets a
 caller attach feedback to another's turns. One
@@ -13658,8 +13644,7 @@ The comment never enters the audit trail or the structured log line — only
 the admin-only `GET /api/admin/telemetry/chat-cost` — what one of the
 caller's OWN conversations has cost so far, priced by the same builder
 (`src/chat_cost.py::build_payload`). Ownership-gated like pin/rename/archive
-(404 for anyone else's session or an unknown id, never 403; unlike
-`feedback` above, a live co-drive participant is NOT granted access — a
+(404 for anyone else's session or an unknown id, never 403; a
 conversation's spend is the owner's business alone). `?window=` accepts
 `1d`/`7d`/`30d`/`all` (default `all`, the whole conversation's lifetime).
 Postgres-only, same as the admin route. CLI: `agnes chat cost <chat_id>`.
@@ -13667,7 +13652,7 @@ Postgres-only, same as the admin route. CLI: `agnes chat cost <chat_id>`.
 `POST /api/chat/sessions/{chat_id}/next-actions/accept` records that the
 reader sent a suggested follow-up (`{turn_id, text, source: "model", item_id?,
 edited}`; `source` accepts only `"model"`, and any other value is a `422`).
-Gated like feedback (owner or live participant, 404 for a stranger, the
+Gated like feedback (owner only, 404 for a stranger, the
 turn must be the session's own). The text must be one of the answer's own
 `next_actions` lines, else `400 next_action_unknown`; the reader's own words
 never travel, only the `edited` boolean. Writes one `chat.next_action.accept`
@@ -14107,7 +14092,7 @@ While an admin views as someone, a default agent's notebook answers `404` and a 
 
 `PATCH` also accepts `edit` and `restore`. `edit` requires `content` and replaces the text of an `active` note (`400 content_required` without it, `409 memory_not_active` for any other status). `restore` brings an `archived` note back to `active` (`409 memory_not_archived` for any other status); when a newer note has replaced it, the answer is `409 memory_superseded`.
 
-`PATCH` also accepts `share` and `unshare` (no `content`). A run receives the agent's shared notes, and a caller's own notes only when that caller is the run's one reader: the owner's runs do not receive a colleague's notes until the owner shares them, and a co-session or a Slack channel thread receives only the shared notes. `share` moves the note to the agent's scope for every caller and stamps `shared_at`; `unshare` moves it back to its writer's scope and clears it. `share` and `unshare` work only on a named agent's notes: a note in a person's own scope (a default agent's notebook) is `409 memory_not_shareable`. A note that came from the person's Personal Knowledge Repository is never shared (`422 repository_derived_note`), and a note whose source is private never leaves its owner (`422 private_source_note`); `suggest` refuses a private-sourced note the same way, and refuses every note from the Personal Knowledge Repository with `422 repository_derived_note`; such a note reaches review only through `promote`, which re-reads its page's labels under a lock in the same transaction. Each refusal is audited as `agent.memory.<action>` with `denied:<code>`. `in_budget` is computed over the notes the caller of `GET` sees. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
+`PATCH` also accepts `share` and `unshare` (no `content`). A run receives the agent's shared notes, and a caller's own notes only when that caller is the run's one reader: the owner's runs do not receive a colleague's notes until the owner shares them, and a Slack channel thread receives only the shared notes. `share` moves the note to the agent's scope for every caller and stamps `shared_at`; `unshare` moves it back to its writer's scope and clears it. `share` and `unshare` work only on a named agent's notes: a note in a person's own scope (a default agent's notebook) is `409 memory_not_shareable`. A note that came from the person's Personal Knowledge Repository is never shared (`422 repository_derived_note`), and a note whose source is private never leaves its owner (`422 private_source_note`); `suggest` refuses a private-sourced note the same way, and refuses every note from the Personal Knowledge Repository with `422 repository_derived_note`; such a note reaches review only through `promote`, which re-reads its page's labels under a lock in the same transaction. Each refusal is audited as `agent.memory.<action>` with `denied:<code>`. `in_budget` is computed over the notes the caller of `GET` sees. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
 
 `PATCH` also accepts `promote` and `withdraw`. `promote` needs the `memory_promotion` switch (`404 promotion_unavailable` while it is off, `501 organization_scope_unavailable` while corporate memory or session analysis is off); `withdraw` works with the switch off too, so a suggestion already sent can always be taken back. `promote` with `content` (the statement, required) suggests an `active` note for everyone without giving it up: the statement, whitespace-normalised and with contact details masked, becomes a confirmed corporate-memory signal for the organisation's reviewers, and the note stays active, privately linked to it. Only the note's owner may promote it: a person's own note, an agent's shared note or one of the owner's own notes in the agent; another caller's note is `409 memory_not_shareable` until it is shared. `409 memory_not_active` for a note that is not active, `400 empty_content`, `413 statement_too_long` past 600 characters, `429 memory_rate_limited` past the hourly cap shared with `suggest`, `409 promotion_pending` while an earlier promotion of the note waits, and the `422 private_source_note` and `422 repository_derived_note` refusals as for `share`; a note from the person's Personal Knowledge Repository is also `422 repository_note_not_shared` unless its page's front matter says `federation_scope: org` right now. `withdraw` takes back a promotion that is still waiting (`409 promotion_settled` once it was decided, `409 promotion_not_submitted` when there is none): the signal and its evidence are withdrawn in one transaction, and a proposal left with no other support is closed as rejected (`policy_decision: "withdrawn"`). For the owner, each row carries `promotion` (`{status: "submitted" | "applied" | "not_applied", target_kind, mark: "shared" | "led_to_correction" | null}`, omitted when there is none or it was withdrawn) and the list carries `can_suggest`; an admin reading an agent's shared notes sees neither. A proposal holding a promotion never applies without a reviewer. The audit row of `promote` carries `memory_id` and `statement_length`, never the statement or the signal.
 
@@ -14155,7 +14140,7 @@ Mirrored by `agnes agent profile show <slug> [--json]` and `agnes agent profile 
 
 ### `/api/v1/agents/{agent_id}/credentials` — agent credential vault
 
-Credentials an agent holds in its own right, so an unattended run acts under the agent's identity rather than its owner's (autonomous coding agents design §A). **Postgres-only** — on the DuckDB app-state backend every route answers `501 {"error": "requires_postgres_backend"}`. **Human-witnessed only:** every route refuses an agent-session or co-session token, a view-as session, and any token carrying a `chat_session_id` claim (the identity a sandbox's brokered calls run under) with `403`; there is no MCP tool. Values are write-only — never returned, logged, or audited.
+Credentials an agent holds in its own right, so an unattended run acts under the agent's identity rather than its owner's (autonomous coding agents design §A). **Postgres-only** — on the DuckDB app-state backend every route answers `501 {"error": "requires_postgres_backend"}`. **Human-witnessed only:** every route refuses an agent-session token, a view-as session, and any token carrying a `chat_session_id` claim (the identity a sandbox's brokered calls run under) with `403`; there is no MCP tool. Values are write-only — never returned, logged, or audited.
 
 `GET /api/v1/agents/{agent_id}/credentials` — owner or admin (session token or user PAT); a grantee `404`s like any stranger. `200 {data: [{kind, ref, label, config, created_at, created_by, updated_at, updated_by}]}`. `label` is the MCP source's name for an `mcp_source` binding, the host for a `git` one. Audit `agent.credential.read`.
 
@@ -14259,7 +14244,7 @@ one). Admits the call and
 the ticket is single-use and lives 60 seconds. Refusals are `{"error",
 "message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `404 chat_session_not_found` (unknown, or not
 the caller's chat), `409 chat_session_agent_mismatch` (the chat is with a
-different agent), `409 chat_session_not_attachable` (the chat has other participants), `409 agent_voice_disabled`,
+different agent), `409 agent_voice_disabled`,
 `409 instructions_too_long`, `409 line_busy` (instance, agent or caller at its
 concurrency limit, or less than two minutes left under a minute cap), `503
 instructions_unavailable`, `503 voice_not_configured`, `503
@@ -14407,9 +14392,9 @@ A synchronous `POST /api/v1/agents/{slug}/responses` `200` (and the `agent_ask` 
 
 ### `/api/v1/agents/{slug}/sessions` and `/api/v1/sessions/{id}` — Agent-as-API multi-turn sessions, SSE (V1b Task 4)
 
-Multi-turn counterpart to the one-shot runtime above: create a session bound to an agent, then stream one turn at a time as Server-Sent Events. Auth is owner/agent-PAT scoped exactly like `/responses` (`403 agent_pat_wrong_agent` on the create-session call; every `/api/v1/sessions/{id}/*` route instead collapses ANY mismatch — wrong owner, or an agent PAT bound to a different agent — to a uniform `404 session_not_found`, never leaking cross-owner existence). A SOLO session with `agent_id` null (e.g. a Slack DM, or a pre-2026-08-18 web conversation) is driveable the same way by its CREATOR on every one of these routes; a co-session and an agent PAT are both refused with that same `404`, and `POST /sessions/{id}/memories` answers `409 no_agent` there instead of running.
+Multi-turn counterpart to the one-shot runtime above: create a session bound to an agent, then stream one turn at a time as Server-Sent Events. Auth is owner/agent-PAT scoped exactly like `/responses` (`403 agent_pat_wrong_agent` on the create-session call; every `/api/v1/sessions/{id}/*` route instead collapses ANY mismatch — wrong owner, or an agent PAT bound to a different agent — to a uniform `404 session_not_found`, never leaking cross-owner existence). A SOLO session with `agent_id` null (e.g. a Slack DM, or a pre-2026-08-18 web conversation) is driveable the same way by its CREATOR on every one of these routes; an agent PAT is refused with that same `404`, and `POST /sessions/{id}/memories` answers `409 no_agent` there instead of running.
 
-A credential minted for one chat session (a chat-session token, an agent credential running in that session, or a data-app viewer token minted from it) that calls a session-driving route for a different session — `POST /api/v1/sessions/{id}/messages`, `/approvals/{request_id}`, `/questions/{request_id}`, a chat ticket reissue or a co-session join ticket — answers `403 {"code": "session_credential_mismatch", "hint": ...}` on every instance. Reads keep their own rules.
+A credential minted for one chat session (a chat-session token, an agent credential running in that session, or a data-app viewer token minted from it) that calls a session-driving route for a different session — `POST /api/v1/sessions/{id}/messages`, `/approvals/{request_id}`, `/questions/{request_id}`, or a chat ticket reissue — answers `403 {"code": "session_credential_mismatch", "hint": ...}` on every instance. Reads keep their own rules.
 
 `POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. Same credentials and `ResourceType.CHAT` grant as `/responses`, with the same answer for a human caller without the grant: `403 chat_access_denied` for every `{slug}`, never `404 agent_not_found`. `429 {"code": "concurrency_cap", "hint", "open", "cap", "sessions"}` on the same per-user concurrency cap `/responses`, `POST /api/v1/sessions/{id}/messages` (when the send would resume an idle session into a running turn) and the web chat UI enforce — `open` and `cap` are the counted conversations and the limit, `sessions` the ids holding the slots, so a client can say "3 of 3" and name them instead of parsing `hint`. No `Retry-After`: the cap has no reset clock, a slot frees when a counted conversation finishes its turn or is deleted. The caller's standing before the call is `GET /api/me` → `conversations`.
 
@@ -14447,7 +14432,7 @@ While the response is open the server emits an SSE comment line `: keepalive` ev
 
 `GET /api/v1/sessions/{id}` — `{session_id, agent_id, state, agent_post_seq?, messages: [...]}` — session state (`active`/`archived`) plus the message history. `agent_post_seq` is the agent-post counter of an agent conversation or topic as it stood before the messages were read (`0` for any other session), so a client that acknowledges it through the read routes below never marks a post it did not display. It is present only when the response includes the newest message: the unpaged history when it is not cut at its 500-message limit, and the first `direction=backward` page (no `cursor`); an older page carries none. `GET /api/chat/sessions/{id}/messages` carries the same field in its paged envelope (with `limit`, `cursor` or `direction`) on the page that reaches the newest message only: the forward page with `next_cursor: null`, or the backward page requested without a `cursor`. With `direction=backward` it returns the newest `limit` (1..200, default 50) messages instead, oldest first within the page, plus `next_cursor` naming the page just older (null at the start); pass it back as `cursor`. An unknown or foreign cursor is `400 invalid_cursor`. Backward paging on a DuckDB app-state backend is a typed `501`.
 
-A session that has read BigQuery under its starter's own credential is private to the starter: every `/api/v1/sessions/{id}` route answers anyone else (the agent's owner, an agent PAT of an agent the starter does not own) `404 session_not_found`, and its runs store no `summary`. A delegated read in a session that cannot be private (someone else's agent, a shared or co-driven conversation) answers `403 session_not_private`. See [`source-permissions.md`](source-permissions.md#private-sessions).
+A session that has read BigQuery under its starter's own credential is private to the starter: every `/api/v1/sessions/{id}` route answers anyone else (the agent's owner, an agent PAT of an agent the starter does not own) `404 session_not_found`, and its runs store no `summary`. A delegated read in a session that cannot be private (someone else's agent, a shared conversation) answers `403 session_not_private`. See [`source-permissions.md`](source-permissions.md#private-sessions).
 
 `POST /api/v1/sessions/{id}/cancel` — `202 {}` — cancels the in-flight turn (if any); the session itself is preserved (contrast `DELETE`, which archives it).
 
@@ -14470,7 +14455,7 @@ A session that has read BigQuery under its starter's own credential is private t
 
 One main conversation per person and agent, behind the `agent_conversations` switch (default off; every route answers `409 {"code": "agent_conversations_disabled"}` while it is off, and `501` on a DuckDB app-state backend). The path takes the agent's canonical id; the caller's own agent slug is accepted in its place. The agent must be owned by the caller or shared to them (`404 agent_not_found` otherwise), the caller needs the chat grant (`403 chat_access_denied`), and an agent PAT is refused (`403 agent_pat_not_allowed`): the conversation belongs to the person, never to the agent's credential.
 
-`POST /api/v1/agents/{agent_id}/conversation` — `201` when this call created the conversation, `200` when it already existed, body `{session_id, agent_id, message_count, last_message_at, agent_post_seq, read_seq, unread, segment_started_at, created}`. Returns the caller's main conversation with the agent and creates it on first use; idempotent and race-safe (two concurrent first calls yield one conversation, `created: true` for one of them). The conversation is an ordinary chat session, so it is driven through `POST /api/v1/sessions/{session_id}/messages` and read through `GET /api/v1/sessions/{session_id}` (`direction=backward` for the newest page, see above). It is private to its owner: the agent's owner and agent PATs get `404 session_not_found` on it, it cannot be archived or deleted (`409 main_conversation`), and it cannot be invited into a co-session (`409 main_conversation`). A shared agent's conversation stops answering when the agent stops being runnable for the owner. Runtime limits apply per segment: when the tokens billed since the segment began reach `chat.max_session_tokens`, or the sandbox's active time reaches `chat.max_session_seconds`, the next turn starts on a fresh sandbox with the recent history restored; the transcript and the daily and monthly budgets are untouched.
+`POST /api/v1/agents/{agent_id}/conversation` — `201` when this call created the conversation, `200` when it already existed, body `{session_id, agent_id, message_count, last_message_at, agent_post_seq, read_seq, unread, segment_started_at, created}`. Returns the caller's main conversation with the agent and creates it on first use; idempotent and race-safe (two concurrent first calls yield one conversation, `created: true` for one of them). The conversation is an ordinary chat session, so it is driven through `POST /api/v1/sessions/{session_id}/messages` and read through `GET /api/v1/sessions/{session_id}` (`direction=backward` for the newest page, see above). It is private to its owner: the agent's owner and agent PATs get `404 session_not_found` on it, and it cannot be archived or deleted (`409 main_conversation`). A shared agent's conversation stops answering when the agent stops being runnable for the owner. Runtime limits apply per segment: when the tokens billed since the segment began reach `chat.max_session_tokens`, or the sandbox's active time reaches `chat.max_session_seconds`, the next turn starts on a fresh sandbox with the recent history restored; the transcript and the daily and monthly budgets are untouched.
 
 `GET /api/v1/agents/{agent_id}/conversation` — the same body without `created`; `404 conversation_not_found` when there is none yet. Never creates one.
 
@@ -14489,7 +14474,7 @@ Covered by the path list:
 
 ### `/api/v1/agents/{agent_id}/topics` — Agent topics
 
-Besides the main conversation a person can keep several topics with an agent, each its own chat session with its own history and unread mark. Behind the `agent_topics` switch (default off, and only effective while `agent_conversations` is on): every route below answers `409 {"code": "agent_topics_disabled"}` while it is off, and `501` on a DuckDB app-state backend. Access is the conversation's: the agent must be owned by or shared to the caller (`404 agent_not_found`), the caller needs the chat grant (`403 chat_access_denied`) and an agent PAT is refused (`403 agent_pat_not_allowed`). A topic belongs to the one person it was opened for: the agent's owner and agent PATs get `404` on it, it cannot be deleted or invited into a co-session (`409 agent_topic`), and with the switch off it is hidden and refuses writes while its history is kept.
+Besides the main conversation a person can keep several topics with an agent, each its own chat session with its own history and unread mark. Behind the `agent_topics` switch (default off, and only effective while `agent_conversations` is on): every route below answers `409 {"code": "agent_topics_disabled"}` while it is off, and `501` on a DuckDB app-state backend. Access is the conversation's: the agent must be owned by or shared to the caller (`404 agent_not_found`), the caller needs the chat grant (`403 chat_access_denied`) and an agent PAT is refused (`403 agent_pat_not_allowed`). A topic belongs to the one person it was opened for: the agent's owner and agent PATs get `404` on it, it cannot be deleted (`409 agent_topic`), and with the switch off it is hidden and refuses writes while its history is kept.
 
 `GET /api/v1/agents/{agent_id}/threads` — `{source: "server", data: [{session_id, kind, title, agent_id, agent_slug, message_count, last_message_at, agent_post_seq, read_seq, unread, closed_at, created_by}], has_more, next_cursor}`. The main conversation first (`kind: "main"`), then topics (`kind: "topic"`) by creation, newest first, a stable order that paging by `next_cursor` (a keyset on creation time and id) can never skip a row in, whatever activity does; sort by `last_message_at` client-side if you need activity order; `?include_closed=true` adds closed topics (`closed_at` is set) and `?closed_only=true` lists only closed ones. `limit` is 1 to 200 (default 50); carry `next_cursor` back verbatim as `cursor` (`400 invalid_cursor` otherwise).
 
@@ -14663,7 +14648,7 @@ Covered by the path list:
 
 ### `/api/v1/sessions/{id}/artifacts` — sandbox artifact harvest + download (V1b Task 5)
 
-The chat sandbox is a separate per-session environment (a container under the docker provider); files an agent writes under `/work/outputs` inside it are harvested into the object store + `agent_artifacts` registry at two points: when a one-shot `/responses` (or `/jobs`) turn completes, and when `DELETE /api/v1/sessions/{id}` tears the sandbox down. Harvest is best-effort — a store that isn't configured, a missing `outputs/` dir, or a single file's read/write failure are all logged and skipped, never surfaced as an error on the run/delete path they piggyback on. Filenames are agent-chosen (an injection surface) and are sanitized to a flat, CR/LF-free basename before use — both as the object-store key (`agent-artifacts/{session_id}/{safe_filename}`) and in the download response's `Content-Disposition` header. The one-shot `/responses`/`/jobs` harvest is bounded per call by `agent_api_artifact_max_bytes` (default 25 MiB per file) and `agent_api_artifact_max_files` (default 20 per harvest call); `DELETE /api/v1/sessions/{id}` and the multi-turn per-turn harvest instead share one PER-SESSION budget (`CHAT_ARTIFACT_MAX_BYTES` = 100 MiB, `CHAT_ARTIFACT_MAX_FILES` = 100, minus whatever the session has already stored) — so `agent_api_artifact_*` governs only the one-shot path. Auth on both routes is the same `require_session_principal` every `/api/v1/sessions/{id}/*` route uses (owner or an agent PAT bound to this exact session's agent; any mismatch is `404`, never `403`). The creator of a solo agent-less session (`agent_id` null) is accepted the same way, with the delete-time harvest attributed to that creator rather than to whoever is deleting the session or to an agent's owner; an agent PAT and a co-session still get the same `404`.
+The chat sandbox is a separate per-session environment (a container under the docker provider); files an agent writes under `/work/outputs` inside it are harvested into the object store + `agent_artifacts` registry at two points: when a one-shot `/responses` (or `/jobs`) turn completes, and when `DELETE /api/v1/sessions/{id}` tears the sandbox down. Harvest is best-effort — a store that isn't configured, a missing `outputs/` dir, or a single file's read/write failure are all logged and skipped, never surfaced as an error on the run/delete path they piggyback on. Filenames are agent-chosen (an injection surface) and are sanitized to a flat, CR/LF-free basename before use — both as the object-store key (`agent-artifacts/{session_id}/{safe_filename}`) and in the download response's `Content-Disposition` header. The one-shot `/responses`/`/jobs` harvest is bounded per call by `agent_api_artifact_max_bytes` (default 25 MiB per file) and `agent_api_artifact_max_files` (default 20 per harvest call); `DELETE /api/v1/sessions/{id}` and the multi-turn per-turn harvest instead share one PER-SESSION budget (`CHAT_ARTIFACT_MAX_BYTES` = 100 MiB, `CHAT_ARTIFACT_MAX_FILES` = 100, minus whatever the session has already stored) — so `agent_api_artifact_*` governs only the one-shot path. Auth on both routes is the same `require_session_principal` every `/api/v1/sessions/{id}/*` route uses (owner or an agent PAT bound to this exact session's agent; any mismatch is `404`, never `403`). The creator of a solo agent-less session (`agent_id` null) is accepted the same way, with the delete-time harvest attributed to that creator rather than to whoever is deleting the session or to an agent's owner; an agent PAT still gets the same `404`.
 
 `GET /api/v1/sessions/{id}/artifacts` — `200 {data: [{id, filename, size_bytes, content_type, created_at}], has_more, next_cursor}` — one page of the artifacts harvested for this session, oldest first. `limit` (default 50, max 200) and `cursor` page it: `agent_api_artifact_max_files` bounds a single harvest, not a session, and an interactive session harvests every turn, so the listing is paged rather than unbounded. `next_cursor` is opaque — carry it back verbatim as `cursor`, never construct one; a cursor that cannot be decoded, or that names a row this session does not (or no longer) have, is `400 invalid_cursor` rather than a silent restart from the first page. Paging is a keyset over `(created_at, id)` pushed into the database query, so a request costs one page.
 
@@ -14713,13 +14698,13 @@ Keyword search over the asking person's own earlier plain web chats, for the ass
 
 Scope is the asking person, and the call must come from where only that person reads the answer.
 
-- **Credential.** `require_session_or_user_pat(allow_stack_surface=True)`: an interactive session, the chat runtime's session-bound token (including the engine's `mcp-oauth` token that carries a `chat_session_id`) or the person's own PAT; never a restricted `SessionPrincipal`/`AgentPrincipal`, an agent PAT, a service or Storage API token. An MCP connector token (`is_mcp_connector_credential`: `mcp-oauth` with no `chat_session_id`) is refused, and a call that names no conversation must carry a person token payload (`is_person_token_payload`), so a headless-editor or Cowork PAT scope is refused too.
+- **Credential.** `require_session_or_user_pat(allow_stack_surface=True)`: an interactive session, the chat runtime's session-bound token (including the engine's `mcp-oauth` token that carries a `chat_session_id`) or the person's own PAT; never a restricted `AgentPrincipal`, an agent PAT, a service or Storage API token. An MCP connector token (`is_mcp_connector_credential`: `mcp-oauth` with no `chat_session_id`) is refused, and a call that names no conversation must carry a person token payload (`is_person_token_payload`), so a headless-editor or Cowork PAT scope is refused too.
 - **Person.** `resolve_passthrough_human` (view-as and service accounts refused).
-- **Calling conversation.** `assert_session_reads_as_person` refuses every refused origin (shared, channel, Slack thread, routed Slack, webhook, agent PAT, unknown). The route also requires a `web` conversation of the same person (emails compared case-insensitively) with origin `session`, so a Slack DM, a scheduled run and an agent-API run are refused, and personal memory's audience rule `user_memory.session_agent_in_scope`: the person's own default agent, not a co-session, not a builder profile. A missing conversation fails closed.
+- **Calling conversation.** `assert_session_reads_as_person` refuses every refused origin (shared, channel, Slack thread, routed Slack, webhook, agent PAT, unknown). The route also requires a `web` conversation of the same person (emails compared case-insensitively) with origin `session`, so a Slack DM, a scheduled run and an agent-API run are refused, and personal memory's audience rule `user_memory.session_agent_in_scope`: the person's own default agent, not a builder profile. A missing conversation fails closed.
 
 Every one of these refusals is `403 {"code": "not_a_person"}`. A person without the chat grant gets `403 {"code": "chat_not_granted"}`, and a call from a conversation started without memory `403 {"code": "memory_off_for_session"}`. The `past_conversations_search` tool is listed only for a caller that passes the same rule (`user_memory.caller_may_search_conversations`).
 
-Searched: the person's own `surface = 'web'` conversations with origin `session` (or none recorded) that are not co-sessions, with no agent or with their own default agent, holding user turns they typed and the assistant's turns. Never a conversation started without memory, an ephemeral or archived one, a channel thread, a builder conversation (`profile` set), the conversation the call comes from, or one with `private_since` set, unless the calling conversation is itself private to the same person. Only the most recent 5,000 turns are searched and only their first 20,000 characters; at most 32 distinct query words are used; Postgres full text picks at most 400 candidates (ordered by the summed IDF of the words they match, then newest first) and BM25 ranks those, so with very common words an older strong match can be missed.
+Searched: the person's own `surface = 'web'` conversations with origin `session` (or none recorded) with no agent or with their own default agent, holding user turns they typed and the assistant's turns. Never a conversation started without memory, an ephemeral or archived one, a channel thread, a builder conversation (`profile` set), the conversation the call comes from, or one with `private_since` set, unless the calling conversation is itself private to the same person. Only the most recent 5,000 turns are searched and only their first 20,000 characters; at most 32 distinct query words are used; Postgres full text picks at most 400 candidates (ordered by the summed IDF of the words they match, then newest first) and BM25 ranks those, so with very common words an older strong match can be missed.
 
 The search follows the person's memory settings: `404 {"code": "memory_unavailable"}` while personal memory is not available on the instance (`features.chat_user_memory` off or agent profiles off), and `403 {"code": "memory_off_for_user"}` when the person chose **Don't remember**. On the DuckDB app-state backend personal memory is never available, so the route answers `404 memory_unavailable`. Audited as `chat.past_conversations.search` (the query text is not recorded).
 
@@ -14729,7 +14714,7 @@ CLI: `agnes memory search-conversations <query> [--limit N] [--json]`. MCP: `pas
 
 ### `POST /api/v1/conversational-agents` — create an agent from a human conversation
 
-Requires `agent_profiles`, `chief_of_staff` and `agent_conversations`. Only the current agent session of its owner may call it, while a verified human web turn is open. Scheduled, triggered, delegated, API and co-session runs are refused. A browser token or user PAT has no calling agent session and is refused; people can use `agnes agent create` for direct creation. MCP: `create_agent_from_conversation`.
+Requires `agent_profiles`, `chief_of_staff` and `agent_conversations`. Only the current agent session of its owner may call it, while a verified human web turn is open. Scheduled, triggered, delegated and API runs are refused. A browser token or user PAT has no calling agent session and is refused; people can use `agnes agent create` for direct creation. MCP: `create_agent_from_conversation`.
 
 Body: `{key, name, instructions, description?, role?, tone?, greeting?, check_before?, knowledge?: [id], plugins?: [id], connections?: [id], template_entity_id?}`. The `key` is a stable identifier for one creation in the current human message. Ownership is resolved from the authenticated server principal and the human turn, never from the body. Every requested resource must be in both the original human's explicit access and the current source session's effective authority; a selected source agent cannot create a target with wider data, plugins or connections, and admin status does not widen either check. A template uses the same validation and defaults as normal agent creation, with the same resource check applied after its defaults. Unknown body fields are refused, including owner, scope modes, model, credentials and unattended approvals.
 

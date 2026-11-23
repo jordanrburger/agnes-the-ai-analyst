@@ -943,7 +943,8 @@ request email: **Share as Reader**, **Decline**, and the **Commenter** and
 **Editor** links under them each open the request in {{ brand }} with that choice
 made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
-request was already answered, the page says how. If you change the artifact's sharing so the
+request closes while you are answering it, {{ brand }} refreshes its status
+and removes the decision buttons. If the live-data account cannot serve the requester, Share explains which access needs to change. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
 to everyone or making it public counts too: a request email you received
 earlier then opens a page saying the person already had access. Admins see and can
@@ -2237,8 +2238,8 @@ first. Put words in quotes to search for an exact phrase, and put a minus in
 front of a word (`-draft`) to leave out artifacts that contain it; a search with
 a minus still needs every other word.
 
-When your admin has also connected a search model, search understands what you
-mean, not only the words you typed: an artifact that answers your question in
+When better search is on, search understands what you
+mean (with the model built into the image, or the one your admin connected), not only the words you typed: an artifact that answers your question in
 other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in

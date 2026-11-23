@@ -279,7 +279,11 @@ function CardBody({ spec, laneLabel }: { spec: FlowNodeSpec; laneLabel: string |
     <>
       <Mark spec={spec} />
       <span className="flow-diagram__text">
-        {kind ? <span className="flow-diagram__kind">{kind}</span> : null}
+        {kind ? (
+          <span className="flow-diagram__kind" title={kind}>
+            {kind}
+          </span>
+        ) : null}
         <span className="flow-diagram__title">{spec.title}</span>
         {spec.detail ? <span className="flow-diagram__detail">{spec.detail}</span> : null}
       </span>

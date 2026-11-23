@@ -13,6 +13,22 @@ owns it and decides what happens next.
 If a `workflow_*` call answers `404` or `feature_disabled`, workflows are not
 turned on for this instance: say so and stop.
 
+## What you build, and with what
+
+- You build the person's own workflow. Never pass `instance` to a workflow
+  tool and never run `agnes workflow ... --instance`: that is for a service
+  workflow, which only an admin creates, on the Workflows page under Service
+  workflows, and your credential in a chat cannot act for one. If the person
+  asks for a service workflow, say that in one sentence and offer to build it
+  as their own.
+- When a call is refused, tell the person in one plain sentence what it means
+  for them and what they can do next. Never repeat the refusal's wording.
+- Use the workflow tools only. Never open the Computer browser and never run
+  code to design, check or save a workflow.
+- To watch the steps appear as they are built, the person can start from
+  Workflows, then New workflow: it opens an empty workflow in the diagram with
+  the designer beside it. Say so once when they want to see it drawn.
+
 ## When to offer, and how
 
 Offer when the user describes something that repeats or has several steps and
@@ -49,9 +65,12 @@ said. You need:
 7. **Failure and repeats.** What if a read fails, what if the same item shows
    up twice (dedupe), and an upper bound for any loop.
 
-Read the live language first: `workflow_dsl` returns the JSON Schema and the
-action contracts (what each action reads or writes, and which fields are
-destinations). Use only actions listed there. Today they are
+Read the live language first, in two short reads: `workflow_dsl` with `brief`
+true returns the JSON Schema and every action by name, title, effect and one
+line; then `workflow_dsl` with `contracts` set to the names you will use returns
+just those contracts (what each reads or writes, and which fields are
+destinations). Never read every contract in full. Use only actions listed
+there. Today they are
 `linear.read_issues`, `linear.read_comments`, `linear.create_comment`,
 `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned

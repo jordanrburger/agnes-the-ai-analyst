@@ -663,7 +663,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
-        raise HTTPException(status_code=403, detail="co_session cannot browse session files")
+        raise HTTPException(status_code=403, detail="restricted principal cannot browse session files")
     try:
         validate_chat_session_id(chat_id)
     except ValueError:

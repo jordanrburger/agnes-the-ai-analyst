@@ -5126,7 +5126,7 @@ class ArtifactsService:
 
     @staticmethod
     def _restricted(actor: Any) -> bool:
-        """An agent / co-session / data-app viewer principal, as opposed to a
+        """An agent / data-app viewer principal, as opposed to a
         person — see ``app.api.artifacts._actor``."""
         from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -5140,7 +5140,7 @@ class ArtifactsService:
 
         ``None`` for a restricted principal (review round 2, R1): a comment
         row records only the person (``author_user_id``), so matching on it
-        would hand an agent or a co-session the person's hidden threads.
+        would hand an agent the person's hidden threads.
         Such a caller sees and moves comments by its level alone."""
         if self._restricted(actor):
             return None

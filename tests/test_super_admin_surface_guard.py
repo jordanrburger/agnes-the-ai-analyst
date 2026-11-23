@@ -211,6 +211,8 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/chat/approval_actions.py:_group_label": "labels for the caller's own approval card",
     "app/chat/approval_actions.py:_user_label": "labels for the caller's own approval card",
     "app/chat/workspace_prompt.py:resolve_prompt_user": "the caller's own workspace prompt",
+    "app/chat/workflow_designer.py:_session_owner": "only sets the designer session owner's admin flag; "
+    "require_designer_access reads the workflow through effective_level, which applies the reach rule",
     "app/api/sharing.py:list_share_targets": "group names the caller may share into",
     "app/api/sharing.py:_refuse_if_trashed_data_app": "refuses a share change on a trashed app, no content returned",
     "app/api/sharing.py:_locked_groups": "group names on an item _require_owned admitted",

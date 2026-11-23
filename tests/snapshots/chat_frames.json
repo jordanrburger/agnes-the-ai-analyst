@@ -2387,7 +2387,6 @@
             "question_resolved": "#/components/schemas/QuestionResolvedFrame",
             "ready": "#/components/schemas/ReadyFrame",
             "runner_ready": "#/components/schemas/RunnerReadyFrame",
-            "session_participants": "#/components/schemas/SessionParticipantsFrame",
             "session_renamed": "#/components/schemas/SessionRenamedFrame",
             "standing_instruction": "#/components/schemas/StandingInstructionFrame",
             "steer_result": "#/components/schemas/SteerResultFrame",
@@ -2420,9 +2419,6 @@
           },
           {
             "$ref": "#/components/schemas/SessionRenamedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/SessionParticipantsFrame"
           },
           {
             "$ref": "#/components/schemas/HistoryMessageFrame"
@@ -2500,67 +2496,6 @@
             "$ref": "#/components/schemas/ContextClearedFrame"
           }
         ]
-      },
-      "SessionParticipant": {
-        "additionalProperties": false,
-        "properties": {
-          "email": {
-            "title": "Email",
-            "type": "string"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "title": "SessionParticipant",
-        "type": "object"
-      },
-      "SessionParticipantsFrame": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "participants": {
-            "items": {
-              "$ref": "#/components/schemas/SessionParticipant"
-            },
-            "title": "Participants",
-            "type": "array"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "session_participants",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "participants"
-        ],
-        "title": "SessionParticipantsFrame",
-        "type": "object"
       },
       "SessionRenamedFrame": {
         "additionalProperties": false,
@@ -4074,6 +4009,11 @@
             "minimum": 1,
             "title": "Base Version",
             "type": "integer"
+          },
+          "selected_step": {
+            "default": null,
+            "title": "Selected Step",
+            "type": "string"
           },
           "yaml": {
             "maxLength": 262144,

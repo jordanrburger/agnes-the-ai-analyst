@@ -81,6 +81,7 @@ describe('a service workflow’s app job', () => {
       ],
       loading: false,
       grant: (app: string, job: string) => `grant ${app}/${job}`,
+      appHelp: (help: string, app: string) => `${help} settings of ${app}`,
     },
   }
 
@@ -101,6 +102,8 @@ describe('a service workflow’s app job', () => {
         unavailable: 'Runs on its own schedule; set it to manual first',
       },
     ])
+    const appHelp = app!.help as (values: Record<string, string>) => unknown
+    expect(appHelp({ [app!.name]: 'demo-sync' })).toMatch(/settings of demo-sync$/)
     const help = job!.help as (values: Record<string, string>) => unknown
     expect(help({ [job!.name]: 'sync' })).toEqual([
       expect.stringContaining('own schedule'),

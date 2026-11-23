@@ -96,6 +96,14 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert dsl["json_schema"]["$id"] == "urn:agnes:workflow:v1" and "slack.post_message" in {
         x["name"] for x in dsl["contracts"]
     }
+    brief = c.get("/api/workflows/dsl?brief=true", headers=tok).json()
+    assert brief["editor"] is None and brief["json_schema"]["$id"] == "urn:agnes:workflow:v1"
+    assert {tuple(x) for x in brief["contracts"]} == {("name", "title", "effect", "description")}
+    one = c.get("/api/workflows/dsl?contract=slack.post_message", headers=tok).json()
+    assert [x["name"] for x in one["contracts"]] == ["slack.post_message"] and one["json_schema"] is None
+    assert one["contracts"][0]["destinations"]
+    both = c.get("/api/workflows/dsl?contract=slack.post_message&brief=true", headers=tok).json()
+    assert both["contracts"][0]["destinations"] and both["json_schema"] is None
 
     checked = c.post("/api/workflows/validate", json={"yaml": _yaml()}, headers=tok).json()
     assert checked["valid"] and checked["digest"].startswith("sha256:")
@@ -155,6 +163,11 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
         f"/api/artifacts/{wf['artifact_id']}/versions", json={"markdown": "# replaced", "base_version": 2}, headers=tok
     )
     assert (generic.status_code, generic.json()["detail"]["error"]) == (409, "invalid_state")
+
+    draft = c.post("/api/workflows", json={"yaml": "workflow: new\ngoal: g\ntrigger: manual\ndo: []\n"}, headers=tok)
+    assert draft.status_code == 201, draft.text
+    empty = c.get(f"/api/workflows/{draft.json()['artifact_id']}", headers=tok).json()
+    assert empty["version"]["definition"]["do"] == []
 
 
 @pytest.mark.pg_only

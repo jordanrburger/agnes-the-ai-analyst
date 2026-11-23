@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from src.workflows.dsl import NAME_PATTERN
+
 
 class _Frame(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -63,15 +65,6 @@ class SessionRenamedFrame(_Stamped):
     type: Literal["session_renamed"]
     chat_id: str
     title: str
-
-
-class SessionParticipant(_Frame):
-    email: str
-
-
-class SessionParticipantsFrame(_Stamped):
-    type: Literal["session_participants"]
-    participants: list[SessionParticipant]
 
 
 class HistoryMessageFrame(_Stamped):
@@ -417,7 +410,6 @@ ServerFrame = Annotated[
     | PongFrame
     | FullRefreshFrame
     | SessionRenamedFrame
-    | SessionParticipantsFrame
     | HistoryMessageFrame
     | UserMessageAckFrame
     | UserMessageNackFrame
@@ -455,6 +447,7 @@ class WorkingCopy(_Frame):
     artifact_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1)
     yaml: str = Field(min_length=1, max_length=262144)
+    selected_step: str | SkipJsonSchema[None] = Field(default=None, pattern=NAME_PATTERN)
 
 
 class UserMsgFrame(_Frame):

@@ -155,7 +155,7 @@ class CallerAuthority:
 
     ``enforce_passthrough_access`` and ``_visible_passthrough_tools`` both
     accept a bare user id (transports), a user dict (REST), or a restricted
-    ``Principal`` (co-session / agent-session token). This collapses all three
+    ``Principal`` (agent-session token). This collapses all three
     into the three facts the gates need, so the listing and the call seam can
     never disagree about who the caller is.
     """
@@ -215,8 +215,6 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 action_mode=caller.action_mode,
                 session_id=caller.session_id if caller.action_mode else None,
             )
-        # Co-session: no single owner whose per-user MCP credentials or tool
-        # grants could stand in for the session. Fail closed.
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
@@ -331,7 +329,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
       server-minted, and the owner check keeps a session of someone else's
       agent from lending that agent's credential.
 
-    A co-session principal, a co-session row, a session with no agent, or a
+    A session with no agent or a
     deleted agent → ``None``: the forward then uses the pre-existing
     credential chain, unchanged. A lookup that FAILS raises
     :class:`AgentIdentityUnavailable` — fail closed, since the session may
@@ -352,7 +350,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         from src.repositories import agents_repo, chat_session_repo
 
         session = chat_session_repo().get_session(chat_session_id)
-        if session is None or getattr(session, "is_co_session", False):
+        if session is None:
             return None
         from src.agent_action_policy import is_action_mode_session
 
@@ -510,8 +508,8 @@ def enforce_passthrough_access(
 
     ``caller`` is a bare user id (transports), a user dict (REST), a restricted
     ``Principal``, or ``None`` when the transport could not resolve an identity
-    from the request (absent / invalid token). ``None`` — and a co-session
-    principal, which has no single owner — is treated as a non-admin caller
+    from the request (absent / invalid token). ``None`` — and a principal
+    with no single owner — is treated as a non-admin caller
     with no groups, so the grant check **fails closed**; an unauthenticated
     forward is never allowed. An ``AgentPrincipal`` resolves to its owner's
     groups with ``is_admin`` forced false, so an admin-owned agent gets the

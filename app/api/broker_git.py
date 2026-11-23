@@ -20,7 +20,6 @@ Contract:
   ``…/github.com/o/r/info/refs``. Upstream always gets ``o/r.git``.
 - **Identity**: the ticket's chat session must run a LIVE agent that holds a
   ``git/<host>`` credential whose ``allowed_repos`` covers ``owner/repo``.
-  A co-session is refused — it has no single agent to act as.
 - **Streamed both ways**, bounded by :data:`MAX_GIT_REQUEST_BYTES` on the way
   up (``413``). No redirects are followed; a 3xx or an upstream auth failure
   is a ``502`` rather than something the git client would try to act on.
@@ -156,8 +155,6 @@ def _resolve_git_access(row: dict[str, Any], host: str, owner: str, repo: str) -
     session = chat_session_repo().get_session(session_id) if session_id else None
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
-    if getattr(session, "is_co_session", False):
-        raise HTTPException(status_code=403, detail="git_not_available_to_co_session")
     agent_row, caller_user_id = _agent_and_caller_for_ticket(row, session)
     if agent_row is None or agent_row.get("deleted_at") is not None:
         raise HTTPException(status_code=403, detail="git_credential_missing")

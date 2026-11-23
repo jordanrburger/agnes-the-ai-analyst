@@ -691,7 +691,6 @@ def test_the_answered_hook_fires_for_a_completed_turn_and_not_for_cancelled_fail
         return SimpleNamespace(
             chat_id=session,
             user_email="analyst@test.com",
-            participant_emails=[],
             surface=Surface.WEB.value,
             sinks=[],
             channel_seat=False,

@@ -1,2 +1,0 @@
-### Added
-- **Who is away in a period.** The People search takes a range, `away_from` and `away_to` on `GET /api/directory/people`, `--from` and `--to` on `agnes directory search` and `away_from`/`away_to` on the MCP tool `directory_search`: every person row then lists their approved absences that overlap the range, and `view=away` keeps the people who are away at any time in it. An agent can answer who is out next week or plan on-call around holidays.

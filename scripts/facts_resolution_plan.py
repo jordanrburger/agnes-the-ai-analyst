@@ -29,6 +29,10 @@ already holds several names as one group, so names merged before the upgrade sta
 when their documents are extracted again. A key lasts only while one of those documents does.
 It merges nothing.
 
+`--word-order` adds the word-order key, which joins names of three or more words that differ only in
+which word they start from. Pass it only where `graph_word_order_key` is on, so the plan and the
+stored keys match what the resolver does.
+
 Usage::
 
     scripts/facts_resolution_plan.py --dsn postgresql://... --out plan.json --csv plan.csv --redact
@@ -139,6 +143,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--csv", dest="csv_out", help="also write a CSV for review to this path")
     ap.add_argument("--redact", action="store_true", help="hash entity names in the output")
     ap.add_argument("--write-keys", action="store_true", help="store every name's keys; merges nothing")
+    ap.add_argument(
+        "--word-order",
+        action="store_true",
+        help="include the word-order key; pass it only where features.graph_word_order_key is on",
+    )
     args = ap.parse_args(argv)
 
     if not args.dsn:
@@ -148,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
         engine = read_only_engine(args.dsn)
         identity, ontology_read = _identity(engine, args.identity)
         with engine.connect() as conn:
-            plan = build_resolution_plan(conn, identity=identity)
+            plan = build_resolution_plan(conn, identity=identity, word_order=args.word_order)
     except Exception as exc:  # noqa: BLE001
         print(f"error: could not build the plan: {exc}", file=sys.stderr)
         return 2

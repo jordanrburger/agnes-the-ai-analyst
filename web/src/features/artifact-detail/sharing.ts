@@ -1,5 +1,5 @@
 import type { ArtifactDetail, ArtifactDetailApi, PageContext, ShareState, ShareTarget } from './api'
-import { reachOf, type Reach } from './access'
+import { reachOf, serverMessage, type Reach } from './access'
 import { sharingTooltip } from '../../patterns/sharing'
 import {
   endChange,
@@ -235,7 +235,10 @@ export class SharingSaveFailure extends Error {
     readonly committedAudience: Reach | undefined,
     readonly endField?: EndFieldProblem,
   ) {
-    super(endField?.message ?? (error instanceof Error ? error.message : 'Could not save sharing.'))
+    super(
+      endField?.message ??
+        (error instanceof Error ? serverMessage(error) : 'Could not save sharing.'),
+    )
   }
 }
 const targetKey = (error: unknown): string | null => {

@@ -8,8 +8,14 @@ import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
 import { diagramModel, stepAnchor } from './diagram'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
-import { DesignerBubble, type DesignerQuestion, type DesignerView } from './DesignerBubble'
-import { stepAsk } from './designer'
+import {
+  DOCK_CLOSED_ROOM,
+  DesignerBubble,
+  dockHeight,
+  type DesignerQuestion,
+  type DesignerView,
+} from './DesignerBubble'
+import { useDesignerDock, useRoomWidth } from './designerDock'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
 import { versionChoices } from './runVersion'
 import { workflowError } from './errors'
@@ -17,16 +23,16 @@ import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
 import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
-import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
+import { APP_JOB, countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
-import { pluralize } from '../../patterns/pluralize'
-import type { AskDesignerAbout } from './editor/AskDesigner'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { useDiagramEditor } from './editor/DiagramEditor'
 import { SavedVersionNote } from './SavedVersionNote'
 import { UndoControl } from './UndoControl'
 
 export interface DesignerRequest {
   text: string | null
+  send?: boolean
 }
 
 function text(value: unknown): string {
@@ -142,30 +148,40 @@ export function DiagramTab({
   const [designer, setDesigner] = useState<{
     view: DesignerView
     ask: DesignerQuestion | null
-  }>({ view: 'closed', ask: null })
+    firstAsk: string | null
+  }>({ view: 'closed', ask: null, firstAsk: null })
   const openDesigner = useCallback(
     (text: string | null) =>
       setDesigner((prev) => ({
+        ...prev,
         view: 'open',
         ask: text ? { text, seq: (prev.ask?.seq ?? 0) + 1 } : prev.ask,
       })),
     [],
   )
+  const dropFirstAsk = useCallback(
+    () => setDesigner((prev) => (prev.firstAsk === null ? prev : { ...prev, firstAsk: null })),
+    [],
+  )
   useEffect(() => {
     if (!designerRequest) return
     onDesignerRequestTaken?.()
-    if (designable) openDesigner(designerRequest.text)
+    if (!designable) return
+    const { text, send } = designerRequest
+    if (send && text) setDesigner((prev) => ({ ...prev, view: 'open', firstAsk: text }))
+    else openDesigner(text)
   }, [designerRequest, designable, onDesignerRequestTaken, openDesigner])
   const minimizeDesigner = useCallback(
     () => setDesigner((prev) => ({ ...prev, view: 'minimized' })),
     [],
   )
-  const closeDesigner = useCallback(() => setDesigner({ view: 'closed', ask: null }), [])
-  const askAboutStep = useCallback(
-    (name: string, title: string) => openDesigner(stepAsk(name, title)),
-    [openDesigner],
+  const closeDesigner = useCallback(
+    () => setDesigner({ view: 'closed', ask: null, firstAsk: null }),
+    [],
   )
-  const askDesigner: AskDesignerAbout | undefined = designable ? askAboutStep : undefined
+  const [roomRef, room] = useRoomWidth()
+  const [dockLayout, setDockLayout] = useDesignerDock(room)
+  const [clearedStep, setClearedStep] = useState<string | null>(null)
   const showDraft = useCallback(() => {
     setChosenRun(NO_RUN)
     const { pathname, searchStr } = router.state.location
@@ -175,7 +191,8 @@ export function DiagramTab({
     const rest = params.toString()
     void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
   }, [router])
-  const designerSaved = useCallback(
+  const [designerSave, setDesignerSave] = useState<number | null>(null)
+  const refreshSaved = useCallback(
     (version: number | null) => {
       void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
       void queryClient.invalidateQueries({ queryKey: [...ALL_OF(id), 'version'] })
@@ -186,6 +203,20 @@ export function DiagramTab({
       setPick({ version, basis: `${active}:${version}` })
     },
     [queryClient, id, active],
+  )
+  const designerSaved = useCallback(
+    (version: number | null) => {
+      setDesignerSave(version)
+      refreshSaved(version)
+    },
+    [refreshSaved],
+  )
+  const restored = useCallback(
+    (version: number) => {
+      setDesignerSave(null)
+      refreshSaved(version)
+    },
+    [refreshSaved],
   )
   const designing = designable && designer.view !== 'closed'
   const surface = useDiagramEditor({
@@ -199,13 +230,25 @@ export function DiagramTab({
     canActivate: onActivate !== undefined,
     onSaved: finish,
     onEditAsYaml: setYamlStart,
-    onAskDesigner: askDesigner,
+    clearedStep,
     designing: designing && head !== null,
     onDesignerProposed: showDraft,
     onDesignerSaved: designerSaved,
   })
   const dirty = surface.dirty
   useEffect(() => setHeld(dirty), [dirty])
+  const focusStep = surface.focusStep
+  useEffect(() => {
+    if (clearedStep !== null && focusStep?.name !== clearedStep) setClearedStep(null)
+  }, [clearedStep, focusStep])
+  const about = focusStep && focusStep.name !== clearedStep ? focusStep : null
+  const docked = designable && !narrow && surface.dock !== null
+  const sideOpen = docked && dockLayout.placement === 'right' && designer.view === 'open'
+  const dockRoom = designer.view === 'open' ? dockHeight(dockLayout) : DOCK_CLOSED_ROOM
+  const reserveDockRoom = useCallback(
+    (element: HTMLDivElement | null) => element?.style.setProperty('height', dockRoom),
+    [dockRoom],
+  )
   const drawn = surface.definition
   const appNames = useServiceAppNames(client, show.instance === true)
   const actions = surface.actions
@@ -266,11 +309,17 @@ export function DiagramTab({
       artifactId={id}
       view={designer.view}
       ask={designer.ask}
+      firstAsk={designer.firstAsk}
+      onFirstAskDropped={dropFirstAsk}
       onOpen={() => openDesigner(null)}
       onMinimize={minimizeDesigner}
       onClose={closeDesigner}
       onMessage={surface.onDesignerMessage}
-      clearRight={surface.clearRight}
+      dock={surface.dock}
+      layout={dockLayout}
+      onLayout={setDockLayout}
+      about={about}
+      onAboutCleared={() => setClearedStep(about?.name ?? null)}
     />
   ) : null
   if (wanted === null) {
@@ -355,12 +404,15 @@ export function DiagramTab({
           { label: 'Starts', value: triggerText(drawn) },
           {
             label: 'Made of',
-            value: [
-              pluralize(counts.steps, 'step'),
-              pluralize(counts.agents, 'agent step'),
-              pluralize(counts.actions, 'action'),
-              pluralize(counts.people, 'person step'),
-            ].join(', '),
+            value:
+              show.instance === true
+                ? serviceMadeOf(steps)
+                : [
+                    pluralize(counts.steps, 'step'),
+                    pluralize(counts.agents, 'agent step'),
+                    pluralize(counts.actions, 'action'),
+                    pluralize(counts.people, 'person step'),
+                  ].join(', '),
           },
         ]
       : []
@@ -444,32 +496,50 @@ export function DiagramTab({
     )
   }
   return (
-    <div className="tw:flex tw:flex-col tw:gap-6">
-      {saved !== null && saved !== active && (
-        <SavedVersionNote
-          show={show}
-          version={saved}
-          canActivate={onActivate !== undefined}
-          onActivate={onActivate}
-          blockedReason={blockedReason}
-          onDismiss={() => setSaved(null)}
-        />
-      )}
-      {designing && <UndoControl api={api} show={show} onRestored={designerSaved} />}
-      {picker}
-      {content}
-      {surface.dialogs}
-      {previewing !== null ? (
-        <RecipientsPreviewDialog
-          open
-          client={client}
-          workflowId={id}
-          step={previewing}
-          version={version?.version_number ?? null}
-          onClose={() => setPreviewing(null)}
-        />
-      ) : null}
+    <div
+      ref={roomRef}
+      className={sideOpen ? 'tw:flex tw:items-start tw:gap-4' : 'tw:flex tw:flex-col'}
+    >
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-6">
+        {saved !== null && saved !== active && (
+          <SavedVersionNote
+            show={show}
+            version={saved}
+            canActivate={onActivate !== undefined}
+            onActivate={onActivate}
+            blockedReason={blockedReason}
+            onDismiss={() => setSaved(null)}
+          />
+        )}
+        {designing && designerSave !== null && designerSave === listed && (
+          <UndoControl api={api} show={show} onRestored={restored} />
+        )}
+        {picker}
+        {content}
+        {surface.dialogs}
+        {previewing !== null ? (
+          <RecipientsPreviewDialog
+            open
+            client={client}
+            workflowId={id}
+            step={previewing}
+            version={version?.version_number ?? null}
+            onClose={() => setPreviewing(null)}
+          />
+        ) : null}
+        {docked && !sideOpen ? (
+          <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" />
+        ) : null}
+      </div>
       {bubble}
     </div>
   )
+}
+
+function serviceMadeOf(steps: readonly StepSummary[]): string {
+  if (steps.length === 0) return 'No steps yet'
+  const jobs = steps.filter((step) => step.call === APP_JOB).length
+  if (jobs === steps.length)
+    return `${pluralize(steps.length, 'step')}: ${pluralWord(steps.length, 'it runs', 'each runs')} an app job`
+  return `${pluralize(steps.length, 'step')}, ${pluralize(jobs, 'app job')}`
 }
