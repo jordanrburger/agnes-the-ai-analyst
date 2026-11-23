@@ -12,7 +12,7 @@ _CARD = "#ffffff"
 _BUBBLE = "#f3f4f8"
 _INK = "#14151f"
 _TEXT = "#3f4352"
-_MUTED = "#6e7282"
+_MUTED = "#5f6373"
 _DEFAULT_ACCENT = "#4338ca"
 _HEX_COLOUR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 
@@ -336,7 +336,7 @@ def invite_email(
         blocks.append(Steps(["Set a password.", _connect_step(_brand())]))
     body_text, body_html = _render(
         instance_name=name,
-        kind="Invitation",
+        kind="Account" if self_requested else "Invitation",
         preheader=(
             f"Set a password, then connect {_brand()} to Claude or another AI tool you use."
             if connect
