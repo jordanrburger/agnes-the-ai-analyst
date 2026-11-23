@@ -4671,6 +4671,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person deleted their private working copy in the web editor, with its unpublished text.",
     ),
+    "artifact.working_copy.edit": AuditEvent(
+        "artifact.working_copy.edit",
+        "mutation",
+        "An edit was applied to a person's private working copy of an HTML artifact; nothing was published.",
+    ),
+    "artifact.working_copy.restore": AuditEvent(
+        "artifact.working_copy.restore",
+        "mutation",
+        "A person's private working copy of an HTML artifact was returned to the content of an earlier kept revision.",
+    ),
     "artifact.working_copy.publish": AuditEvent(
         "artifact.working_copy.publish",
         "mutation",

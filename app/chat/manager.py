@@ -11963,12 +11963,15 @@ class ChatManager:
             return False
         if not request_id or live.handle is None or frame.get("plan"):
             return False
-        if is_artifact_profile(live.profile):
-            return False
-        if is_designer_session(live) and not await self._designer_still_allowed(live):
-            return False
-        grant_key = await self._requested_share_grant(live, frame)
         engine = self._is_kai_session(live) is True
+        if is_artifact_profile(live.profile):
+            grant_key = await self._working_copy_edit_grant(live, frame, engine)
+            if grant_key is None:
+                return False
+        else:
+            if is_designer_session(live) and not await self._designer_still_allowed(live):
+                return False
+            grant_key = await self._requested_share_grant(live, frame)
         api = live.surface == Surface.API.value
         if grant_key is None:
             grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
@@ -11993,6 +11996,25 @@ class ChatManager:
             },
         )
         return True
+
+    async def _working_copy_edit_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        if live.profile != ARTIFACT_DISCUSS_SLUG or not live.artifact_bound or live.surface != Surface.WEB.value:
+            return None
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        if approval_preview.bare_tool_name(frame.get("tool"), engine=engine) != "artifact_edit":
+            return None
+        arguments = approval_preview.arguments_of(frame)
+        try:
+            session = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+            context = getattr(session, "profile_context", None)
+            bound_ref = context.get("artifact_id") if isinstance(context, dict) else None
+            principal = await asyncio.to_thread(approval_preview.lookup_principal, session, live.user_email)
+            allowed = await asyncio.to_thread(approval_policy.skips_working_copy_edit, arguments, principal, bound_ref)
+        except Exception:
+            logger.warning("working copy approval check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return "working_copy_edit" if allowed else None
 
     async def _read_only_tool_grant(self, live: LiveSession, frame: dict) -> str | None:
         if str(frame.get("request_id") or "") in live.critical_approvals:

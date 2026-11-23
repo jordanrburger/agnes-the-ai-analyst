@@ -7027,6 +7027,17 @@ FIELDS: dict[str, _Field] = {
         "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
         "control": "toggle",
     },
+    "features.artifact_agnes_panel": {
+        "label": "Edit with Agnes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An Editor's edits made through Agnes go to a private working copy of an HTML artifact that only "
+        "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
+        "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
+        "be read, changed or published.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",

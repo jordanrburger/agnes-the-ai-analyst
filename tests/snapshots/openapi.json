@@ -14105,6 +14105,18 @@
             ],
             "title": "Addressed In Version"
           },
+          "anchor_stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Passage threads only: true when the quoted text is no longer found exactly once in the version readers see.",
+            "title": "Anchor Stale"
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -27461,6 +27473,12 @@
       "ArtifactViewerContext": {
         "description": "What the artifact viewer needs about the caller (``include=viewer``).",
         "properties": {
+          "agnes_panel": {
+            "default": false,
+            "description": "The caller gets the Agnes panel on this artifact: managers to ask and edit, readers to ask.",
+            "title": "Agnes Panel",
+            "type": "boolean"
+          },
           "ai_available": {
             "default": false,
             "description": "A server-side model is configured, so summary and decision suggestions work.",
@@ -43594,6 +43612,17 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "working_copy_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Copy Revision"
           }
         },
         "required": [
@@ -65974,6 +66003,15 @@
               }
             ],
             "title": "Take"
+          },
+          "to": {
+            "default": "version",
+            "enum": [
+              "version",
+              "working_copy"
+            ],
+            "title": "To",
+            "type": "string"
           }
         },
         "required": [
@@ -114681,6 +114719,17 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "working_copy_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Copy Revision"
           }
         },
         "required": [
@@ -170113,7 +170162,10 @@
             "type": "string"
           },
           "kind": {
-            "const": "html",
+            "enum": [
+              "html",
+              "markdown"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -170135,6 +170187,17 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "working_copy_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Copy Revision"
           }
         },
         "required": [
@@ -177932,6 +177995,51 @@
         "title": "WorkingCopyBlocked",
         "type": "object"
       },
+      "WorkingCopyChangeItem": {
+        "properties": {
+          "before": {
+            "default": "",
+            "title": "Before",
+            "type": "string"
+          },
+          "new": {
+            "default": "",
+            "title": "New",
+            "type": "string"
+          },
+          "old": {
+            "default": "",
+            "title": "Old",
+            "type": "string"
+          }
+        },
+        "title": "WorkingCopyChangeItem",
+        "type": "object"
+      },
+      "WorkingCopyChanges": {
+        "properties": {
+          "formatting": {
+            "default": 0,
+            "title": "Formatting",
+            "type": "integer"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkingCopyChangeItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "text": {
+            "default": 0,
+            "title": "Text",
+            "type": "integer"
+          }
+        },
+        "title": "WorkingCopyChanges",
+        "type": "object"
+      },
       "WorkingCopyCreate": {
         "properties": {
           "artifact_id": {
@@ -178182,6 +178290,84 @@
         "title": "WorkingCopyCreated",
         "type": "object"
       },
+      "WorkingCopyEditResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "readers_see_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers See Version"
+          },
+          "receipt": {
+            "additionalProperties": true,
+            "title": "Receipt",
+            "type": "object"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "target": {
+            "const": "working_copy",
+            "title": "Target",
+            "type": "string"
+          },
+          "working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Copy Id"
+          },
+          "working_copy_revision": {
+            "title": "Working Copy Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "target",
+          "working_copy_revision",
+          "base_version",
+          "head_pinned",
+          "replayed",
+          "receipt"
+        ],
+        "title": "WorkingCopyEditResult",
+        "type": "object"
+      },
       "WorkingCopyOut": {
         "properties": {
           "artifact_id": {
@@ -178424,9 +178610,22 @@
       "WorkingCopyPreview": {
         "properties": {
           "revision": {
-            "minimum": 1.0,
+            "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "vs_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An earlier kept revision to highlight the changes against, with the removed words shown inline. HTML, composed and Markdown working copies; a Markdown copy keeps the revisions Agnes edited or restored.",
+            "title": "Vs Revision"
           }
         },
         "required": [
@@ -178507,6 +178706,87 @@
           "revision"
         ],
         "title": "WorkingCopyPublish",
+        "type": "object"
+      },
+      "WorkingCopyPublishRequest": {
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "overwrite": {
+            "default": false,
+            "title": "Overwrite",
+            "type": "boolean"
+          },
+          "working_copy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Copy Id"
+          }
+        },
+        "required": [
+          "expected_revision"
+        ],
+        "title": "WorkingCopyPublishRequest",
+        "type": "object"
+      },
+      "WorkingCopyPublishResult": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "from_revision": {
+            "title": "From Revision",
+            "type": "integer"
+          },
+          "overwrote": {
+            "title": "Overwrote",
+            "type": "boolean"
+          },
+          "published_version": {
+            "title": "Published Version",
+            "type": "integer"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "working_copy_discarded": {
+            "title": "Working Copy Discarded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "published_version",
+          "from_revision",
+          "overwrote",
+          "working_copy_discarded",
+          "replayed"
+        ],
+        "title": "WorkingCopyPublishResult",
         "type": "object"
       },
       "WorkingCopyPublished": {
@@ -178615,6 +178895,129 @@
         "title": "WorkingCopyPublished",
         "type": "object"
       },
+      "WorkingCopyRead": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "base_version": {
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "changes": {
+            "$ref": "#/components/schemas/WorkingCopyChanges",
+            "default": {
+              "formatting": 0,
+              "items": [],
+              "text": 0
+            }
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "has_changes": {
+            "default": true,
+            "title": "Has Changes",
+            "type": "boolean"
+          },
+          "head_pinned": {
+            "title": "Head Pinned",
+            "type": "boolean"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "html",
+              "composed",
+              "markdown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "readers_see_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readers See Version"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "revisions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingCopyRevision"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "turns": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WorkingCopyTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "kind",
+          "base_version",
+          "head_pinned",
+          "stale",
+          "revision",
+          "revisions"
+        ],
+        "title": "WorkingCopyRead",
+        "type": "object"
+      },
       "WorkingCopyRebase": {
         "properties": {
           "expected_revision": {
@@ -178658,6 +179061,159 @@
           "expected_revision"
         ],
         "title": "WorkingCopyRebase",
+        "type": "object"
+      },
+      "WorkingCopyRestoreRequest": {
+        "properties": {
+          "expected_revision": {
+            "minimum": 1.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "only": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Undo just the change that made this revision from `revision`, keeping later changes.",
+            "title": "Only"
+          },
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "working_copy_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The working copy this restore is for; a copy discarded and replaced since answers 404.",
+            "title": "Working Copy Id"
+          }
+        },
+        "required": [
+          "revision",
+          "expected_revision"
+        ],
+        "title": "WorkingCopyRestoreRequest",
+        "type": "object"
+      },
+      "WorkingCopyRevision": {
+        "properties": {
+          "before_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before Revision"
+          },
+          "chat_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Session Id"
+          },
+          "content_sha256": {
+            "title": "Content Sha256",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "restored_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored From"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "text_changes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Changes"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "undid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undid"
+          }
+        },
+        "required": [
+          "revision",
+          "content_sha256"
+        ],
+        "title": "WorkingCopyRevision",
         "type": "object"
       },
       "WorkingCopySaved": {
@@ -178847,6 +179403,16 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "default": "markdown",
+            "description": "markdown: a draft opened in the editor. html: unpublished in-place changes to an HTML artifact, opened in the viewer and discarded with DELETE /api/artifacts/{artifact_id}/working-copy; listed first on the first page.",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "mode": {
             "enum": [
               "document",
@@ -178972,6 +179538,51 @@
           "updated_at"
         ],
         "title": "WorkingCopySummary",
+        "type": "object"
+      },
+      "WorkingCopyTurn": {
+        "properties": {
+          "after_revision": {
+            "title": "After Revision",
+            "type": "integer"
+          },
+          "before_revision": {
+            "title": "Before Revision",
+            "type": "integer"
+          },
+          "chat_session_id": {
+            "title": "Chat Session Id",
+            "type": "string"
+          },
+          "clean": {
+            "title": "Clean",
+            "type": "boolean"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "undoable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "False when a later change edits the same text, so this one can't be undone on its own.",
+            "title": "Undoable"
+          }
+        },
+        "required": [
+          "chat_session_id",
+          "turn_id",
+          "before_revision",
+          "after_revision",
+          "clean"
+        ],
+        "title": "WorkingCopyTurn",
         "type": "object"
       },
       "WorkingCopyUpdate": {
@@ -237576,7 +238187,7 @@
     },
     "/api/artifacts/{artifact_id}/edits": {
       "post": {
-        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a\nsingle HTML page the only one is `{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown\nfield answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid\n`example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step\n(`POST /api/render-jobs`), because how the page looks is not checked. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.",
+        "description": "Apply edit operations to one version of an HTML artifact and publish the result as the new version.\n\nEditor access or an agent content grant. `ops` holds the operations, each typed in the schema; on a\nsingle HTML page the only one is `{\"op\": \"replace_text\", \"old\": ..., \"new\": ...}` or `{\"op\": \"replace_text\", \"span\": ..., \"new\": ...}` with a\nspan id from `GET .../versions/{n}/outline`. `old` is text exactly as a reader sees it and must match once\ninside one text node; text in scripts, styles, comments, attributes, the page title, form fields, templates\nand SVG is never changed, and every byte outside the matched text stays as it was. `from_version` (default\n`base_version`) is the version whose page is edited; `base_version` must be the newest version\n(`409 base_not_head`). A Markdown companion is patched the same way or the edit is refused with\n`409 companion_conflict`. Every success answers with a server receipt: the hashes of the page and the\ncompanion before and after, whether markup stayed byte for byte, the number of text changes and, when the\nhead is pinned elsewhere, the version readers still see. Retrying with the same `idempotency_key` returns\nthe first receipt; the same key with a different request answers `409 idempotency_conflict`. An unknown\noperation answers `422 unsupported_op` listing the supported ones; an operation with a missing or unknown\nfield answers `422 invalid_edit` with that operation's `required_fields`, `optional_fields` and one valid\n`example`. The receipt's `summary` is one sentence ready to quote and its `notice` names the render step\n(`POST /api/render-jobs`), because how the page looks is not checked. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nOn a composed version the operations also include `set_text {block_id, text}`, `insert_block {html, after?,\nbefore?}`, `delete_block {block_id}`, `set_block {block_id, html}`, `set_data {dataset, json_pointer, value}`,\n`put_data {dataset, json}` (`json: null` removes the dataset) and `patch_part {part: design|behaviour, old,\nnew}`; they apply in order. `take {design?: N, behaviour?: N}` copies those parts from version N first and is\nrefused with `422 take_incompatible` when they refer to blocks, datasets or components the content lacks.\nThe composed receipt adds `design_unchanged`, `behaviour_unchanged`, `structure_unchanged`, `data_changed`\nand per-part hashes. A locked look answers `409 look_locked` when the design or behaviour part would change.\n\n`to` is `version` (default, the behaviour above) or `working_copy`: the edit then lands in the caller's private\nworking copy of this artifact, started from the newest version on the first edit, and nothing is published;\nreaders keep seeing the version they see now. It needs manage access (`403 insufficient_level` otherwise) and\ndoes not wait for a publish in flight. The answer is `{artifact_id, target: \"working_copy\",\nworking_copy_revision, base_version, head_version, head_pinned, readers_see_version, replayed, receipt}` with no\n`published_version`; the receipt's `summary` is one plain sentence ready to quote.\n`base_version` must be the version the working copy started from (`409 base_not_head` otherwise); `take` and\n`from_version` do not apply. Publish the copy with `POST .../working-copy/publish`. On a Markdown artifact the copy is the\nEditor's web-editor draft (needs `artifact_web_editor`) and only `replace_text` with `old` applies, the text on one\nline outside code, links and math (`409 text_not_found`, `409 text_ambiguous`). Needs the working-copy\nswitch (`404 artifact_agnes_panel_disabled` while it is off).",
         "operationId": "create_edit_api_artifacts__artifact_id__edits_post",
         "parameters": [
           {
@@ -237620,7 +238231,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EditResult"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EditResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WorkingCopyEditResult"
+                    }
+                  ],
+                  "title": "Response Create Edit Api Artifacts  Artifact Id  Edits Post"
                 }
               }
             },
@@ -242514,7 +243133,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/outline": {
       "get": {
-        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. `section_id` names the home section the text belongs to (a heading's own text\nbelongs to its section, text before the first heading to the intro section); it is null unless the caller\nmay read the source (manage level or an agent content grant, with `artifact_knowledge_spaces` on) and every\nheading of the page lines up with the version's section map (same count, levels and plain text, in order).\nIt is a structural pointer for the page section tools, not proof that the two texts say the same; edits still\ngo through span ids. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text, `section_id` under the same rule (null for a block that holds\ntext of more than one section; the generated title and Datasets sections of the reading text are never named),\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).",
+        "description": "The editable text spans of one version of an HTML artifact, paged.\n\nAny reader. The spans are in `data`, paged with `limit` and the opaque `next_cursor` while `has_more` is true\n(`400 invalid_cursor` for a cursor this outline did not issue). Each span is the text of one text node as a reader sees it (trimmed, at most 300 characters\nshown, `truncated` when longer) with an opaque `id` that `POST .../edits` accepts as\n`{\"op\": \"replace_text\", \"span\": id, \"new\": ...}`. Span ids belong to this version's exact page and are\nrefused for any other. Each span also says where it is: `index` (its place in reading order), `path`\n(the enclosing elements, nearest last, such as `body > div.card > p`), `heading` (the text of the nearest\nheading before it), and `duplicates` with `occurrence` (how many spans have the same text and which one this\nis); a span whose text repeats also carries `before` and `after`, the end of the previous span's text and\nthe start of the next one's. `section_id` names the home section the text belongs to (a heading's own text\nbelongs to its section, text before the first heading to the intro section); it is null unless the caller\nmay read the source (manage level or an agent content grant, with `artifact_knowledge_spaces` on) and every\nheading of the page lines up with the version's section map (same count, levels and plain text, in order).\nIt is a structural pointer for the page section tools, not proof that the two texts say the same; edits still\ngo through span ids. Text in scripts, styles, comments, attributes, the page title, form fields,\ntemplates and SVG is not listed. A Markdown version answers `409 not_an_html_version`. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.\n\nA composed version answers `kind: \"composed\"` instead: its blocks with ids, tag, parent, a text preview and\n`duplicates` with `occurrence` for repeated text, `section_id` under the same rule (null for a block that holds\ntext of more than one section; the generated title and Datasets sections of the reading text are never named),\nits datasets with name, hash, size and column schema, its design, behaviour and content parts with hashes,\nand the state of the look lock, with the blocks paged in `data` like the spans (`limit`, `cursor`).\n\n`working_copy=true` outlines the caller's own working copy at its current revision instead (`number` is\nignored; the answer's `version` is the version the copy started from and `working_copy_revision` its\nrevision); the span ids belong to that revision's page (a Markdown artifact answers `kind: \"markdown\"`; its span ids are not accepted, send `old`) and `POST .../edits` with `to: \"working_copy\"`\naccepts them. While the caller has none yet it lists the head version with `working_copy_revision` 0, whose span\nids the first `to: \"working_copy\"` edit accepts. `404 artifact_agnes_panel_disabled`\nwhile the working-copy switch is off.",
         "operationId": "version_outline_api_artifacts__artifact_id__versions__number__outline_get",
         "parameters": [
           {
@@ -242562,6 +243181,16 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "working_copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Working Copy",
+              "type": "boolean"
             }
           },
           {
@@ -242625,7 +243254,7 @@
     },
     "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": {
       "get": {
-        "description": "One part of a composed version, as stored; any reader.\n\n`part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),\n`content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part\nnames to hashes, design provenance, compiler and the compiled page's hash). The part comes back as `text`\n(JSON parts as compact JSON), `limit` characters from `offset`; continue with `next_offset` while it is\nset. Datasets are part of the\nartifact: every reader can read them. A version that is not composed answers `409 not_composed`, an\nunknown dataset `404 part_not_found`. Charged like a content read. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off.",
+        "description": "One part of a composed version, as stored; any reader.\n\n`part` is `design` (an object with `system`, `bundle` and `css`), `behaviour` (the author's script),\n`content` (the tagged HTML with block ids), `data` with `name` (one dataset as JSON) or `manifest` (part\nnames to hashes, design provenance, compiler and the compiled page's hash). The part comes back as `text`\n(JSON parts as compact JSON), `limit` characters from `offset`; continue with `next_offset` while it is\nset. Datasets are part of the\nartifact: every reader can read them. A version that is not composed answers `409 not_composed`, an\nunknown dataset `404 part_not_found`. Charged like a content read. Answers\n`404 artifact_content_and_design_separation_disabled` while the switch is off. `working_copy=true` reads the\npart from the caller's own composed working copy (`number` is ignored; the answer adds\n`working_copy_revision`).",
         "operationId": "read_part_api_artifacts__artifact_id__versions__number__parts__part__get",
         "parameters": [
           {
@@ -242701,6 +243330,16 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "working_copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Working Copy",
+              "type": "boolean"
             }
           },
           {
@@ -243727,6 +244366,277 @@
           }
         },
         "summary": "Send Webhook Test",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/working-copy": {
+      "delete": {
+        "description": "Discard the caller's working copy of this artifact with every revision it kept; manage access, `204`.\n\nNothing was published, so readers see no change. `404 working_copy_not_found` when there is none.",
+        "operationId": "discard_working_copy_api_artifacts__artifact_id__working_copy_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Working Copy",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "The caller's own working copy of this artifact, with its kept revisions; the owner of the copy with manage access.\n\nA working copy is the private page that edits with `to: \"working_copy\"` build up; readers never see it. The\nanswer carries `revision` (the number to send as `expected_revision`), `base_version` (the version it started\nfrom), `head_version` (the newest version now),\n`head_pinned` (true when readers see a pinned version, not the newest), `readers_see_version` (the version\nreaders see now), `stale` (true when `base_version` and `head_version` differ), `has_changes` (false when its\ncontent is again what it started from, as after undoing every change), `changes` (`text` and `formatting`:\nhow many text changes and formatting-only changes, such as bold or a heading, differ from the start), `kind` (`html`,\n`composed` or `markdown`), `updated_at` and `revisions`, newest first, each with `revision`, `created_at`,\n`chat_session_id`, `turn_id`, `restored_from`, `text_changes` and the receipt `summary`. Someone without\nmanage access, and a caller with no working copy, get `404`. Answers `404 artifact_agnes_panel_disabled` while\nthe switch is off.",
+        "operationId": "get_working_copy_api_artifacts__artifact_id__working_copy_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingCopyRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Working Copy",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/working-copy/publish": {
+      "post": {
+        "description": "Publish the working copy's current revision as the artifact's new version, then discard the copy; manage access.\n\n`expected_revision` must be the copy's current revision (`409 working_copy_revision_mismatch` otherwise).\nWhen a newer version was published after the copy started the answer is `409 working_copy_stale` with\n`head_version` and `base_version`, unless `overwrite` is true, which publishes the copy on top of the newer\nversion and replaces its content. The new version keeps the artifact's design system and the summary an\nauthor wrote. Without a `note` the version's note is a plain summary such as `Edited with Agnes: 7% \u2192 8%`.\nSend `working_copy_id` (the `id` of `GET .../working-copy`) to make a retry safe: a retry of a publish that\nalready succeeded for that copy returns the same result with `replayed: true`; without it, or with the id of\nanother copy, a retry finds no working copy (`404 working_copy_not_found`).",
+        "operationId": "publish_working_copy_api_artifacts__artifact_id__working_copy_publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkingCopyPublishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingCopyPublishResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Working Copy",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/working-copy/restore": {
+      "post": {
+        "description": "Make the working copy's content equal to a kept earlier revision, as a new revision; manage access.\n\n`revision` is the kept revision to return to and `expected_revision` the revision the caller last saw: if the\ncopy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers\n`404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: \"working_copy\"`.\nWith `only`, just the change from `revision` to `only` is undone and later changes stay; when a later change\nedits the same text the answer is `409 working_copy_undo_overlaps`. With `working_copy_id`, a copy that was\ndiscarded and replaced since answers `404 working_copy_not_found`.",
+        "operationId": "restore_working_copy_api_artifacts__artifact_id__working_copy_restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkingCopyRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingCopyEditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Working Copy",
         "tags": [
           "artifacts"
         ]

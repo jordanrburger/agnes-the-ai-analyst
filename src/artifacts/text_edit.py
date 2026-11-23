@@ -45,6 +45,7 @@ class Planned:
     companion_state: str
     markup_unchanged: bool
     text_changes: int
+    replacements: tuple[tuple[str, str], ...] = ()
 
 
 def _context(decoded: str, at: int, size: int) -> str:
@@ -332,5 +333,5 @@ def plan(document: str, companion: str | None, replacements: list[Replacement]) 
         raise _invalid("The replacements change nothing")
     markup_unchanged = _verify(document, scan, edited, matches, pairs)
     if companion is None:
-        return Planned(edited, None, "none", markup_unchanged, len(pairs))
-    return Planned(edited, patch_companion(companion, pairs), "patched", markup_unchanged, len(pairs))
+        return Planned(edited, None, "none", markup_unchanged, len(pairs), tuple(pairs))
+    return Planned(edited, patch_companion(companion, pairs), "patched", markup_unchanged, len(pairs), tuple(pairs))

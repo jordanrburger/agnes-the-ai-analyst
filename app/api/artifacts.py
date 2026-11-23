@@ -1636,6 +1636,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
         "is_admin": admin_reach(user, rolling_out=True),
         "owner_name": pub_access.person_label(owner, signed_in=True, fallback=None),
         "ask_url": ask_url,
+        "agnes_panel": _viewer_agnes_panel(pub, level, may_chat),
         "may_start_chat": may_chat,
         "last_read": last_read,
         "edit": _viewer_edit_entry(request, user, pub, level),
@@ -1705,6 +1706,17 @@ def _viewer_numbers(pub: dict) -> bool:
     except Exception:
         log.exception("viewer numbers check failed for artifact=%s", pub.get("id"))
         return False
+
+
+def _viewer_agnes_panel(pub: dict, level: str | None, may_chat: bool) -> bool:
+    from app.instance_config import artifact_chat_enabled
+    from src.artifacts import agnes_working_copy
+
+    if not may_chat or pub.get("status") == "trashed" or not agnes_working_copy.enabled(pub):
+        return False
+    if pub_access.at_least(level, "manage"):
+        return True
+    return bool(artifact_chat_enabled() and pub.get("chat_enabled"))
 
 
 def _viewer_edit_entry(request: Request, user: Any, pub: dict, level: str) -> dict | None:
