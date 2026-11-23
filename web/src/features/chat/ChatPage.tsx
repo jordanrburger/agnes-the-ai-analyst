@@ -1017,6 +1017,14 @@ export const ChatPage = ({
     onSend: (text: string) => submit(text),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
+      if (attachments.count > 0) {
+        if (draft.value.trim() === '') suggest.onPick(text, turnId)
+        else {
+          toast.info('Send or clear your message and attachments first, then pick this suggestion.')
+          textareaRef.current?.focus()
+        }
+        return
+      }
       seedRef.current = { text, turnId }
       submit(text)
     },
