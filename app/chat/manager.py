@@ -954,6 +954,18 @@ class ComputerStartFailed(SessionRuntimeUnavailable):
         super().__init__(message)
 
 
+def _forwarded_refusal_frame(exc: SessionRuntimeUnavailable, entry: dict) -> dict:
+    return {
+        "type": "error",
+        "kind": exc.code,
+        "message": str(exc),
+        "turn_id": entry.get("turn_id"),
+        "persisted": True,
+        "persisted_message_id": entry.get("message_id"),
+        "client_msg_id": entry.get("client_msg_id"),
+    }
+
+
 class SessionAwaitingImport(SessionRuntimeUnavailable):
     code = "session_awaiting_import"
 
@@ -6370,21 +6382,27 @@ class ChatManager:
             raise await self._computer_start_failed(session, None, exc.code) from exc
         if target is None:
             return False
+        await self._clear_plugins_on_computer(session, target)
+        self.__dict__.setdefault("_plugins_cleared_on", {})[session.id] = str(target.get("id"))
+        return True
+
+    async def _clear_plugins_on_computer(self, session: ChatSession, computer: dict) -> None:
         from app.chat.durable_turns import owner_lease_seconds
 
         lease_seconds = await asyncio.to_thread(owner_lease_seconds)
         try:
             cleared = await asyncio.wait_for(
-                self._computer_provider.clear_plugin_installs(target), timeout=lease_seconds / 2
+                self._computer_provider.clear_plugin_installs(computer), timeout=lease_seconds / 2
             )
         except TimeoutError:
             cleared = False
         if not cleared:
-            raise await self._computer_start_failed(session, str(target.get("id")), "computer_plugins_not_cleared")
+            raise await self._computer_start_failed(session, str(computer.get("id")), "computer_plugins_not_cleared")
         logger.info(
-            "session plugins: cleared plugin installs on computer %s for %s; respawning there", target.get("id"), session.id
+            "session plugins: cleared plugin installs on computer %s for %s; respawning there",
+            computer.get("id"),
+            session.id,
         )
-        return True
 
     def _retire_native_refs(self, chat_id: str) -> None:
         self._revoke_native_tickets(chat_id)
@@ -7958,8 +7976,11 @@ class ChatManager:
         except ComputerError as exc:
             raise await self._computer_start_failed(session, None, exc.code) from exc
         provider = self._computer_provider
+        cleared_on = self.__dict__.get("_plugins_cleared_on", {}).pop(session.id, None)
         if computer is None or provider is None:
             return None
+        if cleared_on is not None and str(computer.get("id")) != cleared_on:
+            await self._clear_plugins_on_computer(session, computer)
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
@@ -13197,7 +13218,12 @@ class ChatManager:
                             # to tear down. The message stays in the stream
                             # (the cursor is not advanced) for the successor.
                             return
-                        await self._resume_live(live)
+                        try:
+                            await self._resume_live(live)
+                        except SessionRuntimeUnavailable as exc:
+                            live.inbound_last_seq = seq
+                            await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
+                            continue
                     if live.handle is None:
                         live.inbound_last_seq = seq
                         continue
@@ -13242,18 +13268,7 @@ class ChatManager:
                             ),
                         )
                     except SessionRuntimeUnavailable as exc:
-                        await self._broadcast(
-                            live,
-                            {
-                                "type": "error",
-                                "kind": exc.code,
-                                "message": str(exc),
-                                "turn_id": entry.get("turn_id"),
-                                "persisted": True,
-                                "persisted_message_id": entry.get("message_id"),
-                                "client_msg_id": entry.get("client_msg_id"),
-                            },
-                        )
+                        await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
                         # _ensure_slack_sink withheld a pending
@@ -14768,6 +14783,7 @@ class ChatManager:
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
+        self.__dict__.get("_plugins_cleared_on", {}).pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the
         # now-torn-down sandbox relay's memory, so this is hygiene, not a

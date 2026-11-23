@@ -781,11 +781,13 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
 
 
 @pytest.mark.parametrize("resume", ["live", "row"])
+@pytest.mark.parametrize("reassigned", [False, True])
 def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_there(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
     monkeypatch,
     resume,
+    reassigned,
 ):
     from app.chat.manager import COMPUTER_SANDBOX_PREFIX
     from app.marketplace_server.packager import invalidate_etag_cache
@@ -794,6 +796,11 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
     invalidate_etag_cache()
     monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
     box = {"id": "agent-box", "incus_name": "agnes-agent-box", "status": "running"}
+    other = {"id": "other-box", "incus_name": "agnes-other-box", "status": "running"}
+    placements = [box, other if reassigned else box]
+
+    def placement(agent, user_id):
+        return placements.pop(0) if len(placements) > 1 else placements[0]
 
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
@@ -823,7 +830,7 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
 
             monkeypatch.setattr(manager, "_computer_provider", computer)
             monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
-            monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.service.computer_for_run", placement)
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
             if resume == "live":
@@ -836,7 +843,10 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
                 await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
                 manager._live.pop(session.id)
                 current = await manager._resume_from_row(manager._repo.get_session(session.id))
-            assert steps == ["clear:agent-box", "spawn:agent-box"]
+            if reassigned:
+                assert steps == ["clear:agent-box", "clear:other-box", "spawn:other-box"]
+            else:
+                assert steps == ["clear:agent-box", "spawn:agent-box"]
             assert current.handle is moved
             manager._provider.destroy.assert_awaited()
         finally:
