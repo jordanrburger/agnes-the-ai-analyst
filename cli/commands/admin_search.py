@@ -16,9 +16,6 @@ _API = "/api/admin/search/api-key"
 
 
 def _fail(resp) -> None:
-    if resp.status_code == 404:
-        typer.echo("Better search is off on this instance: turn on the better_search switch.", err=True)
-        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 

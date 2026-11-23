@@ -49,3 +49,24 @@ def test_the_reranker_must_put_the_matching_text_first(monkeypatch, scores, stat
     monkeypatch.setattr(search_models, "rerank", lambda config, query, documents, deadline: scores)
 
     assert search_models_check.check_reranker()["state"] == state
+
+
+@pytest.mark.parametrize(
+    ("part", "url", "model", "state"),
+    [("reranker", "http://models.internal/v1/rerank", "", "failed"), ("reranker", "", "", "off")],
+)
+def test_a_half_saved_reranker_is_reported_and_an_empty_one_is_off(monkeypatch, part, url, model, state):
+    keys = {(part, "url"): url, (part, "model"): model}
+    monkeypatch.setattr(search_models, "_value", lambda *k: keys.get(k))
+
+    assert search_models_check.check_reranker()["state"] == state
+
+
+def test_a_slow_embedding_model_is_not_ready(monkeypatch):
+    monkeypatch.setattr(search_models, "embeddings_config", lambda: _embeddings(timeout_ms=-1))
+    monkeypatch.setattr(search_models, "probe_embedding", lambda config, text, timeout_s: [0.1] * 4)
+    monkeypatch.setattr(search_models, "reranker_config", lambda: None)
+
+    result = search_models_check.check()
+
+    assert (result["embeddings"]["state"], result["ready"]) == ("slow", False)

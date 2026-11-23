@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import time
 from typing import Any
 
@@ -23,6 +24,11 @@ def _timed(call: Any) -> tuple[Any, int]:
 
 
 def check_embeddings() -> dict[str, Any]:
+    if models.half_set("embeddings"):
+        return _verdict(
+            "failed",
+            "Set both search.embeddings.url and search.embeddings.model; with only one, search uses words only.",
+        )
     config = models.embeddings_config()
     if config is None:
         return _verdict(
@@ -49,10 +55,16 @@ def check_embeddings() -> dict[str, Any]:
 
 
 def check_reranker() -> dict[str, Any]:
+    if models.half_set("reranker"):
+        return _verdict(
+            "failed",
+            "Set both search.reranker.url and search.reranker.model; with only one, results are not re-ranked.",
+        )
     config = models.reranker_config()
     if config is None:
         return _verdict("off", "No re-ranking model; results are ranked by meaning and words only.")
-    scores, ms = _timed(lambda: models.rerank(config, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S))
+    patient = dataclasses.replace(config, timeout_ms=round(PROBE_TIMEOUT_S * 1000))
+    scores, ms = _timed(lambda: models.rerank(patient, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S))
     common = {"model": config.model, "ms": ms}
     if isinstance(scores, models.SearchModelError):
         return _verdict("failed", str(scores), **common)
@@ -73,5 +85,5 @@ def check_reranker() -> dict[str, Any]:
 
 def check() -> dict[str, Any]:
     embeddings, reranker = check_embeddings(), check_reranker()
-    ready = embeddings["state"] in ("ok", "slow") and reranker["state"] in ("ok", "slow", "off")
+    ready = embeddings["state"] == "ok" and reranker["state"] in ("ok", "off")
     return {"ready": ready, "embeddings": embeddings, "reranker": reranker}

@@ -322,6 +322,10 @@ def _builtin_config() -> EmbeddingsConfig | None:
     )
 
 
+def half_set(part: str) -> bool:
+    return bool(_text(part, "url")) != bool(_text(part, "model"))
+
+
 def embeddings_config() -> EmbeddingsConfig | None:
     url, model = _text("embeddings", "url"), _text("embeddings", "model")
     if not url and not model:

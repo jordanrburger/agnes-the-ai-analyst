@@ -3554,6 +3554,11 @@ _EXEMPT: dict[str, str] = {
         "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
         "one (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
+    "/api/admin/search/check": (
+        "a read-only diagnostic of the saved search models (one call each with a fixed sample text); "
+        "CLI-reachable via `agnes admin search-models check`, deliberately never MCP-exposed - the "
+        "'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md"
+    ),
     "/api/admin/kai/e2b-key": (
         "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
         "write; CLI-reachable via `agnes admin kai e2b-key status|set|clear`, "
