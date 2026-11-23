@@ -39,7 +39,9 @@ export function jobRunMark(status: string): { tone: StatusTone; label: string } 
 }
 
 export function linkedBadge(app: Pick<DataAppDetail, 'kind'>): ReactNode {
-  return app.kind === 'linked' ? <Badge color="gray-inverse">{hostingWord(LINKED)}</Badge> : undefined
+  return app.kind === 'linked' ? (
+    <Badge color="gray-inverse">{hostingWord(LINKED)}</Badge>
+  ) : undefined
 }
 
 export function appStatus(app: DataAppDetail): PageHeaderStatus | undefined {

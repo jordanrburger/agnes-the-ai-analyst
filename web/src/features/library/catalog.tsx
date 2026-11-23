@@ -42,11 +42,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
           </Button>
         </span>
       )
-    return (
-      <span className="catalog-row__state">
-        {SIGN_IN_WORDS.connected}
-      </span>
-    )
+    return <span className="catalog-row__state">{SIGN_IN_WORDS.connected}</span>
   }
   const state = agentsState(entry)
   if (state.mode === 'toggle')

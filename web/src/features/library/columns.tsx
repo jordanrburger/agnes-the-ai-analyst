@@ -222,8 +222,7 @@ function trustText(entry: Entry, showUnverified: boolean): string {
 const isConnected = (entry: Entry) => entry.connection?.state === 'connected'
 
 const statusText = (entry: Entry) =>
-  entry.page.status_label ||
-  (isConnected(entry) ? SIGN_IN_WORDS.connected : '')
+  entry.page.status_label || (isConnected(entry) ? SIGN_IN_WORDS.connected : '')
 
 function facts(
   entry: Entry,
