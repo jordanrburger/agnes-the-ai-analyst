@@ -759,6 +759,10 @@ writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
 
+To open an existing report or dashboard, ask for it by title or by a few
+words you remember. {{ brand }} searches the artifacts you can read and
+links to the match. If several titles fit, you can choose one in the chat.
+
 If your instance has [Artifacts](/documentation/artifacts) turned on,
 {{ brand }} can read a published document in a chat, query its live data,
 comment on it or publish a new version of it. The conversation shows this

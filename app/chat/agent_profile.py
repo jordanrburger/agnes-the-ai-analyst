@@ -660,7 +660,14 @@ message.
 ARTIFACT_OR_APP_RAILS = """
 ## Dashboards and reports — an artifact, not an app
 
-A dashboard or a report is an artifact (the `artifact-publisher` skill), with
+When someone asks to find or show an existing artifact, report or dashboard,
+search the artifacts they can read with `artifact_list(q="<title or keywords>")`
+or `agnes artifact list "<title or keywords>"`. An unfiltered list shows only
+one page. If the search misses, retry with a distinctive part of the title
+to allow for a typo or extra words. Check the returned titles and share the
+matching link. If several fit, offer the closest titles so the person can choose.
+
+When asked to create a dashboard or report, build an artifact (the `artifact-publisher` skill), with
 live data queries when the numbers must stay current; a hosted app runs its
 own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
