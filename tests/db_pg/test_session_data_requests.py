@@ -21,7 +21,6 @@ def env(tmp_path, monkeypatch, pg_engine):
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
     monkeypatch.setattr(job, "_enabled", lambda: True)
-    monkeypatch.setattr("app.services.admin_queue_notify.refresh_waiting_counts", lambda: None)
     from src.repositories import users_repo
 
     users_repo().create(id="analyst2", email="analyst2@test.com", name="Second Analyst")
@@ -148,10 +147,11 @@ def test_only_transcript_readers_see_who_and_the_conversation(env, monkeypatch):
     assert shown["conversation_url"] == "/admin/session-analysis?thread=found-only&source=chat"
 
 
-def test_private_conversations_take_their_reports_and_decided_requests_stay_decided(env, monkeypatch):
+def test_private_conversations_take_their_reports_and_decided_requests_stay_decided(env):
     _client, _admin, job = env
-    refreshed: list[bool] = []
-    monkeypatch.setattr("app.services.admin_queue_notify.refresh_waiting_counts", lambda: refreshed.append(True))
+    from app.services.admin_queue_notify import JOB_KIND
+    from app.services.memory_queue_counts import cached_count
+    from src.repositories import jobs_repo
     from src.repositories import cant_answer_reports_repo, session_facets_repo
     from src.session_purge import CHAT_SOURCE, purge_session_analysis, withdraw_held_signals
 
@@ -161,11 +161,14 @@ def test_private_conversations_take_their_reports_and_decided_requests_stay_deci
     repo = cant_answer_reports_repo()
     [request], _more = repo.list_requests(state="open", limit=10, offset=0)
     assert request["id"] in _waiting()
-    refreshed.clear()
+    for queued in jobs_repo().list(status="queued", kind=JOB_KIND):
+        jobs_repo().cancel(queued["id"])
+    cached_count("data_requests", lambda: 1)
 
     assert withdraw_held_signals(["hosted-profile"], CHAT_SOURCE).data_request_reports == 1
     assert request["id"] not in _waiting()
-    assert refreshed == [True]
+    assert cached_count("data_requests", lambda: 0) == 0
+    assert jobs_repo().list(status="queued", kind=JOB_KIND)
     session_facets_repo().delete_threads([(CHAT_SOURCE, "hosted-profile")])
     assert repo.get_request(request["id"])["found"] == 1
     assert purge_session_analysis(["joins-later"], CHAT_SOURCE).data_request_reports == 1
