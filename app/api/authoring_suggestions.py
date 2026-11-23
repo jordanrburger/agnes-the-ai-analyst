@@ -283,7 +283,9 @@ async def list_studio_domains(
     user: dict = Depends(get_current_user),
 ):
     _require_studio_enabled()
-    return [StudioDomainSummary(slug=d.slug, title=d.title, subtitle=d.subtitle) for d in STUDIO_DOMAINS.values()]
+    return [
+        StudioDomainSummary(slug=d.slug, title=d.title, subtitle=d.subtitle) for d in STUDIO_DOMAINS.values()
+    ]
 
 
 class StudioFieldSpec(BaseModel):

@@ -197,3 +197,4 @@ def restore_instruction_revision(
     latest_now = repo.latest(agent_id)
     current_id = latest_now["id"] if latest_now else restored["id"]
     return {**_summary(restored, _names([restored]), current_id), "text": restored["text"]}
+

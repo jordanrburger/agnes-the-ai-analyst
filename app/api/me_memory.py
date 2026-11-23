@@ -172,9 +172,7 @@ def write_personal_note(
         if not explicit_capture.organization_capture_available():
             raise MemoryWriteRefused(501, "organization_scope_unavailable", _HINTS["organization_scope_unavailable"])
         since = datetime.now(UTC) - timedelta(hours=1)
-        recent = memory_signals_repo().count_direct_since(
-            origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation()
-        )
+        recent = memory_signals_repo().count_direct_since(origin="explicit_capture", user_id=user_id, since=since, reader=MemoryReader.organisation())
         if recent >= cfg.agent_memory_writes_per_hour:
             raise MemoryWriteRefused(429, "memory_rate_limited")
     written = write_memory(
@@ -227,9 +225,7 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
     if agent is None:
         return {"data": [], "has_more": False, "next_cursor": None}
     reader = MemoryReader.notebook_of_user(str(user["id"]))
-    rows = readable_agent_memories(
-        [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
-    )
+    rows = readable_agent_memories([read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status))
     in_budget = _in_budget_ids(agent, reader)
     return {
         "data": [MemoryRow(**_serialize_memory(r, in_budget)) for r in rows],

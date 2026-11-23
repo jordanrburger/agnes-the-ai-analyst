@@ -215,7 +215,9 @@ def continue_agent_task(
         raise _refuse(exc) from exc
 
 
-@router.post("/agent-tasks/wait", response_model=WaitTaskOut, dependencies=[Depends(chief_of_staff_require_enabled)])
+@router.post(
+    "/agent-tasks/wait", response_model=WaitTaskOut, dependencies=[Depends(chief_of_staff_require_enabled)]
+)
 def wait_agent_task(
     body: WaitTaskBody,
     principal: tuple[str, str, str] = Depends(require_posting_session),

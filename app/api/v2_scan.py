@@ -14,7 +14,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
-from app.api.spooled_response import SpooledResponse, SpoolSink, discard_spool, new_spool, rewind_spool
+from app.api.spooled_response import (
+    SpooledResponse,
+    SpoolSink,
+    SpoolStorageError,
+    discard_spool,
+    new_spool,
+    rewind_spool,
+)
 from app.api.v2_arrow import CONTENT_TYPE, write_ipc_capped
 from app.api.v2_quota import (
     KIND_DAILY_BYTES,
@@ -1417,6 +1424,7 @@ def scan_endpoint(
         PermissionError,
         ValueError,
         BqAccessError,
+        SpoolStorageError,
     ) as exc:
         try:
             if isinstance(exc, PermissionError):
@@ -1427,6 +1435,8 @@ def scan_endpoint(
                 status_code = 429
             elif isinstance(exc, (WhereValidationError, ValueError)):
                 status_code = 400
+            elif isinstance(exc, SpoolStorageError):
+                status_code = 500
             else:
                 status_code = BqAccessError.HTTP_STATUS.get(exc.kind, 500)  # type: ignore[union-attr]
             audit_repo().log(
@@ -1463,6 +1473,8 @@ def scan_endpoint(
             raise deny_table(user, str(exc) or "<unknown>", surface="snapshot.create", conn=conn)
         if isinstance(exc, ValueError):
             raise HTTPException(status_code=400, detail=str(exc))
+        if isinstance(exc, SpoolStorageError):
+            raise HTTPException(status_code=500, detail={"error": "temporary_storage_error"})
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]

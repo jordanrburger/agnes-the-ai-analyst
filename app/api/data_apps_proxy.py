@@ -1153,7 +1153,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
 
     if state == "error":
         if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
-            recovered = await _serve_if_listening_again(request, slug, path, row, user, via_preview, credential_claims)
+            recovered = await _serve_if_listening_again(
+                request, slug, path, row, user, via_preview, credential_claims
+            )
             if recovered is not None:
                 return recovered
         return _error_response(row)

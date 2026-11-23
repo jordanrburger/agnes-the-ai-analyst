@@ -36,8 +36,12 @@ _NOT_A_PERSON = (
 )
 _NO_CHAT = "You have no chat access, so there are no earlier conversations to search."
 _MEMORY_UNAVAILABLE = "Personal memory is not turned on on this instance, so earlier conversations are not searched."
-_DONT_REMEMBER = "You chose Don't remember on your memory settings, so earlier conversations are not searched either."
-_MEMORY_OFF = "This conversation was started without memory, so it does not search earlier conversations either."
+_DONT_REMEMBER = (
+    "You chose Don't remember on your memory settings, so earlier conversations are not searched either."
+)
+_MEMORY_OFF = (
+    "This conversation was started without memory, so it does not search earlier conversations either."
+)
 _EMPTY_HINT = (
     "Nothing in your earlier web chat conversations matched. Matching is on whole words, so try "
     "other words the person would have used; conversations started without memory are not searched."

@@ -1574,10 +1574,7 @@ def revoke_setup_token(
         user_id=user["id"],
         action="setup_token.revoke",
         resource=f"setup_token:{token_id}",
-        params={
-            "bundle_pat_revoked": bundle_pat_revoked,
-            "bundle_exchanged": row["used_at"] is not None or not claimed,
-        },
+        params={"bundle_pat_revoked": bundle_pat_revoked, "bundle_exchanged": row["used_at"] is not None or not claimed},
     )
 
 

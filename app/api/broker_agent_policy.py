@@ -358,7 +358,9 @@ def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     return None
 
 
-def run_budget_state(agent_id: str, session_id: Optional[str], session: Any = None) -> Optional[tuple[float, float]]:
+def run_budget_state(
+    agent_id: str, session_id: Optional[str], session: Any = None
+) -> Optional[tuple[float, float]]:
     """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
     profile sets a per-run budget, else ``None``.
 

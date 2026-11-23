@@ -280,9 +280,7 @@ def create_snapshot(
     return row
 
 
-@router.get(
-    "/snapshots/compare", response_model=SessionAnalysisSnapshotComparison, dependencies=[Depends(require_snapshots)]
-)
+@router.get("/snapshots/compare", response_model=SessionAnalysisSnapshotComparison, dependencies=[Depends(require_snapshots)])
 def compare_snapshots(
     before: str = Query(description="The earlier snapshot's id."),
     after: str = Query(description="The later snapshot's id."),
@@ -297,9 +295,7 @@ def compare_snapshots(
     return {"before": _summary(a), "after": _summary(b), **history.compare_payloads(a["payload"], b["payload"])}
 
 
-@router.get(
-    "/snapshots/{snapshot_id}", response_model=SessionAnalysisSnapshot, dependencies=[Depends(require_snapshots)]
-)
+@router.get("/snapshots/{snapshot_id}", response_model=SessionAnalysisSnapshot, dependencies=[Depends(require_snapshots)])
 def get_snapshot(snapshot_id: str) -> dict:
     """One snapshot with its counts."""
     return _snapshot(snapshot_id)

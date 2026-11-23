@@ -105,9 +105,7 @@ def _refuse(exc: service.InstructionRefused) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"code": exc.code})
 
 
-def _edit_with_source(
-    agent_id: str, person_id: str, instruction_id: str, body: InstructionEditBody, source: str
-) -> dict:
+def _edit_with_source(agent_id: str, person_id: str, instruction_id: str, body: InstructionEditBody, source: str) -> dict:
     service.verify_chat_source(agent_id, person_id, body.source_session_id, body.source_message_id)
     return service.edit(
         agent_id,
@@ -265,3 +263,4 @@ def capture_standing_instruction(
         return capture.capture_from_turn(context, session)
     except capture.CaptureRefused as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
+
