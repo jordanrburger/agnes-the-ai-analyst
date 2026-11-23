@@ -2477,6 +2477,12 @@ CATALOG: dict[str, AuditEvent] = {
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
+    "nav_pin.created": AuditEvent(
+        "nav_pin.created", "mutation", "A person pinned a hosted data app, or one tab of it, to their left menu."
+    ),
+    "nav_pin.removed": AuditEvent(
+        "nav_pin.removed", "mutation", "A person removed a pinned app or tab from their left menu."
+    ),
     "home.usage.read": AuditEvent(
         "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
     ),
@@ -3763,6 +3769,33 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.table_rows_append",
         "mutation",
         "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+    ),
+    "data_app.agent_view_read": AuditEvent(
+        "data_app.agent_view_read",
+        "read",
+        "A declared view of a hosted data app was read through the agent view surface. Params carry the view "
+        "name, the agent id when an agent asked, the person who asked, the identity it ran as, the data identity, "
+        "the surface and the row count, never the rows or the SQL. A refused read carries the refusal code.",
+    ),
+    "data_app.agent_action_call": AuditEvent(
+        "data_app.agent_action_call",
+        "mutation",
+        "A declared action of a hosted data app was called through the agent surface, so the app itself wrote. "
+        "Params carry the action name, the status the app answered with, the agent id when an agent "
+        "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
+        "A refused call carries the refusal code.",
+    ),
+    "data_app.agent_access_set": AuditEvent(
+        "data_app.agent_access_set",
+        "mutation",
+        "The owner or an admin turned agent access on or off for a hosted data app. Params carry the new value "
+        "and the resulting status.",
+    ),
+    "data_app.agent_access_synced": AuditEvent(
+        "data_app.agent_access_synced",
+        "mutation",
+        "A hosted data app's description for agents was re-read from its deployed version. Params carry the "
+        "resulting status and the counts of problems, views, metrics and charts, never the text.",
     ),
     "data_app.table_delete": AuditEvent(
         "data_app.table_delete",

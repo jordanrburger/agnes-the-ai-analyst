@@ -1155,11 +1155,6 @@
   }
 }
 
-.agents-conversation iframe {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
 .agents-conversation__stack,
 .agents-conversation__frame {
   position: relative;
@@ -1173,14 +1168,6 @@
   position: absolute;
   inset: 0;
   visibility: hidden;
-}
-
-.agents-conversation__cover {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--ds-surface);
 }
 
 .agent-panel {

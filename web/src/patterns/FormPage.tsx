@@ -201,6 +201,7 @@ export interface FormSection {
   submitLabel?: string
   submitDisabled?: boolean
   hideSubmit?: boolean
+  inlineSubmit?: boolean
   onValuesChange?: (values: FormValues) => void
   disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm | null)
@@ -1199,7 +1200,12 @@ function SectionForm({
         )}
       </form.Subscribe>
       <form.AppForm>
-        <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
+        <form.FormBody
+          id={formId}
+          aria-label={section.title}
+          className={section.inlineSubmit ? 'form-page__body--inline-submit' : undefined}
+          onSubmitCapture={askFirst}
+        >
           {section.fields.map((spec) =>
             isComputed(spec) ? (
               <form.Subscribe key={spec.name} selector={(state) => scope.plain(state.values)}>

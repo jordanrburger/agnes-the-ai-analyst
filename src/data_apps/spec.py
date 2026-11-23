@@ -31,7 +31,7 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
 # `${DATA_DIR}/apps/<slug>` — so for slug "git" those two are the same path, and
 # `_rmtree_config_dir` deleting "this app's config" would take every other
 # app's git history with it.
-RESERVED_SLUGS = frozenset({"detail", "git"})
+RESERVED_SLUGS = frozenset({"detail", "git", "view"})
 LIVE_BRANCH = "agnes-live"
 #: The bridge a hosted app's container joins. It is `internal: true`, so the
 #: container has NO default route: what it can reach is what is attached to

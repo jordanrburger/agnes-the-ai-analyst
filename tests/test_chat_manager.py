@@ -9744,3 +9744,89 @@ def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provide
 
     monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
     assert vertex_background_env(provider) == expected
+
+
+class TestAssistantFrameStampingIsFailSoft:
+    def _manager(self, repo):
+        manager = ChatManager.__new__(ChatManager)
+        manager._repo = repo
+        return manager
+
+    def _live(self):
+        return SimpleNamespace(
+            turn_buffer=[], chat_id="chat-1", user_email="a@example.com", profile="default", pending_turns=[]
+        )
+
+    def _frame(self):
+        return {"type": "assistant_message", "content": "hi"}
+
+    def test_a_failing_history_read_leaves_the_answer_unstamped(self):
+        def fail(chat_id):
+            raise RuntimeError("no database connection is free")
+
+        manager = self._manager(SimpleNamespace(list_recent_messages=fail))
+        frame = self._frame()
+        frame["sources"] = {"claims": [{"kind": "table", "ref": "stale"}]}
+        asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        assert frame["content"] == "hi"
+        assert "sources" not in frame
+        assert frame["artifacts"] == []
+
+    def test_a_failing_record_stamp_keeps_the_rest_and_drops_unresolved_claims(self):
+        manager = self._manager(SimpleNamespace(list_recent_messages=lambda chat_id: []))
+
+        def fail(live, sources):
+            raise RuntimeError("no database connection is free")
+
+        manager._attach_record_sources = fail
+        frame = self._frame()
+        frame["content"] = "answer\n```sources\ntable: orders\nmemory: km_1\ndecision: dec_1\nartifact: art_1\n```"
+        asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        kinds = {c["kind"] for c in frame["sources"]["claims"]}
+        assert kinds == {"table"}
+        assert frame["artifacts"] == []
+
+    def test_a_failing_document_link_lookup_does_not_skip_artifact_stamping(self):
+        manager = self._manager(SimpleNamespace(list_recent_messages=lambda chat_id: []))
+        frame = self._frame()
+        frame["content"] = "answer\n```sources\ndocument: report.pdf\n```"
+
+        async def fail(sources, user_email):
+            raise RuntimeError("no database connection is free")
+
+        with patch("app.chat.manager._resolve_document_links_off_loop", fail):
+            asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        assert any(c["kind"] == "document" for c in frame["sources"]["claims"])
+        assert frame["artifacts"] == []
+
+
+def test_an_answer_is_broadcast_and_persisted_when_stamping_cannot_read_history(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+        await manager.send_user_message(s.id, "hello")
+
+        def fail(chat_id):
+            raise RuntimeError("no database connection is free")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        with patch.object(manager._repo, "list_recent_messages", fail):
+            live.handle.emit({"type": "assistant_message", "content": "Hi", "tokens_in": 1, "tokens_out": 1})
+            await _wait_until(lambda: not live.turn_in_flight)
+
+        answers = [f for f in ws.sent if f.get("type") == "assistant_message"]
+        assert [f["content"] for f in answers] == ["Hi"]
+        assert "sources" not in answers[0]
+        stored = [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+        assert [m.content for m in stored] == ["Hi"]
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())

@@ -92,6 +92,7 @@ work — that is worse than not having the flag.
 | `agnes admin memory use-report` | memory usage rows, session analysis facets and the chat answers it reads are app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory use-judge\|use-judge-result` | the judge is a server job over memory usage, session analysis facets and chat answers, and its result is that job's app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes app views list\|read` | an app's declared views are read from its deployed version and run on the server against governed data, never locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |

@@ -783,11 +783,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/agents-list/ConversationPane.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/agents-list/NewAgentGallery.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1717,6 +1712,10 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
+    },
+    "features/data-app-detail/AgentAccess.tsx": {
+      "kind": "not-a-page",
+      "reason": "The search sits in the More info dialog of one app's agent description; it ends with the dialog, like any dialog search."
     },
     "features/data-package-builder/GroupPicker.tsx": {
       "kind": "not-a-page",

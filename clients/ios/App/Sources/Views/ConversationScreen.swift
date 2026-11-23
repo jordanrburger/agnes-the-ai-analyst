@@ -22,6 +22,7 @@ struct ConversationScreen: View {
       if let model {
         ConversationView(model: model, wayForward: wayForward)
           .id(model.sessionID)
+          .environment(\.chat, ChatEnvironment(api: api, sessionID: model.sessionID))
       } else if let error {
         VStack(spacing: 12) {
           Text(error)
@@ -181,7 +182,7 @@ struct ConversationScreen: View {
     let target: AgentThreadTarget = sessionID == mainSessionID ? .main(agentSlug: route.slug) : .topic(topicID: sessionID)
     let expire = { [app, api] in app.expire(rejecting: api) }
     let onRead = onRead
-    let setVisible = app.setSessionVisible
+    let setVisible = app.visibilityReporter()
     model = ConversationModel(
       sessionID: sessionID, readTarget: target, api: api,
       onUnauthorized: { expire() },

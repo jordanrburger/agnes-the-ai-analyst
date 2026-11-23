@@ -207,6 +207,8 @@ Catalog table, package and recipe detail, semantic-layer objects, MCP connection
   - → `apiSourceConnections` Source connections — Personal source credentials [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — MCP connect, personal connections and documentation [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
+  - → `apiDataAppViews` Agent access to data apps — Agent access section, and the Ask bar that reads an app through its views [HTTPS]
+  - → `apiNavPins` Menu pins — Menu pins [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — Advanced setup guide [HTTPS]
 
@@ -730,6 +732,7 @@ POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution
   - ← `apiCatalog` Catalog and table metadata API — Reuses the query guards and quota for sample and scan [in-process]
   - ← `apiWorkflows` Workflows API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — run_catalog_query with RBAC, policies and engine caps [in-process]
+  - ← `apiDataAppViews` Agent access to data apps — Runs a declared view as the principal the caller acts as, through the catalog query path [in-process]
   - ← `wkMonitoring` Indicator evaluation — Resolves and checks metric source dependencies [in-process]
   - ← `cliQuery` Query, catalog and snapshots — Server-side execution: POST /api/query [HTTPS]
   - ← `cliMcp` Stdio MCP server — Query tool [HTTPS]
@@ -1276,6 +1279,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Space and agent content grant tools using the caller's bearer [HTTP]
+  - → `apiDataAppViews` Agent access to data apps — data_app_agent_info, data_app_views_list, data_app_view_read and data_app_action_call over loopback [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
@@ -1732,14 +1736,47 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
   - → `stateDisk` Instance data disk — Bare git repositories of internal-mode apps [git]
   - → `appState` App state — Data app registry and linked apps [SQL]
   - → `apiDataAppTables` Data app tables write-back — App-owned table routes; applies the tables file on deploy [in-process]
+  - → `apiDataAppViews` Agent access to data apps — Mounts the agent access routes next to the app routes [in-process]
 - Used by:
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `apiMiddleware` HTTP middleware — Rewrites \<slug>.\<subdomain> to /apps/\<slug> [in-process]
   - ← `apiBroker` Secret broker — Data-app control-plane replay [in-process]
   - ← `apiWorkflows` Workflows API — Starts the one granted service app job of an app.run_job step with its step key link in the same transaction, observes, stops and recovers it through that link [in-process]
+  - ← `apiDataAppViews` Agent access to data apps — Reads the app row and its deployed version [in-process]
   - ← `cliMcp` Stdio MCP server — Data app tools [HTTPS]
   - ← `cliPublish` Publishing commands — Hosted data apps [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — Hosted data apps [HTTPS]
+
+##### Agent access to data apps — `apiDataAppViews`
+
+*Component · FastAPI*
+
+What an agent may read of, and do through, a hosted app: the per-app opt-in with the agents allowed, the app's description and declared views read from its deployed version, one rule that picks the acting identity from the app's data identity (owner, the person asking, or a bound service account) always narrowed by the agent's own scope, and the declared actions an agent calls through Agnes with a signed viewer assertion and the identity headers the app declares, which the agent cannot set. Every read and call is audited without rows, parameters or answers.
+
+- Uses:
+  - → `apiDataApps` Hosted data apps — Reads the app row and its deployed version [in-process]
+  - → `apiQuery` Query API — Runs a declared view as the principal the caller acts as, through the catalog query path [in-process]
+  - → `dataApp` Hosted data app — Calls a declared action with a signed X-Agnes-Viewer assertion and the app's identity headers [HTTP]
+  - → `appState` App state — Agent access state: enabled, synced description, allowed agents [SQL]
+- Used by:
+  - ← `apiDataApps` Hosted data apps — Mounts the agent access routes next to the app routes [in-process]
+  - ← `apiNavPins` Menu pins — Reads the tabs an app declares [in-process]
+  - ← `apiMcp` MCP server — data_app_agent_info, data_app_views_list, data_app_view_read and data_app_action_call over loopback [HTTP]
+  - ← `cliMcp` Stdio MCP server — Data app read and action tools [HTTPS]
+  - ← `cliPublish` Publishing commands — agent-info, agent-access, views and actions commands [HTTPS]
+  - ← `spaCatalog` Catalog, connections and docs pages — Agent access section, and the Ask bar that reads an app through its views [HTTPS]
+
+##### Menu pins — `apiNavPins`
+
+*Component · FastAPI*
+
+Per-person pins of an app or one declared tab of an app on the left menu, listed only while the person can still open the app.
+
+- Uses:
+  - → `apiDataAppViews` Agent access to data apps — Reads the tabs an app declares [in-process]
+  - → `appState` App state — Pins [SQL]
+- Used by:
+  - ← `spaCatalog` Catalog, connections and docs pages — Menu pins [HTTPS]
 
 ##### Data app tables write-back — `apiDataAppTables`
 
@@ -3602,6 +3639,7 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
   - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
   - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
   - ← `apiDataApps` Hosted data apps — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
+  - ← `apiDataAppViews` Agent access to data apps — Calls a declared action with a signed X-Agnes-Viewer assertion and the app's identity headers [HTTP]
 
 ### Coordination backend — `coordination`
 
@@ -3728,6 +3766,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiStore` Store guardrails — Submissions, verdicts and Store entities [SQL]
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Template overrides and sync state [SQL]
   - ← `apiDataApps` Hosted data apps — Data app registry and linked apps [SQL]
+  - ← `apiDataAppViews` Agent access to data apps — Agent access state: enabled, synced description, allowed agents [SQL]
+  - ← `apiNavPins` Menu pins — Pins [SQL]
   - ← `apiDataAppTables` Data app tables write-back — Table declarations and audit rows [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — Registry, policies, jobs, usage and audit [SQL]
   - ← `apiVaultSecrets` Vault secret endpoints — Vault rows and audit [SQL]
@@ -4102,6 +4142,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
   - → `apiCollectionsApi` Collections and fact graph API — Collections tools [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue tools [HTTPS]
   - → `apiDataApps` Hosted data apps — Data app tools [HTTPS]
+  - → `apiDataAppViews` Agent access to data apps — Data app read and action tools [HTTPS]
   - → `apiMcpSources` MCP sources — Passthrough tools and the caller's own source credentials [HTTPS]
   - → `localAnalytics` Local analytics — Local-scope queries [DuckDB]
   - → `cliPull` Pull and distribution sync — pull tool runs the data pull [in-process]
@@ -4154,6 +4195,7 @@ agnes artifact (versions, access requests, decisions, watches), agnes workflow (
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
+  - → `apiDataAppViews` Agent access to data apps — agent-info, agent-access, views and actions commands [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Publishes content systems as Store entities [HTTPS]
 
 #### Admin
@@ -4325,6 +4367,6 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Linked to: `analyst`, `apns`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.

@@ -56,9 +56,20 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   }
 }
 
+struct NeedsYouCountReading: Equatable, Sendable {
+  let count: Int
+  var asOf: Int64? = nil
+}
+
 enum NeedsYouCount {
   static func newItems(_ value: JSONValue) -> Int? {
     value["needs_you_new"]?.intValue.map { max($0, 0) }
+  }
+
+  static func reading(_ value: JSONValue) -> NeedsYouCountReading? {
+    guard let count = newItems(value) else { return nil }
+    let asOf = value["needs_you_new_as_of"]?.intValue.flatMap { $0 > 0 ? Int64($0) : nil }
+    return NeedsYouCountReading(count: count, asOf: asOf)
   }
 }
 
@@ -90,12 +101,15 @@ enum NeedsYouAction: Equatable {
   ]
   static let webOnlyFragments: Set<String> = ["access-requests"]
 
-  static func of(_ item: NeedsYouItem, api: AgnesAPI) -> NeedsYouAction {
+  static func of(
+    _ item: NeedsYouItem, api: AgnesAPI, classify: ((URL) -> ArtifactLink?)? = nil
+  ) -> NeedsYouAction {
     if let sessionID = item.chatSessionID { return .conversation(sessionID) }
     guard let raw = item.url, let url = api.resolve(raw) else {
       return api.resolve(Vocabulary.Path.inbox).map(NeedsYouAction.web) ?? .unavailable
     }
-    guard !webOnlyKinds.contains(item.kind), let link = ArtifactLink.classify(url, origin: api.origin),
+    guard !webOnlyKinds.contains(item.kind),
+      let link = classify.map({ $0(url) }) ?? ArtifactLink.classify(url, origin: api.origin),
       !webOnlyFragments.contains(link.fragment ?? "")
     else { return .web(url) }
     return .artifact(link, url)
@@ -122,9 +136,13 @@ final class NeedsYouModel {
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var countSerial = 0
 
+  init(knownCount: Int = 0) {
+    count = max(0, knownCount)
+  }
+
   var hasMore: Bool { nextCursor != nil }
 
-  func reload(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+  func reload(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> NeedsYouCountReading? {
     generation += 1
     let current = generation
     loadingMore = false
@@ -159,14 +177,14 @@ final class NeedsYouModel {
     }
   }
 
-  func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> Int? {
+  func refreshCount(api: any NeedsYouBackend, onUnauthorized: () -> Void) async -> NeedsYouCountReading? {
     countSerial += 1
     let current = countSerial
     do {
-      let total = try await api.needsYouNewCount()
-      guard current == countSerial, let total else { return nil }
-      count = total
-      return total
+      let reading = try await api.needsYouNewCountReading()
+      guard current == countSerial, let reading else { return nil }
+      count = reading.count
+      return reading
     } catch APIError.unauthorized {
       guard current == countSerial else { return nil }
       onUnauthorized()

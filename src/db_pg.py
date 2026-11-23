@@ -70,6 +70,22 @@ def compare_column_type(
     return not matches(inspected_type)
 
 
+MIGRATION_OWNED_INDEXES = frozenset(
+    {
+        ("corpus_files", "idx_corpus_files_filename_trgm"),
+        ("corpus_files", "idx_corpus_files_path_trgm"),
+        ("corpus_files", "idx_corpus_files_filename_raw_trgm"),
+    }
+)
+
+
+def include_schema_object(obj: object, name: str | None, type_: str, reflected: bool, compare_to: object) -> bool:
+    if type_ != "index":
+        return True
+    table = getattr(getattr(obj, "table", None), "name", None)
+    return (table, name) not in MIGRATION_OWNED_INDEXES
+
+
 _engine: Optional[sa.Engine] = None
 _session_factory: Optional[sessionmaker] = None
 _lock = threading.Lock()

@@ -17,6 +17,8 @@ struct PushBinding: Codable, Equatable, Sendable {
   func belongs(to session: AuthSession) -> Bool {
     origin == session.origin && tokenID == session.tokenID
   }
+
+  var badgeKey: BadgeKey { BadgeKey(registrationID: id, generation: generation) }
 }
 
 struct PushPayload: Equatable, Sendable {
@@ -38,10 +40,6 @@ struct PushPayload: Equatable, Sendable {
     self.sessionID = sessionID
     self.registrationID = registrationID
     self.generation = generation
-  }
-
-  func matches(_ binding: PushBinding, session: AuthSession) -> Bool {
-    binding.belongs(to: session) && binding.id == registrationID && binding.generation == generation
   }
 }
 
@@ -92,14 +90,65 @@ enum PushRouting {
   }
 }
 
+struct TeardownResult: Equatable, Sendable {
+  let deviceRemoved: Bool
+  let revoked: Bool
+  var retryAfter: TimeInterval?
+
+  init(deviceRemoved: Bool, revoked: Bool, retryAfter: TimeInterval? = nil) {
+    self.deviceRemoved = deviceRemoved
+    self.revoked = revoked
+    self.retryAfter = retryAfter
+  }
+
+  init(confirmed: Bool) {
+    self.init(deviceRemoved: confirmed, revoked: confirmed)
+  }
+
+  var stopsPushes: Bool { deviceRemoved || revoked }
+}
+
 enum PushTeardown {
   static func run(
     deviceID: String?,
     deleteDevice: (String) async throws -> Void,
     revoke: () async throws -> Void
-  ) async -> Bool {
-    if let deviceID { try? await deleteDevice(deviceID) }
-    return (try? await revoke()) != nil
+  ) async -> TeardownResult {
+    var removed = deviceID == nil
+    var retryAfter: TimeInterval?
+    if let deviceID {
+      do {
+        try await deleteDevice(deviceID)
+        removed = true
+      } catch let error as APIError {
+        removed = settles(error)
+        retryAfter = waitHint(error)
+      } catch {
+        removed = false
+      }
+    }
+    do {
+      try await revoke()
+      return TeardownResult(deviceRemoved: removed, revoked: true)
+    } catch let error as APIError {
+      let hint = [waitHint(error), retryAfter].compactMap { $0 }.max()
+      return TeardownResult(deviceRemoved: removed, revoked: settles(error), retryAfter: hint)
+    } catch {
+      return TeardownResult(deviceRemoved: removed, revoked: false, retryAfter: retryAfter)
+    }
+  }
+
+  static func waitHint(_ error: APIError) -> TimeInterval? {
+    guard case .rateLimited(let seconds) = error else { return nil }
+    return seconds.map(TimeInterval.init) ?? 60
+  }
+
+  static func settles(_ error: APIError) -> Bool {
+    switch error {
+    case .unauthorized: true
+    case .server(let status, _, _): status == 404
+    default: false
+    }
   }
 }
 
@@ -108,38 +157,86 @@ struct DeliveredCard: Equatable, Sendable {
   let sessionID: String?
   let requestID: String?
   let kind: String?
+  var registrationID: String? = nil
+  var generation: Int? = nil
 
   init(identifier: String, userInfo: [AnyHashable: Any]) {
     self.identifier = identifier
     sessionID = userInfo["session_id"] as? String
     requestID = userInfo["request_id"] as? String
     kind = userInfo["kind"] as? String
+    registrationID = userInfo["registration_id"] as? String
+    generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
   }
 
-  init(identifier: String, sessionID: String?, requestID: String?, kind: String?) {
+  init(
+    identifier: String, sessionID: String?, requestID: String?, kind: String?, registrationID: String? = nil,
+    generation: Int? = nil
+  ) {
     self.identifier = identifier
     self.sessionID = sessionID
     self.requestID = requestID
     self.kind = kind
+    self.registrationID = registrationID
+    self.generation = generation
+  }
+
+  func belongs(to binding: PushBinding) -> Bool {
+    registrationID == binding.id && generation == binding.generation
+  }
+
+  func predates(_ binding: PushBinding) -> Bool {
+    registrationID == binding.id && (generation ?? 0) < binding.generation
+  }
+
+  func issued(under binding: PushBinding) -> Bool {
+    registrationID == binding.id && (generation ?? 0) <= binding.generation
   }
 }
 
 struct RetractPayload: Equatable, Sendable {
   let requestID: String
   let chatID: String
+  let registrationID: String
+  let generation: Int
 
   init?(userInfo: [AnyHashable: Any]) {
     guard userInfo["agnes_kind"] as? String == "retract",
       let requestID = userInfo["request_id"] as? String, !requestID.isEmpty,
-      let chatID = userInfo["chat_id"] as? String, !chatID.isEmpty
+      let chatID = userInfo["chat_id"] as? String, !chatID.isEmpty,
+      let registrationID = userInfo["registration_id"] as? String, !registrationID.isEmpty,
+      let generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
     else { return nil }
     self.requestID = requestID
     self.chatID = chatID
+    self.registrationID = registrationID
+    self.generation = generation
   }
 
-  init(requestID: String, chatID: String) {
+  init(requestID: String, chatID: String, registrationID: String, generation: Int) {
     self.requestID = requestID
     self.chatID = chatID
+    self.registrationID = registrationID
+    self.generation = generation
+  }
+}
+
+enum BadgeTotal {
+  static func sum(_ counts: [String: Int], accounts: [String]) -> Int {
+    accounts.reduce(0) { total, origin in total + max(0, counts[origin] ?? 0) }
+  }
+
+  static func icon(
+    stored: [BadgeRow]?, keys: [String: BadgeKey], counts: [String: Int], accounts: [String]
+  ) -> Int {
+    guard let stored else { return sum(counts, accounts: accounts) }
+    let active = Dictionary(stored.map { ($0.key, $0.count) }, uniquingKeysWith: { first, _ in first })
+    return accounts.reduce(0) { total, origin in
+      for key in [keys[origin], BadgeKey.account(origin)].compactMap({ $0 }) {
+        if let stored = active[key], let count = stored { return total + max(0, count) }
+      }
+      return total + max(0, counts[origin] ?? 0)
+    }
   }
 }
 
@@ -149,7 +246,16 @@ enum Retraction {
 
   static func matching(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
     delivered.filter { card in
-      card.requestID == retract.requestID && (card.sessionID == nil || card.sessionID == retract.chatID)
+      card.registrationID == retract.registrationID && card.requestID == retract.requestID
+        && (card.sessionID == nil || card.sessionID == retract.chatID)
+    }
+    .map(\.identifier)
+  }
+
+  static func matchingExactly(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
+    delivered.filter { card in
+      card.registrationID == retract.registrationID && card.generation == retract.generation
+        && card.requestID == retract.requestID && card.sessionID == retract.chatID
     }
     .map(\.identifier)
   }

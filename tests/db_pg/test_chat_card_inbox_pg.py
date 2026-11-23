@@ -84,7 +84,9 @@ def _items(env, section: str, who: str = "analyst_h") -> list[dict]:
 
 
 def _counts(env, who: str = "analyst_h") -> dict:
-    return env["c"].get(f"{_BASE}/unread-count", headers=env[who]).json()
+    counts = env["c"].get(f"{_BASE}/unread-count", headers=env[who]).json()
+    counts.pop("needs_you_new_as_of")
+    return counts
 
 
 def _past_grace() -> None:

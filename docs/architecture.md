@@ -909,7 +909,17 @@ answering cards and the first-answer rule work with the switch off.
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
    recipient's `needs_you_new`, read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes
-   out without a badge. The retract carries no badge.
+   out without a badge. Every alert also sets `aps.mutable-content: 1` and
+   carries the same count at the top level as `agnes_badge`, with
+   `agnes_badge_as_of`, the database statement time in epoch milliseconds of
+   the query that counted it (`statement_timestamp()` in the same `SELECT`), so
+   an app signed in to several servers can keep the newest count per server and
+   show their sum; when the count read fails, both fields are left out.
+   `GET /api/notifications/unread-count` returns the same value as
+   `needs_you_new_as_of`. The retract carries no badge fields:
+   its send is queued independently of the Inbox resolution and could read the
+   count before that resolution is written, so the app reconciles the count
+   when it becomes active.
 3. *Answer from any surface.* A person's answer reaches
    `ChatManager.deliver_approval_decision` or `deliver_question_answer`, from
    the chat WebSocket or from `POST /api/v1/sessions/{session_id}/approvals/{request_id}`
@@ -1798,6 +1808,34 @@ own namespace, so nothing else is affected). Deleting the app itself does
 (`DELETE /api/data-apps/{slug}/tables/{table}`), and an admin can also purge
 an orphaned declaration (the app row already gone) once there is no owner
 left to authorize against.
+
+### Agent access to data apps
+
+Behind the `agent_data_app_access` rollout switch, an agent reads what a hosted app shows and
+may write through it, without opening its web page. The app's owner (or an Admin who reaches
+it) turns agent access on per app, chooses every agent or a list of agents, and syncs the app's
+description: `agnes-config/views.json` read at the app's deployed version (`deployed_sha`), with
+`about`, `metrics`, `charts`, `tabs`, read-only `views` and `actions`. The state lives in
+`data_app_agent_access`.
+
+- **Reads** run a declared view through the catalog query path
+  (`POST /api/data-apps/{slug}/views/{view}/read`) as the principal the caller acts as: the
+  person who asked, or the agent's owner for a schedule; the app's data identity picks whose
+  reach applies (`owner`, `viewer`, `service_account`), always intersected with the agent's own
+  scope (`resolve_acting_identity`; the rule is in [`agents.md`](agents.md)).
+- **Writes** call a declared action (`POST /api/data-apps/{slug}/actions/{action}/call`): Agnes
+  calls the app's container itself with a signed `X-Agnes-Viewer` assertion for the person and
+  the identity headers the app declares in `identity_headers`, filled from the verified identity
+  and repeated in the assertion's `hdr` claim so the app can verify them. An agent can set none
+  of them. Only an app that runs in a container Agnes runs is reachable this way; an app behind
+  another platform's proxy needs that proxy to accept a verified person from Agnes first.
+- Surfaces: REST, `agnes app agent-info | agent-access | views | actions`, and the MCP tools
+  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
+  Every read and call is audited without rows, parameters or answers.
+
+An app opens inside Agnes at `/apps/view/{slug}` (switch `data_app_in_agnes_view`), where an
+Ask bar answers a question from a chat that reads the app through these views, and a person
+can pin an app or a tab to the left menu (switch `app_nav_pins`).
 
 ### App-owned files
 

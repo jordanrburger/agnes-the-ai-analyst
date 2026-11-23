@@ -5,6 +5,7 @@ import UIKit
 struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
+  var revision: Int? = nil
   @State private var path: [ArtifactRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
@@ -36,16 +37,16 @@ struct NeedsYouView: View {
     }
     .environment(\.pushArtifact) { route in path.append(route) }
     .tint(Paper.action)
-    .onAppear { app.setNeedsYouListShowing(path.isEmpty) }
+    .onAppear { app.setNeedsYouListShowing(path.isEmpty, revision: revision) }
     .onChange(of: path.isEmpty) { _, empty in
-      app.setNeedsYouListShowing(empty)
+      app.setNeedsYouListShowing(empty, revision: revision)
       if empty { Task { await app.needsYouListShownAgain(afterSheet: false) } }
     }
     .onChange(of: app.push.explainerVisible) { _, visible in
       if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
     }
     .onDisappear {
-      app.setNeedsYouListShowing(false)
+      app.setNeedsYouListShowing(false, revision: revision)
       opener.cancel()
     }
   }
@@ -88,15 +89,15 @@ struct NeedsYouView: View {
 
   private func opensInSafari(_ item: NeedsYouItem) -> Bool {
     guard let api = app.api else { return true }
-    if case .web = NeedsYouAction.of(item, api: api) { return true }
+    if case .web = NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) { return true }
     return false
   }
 
   private func act(on item: NeedsYouItem) {
     guard let api = app.api else { return }
-    switch NeedsYouAction.of(item, api: api) {
-    case .artifact(let link, let url):
-      opener.open(link, url: url, app: app) { route in path.append(route) }
+    switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
+    case .artifact(_, let url):
+      opener.open(url, app: app) { route in path.append(route) }
     case .web(let url):
       UIApplication.shared.open(url)
     case .conversation(let sessionID):
