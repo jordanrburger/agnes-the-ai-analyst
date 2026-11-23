@@ -45,7 +45,7 @@ export const useDiscussSubject = ({
   const discuss = isArtifactBound(row)
   const legacy = row?.artifact_chat?.bound === true && !discuss
   const subject = row?.subject?.kind === 'artifact' ? row.subject : null
-  const listedSubject = row?.subject ?? createdSubject
+  const listedSubject = row ? row.subject : createdSubject
   const dataAppSubject = listedSubject?.kind === 'data_app' ? listedSubject : null
   const pinVersion = pinned && pinned.chatId === chatId ? pinned.version : null
   const publishedFor = published && published.chatId === chatId ? published.version : null

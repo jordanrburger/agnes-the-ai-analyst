@@ -888,12 +888,17 @@ export const ChatPage = ({
     selection: composerContext.selection,
     setSelection: composerContext.setSelection,
   })
+  const createdSubject = useQuery<SessionRow['subject'] | undefined>({
+    queryKey: ['chat', 'created-subject', chatId],
+    queryFn: () => undefined,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  })
   const discuss = useDiscussSubject({
     chatId,
     row,
-    createdSubject: chatId
-      ? queryClient.getQueryData<SessionRow['subject']>(['chat', 'created-subject', chatId])
-      : undefined,
+    createdSubject: createdSubject.data,
     readerOrigin,
     dock,
     sidePane,
