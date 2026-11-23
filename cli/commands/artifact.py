@@ -1226,6 +1226,8 @@ def list_artifacts(
         if best.get("page_id"):
             typer.echo(f"{'':<25}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
         address = _section_address(best)
+        if best.get("section_id") and best.get("page_title") and best.get("page_id"):
+            address += f"  [page {best['page_id']}]"
         if best.get("heading") or address:
             heading = " ".join(str(best.get("heading") or "").split())[:100]
             typer.echo(f"{'':<25}section: {heading}{address}")

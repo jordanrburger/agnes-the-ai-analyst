@@ -627,3 +627,24 @@ def test_the_search_gate_gives_the_same_answer_as_the_section_read_gate(state_ba
     assert got[("granted_agent", "home")] == (True, True)
     assert got[("plain_agent", "home")] == (False, False)
     assert got[("outside_agent", "home")] == (False, False)
+
+
+def test_a_withheld_admin_gets_the_same_search_answer_as_the_section_read_gate(
+    state_backend, seeded_app_both, switches, super_admin_on
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts.pages import resolve_page
+    from src.artifacts.section_access import may_address_many, may_address_sections
+    from src.artifacts.service import service
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _publish(c, owner, DOC)
+    svc = service()
+    artifact = svc.repo.get(aid)
+    home = resolve_page(artifact, "home")
+    admin = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
+
+    assert may_address_many(svc, admin, [(artifact, home, None)]) == [True]
+    super_admin_on(["root@test.com"])
+
+    assert [may_address_sections(svc, admin, artifact, home)] == may_address_many(svc, admin, [(artifact, home, None)])
