@@ -761,8 +761,8 @@ export function ShareDialog({
                 {checkFailed && (
                   <p
                     role="status"
-                    className="tw:mt-0 tw:mb-4 tw:text-xs"
-                    style={{ color: C.textSecondary }}
+                    className="tw:text-xs"
+                    style={{ color: C.textSecondary, margin: '0 0 16px' }}
                   >
                     We couldn't check who will see the live data. Saving checks it and tells you who
                     was left out.
