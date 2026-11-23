@@ -2671,7 +2671,7 @@ Page id.
 
 **Response.** `{level, source: {artifact_id, page_id, heading}, index: {status, reason,
 partial}, data: [...], has_more: false, next_cursor: null}`; each item `{artifact_id, title,
-page_id, page_title, score, matched, already_linked, pairs}` with up to three pairs
+page_id, page_title, score, matched, already_linked, pairs, explanation}` with up to three pairs
 `{source_heading, source_page_id, heading, page_id, snippet, open}` (`page_id` null for
 the home document, `snippet` the section's plain text, 240 characters). `already_linked`
 says whether a reference or related link joins the two artifacts. `open` names the read
@@ -2684,6 +2684,28 @@ readable, same head, Page version and generation); a result with any section tha
 dropped. The source's index stamp and its rows are read in one repeatable-read transaction,
 so the source is always one consistent snapshot; during a concurrent edit that can be the
 version just before it, and the targets are still revalidated before the response.
+
+**Explanation.** Each item carries `explanation: {coverage_pct, top_pair: {source_heading,
+heading}, shared_terms, sentence}`, computed without a model and only for returned items.
+`coverage_pct` is `round(score * 100)` (at the section level the section's similarity).
+`top_pair` holds the last part of the heading paths of the best pair (empty without a
+heading). `shared_terms` are up to six lower-case words and two-word phrases found in both
+the source and the target texts of every pair the result's score and eligibility rest on (each
+source section's best match, the two witness pairs and the pairs shown, so more than the three
+pairs listed): the full stored section texts (not the snippet), already loaded for the source and
+for the hydration check of those contributors, so no other text is read and only sections that
+passed the caller's read predicate count. Texts and the title, Page title and heading labels are
+normalized to Unicode NFC and case-folded before they are split into words, so a composed and a
+decomposed `příčina` are one word. Stopwords (a short built-in English and Czech list), tokens
+under three characters, pure numbers, link targets and any word of either side's title, Page
+title or heading path are left out. A term ranks by the smaller of its two counts, then
+alphabetically. A single word is left out when a shared two-word phrase that contains it has the
+same count, since the phrase already says it (`consumer lag` without `consumer` and `lag`); with
+a higher count of its own the word stays next to the phrase. `sentence` is one English sentence built
+only from those three fields (`Covers 62% of this document; strongest match: "Root cause" and
+"Downstream write pressure"; shared terms: warehouse, backfill.`; at the section level
+`Matches this section at 81%; ...`); agents read it, and a UI may render its own text from the
+fields.
 
 **Statuses.** `ok`; `not_configured` (no embedding model); `pending` (the source is not
 indexed at its current head, Pages and model, the vector index is not ready, or the

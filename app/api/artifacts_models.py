@@ -1723,6 +1723,23 @@ class ArtifactNearbyPair(_Out):
     open: ArtifactNearbyOpen
 
 
+class ArtifactNearbyTopPair(_Out):
+    source_heading: str = Field(description="Last part of the source section's heading path; empty without one.")
+    heading: str = Field(description="Last part of the result section's heading path; empty without one.")
+
+
+class ArtifactNearbyExplanation(_Out):
+    coverage_pct: int = Field(
+        description="The score as a whole percentage, 0 to 100; at section level the section similarity."
+    )
+    top_pair: ArtifactNearbyTopPair | None = Field(default=None, description="The strongest matched pair.")
+    shared_terms: list[str] = Field(
+        description="Up to 6 lower-case words or two-word phrases found in both sides of the matched pairs, "
+        "excluding stopwords, numbers and words of the titles and headings, most frequent first; may be empty."
+    )
+    sentence: str = Field(description="One English sentence built from the three fields above.")
+
+
 class ArtifactNearbyItem(_Out):
     artifact_id: str
     title: str
@@ -1735,6 +1752,9 @@ class ArtifactNearbyItem(_Out):
     matched: int = Field(description="How many source sections found a close section in the result.")
     already_linked: bool = Field(description="A reference or related link already joins the two artifacts.")
     pairs: list[ArtifactNearbyPair]
+    explanation: ArtifactNearbyExplanation = Field(
+        description="Why the result is close, computed from the matched sections without calling a model."
+    )
 
 
 class ArtifactNearbySource(_Out):

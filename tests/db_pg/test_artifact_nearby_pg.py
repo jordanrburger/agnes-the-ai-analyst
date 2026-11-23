@@ -498,6 +498,15 @@ def test_nearby_compares_only_what_each_caller_may_read(state_backend, seeded_ap
     pair = item["pairs"][0]
     assert pair["open"] == {"tool": "artifact_read", "artifact_id": shared}
     assert "beta" in pair["snippet"] and pair["source_page_id"] is None and pair["page_id"] is None
+    why = item["explanation"]
+    assert why["coverage_pct"] == 80
+    assert why["top_pair"] == {
+        "source_heading": pair["source_heading"].split(" > ")[-1],
+        "heading": pair["heading"].split(" > ")[-1],
+    }
+    assert "document" in why["shared_terms"] and len(why["shared_terms"]) <= 6
+    assert not {"field", "guide", "open", "notes", "the", "alpha", "beta"} & set(why["shared_terms"])
+    assert why["sentence"].startswith("Covers 80% of this document; strongest match: ")
     assert "Private notes" not in str(theirs)
 
     assert _nearby(c, other, private_source).status_code == 404

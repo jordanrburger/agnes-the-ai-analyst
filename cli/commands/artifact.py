@@ -2828,6 +2828,9 @@ def nearby(
         typer.echo(
             f"{item.get('score', 0):.2f}  {item.get('artifact_id', ''):<24} {item.get('title', '')}{where}{linked}"
         )
+        sentence = (item.get("explanation") or {}).get("sentence")
+        if sentence:
+            typer.echo(f"      {sentence}")
         for pair in item.get("pairs") or []:
             source = pair.get("source_heading") or "(no heading)"
             target = pair.get("heading") or "(no heading)"

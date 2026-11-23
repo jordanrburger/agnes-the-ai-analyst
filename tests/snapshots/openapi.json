@@ -21698,6 +21698,46 @@
         "title": "ArtifactMentionablePerson",
         "type": "object"
       },
+      "ArtifactNearbyExplanation": {
+        "properties": {
+          "coverage_pct": {
+            "description": "The score as a whole percentage, 0 to 100; at section level the section similarity.",
+            "title": "Coverage Pct",
+            "type": "integer"
+          },
+          "sentence": {
+            "description": "One English sentence built from the three fields above.",
+            "title": "Sentence",
+            "type": "string"
+          },
+          "shared_terms": {
+            "description": "Up to 6 lower-case words or two-word phrases found in both sides of the matched pairs, excluding stopwords, numbers and words of the titles and headings, most frequent first; may be empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Terms",
+            "type": "array"
+          },
+          "top_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactNearbyTopPair"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The strongest matched pair."
+          }
+        },
+        "required": [
+          "coverage_pct",
+          "shared_terms",
+          "sentence"
+        ],
+        "title": "ArtifactNearbyExplanation",
+        "type": "object"
+      },
       "ArtifactNearbyIndex": {
         "properties": {
           "partial": {
@@ -21747,6 +21787,10 @@
           "artifact_id": {
             "title": "Artifact Id",
             "type": "string"
+          },
+          "explanation": {
+            "$ref": "#/components/schemas/ArtifactNearbyExplanation",
+            "description": "Why the result is close, computed from the matched sections without calling a model."
           },
           "matched": {
             "description": "How many source sections found a close section in the result.",
@@ -21799,7 +21843,8 @@
           "score",
           "matched",
           "already_linked",
-          "pairs"
+          "pairs",
+          "explanation"
         ],
         "title": "ArtifactNearbyItem",
         "type": "object"
@@ -21987,6 +22032,26 @@
           "artifact_id"
         ],
         "title": "ArtifactNearbySource",
+        "type": "object"
+      },
+      "ArtifactNearbyTopPair": {
+        "properties": {
+          "heading": {
+            "description": "Last part of the result section's heading path; empty without one.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "source_heading": {
+            "description": "Last part of the source section's heading path; empty without one.",
+            "title": "Source Heading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_heading",
+          "heading"
+        ],
+        "title": "ArtifactNearbyTopPair",
         "type": "object"
       },
       "ArtifactNotice": {

@@ -39,7 +39,10 @@ one covers, weighted by how long each section is. It is not a check for
 duplicates, and it is one-way: artifact A can cover most of B while B covers
 only a little of A. Under each result are up to three pairs of matching
 sections, your heading first and then theirs, with the start of
-their text. "(linked)" means the two are already joined by a link or a related
+their text. A sentence under each result says why it is close: how much it
+covers, the strongest matching pair of headings, and words both texts use, such
+as "Covers 62% of this document; strongest match: "Root cause" and "Downstream
+write pressure"; shared terms: warehouse, backfill." "(linked)" means the two are already joined by a link or a related
 link.
 
 Only artifacts you can open are compared, and your artifact itself never

@@ -30915,6 +30915,12 @@ export interface components {
             name?: string | null;
             user_id: string;
         };
+        ArtifactNearbyExplanation: {
+            coverage_pct: number;
+            sentence: string;
+            shared_terms: string[];
+            top_pair?: components["schemas"]["ArtifactNearbyTopPair"] | null;
+        };
         ArtifactNearbyIndex: {
             partial: boolean;
             reason?: string | null;
@@ -30923,6 +30929,7 @@ export interface components {
         ArtifactNearbyItem: {
             already_linked: boolean;
             artifact_id: string;
+            explanation: components["schemas"]["ArtifactNearbyExplanation"];
             matched: number;
             page_id?: string | null;
             page_title?: string | null;
@@ -30956,6 +30963,10 @@ export interface components {
             artifact_id: string;
             heading?: string | null;
             page_id?: string | null;
+        };
+        ArtifactNearbyTopPair: {
+            heading: string;
+            source_heading: string;
         };
         ArtifactNotice: {
             code: string;

@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import sqlalchemy as sa
 
+from src.artifacts.nearby_explanation import explanation
 from src.artifacts.search_models import deadline_ms, embeddings_config, nearby_min_score
 from src.artifacts.search_sections import HEADING_SEPARATOR, WINDOW_CHARS, section_body
 from src.artifacts.sections import OK as OUTLINE_OK
@@ -99,6 +100,7 @@ class Scored:
     matched: int
     pairs: tuple[Match, ...]
     contributors: tuple[Target, ...] = ()
+    contributing: tuple[Match, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,8 @@ class SourceSection:
     heading: str
     chars: int
     vector: tuple[float, ...]
+    text: str = ""
+    prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -192,12 +196,14 @@ def score(
         used_sources.add(m.source)
         used_targets.add(m.target)
         pairs.append(m)
-    contributors = {m.target for m in (*best.values(), *witness, *pairs[:MAX_PAIRS])}
+    contributing = tuple(dict.fromkeys((*best.values(), *witness, *pairs[:MAX_PAIRS])))
+    contributors = {m.target for m in contributing}
     return Scored(
         score=value,
         matched=len(best),
         pairs=tuple(pairs),
         contributors=tuple(sorted(contributors, key=lambda t: (t.artifact_id, t.page_id, t.ordinal))),
+        contributing=contributing,
     )
 
 
@@ -297,6 +303,8 @@ def select_sources(
             heading=row["heading_path"],
             chars=chars,
             vector=tuple(float(v) for v in row["embedding"]),
+            text=section_body(row["text"], row["heading_path"], _prefix(title, row["page_id"], row.get("page_title"))),
+            prefix=_prefix(title, row["page_id"], row.get("page_title")),
         )
         for index, (row, chars) in enumerate(spread_sources(picked, max(1, int(max_sources))))
     ]
@@ -565,7 +573,7 @@ def _ranked(
             if per_artifact[m.target.artifact_id] >= SECTIONS_PER_ARTIFACT:
                 continue
             per_artifact[m.target.artifact_id] += 1
-            out.append((m.target.artifact_id, m.target.page_id or None, Scored(m.sim, 1, (m,), (m.target,))))
+            out.append((m.target.artifact_id, m.target.page_id or None, Scored(m.sim, 1, (m,), (m.target,), (m,))))
         return out
     weights = {s.index: weight(s.chars) for s in sources}
     scored = []
@@ -592,6 +600,34 @@ def _open(target: Target, outlines: Mapping[tuple[str, int], Mapping[str, Any]])
         "page_id": target.page_id,
         "section_id": section,
     }
+
+
+def explain(
+    result: Scored,
+    by_source: Mapping[int, SourceSection],
+    by_target: Mapping[tuple[str, str, int], Mapping[str, Any]],
+    *,
+    section_level: bool,
+) -> dict[str, Any]:
+    source_texts: dict[int, str] = {}
+    target_texts: dict[Target, str] = {}
+    labels: list[str] = []
+    for m in result.contributing or result.pairs:
+        row = by_target[(m.target.artifact_id, m.target.page_id, m.target.ordinal)]
+        source = by_source[m.source]
+        prefix = _prefix(row["title"], row["page_id"], row["page_title"])
+        target_texts[m.target] = section_body(row["text"], row["heading_path"], prefix)
+        source_texts[m.source] = source.text
+        labels += [prefix, row["heading_path"] or "", source.prefix, source.heading]
+    best = result.pairs[0] if result.pairs else None
+    return explanation(
+        result.score,
+        (by_source[best.source].heading, best.target.heading) if best is not None else None,
+        list(source_texts.values()),
+        list(target_texts.values()),
+        labels,
+        section_level=section_level,
+    )
 
 
 def _hydrated(
@@ -634,6 +670,7 @@ def _hydrated(
     by_source = {s.index: s for s in sources}
     out = []
     for artifact_id, page_id, result in kept:
+        req.check()
         pairs = []
         title = ""
         page_title = None
@@ -664,6 +701,7 @@ def _hydrated(
                 "matched": int(result.matched),
                 "already_linked": artifact_id in linked,
                 "pairs": pairs,
+                "explanation": explain(result, by_source, by_target, section_level=req.level == SECTION),
             }
         )
     return out

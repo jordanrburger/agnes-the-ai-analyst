@@ -18674,7 +18674,11 @@ def register_foundation_tools(
         "partial"}, "data": [{"artifact_id", "title", "page_id",
         "page_title", "score", "matched", "already_linked", "pairs":
         [{"source_heading", "source_page_id", "heading", "page_id",
-        "snippet", "open"}]}], "has_more", "next_cursor"}``. Any status but
+        "snippet", "open"}], "explanation": {"coverage_pct", "top_pair":
+        {"source_heading", "heading"}, "shared_terms", "sentence"}}],
+        "has_more", "next_cursor"}``. ``explanation.sentence`` says in one
+        line why a result is close (coverage, strongest pair of headings,
+        words both texts use); ``shared_terms`` may be empty. Any status but
         ``ok`` (``not_configured``, ``pending``, ``model_changed``,
         ``not_indexable``, ``deadline``, ``unavailable``) has empty ``data``
         and says why in ``reason``. Each pair's ``open`` names the next call:
