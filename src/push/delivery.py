@@ -101,7 +101,8 @@ def _clip(text: str, limit: int) -> str:
         cut = cut.rsplit(" ", 1)[0]
     else:
         cut = collapsed[: _grapheme_end(collapsed, limit - 1)]
-    return cut.rstrip() + "\u2026"
+    cut = cut.rstrip()
+    return cut + "\u2026" if cut else ""
 
 
 def _extends_grapheme(ch: str) -> bool:

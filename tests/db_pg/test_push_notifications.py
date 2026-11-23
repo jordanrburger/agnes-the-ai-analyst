@@ -390,6 +390,14 @@ def test_the_alert_body_names_the_conversation_when_it_has_a_title(pg_only, stor
     body = json.loads(apns_calls.calls[1].content)
     assert body["aps"]["alert"]["body"] == "Needs your approval"
 
+    unclippable = _session_for("analyst@test.com")
+    chat_session_repo().set_title(unclippable, "\u0301" * 100)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, unclippable, "turn-2")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == unclippable]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[2].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
+
 
 @pytest.mark.parametrize("failure", ["raises", "unresolved"])
 def test_a_failed_agent_name_lookup_keeps_the_conversation_title(pg_only, store_key, apns_calls, monkeypatch, failure):
