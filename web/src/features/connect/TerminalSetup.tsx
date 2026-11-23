@@ -94,6 +94,7 @@ function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> 
     } catch (err) {
       setError(`Couldn't mark you as set up: ${errorDetail(err)}.`)
       setMarking(false)
+      setConfirm(false)
     }
   }
   return (
