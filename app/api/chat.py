@@ -612,6 +612,14 @@ async def create_session(
             status_code=400,
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
+    if body.profile == DATA_APP_ASK_SLUG:
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled():
+            raise HTTPException(
+                status_code=404,
+                detail={"kind": "data_app_ask_disabled", "hint": "agent_data_app_access is off"},
+            )
     if body.profile == ARTIFACT_COMPANION_SLUG:
         raise HTTPException(
             status_code=410,
@@ -2384,6 +2392,10 @@ def get_follow_up_suggestion(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    from app.instance_config import get_agent_data_app_access_enabled
+
+    if getattr(s, "profile", None) != DATA_APP_ASK_SLUG or not get_agent_data_app_access_enabled():
+        return {"suggestion": None}
     tail = repo.list_recent_messages(chat_id, limit=_TURN_STATUS_TAIL)
     answer = next((m.content for m in tail if m.role == "assistant" and (m.content or "").strip()), "")
     return {"suggestion": suggest_follow_up(answer, user.get("id"))}

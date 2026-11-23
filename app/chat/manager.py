@@ -12115,6 +12115,10 @@ class ChatManager:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
         if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id or live.profile != DATA_APP_ASK_SLUG:
             return None
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled():
+            return None
         if str(frame.get("request_id") or "") in live.critical_approvals:
             return None
         try:

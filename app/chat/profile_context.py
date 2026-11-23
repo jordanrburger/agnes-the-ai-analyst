@@ -529,6 +529,10 @@ def profile_subject_summary(
     ):
         return None
     if profile == DATA_APP_ASK_SLUG:
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled():
+            return None
         return _data_app_ask_subject_summary(subject, user)
     if profile == DATA_APP_DISCUSS_SLUG:
         return _data_app_subject_summary(subject, user)
