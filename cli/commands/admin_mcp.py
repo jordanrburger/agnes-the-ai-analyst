@@ -1417,8 +1417,9 @@ def tool_update(
         None,
         "--read-only/--no-read-only",
         help=(
-            "Mark the tool read-only, so chat and workflows may call it without an approval, or take the mark "
-            "back while the tool stays non-mutating. A mutating tool cannot be marked. Omit to leave it unchanged."
+            "Mark the tool read-only, so chat may call it without an approval card and a workflow may read with it, "
+            "or take the mark back while the tool stays non-mutating. A mutating tool cannot be marked. "
+            "Needs a server that returns the mark. Omit to leave it unchanged."
         ),
     ),
     enabled: bool | None = typer.Option(
@@ -1477,10 +1478,34 @@ def tool_update(
         raise typer.Exit(2)
     from urllib.parse import quote
 
-    resp = api_put(f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}", json=payload)
+    path = f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}"
+    if read_only is not None:
+        _require_read_only_mark_support(path)
+    resp = api_put(path, json=payload)
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Updated tool {tool_id}: {', '.join(sorted(payload))}")
+
+
+def _require_read_only_mark_support(path: str) -> None:
+    """Stop before the update when the server does not know ``admin_read_only``.
+
+    A server from before the field ignores it in the request and still answers
+    200, so the command would report a mark it never changed, and would apply
+    the other fields of the same command under the old rules. The tool detail
+    of such a server has no ``admin_read_only`` key.
+    """
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if not isinstance(body, dict) or "admin_read_only" not in body:
+        typer.echo(
+            "This server does not support --read-only/--no-read-only yet: its tool detail has no "
+            "admin_read_only field. Nothing was changed. Upgrade the server and run the command again.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @tool_app.command("delete")

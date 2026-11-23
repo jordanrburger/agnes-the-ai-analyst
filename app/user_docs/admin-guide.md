@@ -537,7 +537,11 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--no-mutating` or `--read-only` here: the read-only flag a tool gets when it is registered
   comes from the connected server and does not count. `--no-read-only` takes
   your mark back without making the tool mutating, so it stays available to
-  everyone it is granted to and asks for an approval again. A tool that can
+  everyone it is granted to. Chat on the `claude-code` and `copilot` harnesses
+  then asks for an approval again, and a workflow can no longer read with the
+  tool: a workflow that was activated while the tool was marked stops until you
+  mark the tool again and activate the workflow again. Chat on the kai engine
+  follows `--mutating` only and does not change. A tool that can
   change data cannot be marked read-only. `agnes admin mcp tool list` shows
   the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
   backend.

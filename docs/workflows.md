@@ -251,7 +251,7 @@ calls it; the closed registry above stays for the named contracts, and these two
   `PUT /api/admin/mcp-tools/{id}` with `mutating: false` or `admin_read_only: true`
   (`agnes admin mcp tool update <tool_id> --no-mutating` or `--read-only`) records `tool_registry.admin_read_only`,
   and the tool must still be `mutating` false. `admin_read_only: false` (`--no-read-only`) takes the mark back and
-  leaves the tool non-mutating. `readOnlyHint` from the
+  leaves the tool non-mutating; a workflow activated while the tool was marked then stops with `tool_changed`. `readOnlyHint` from the
   server is not trusted, and neither is the `mutating` false that registration copies from it. `tool.read` on any
   other tool is red in readiness (`tool_not_readable`, naming the command) and refused at run time; such a tool is a
   change: `tool.write`, an approval, simulated in a test run and a disclosure destination. A read also needs the tool
