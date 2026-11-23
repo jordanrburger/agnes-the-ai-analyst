@@ -820,3 +820,149 @@ def test_upload_response_signals_a_content_change_purge(pg_engine_at_head, monke
     assert replaced.status_code == 201, replaced.text
     assert replaced.json()[0]["file_id"] == file_id, "the row id is preserved — §6"
     assert replaced.json()[0]["claims_purged"] == 1
+
+
+def _add_synced_or_manual_file(pg_repos, corpus_id: str, name: str, *, origin: str = "sharepoint"):
+    from app.api.collections import _upsert_corpus_file
+    from src.file_storage import store_corpus_bytes
+
+    stored = store_corpus_bytes(corpus_id, f"{name}.md", f"text of {name}".encode())
+    file_id, _, _ = _upsert_corpus_file(
+        corpus_id,
+        path=f"docs/{name}.md",
+        stable_id=f"graph:{name}",
+        source_doc_id=None,
+        source_sha256_meta=None,
+        filename=f"{name}.md",
+        sha256=stored.sha256,
+        file_type="md",
+        size_bytes=stored.size_bytes,
+        storage_path=stored.storage_path,
+        sources_repo=pg_repos.corpus_file_sources_repo(),
+        sp_origin=origin,
+    )
+    return file_id, stored.storage_path
+
+
+def _add_second_collection(pg_engine_at_head, collection_id: str) -> None:
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, 'u')"),
+            {"id": collection_id, "slug": collection_id, "name": collection_id},
+        )
+
+
+def test_purging_a_collection_removes_its_text_blobs_and_graph_facts(pg_repos_facts, pg_engine_at_head):
+    from connectors.sharepoint.site_registration import purge_collection_files
+    from src.repositories.graph_pg import GraphPgRepository
+
+    _add_second_collection(pg_engine_at_head, "col_other")
+    repo = GraphPgRepository(pg_engine_at_head)
+    doomed_file, doomed_blob = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "a")
+    doomed_fact = _seed_claim_on(repo, file_id=doomed_file, natural_key="engagement:a", sha="x", quote="Gone.")
+    kept_file, kept_blob = _add_synced_or_manual_file(pg_repos_facts, "col_other", "b")
+    kept_fact = _seed_claim_on(repo, file_id=kept_file, natural_key="engagement:b", sha="x", quote="Kept.")
+
+    assert purge_collection_files(CORPUS_ID, trigger="test") == 1
+
+    files = pg_repos_facts.corpus_files_repo()
+    assert files.get(doomed_file) is None
+    assert not Path(doomed_blob).exists()
+    assert not _node_exists(pg_engine_at_head, doomed_fact)
+    assert files.get(kept_file) is not None
+    assert Path(kept_blob).exists()
+    assert _node_exists(pg_engine_at_head, kept_fact)
+
+
+def test_a_sharepoint_only_purge_leaves_the_files_somebody_uploaded_by_hand(pg_repos_facts, monkeypatch):
+    from connectors.sharepoint import site_registration
+    from connectors.sharepoint.site_registration import purge_collection_files
+
+    monkeypatch.setattr(site_registration, "_PURGE_BATCH", 2)
+    manual = [
+        _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, f"manual{i}", origin="non_sharepoint") for i in range(3)
+    ]
+    synced, synced_blob = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+
+    assert purge_collection_files(CORPUS_ID, trigger="test", sharepoint_only=True) == 1
+
+    files = pg_repos_facts.corpus_files_repo()
+    assert files.get(synced) is None
+    assert not Path(synced_blob).exists()
+    assert all(files.get(file_id) is not None and Path(blob).exists() for file_id, blob in manual)
+
+
+def test_removing_a_connection_retires_a_synced_collection_and_keeps_one_with_a_hand_uploaded_file(
+    pg_repos_facts, pg_engine_at_head
+):
+    from src.sharepoint_access.connection_removal import _release_collections
+
+    _add_second_collection(pg_engine_at_head, "col_other")
+    _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+    _add_synced_or_manual_file(pg_repos_facts, "col_other", "manual", origin="non_sharepoint")
+
+    outcome = _release_collections(
+        "conn-gone", {"scopes": [{"collection_id": CORPUS_ID}, {"collection_id": "col_other"}]}
+    )
+
+    assert outcome == {"retired_collections": [CORPUS_ID], "kept_collections": ["col_other"]}
+
+
+def test_a_pending_purge_does_nothing_once_the_collection_is_routed_or_restored_again(pg_repos_facts):
+    from app.worker.kinds import _purge_released_content
+
+    pg_repos_facts.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    synced, _ = _add_synced_or_manual_file(pg_repos_facts, CORPUS_ID, "synced")
+    files = pg_repos_facts.corpus_files_repo()
+
+    _purge_released_content({"corpus_id": CORPUS_ID}, "all")
+    _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
+    assert files.get(synced) is not None
+
+    pg_repos_facts.source_connections_repo().delete("conn-1")
+    _purge_released_content({"corpus_id": CORPUS_ID}, "sharepoint")
+    assert files.get(synced) is None
+
+
+def test_a_failed_release_puts_the_scope_back_so_the_removal_can_be_retried(pg_repos_facts):
+    from src.sharepoint_access.connection_removal import restore_scope
+
+    scope = {"source_scope_id": "folder-a", "collection_id": CORPUS_ID}
+    connections = pg_repos_facts.source_connections_repo()
+    connections.create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [], "retired_scope_collections": {"folder-a": {"collection_id": CORPUS_ID}}},
+    )
+    pg_repos_facts.file_corpora_repo().soft_delete(CORPUS_ID)
+
+    restore_scope("conn-1", scope, CORPUS_ID)
+
+    config = connections.get("conn-1")["config"]
+    assert config["scopes"] == [scope]
+    assert "folder-a" not in config["retired_scope_collections"]
+    assert pg_repos_facts.file_corpora_repo().get(CORPUS_ID) is not None
+
+
+def test_a_document_write_is_refused_for_a_collection_that_was_released(pg_repos_facts):
+    from src.sharepoint_access.collection_fence import CollectionReleased
+
+    sources = pg_repos_facts.corpus_file_sources_repo()
+    pg_repos_facts.source_connections_repo().create(
+        id="conn-1",
+        name="c",
+        source_type="sharepoint",
+        config={"scopes": [{"source_scope_id": "folder-a", "collection_id": CORPUS_ID}]},
+    )
+    with sources.document_write_lock(CORPUS_ID, "graph:a"):
+        pass
+
+    pg_repos_facts.file_corpora_repo().soft_delete(CORPUS_ID)
+    with pytest.raises(CollectionReleased), sources.document_write_lock(CORPUS_ID, "graph:a"):
+        pass

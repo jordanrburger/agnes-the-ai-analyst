@@ -8,7 +8,6 @@ from src.corporate_memory.scope import ALL
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "memory_group_scoped_knowledge"
 TEAM_SWITCH = "memory_team_hint_scope"
 GROUP_CHECKS_SWITCH = "memory_group_checks"
 TEAM_HINT = "team"
@@ -37,12 +36,6 @@ class AuthorScope:
 
     def receives(self, scope: str) -> bool:
         return scope in (ALL, self.scope)
-
-
-def knowledge_groups_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def team_hint_scope_on() -> bool:
@@ -91,13 +84,7 @@ def _listed_names() -> list[str]:
     return list(dict.fromkeys(name.strip() for name in raw if isinstance(name, str) and name.strip()))
 
 
-def listed_group_names() -> frozenset[str]:
-    return frozenset(_listed_names())
-
-
 def load_knowledge_groups() -> KnowledgeGroups | None:
-    if not knowledge_groups_on():
-        return None
     names = _listed_names()
     if not names:
         return None

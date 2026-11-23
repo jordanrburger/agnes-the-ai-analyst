@@ -95,7 +95,7 @@ def test_a_save_is_read_on_the_next_call_without_a_restart(seeded_app):
     }
     r = seeded_app["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"support": support, "features": {"support_pull_inbound": True}}},
+        json={"sections": {"support": support}},
         headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.text
@@ -191,7 +191,7 @@ def test_a_retry_interval_between_whole_minutes_is_refused(seeded_app, value):
 
 
 @pytest.mark.parametrize(
-    ("key", "value"), [("inbound", "poll"), ("inbound", "pull"), ("pull_interval", 59), ("pull_interval", 90)]
+    ("key", "value"), [("inbound", "poll"), ("pull_interval", 59), ("pull_interval", 90)]
 )
 def test_an_unusable_pull_setting_is_refused(seeded_app, key, value):
     r = _post(seeded_app, {key: value})

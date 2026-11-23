@@ -16,6 +16,7 @@ import type { OverflowMenuItem } from './OverflowMenu'
 import { PageSkeleton } from './PageSkeleton'
 import { RecordBar } from './RecordBar'
 import { SidePanel } from './SidePanel'
+import { useNarrow } from './useNarrow'
 import './ViewerPage.css'
 
 export interface ViewerPanel {
@@ -66,7 +67,7 @@ export interface ViewerPageProps<T> {
   onPresentingChange?: (presenting: boolean) => void
   presentNotes?: (entity: T) => ReactNode
   onPresentKey?: (key: string) => void
-  presentMode?: 'full' | 'inline'
+  presentMode?: 'full' | 'window'
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -108,7 +109,7 @@ function usePresenting(
     }
     let entered = false
     const onFullscreen = () => {
-      if (document.fullscreenElement) entered = true
+      if (document.fullscreenElement === node) entered = true
       else if (entered) exit.current()
     }
     document.addEventListener('keydown', onKeyDown)
@@ -276,9 +277,10 @@ function useWidth(width: Width): ViewerResize {
 }
 
 function PresentHint({ onExit }: { onExit: () => void }) {
+  const touch = useNarrow('(pointer: coarse)')
   return (
     <div className="viewer-page__present-hint">
-      <span>Esc to leave</span>
+      <span>{touch ? 'Exit' : 'Esc to leave'}</span>
       <IconButton label="Leave presentation" variant="invisible" size="icon" onClick={onExit}>
         <X aria-hidden size={16} />
       </IconButton>
@@ -434,9 +436,9 @@ export function ViewerPage<T>({
           className="viewer-page__stage"
           data-presenting={present ? presentMode : undefined}
           tabIndex={present ? -1 : undefined}
-          role={full ? 'dialog' : undefined}
-          aria-modal={full || undefined}
-          aria-label={full ? head.title : undefined}
+          role={present ? 'dialog' : undefined}
+          aria-modal={present || undefined}
+          aria-label={present ? head.title : undefined}
         >
           {present
             ? presented && <div className="viewer-page__banners">{presented}</div>
@@ -521,7 +523,13 @@ export function ViewerLeadPanel({
       aria-label={label}
       style={resize ? ({ '--viewer-lead-width': `${resize.px}px` } as CSSProperties) : undefined}
     >
-      <SidePanel docked open onOpenChange={(open) => !open && onClose()} title={label}>
+      <SidePanel
+        docked
+        open
+        closable={false}
+        onOpenChange={(open) => !open && onClose()}
+        title={label}
+      >
         {children}
       </SidePanel>
       {resize?.handle(`Resize ${label}`)}

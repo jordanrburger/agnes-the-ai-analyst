@@ -38,6 +38,8 @@ from src.workflows.dsl import (
     NAME_PATTERN,
     RUN_VARIABLES,
     STEP_KIND_KEYS,
+    STEP_TITLE_MAX,
+    TRIGGER_KINDS,
     workflow_json_schema,
 )
 from src.workflows.expressions import (
@@ -107,6 +109,15 @@ PHONE_DISCLOSURE_PAIRS = frozenset({("linear_project", "phone")})
 REPLY_DISCLOSURE_PAIRS = frozenset({("email_reply", "slack_channel"), ("email_reply", "artifact")})
 
 
+def role_binding_problem(value: Any) -> str | None:
+    from src.people import roles
+    from src.people import switch as people_switch
+
+    if not people_switch.people_enabled():
+        return "role bindings need the People section, which is switched off on this instance"
+    return roles.syntax_problem(value)
+
+
 def phone_calls_enabled() -> bool:
     from app.switches import switch_value
     from src.workflows import contracts as contract_registry
@@ -152,6 +163,7 @@ class ValidationContext:
     policy: ExecutionPolicy | None = None
     resolve_workflow: Callable[[str, str], ResolvedWorkflow | None] | None = None
     resolve_agent_profile: Callable[..., dict[str, Any] | None] | None = None
+    resolve_job_params: Callable[[str, str], tuple[bool, dict[str, Any] | None]] | None = None
     owner_user_id: str | None = None
     artifact_id: str | None = None
     instance_only: bool = False
@@ -211,12 +223,41 @@ def _children(body: dict[str, Any]):
 
 
 CONNECTION_SOURCE = "connection"
-UNCHECKED_SOURCES = {web_sources.SOURCE_KIND: "web pages", CONNECTION_SOURCE: "a connection's tools"}
+PHONE_SOURCE = "phone_call"
+TRIGGER_SOURCES = {"webhook": "webhook", "event": "jira_event"}
+OUTSIDE_AGNES_READS = frozenset({web_sources.FETCH, "email.find_replies"})
+OUTSIDE_SOURCES = {
+    web_sources.SOURCE_KIND: "web pages",
+    CONNECTION_SOURCE: "answers of a connection's tools",
+    "linear_project": "Linear issues and comments",
+    "email_reply": "email replies",
+    PHONE_SOURCE: "what people said on a phone call",
+    "webhook": "the webhook payload that started the run",
+    "jira_event": "the Jira event that started the run",
+}
 
 
-def source_kind(name: str) -> str | None:
+def outside_source(name: str) -> str | None:
     contract = contract_registry.get_contract(name)
-    return contract.source_label if contract is not None and contract.effect == "read" else None
+    if contract is None:
+        return None
+    if contract.name == PHONE_CONTRACT:
+        return PHONE_SOURCE
+    if contract.effect != "read" or (contract.provider == "agnes" and contract.name not in OUTSIDE_AGNES_READS):
+        return None
+    return contract.source_label
+
+
+def outside_kinds() -> frozenset[str]:
+    found = {kind for name in contract_registry.REGISTRY if (kind := outside_source(name)) is not None}
+    return frozenset({*found, web_sources.SOURCE_KIND, CONNECTION_SOURCE, *TRIGGER_SOURCES.values()})
+
+
+def calls_phone(definition: dict[str, Any]) -> bool:
+    return any(
+        isinstance(body, dict) and (body.get("call") or body.get("action")) == PHONE_CONTRACT
+        for _name, body in iter_steps(list(definition.get("do") or []))
+    )
 
 
 def has_person_stage(approval: Any) -> bool:
@@ -285,6 +326,9 @@ class _Walk:
         self.person_approvers: set[str] = set()
         self.write_approvals: list[tuple[str, str, Any]] = []
         self.nested_unguarded: list[str] = []
+        self.nested_outside: set[str] = set()
+        self.trigger_source: str | None = None
+        self.reads_run_input = False
 
     def error(self, code: str, path: str, message: str) -> None:
         self.errors.append(Issue(code, path, message))
@@ -308,6 +352,8 @@ class _Walk:
                     f"{ref.text}: $run has only {', '.join(RUN_VARIABLES)}",
                 )
                 return False
+            if ref.path[0] == "input":
+                self.reads_run_input = True
             return True
         if ref.root in scope:
             return True
@@ -431,8 +477,10 @@ class _Walk:
                 )
             return {"schedule": text}
         if "webhook" in raw:
+            self.trigger_source = TRIGGER_SOURCES["webhook"]
             return {"webhook": True}
         if "event" in raw:
+            self.trigger_source = TRIGGER_SOURCES["event"]
             event = raw["event"]
             from src.workflows import jira_events
 
@@ -503,6 +551,10 @@ class _Walk:
                 self.error("managed_agent", path, f"{value!r} is a copy made for a workflow and cannot be named")
             if kind == "person" and value.startswith("$"):
                 self.error("invalid_binding", path, "a person binding names a person, not a reference")
+            if kind == "role":
+                problem = role_binding_problem(value)
+                if problem is not None:
+                    self.error("invalid_binding", path, problem)
             if kind == web_sources.BINDING_KIND:
                 problem = web_sources.binding_problem(value)
                 if problem is not None:
@@ -595,7 +647,7 @@ class _Walk:
             )
             return {}
         kind = next(iter(distinct))
-        allowed = _ALLOWED_KEYS[kind]
+        allowed = _ALLOWED_KEYS[kind] | {"title"}
         for key in body:
             if key not in allowed:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
@@ -609,8 +661,23 @@ class _Walk:
         finally:
             if conditional:
                 self.conditional_stack.pop()
+        out = self.title(body, out, path)
         self.remember_output_schema(name, kind, out)
         return out
+
+    def title(self, body: dict[str, Any], out: dict[str, Any], path: str) -> dict[str, Any]:
+        if "title" not in body:
+            return out
+        value = body["title"]
+        text = value.strip() if isinstance(value, str) else ""
+        if not text or len(text) > STEP_TITLE_MAX:
+            self.error(
+                "step_title_invalid",
+                f"{path}.title",
+                f"a step title is 1 to {STEP_TITLE_MAX} characters of text",
+            )
+            return out
+        return {"title": text, **out}
 
     def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
         schema: dict[str, Any] | None = None
@@ -889,6 +956,7 @@ class _Walk:
             self.require_time_limit(
                 "a workflow that runs app.run_job", "so the job is stopped when the run is out of time"
             )
+            self.check_job_params(input_value, path)
         if contract.name == PHONE_CONTRACT:
             self.check_phone_inputs(input_value, path)
             if self.rework_stack:
@@ -1080,28 +1148,31 @@ class _Walk:
                 self.error("url_domain_not_bound", spot, f"{host} is not one of the domains bound for this step")
 
     def check_web_writes(self) -> None:
-        kinds = {source_kind(tool) for tool, _input in self.read_sources}
+        kinds = {outside_source(tool) for tool, _input in (*self.read_sources, *self.write_calls)}
         if self.web_steps:
             kinds.add(web_sources.SOURCE_KIND)
+        if self.trigger_source is not None and self.reads_run_input:
+            kinds.add(self.trigger_source)
         kinds |= {source.get("kind") or CONNECTION_SOURCE for source in self.nested_sources}
-        read = ", ".join(sorted(UNCHECKED_SOURCES[kind] for kind in kinds if kind in UNCHECKED_SOURCES))
+        kinds |= self.nested_outside
+        read = ", ".join(sorted(OUTSIDE_SOURCES.get(kind, kind) for kind in kinds & outside_kinds() if kind))
         if not read:
             return
         code = "web_write_needs_person" if web_sources.SOURCE_KIND in kinds else "outside_write_needs_person"
+        why = (
+            f"this workflow reads content from outside ({read}). Someone outside your organization can write that "
+            "content, and it could tell an agent what to do, so a person must approve each write: use approval: "
+            "person (an agent's approval, or 'agent or person', is not enough)"
+        )
         for where, tool, approval in self.write_approvals:
             if not has_person_stage(approval):
-                self.error(
-                    code,
-                    where,
-                    f"{tool} writes outside in a workflow that reads outside content ({read}): it needs approval: "
-                    "person (a person's approval, not an agent's or 'agent or person')",
-                )
+                self.error(code, where, f"{tool} writes outside, and {why}")
         if self.nested_unguarded:
             self.error(
                 code,
                 "do",
-                f"a nested workflow writes outside without a person's approval, and outside content ({read}) is "
-                f"read here: {', '.join(sorted(set(self.nested_unguarded)))}",
+                f"a nested workflow writes outside without a person's approval, and {why}: "
+                f"{', '.join(sorted(set(self.nested_unguarded)))}",
             )
 
     def check_destinations(self, contract, input_value: dict[str, Any], path: str) -> None:
@@ -1253,6 +1324,28 @@ class _Walk:
                 f"{contract.name} needs the approval of a person: write approval: person($bindings.<a person binding>)",
             )
 
+    def check_job_params(self, input_value: dict[str, Any], path: str) -> None:
+        from src.workflows import param_schema
+        from src.workflows.definition_view import resolve_value
+
+        resolve = self.ctx.resolve_job_params
+        if resolve is None or not self.ctx.instance_only:
+            return
+        app = resolve_value(self.definition, input_value.get("app"))
+        job = resolve_value(self.definition, input_value.get("job"))
+        if not isinstance(app, str) or not isinstance(job, str) or references_in(app) or references_in(job):
+            return
+        found, schema = resolve(app, job)
+        if not found:
+            return
+        for name, message, kind in param_schema.literal_problems(schema, input_value.get("params")):
+            where = f"{path}.input.params" + (f".{name}" if name else "")
+            text = f"job {job!r} of app {app!r}: {message}"
+            if kind == param_schema.MISSING:
+                self.warn("job_param_missing", where, f"{text}; readiness refuses to activate until it is set")
+            else:
+                self.error("job_params_invalid", where, text)
+
     def check_phone_inputs(self, input_value: dict[str, Any], path: str) -> None:
         agent = input_value.get("agent")
         match = _BINDING_REF.match(agent) if isinstance(agent, str) else None
@@ -1319,7 +1412,7 @@ class _Walk:
                     self.error("invalid_approval", where, "approval: none takes no approver")
                     continue
                 expected = "agent" if mode == "agent" else "person"
-                if self.bindings.get(stage.binding) != expected:
+                if not self.binding_is(stage.binding, expected):
                     self.error(
                         "invalid_approval",
                         where,
@@ -1343,6 +1436,10 @@ class _Walk:
             return "none"
         return texts if len(texts) > 1 else texts[0]
 
+    def binding_is(self, name: str, expected: str) -> bool:
+        kind = self.bindings.get(name)
+        return kind == expected or (expected == "person" and kind == "role")
+
     def escalation_ok(self, contract, stage, where: str) -> bool:
         if contract.name in rework_rules.NO_ESCALATION_CONTRACTS:
             self.error(
@@ -1350,7 +1447,7 @@ class _Walk:
             )
             return False
         if stage.or_binding is not None:
-            if self.bindings.get(stage.or_binding) != "person":
+            if not self.binding_is(stage.or_binding, "person"):
                 self.error(
                     "invalid_approval", where, f"person(...) needs a person binding, {stage.or_binding!r} is not one"
                 )
@@ -1361,7 +1458,7 @@ class _Walk:
     def kind_human(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"human": body["human"]}
         match = _BINDING_REF.match(body["human"])
-        if match is None or self.bindings.get(match.group(1)) != "person":
+        if match is None or not self.binding_is(match.group(1), "person"):
             self.error("invalid_human", f"{path}.human", "a human step names a $bindings.<person>")
         else:
             self.used_bindings.add(match.group(1))
@@ -1436,6 +1533,8 @@ class _Walk:
             from src.workflows.actions.disclosure import read_sources_of
 
             self.nested_sources.extend(read_sources_of(resolved.definition))
+            if calls_phone(resolved.definition):
+                self.nested_outside.add(PHONE_SOURCE)
             self.nested_unguarded.extend(unguarded_writes(resolved.definition))
             for grand_ref, grand_digest in nested_references(resolved.definition):
                 expand(grand_ref, grand_digest, (*chain, child_ref), depth + 1)
@@ -1711,8 +1810,51 @@ def _schema_issues(definition: Any) -> list[Issue]:
                 "'default' is not a sibling of 'switch'; put it inside the switch list as its last item: "
                 "- default: <step list or end>"
             )
+        elif error.validator == "minLength" and error.instance == "":
+            key = error.absolute_path[-1] if error.absolute_path else None
+            message = _EMPTY_FIELD.get(key, "Fill this in") if isinstance(key, str) else "Fill this in"
+        elif error.validator in ("oneOf", "anyOf") and list(error.absolute_path) == ["trigger"]:
+            where, message = _trigger_issue(error.instance)
+            parts = [where]
         issues.append(Issue("schema", "".join(parts) or "(root)", message))
     return issues
+
+
+_TRIGGER_WAYS = "by hand, on a schedule, from a webhook, on a Jira event or from a start form"
+
+_TRIGGER_SHAPE = {
+    "manual": "A manual start is written as manual: true",
+    "webhook": "A webhook start is written as webhook: true",
+    "event": "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+    "form": "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+}
+
+
+def _trigger_issue(trigger: Any) -> tuple[str, str]:
+    if not isinstance(trigger, dict) or not trigger or any(key not in TRIGGER_KINDS for key in trigger):
+        return "trigger", f"Choose how a run starts: {_TRIGGER_WAYS}"
+    if len(trigger) > 1:
+        names = [str(key) for key in trigger]
+        return "trigger", f"A run starts one way: keep one of {', '.join(names[:-1])} and {names[-1]}"
+    ((kind, value),) = trigger.items()
+    if kind == "schedule":
+        if isinstance(value, str) and value.strip():
+            return "trigger.schedule", "Write when it runs in at most 100 characters, for example every 3h"
+        return "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"
+    return f"trigger.{kind}", _TRIGGER_SHAPE[kind]
+
+
+_EMPTY_FIELD = {
+    "agent": "Pick the agent that does this step",
+    "human": "Pick the person who answers this step",
+    "task": "Say what this step does",
+    "call": "Pick the action this step takes",
+    "action": "Pick the action this step takes",
+    "when": "Write the condition for this case",
+    "in": "Say what the steps repeat over",
+    "while": "Write the condition the steps repeat while",
+    "goal": "Say what the workflow is for",
+}
 
 
 def _disclosure(walk: _Walk) -> dict[str, Any]:
@@ -1902,6 +2044,13 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
 
         for path, message in instance_definition.issues(raw):
             walk.error(instance_definition.CODE, path, message)
+        budget = raw.get("budget")
+        if not isinstance(budget, dict) or budget.get("usd") is None:
+            walk.warn(
+                "budget_cap_missing",
+                "budget.usd",
+                "readiness refuses to activate a workflow without a dollar cap: add budget.usd",
+            )
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:

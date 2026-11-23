@@ -1,4 +1,4 @@
-caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws, /api/slack/* and /api/teams/messages to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
+caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, choosing among several api replicas the one with the fewest requests in flight; forward_auth to /check-access guards parquet downloads." "Caddy" {
     tags "Infrastructure"
 }
 
@@ -66,6 +66,14 @@ renderEgressProxy = container "Render egress proxy" "One disposable instance of 
     tags "Ephemeral"
 }
 
+previewBrowser = container "Preview browser" "One long-lived container per apps-runner from the Agnes image that photographs artifact versions without a picture of their own, one after another. Its main process only sleeps; each screenshot runs the render driver as a new process with its own Chromium (docker exec under a hard timeout), with the render browser's read-only root, dropped capabilities, tmpfs and CPU, memory and PID limits, on its own internal network. Thrown away after any problem, after render.previews.recycle_after_renders screenshots or recycle_after_minutes, and started again on the next screenshot." "Docker, Chromium" {
+    tags "Infrastructure"
+}
+
+previewEgressProxy = container "Preview egress proxy" "A long-lived instance of the egress-proxy code (the apps-runner's own image) for the preview browser, on its internal network and Docker's default bridge, allowing only the reader host and the reader origin's port. Created and thrown away together with the preview browser." "Python" {
+    tags "Infrastructure"
+}
+
 stepEgressProxy = container "Workflow step egress proxy" "One disposable instance of the egress-proxy code (the apps-runner's own image) per workflow agent step, created before the step's sandbox starts. The sandbox sits alone on the step's own internal network and every connection it makes, Agnes API and MCP calls included, goes through this proxy, which also joins the sandbox owner network. It answers only clients from the step's network and lets through only the hosts the step's profile lists (at most 20, the same limit the workflow validator enforces) on ports 80 and 443, with private, loopback and metadata addresses refused, plus the Agnes server's own host and port. Each tunnel must open with a TLS server name equal to the host it was opened for (plain bytes only to the Agnes address), and each plain request's Host header must name its host, so an allowed name cannot front another site. When its lease ends (the step's max_run_minutes from the step session's start, two hours by default, never more than 24 hours) it refuses everything and closes open connections. Removed with the sandbox; one of the same instance whose sandbox is gone is swept when the next step network is created." "Python" {
     tags "Ephemeral"
 }
@@ -78,7 +86,7 @@ computersHost = container "Computers host setup" "scripts/ops/agnes-computers-ho
     tags "Infrastructure"
 }
 
-computer = container "Computer" "Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
+computer = container "Computer" "Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
     tags "Ephemeral"
 }
 

@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { GrantTier } from '../../patterns'
 
@@ -9,14 +9,60 @@ export type OverviewGrant = components['schemas']['AccessOverviewGrant']
 export type OverviewResource = components['schemas']['AccessOverviewResource']
 export type GrantBatchItem = components['schemas']['GrantBatchItem']
 
+export type UnitGroupPreview = components['schemas']['UnitGroupPreview']
+export type UnitGroupCreated = components['schemas']['UnitGroupCreated']
+export type UnitGroupRepointed = components['schemas']['UnitGroupRepointed']
+
+export interface UnitFields {
+  unit_path?: string[] | null
+  include_below?: boolean | null
+}
+
+export interface UnitChoice {
+  path: string[]
+  includeBelow: boolean
+}
+
 export type GroupMember = components['schemas']['MemberResponse']
 export type SuperAdmins = components['schemas']['SuperAdminsResponse']
 export type SuperAdmin = components['schemas']['SuperAdminResponse']
 export type UsersSummary = components['schemas']['UsersSummaryResponse']
 
 export const OVERVIEW_KEY = ['admin-access-overview'] as const
+export const GROUP_UNITS_KEY = ['admin-access-group-units'] as const
 export const MEMBERS_KEY = ['admin-access-members'] as const
 export const SUPER_ADMINS_KEY = ['admin-access-super-admins'] as const
+
+export function readableBatchRefusal(error: unknown): unknown {
+  if (!(error instanceof ApiError) || !error.detail || typeof error.detail !== 'object')
+    return error
+  const detail = error.detail as { error?: unknown; message?: unknown; items?: unknown }
+  if (detail.error !== 'grant_batch_refused' || !Array.isArray(detail.items)) return error
+  const sentences = [
+    ...new Set(
+      detail.items
+        .map((item) =>
+          item && typeof item === 'object' ? (item as { message?: unknown }).message : null,
+        )
+        .filter(
+          (message): message is string => typeof message === 'string' && message.includes(' '),
+        ),
+    ),
+  ]
+  const message = sentences.length
+    ? sentences.join(' ')
+    : typeof detail.message === 'string'
+      ? detail.message
+      : error.message
+  return new ApiError(
+    message,
+    error.status,
+    error.fieldErrors,
+    error.detail,
+    error.body,
+    error.code,
+  )
+}
 
 function confirmQuery(confirmOwned: boolean) {
   return confirmOwned ? { confirm_owned: true } : undefined
@@ -52,7 +98,9 @@ export function accessApi(api: ApiClient) {
     revoke: (grant_id: string) =>
       unwrap(api.DELETE('/api/admin/grants/{grant_id}', { params: { path: { grant_id } } })),
     batch: (items: GrantBatchItem[]) =>
-      unwrap(api.POST('/api/admin/grants:batch', { body: { items } })),
+      unwrap(api.POST('/api/admin/grants:batch', { body: { items } })).catch((error: unknown) => {
+        throw readableBatchRefusal(error)
+      }),
     createGroup: (name: string, description: string, owned = false) =>
       unwrap(
         api.POST('/api/admin/groups', {
@@ -76,6 +124,45 @@ export function accessApi(api: ApiClient) {
           params: { path: { group_id }, query: confirmQuery(confirmOwned) },
         }),
       ),
+    groupUnits: async (): Promise<Map<string, UnitChoice>> => {
+      const groups = await unwrap(api.GET('/api/admin/groups'))
+      return new Map(
+        groups.flatMap((group) =>
+          group.unit_path && group.unit_path.length > 0
+            ? [
+                [
+                  group.id,
+                  { path: group.unit_path, includeBelow: group.include_below !== false },
+                ] as const,
+              ]
+            : [],
+        ),
+      )
+    },
+    previewUnitGroup: (choice: UnitChoice): Promise<UnitGroupPreview> =>
+      unwrap(
+        api.POST('/api/admin/unit-groups/preview', {
+          body: { unit_path: choice.path, include_below: choice.includeBelow },
+        }),
+      ),
+    createUnitGroup: (name: string, description: string, choice: UnitChoice) =>
+      unwrap(
+        api.POST('/api/admin/unit-groups', {
+          body: {
+            name,
+            description: description || null,
+            unit_path: choice.path,
+            include_below: choice.includeBelow,
+          },
+        }),
+      ),
+    repointUnitGroup: (group_id: string, choice: UnitChoice, dry_run: boolean) =>
+      unwrap(
+        api.PATCH('/api/admin/unit-groups/{group_id}', {
+          params: { path: { group_id } },
+          body: { unit_path: choice.path, include_below: choice.includeBelow, dry_run },
+        }),
+      ),
     members: (group_id: string): Promise<GroupMember[]> =>
       unwrap(api.GET('/api/admin/groups/{group_id}/members', { params: { path: { group_id } } })),
     addMember: (group_id: string, email: string, confirmOwned = false) =>
@@ -96,9 +183,14 @@ export function accessApi(api: ApiClient) {
       unwrap(api.POST('/api/admin/super-admins', { body: { email } })),
     removeSuperAdmin: (user_id: string) =>
       unwrap(api.DELETE('/api/admin/super-admins/{user_id}', { params: { path: { user_id } } })),
-    invite: (email: string) =>
+    invite: (email: string, confirmOutsideDomain = false) =>
       api.POST('/api/users', {
-        body: { email, name: email.split('@')[0] ?? email, send_invite: true },
+        body: {
+          email,
+          name: email.split('@')[0] ?? email,
+          send_invite: true,
+          confirm_outside_domain: confirmOutsideDomain,
+        },
       }),
     people: async (search: string) =>
       (

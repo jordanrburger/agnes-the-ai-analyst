@@ -4,7 +4,7 @@ Type: task
 Status: open
 Blocked by: —
 
-**Slices 0, 1 and 2 are done and slice 3 is undecided, so don't start anything here unasked.**
+**Slices 0 to 3 are done, so don't start anything here unasked.**
 - **Slice 0:** #6564 shipped it.
 - **Slice 1:** #6662 shipped the aggregate read, behind `graph.exact_answers`, off by default. #6568 shipped the narrower starting
   set it reuses.
@@ -14,8 +14,8 @@ Blocked by: —
   optional `via` edge type for questions 10, 11, 12 and 15, and leaves unions, negation and three hops (2, 8, 13, 14 and 16) until
   someone asks. The plan's own timing comes first, under the same 20 s stop. Jordan's part 3 ruling covers one edge type, so a
   different hidden-row cost on two types comes back to him as a new question.
-- **Slice 3:** Jordan hasn't decided it. The recommendation is to time document mode only, and not build on it until ticket 13
-  moves.
+- **Slice 3** (TEAG-2221): document mode was timed and the refusal lifted behind `graph_exact_answers_document_mode`, off by
+  default, only under `any_evidence`. Under `all_evidence` it still refuses. See *Document mode (slice 3)* below.
 
 The frontier query still lists this ticket, but the Company brain coordinator holds the build cards. The Knowledge Graph
 Coordinator owns the question and the measure ([ticket 16](16-exact-answers-measure.md)). This map owns the tool build.
@@ -198,9 +198,34 @@ hidden data in principle. When one fires, the caller gets a refusal with the sam
   7.3 s, with no timeouts and no wait for a connection. With 16 CPU burners added, at load 60 to 76, 4 at once peaked at 16.8 s and
   name lookups stayed near 1 s. 8 at once wasn't run at that load. 4 is the most measured under 20 s there, and it leaves 11 of the
   15 connections for everything else.
-- **Document mode is unmeasured.** Ticket 12 shows it's where reads break: `edges` on an anchor-only type took about 100 s.
-  Ticket 16 ran collection mode only, so it can't say whether this needs ticket 13's fix first. Until slice 3 times it, the
-  rollout switch stays off on document-mode instances, as ticket 10 already has them waiting.
+- **Document mode is measured (slice 3).** It fits under `any_evidence` and breaks under `all_evidence`. See below.
+
+## Document mode (slice 3)
+
+Timed on 18 Nov on the ticket 12 world in document mode, at main 725d93957d's read code, synthetic data only:
+- 926,470 nodes, 2.7M edges and about 3.95M claims, with 1,940 permission sets;
+- 10% non-SharePoint files and 2% unverified bindings;
+- 14.0% of nodes with claims under more than one set, and 9.05% with values that depend on the reader;
+- 3,000 readable anchors and about 10k corrections.
+
+Readers held all 20 collections plus 1, 5, 20 or all sets, or none (non-SharePoint files only).
+
+- **Exact.** The aggregate gave the true answer in 217 of 220 runs, against a claim-level truth: a claim is readable when its
+  collection is granted and its file is non-SharePoint or verified-bound to a held set. That covers all 11 bar questions,
+  common and rare, both visibility modes and five readers. None was wrong. The other 3 timed out.
+- **`any_evidence` fits.** Every shape finished under 20 s on a repeat. At load 22 to 31, while two other cards built the same
+  world, three first reads for the one-set reader timed out (questions 1, 9 and 10, common). After a Postgres restart at load
+  13 to 15 they took 16.6 s or less, then about 3 s warm. That's a cold first read, a named limit as in slice 1. The quiet
+  re-time is in the slice's PR.
+- **`all_evidence` breaks** for a reader who can open most documents: questions 9, 10 and 15 (common) time out at load 6 to
+  8. The cause and what would fix it are in [ticket 13](13-anchor-only-edge-types-in-document-mode.md), update of 18 Nov.
+  So the switch answers only while `graph.visibility_mode` is `any_evidence`, read on every call. Under `all_evidence` it
+  refuses with its own message.
+- **The proof** runs for a real non-admin in document mode in `tests/db_pg/test_leak_matrix_facts_pg.py`. Hidden rows are
+  files in a set the reader doesn't hold, in the same collection. They include a mixed-ACL subject, a value only another
+  set's file gives, a group of one and an unverified binding. Part 1 compares against the row reads, part 2 checks that
+  answers, flags and cursors stay identical, and part 3's limits come from the same comparison. A forced timeout refuses
+  with no number.
 
 ## Not in this ticket
 

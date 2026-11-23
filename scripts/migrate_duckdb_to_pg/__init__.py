@@ -72,8 +72,16 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "agent_responsibilities": ["agent_id", "position"],
+    "directory_admin_edits": ["person_id", "field"],
+    "directory_scim_resources": ["source", "scim_id"],
+    "directory_photos": ["person_id", "provider"],
+    "directory_source_rows": ["source", "person_id"],
+    "unit_groups": ["group_id"],
+    "directory_absences": ["source", "person_id", "start_date", "end_date"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
+    "data_app_agent_access": ["app_id"],
     "agent_channels": ["channel_id"],
     "agent_exchange_policies": ["owner_user_id"],
     "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
@@ -98,6 +106,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
     "session_classification_chunks": ["source", "thread_id", "idx"],
+    "session_sensitivity_answers": ["sha256", "model", "questions"],
     "session_sensitivity_state": ["key"],
     "chat_channel_members": ["channel_id", "user_id"],
     "chat_channel_scope_items": ["channel_id", "resource_type", "resource_id"],
@@ -122,6 +131,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_version_parts": ["artifact_id", "number", "role", "name"],
     "artifact_look_locks": ["artifact_id"],
     "render_evidence": ["job_id", "idx"],
+    "artifact_previews": ["artifact_id", "version_number"],
     "chat_turns": ["chat_id", "turn_id"],
     "llm_call_intents": ["call_id"],
     "client_session_events": ["part", "session_id", "event_key"],
@@ -138,6 +148,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_agent_content_grants": ["artifact_id", "agent_id"],
     "artifact_sheet_drafts": ["artifact_id"],
     "artifact_reader_drafts": ["artifact_id", "version_number", "page_key", "reader_kind", "reader_id"],
+    "artifact_response_receipts": ["artifact_id", "reader_kind", "reader_id", "ref"],
+    "artifact_thumbs": ["artifact_id", "width"],
+    "artifact_link_words": ["words"],
     "artifact_sheet_draft_changes": ["artifact_id", "revision"],
     "artifact_page_versions": ["page_id", "number"],
     "artifact_spaces": ["artifact_id"],
@@ -176,6 +189,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_avatars": ["agent_id"],
     "home_layouts": ["user_id"],
     "agent_contacts": ["agent_id", "user_id"],
+    "agent_question_hops": ["question_id", "seq"],
     "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
@@ -282,6 +296,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # source; PK is (connection_id, kind, stable_id), not "id".
     "sharepoint_crawl_items": ["connection_id", "kind", "stable_id"],
     "sharepoint_facts_docs": ["connection_id", "doc_key"],
+    "sharepoint_label_observations": ["connection_id", "item_id"],
     # per-collection fact stats (0105) — PG-only with no DuckDB source; the
     # summary row is keyed by the collection alone, the two membership
     # tables by (collection, fact) / (collection, edge). `extraction_

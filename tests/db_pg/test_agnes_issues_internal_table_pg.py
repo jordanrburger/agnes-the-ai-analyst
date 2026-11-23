@@ -95,9 +95,7 @@ def test_registered_and_in_usage_package_on_pg_only(seeded_app_both, state_backe
 
 
 @pytest.mark.pg_only
-def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_backend, monkeypatch):
-    from app import switches
-
+def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_backend):
     _boot()
     _grant_usage_package(ANALYST_ID)
     repo = issue_reports_repo()
@@ -148,11 +146,6 @@ def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_ba
         assert resp.status_code == 200, resp.text
         return [r[0] for r in resp.json()["rows"]]
 
-    assert titles() == ["mine"]
-    assert bodies() == ["on it"]
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "issue_participants" else real(name))
     assert titles() == ["mine", "theirs"]
     assert bodies() == ["me too", "on it"]
 
@@ -193,7 +186,7 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     from src.repositories import issue_triage_repo
 
     real = switches.switch_value
-    on = {"issue_triage", "issue_responders"}
+    on = {"issue_triage"}
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     _boot()
     _grant_usage_package(ANALYST_ID)

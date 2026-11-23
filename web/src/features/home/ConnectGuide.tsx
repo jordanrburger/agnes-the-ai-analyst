@@ -125,8 +125,8 @@ export function guideSteps(
           ),
           extra: (
             <p>
-              If it answers with your data and documents, you're set. When Claude asks to use{' '}
-              {brand}, pick <strong>Always allow</strong>.
+              If it answers with your data and documents, you're set. When Claude asks to use a{' '}
+              {brand} tool that only reads, you can pick <strong>Always allow</strong>.
             </p>
           ),
         },
@@ -154,8 +154,8 @@ export function guideSteps(
           title: 'Sign in',
           body: (
             <p>
-              Start a new Claude Code session, run <Code>/mcp</Code>, choose{' '}
-              <strong>{key}</strong> and pick <strong>Authenticate</strong>.
+              Start a new Claude Code session, run <Code>/mcp</Code>, choose <strong>{key}</strong>{' '}
+              and pick <strong>Authenticate</strong>.
             </p>
           ),
         },
@@ -168,13 +168,13 @@ export function guideSteps(
       return [
         {
           title: 'Add the server',
-          body: (
-            <p>
-              Run this once in a terminal. Codex opens your browser to sign in to {brand}.
-            </p>
-          ),
+          body: <p>Run this once in a terminal. Codex opens your browser to sign in to {brand}.</p>,
           actions: (
-            <SetupCopyChip label="the command" mono value={`codex mcp add ${codexKey} --url ${url}`} />
+            <SetupCopyChip
+              label="the command"
+              mono
+              value={`codex mcp add ${codexKey} --url ${url}`}
+            />
           ),
           extra: (
             <p>
@@ -186,9 +186,7 @@ export function guideSteps(
         {
           title: 'Sign in',
           body: <p>Start a new Codex session. If the browser didn't open, run:</p>,
-          actions: (
-            <SetupCopyChip label="the command" mono value={`codex mcp login ${codexKey}`} />
-          ),
+          actions: <SetupCopyChip label="the command" mono value={`codex mcp login ${codexKey}`} />,
         },
         {
           title: verifyTitle,

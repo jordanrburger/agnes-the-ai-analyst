@@ -9,7 +9,12 @@ from sqlalchemy.engine import Connection, Engine
 _KEY = "artifact_id = :a AND version_number = :v AND page_key = :p AND reader_kind = :k AND reader_id = :r"
 _UNSENT = (
     "(SELECT count(*) FROM jsonb_each(d.fields) AS f(key, value) "
-    "WHERE COALESCE(f.value ->> 'deleted', 'false') <> 'true' AND COALESCE(f.value ->> 'v', '') <> '')"
+    "WHERE COALESCE(f.value ->> 'deleted', 'false') <> 'true' AND COALESCE(f.value ->> 'v', '') <> '' "
+    "AND left(encode(sha256(convert_to(f.value ->> 'v', 'UTF8')), 'hex'), 32) IS DISTINCT FROM ("
+    "SELECT r.fields ->> f.key FROM artifact_response_receipts r WHERE r.artifact_id = d.artifact_id "
+    "AND r.reader_kind = d.reader_kind AND r.reader_id = d.reader_id AND r.version_number = d.version_number "
+    "AND r.page_key = d.page_key AND (r.fields -> f.key) IS NOT NULL "
+    "ORDER BY r.created_at DESC, r.ref DESC LIMIT 1))"
 )
 _LIVE = (
     "((d.page_key = '' AND EXISTS (SELECT 1 FROM artifact_versions v WHERE v.artifact_id = d.artifact_id "

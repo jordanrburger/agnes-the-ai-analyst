@@ -457,6 +457,8 @@ def add_user(
     Without --invite nothing is sent. The person can still sign in with Google,
     Microsoft or SSO if their email domain is allowed there; for password
     sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    An email outside the instance's sign-in domains is refused here: an admin
+    confirms that account on the People page of the web UI.
     New users join the Everyone group — to make them admin, add them to the
     Admin group separately:
 
@@ -466,6 +468,7 @@ def add_user(
         "/api/users",
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
+    _exit_on_web_only_refusal(resp)
     if resp.status_code != 201:
         _fail_account(resp)
 
@@ -1890,6 +1893,17 @@ def _resolve_user_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _exit_on_web_only_refusal(resp) -> None:
+    if resp.status_code != 403:
+        return
+    from cli.error_render import credential_refusal_text
+
+    refusal = credential_refusal_text(error_detail_object(resp), "/admin/users")
+    if refusal:
+        typer.echo(f"Failed: {refusal}", err=True)
+        raise typer.Exit(1)
+
+
 def _print_user_result(resp, ok_msg: str) -> None:
     if resp.status_code in (200, 204):
         typer.echo(ok_msg)
@@ -1982,9 +1996,13 @@ def deactivate(
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)
 def activate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Re-activate a deactivated user."""
+    """Re-activate a deactivated user.
+
+    An account whose email is outside the instance's sign-in domains is
+    refused here: an admin activates it on the People page of the web UI."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
+    _exit_on_web_only_refusal(resp)
     _print_user_result(resp, f"Activated {user_ref}")
 
 
@@ -2226,18 +2244,130 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     )
 
 
+def _unit_path(text: str) -> list[str]:
+    path = [part.strip() for part in text.split("/") if part.strip()]
+    if not path:
+        typer.echo("Name the unit as a path from the top, for example Company/Sales/Prague.", err=True)
+        raise typer.Exit(1)
+    return path
+
+
+def _print_unit_preview(preview: dict) -> None:
+    where = " / ".join(preview["unit_path"]) + (" and below" if preview["include_below"] else " only")
+    typer.echo(f"Unit: {where}")
+    typer.echo(f"People there: {preview['people']}")
+    typer.echo(f"Accounts that would be members: {preview['would_join']}")
+    typer.echo(f"People without an account yet (they join when their account pairs): {preview['without_account']}")
+    if preview.get("bare_unit_only"):
+        typer.echo(
+            f"People whose record names only {preview['unit_path'][-1]!r}, without its path "
+            f"(they join once the directory gives the full path): {preview['bare_unit_only']}"
+        )
+    if preview["sample"]:
+        typer.echo("Sample: " + ", ".join(preview["sample"]))
+
+
 @group_app.command("create")
 def group_create(
     name: str = typer.Argument(..., help="Group name"),
     description: str = typer.Option("", help="Description"),
     owned: bool = typer.Option(False, "--owned", help="You own the group: other admins must confirm a change."),
+    from_unit: str = typer.Option(
+        "",
+        "--from-unit",
+        help="Make a unit group: its members are the people in this unit of the directory, as a path from the top "
+        'such as "Company/Sales/Prague", and follow the directory.',
+    ),
+    only_this_unit: bool = typer.Option(
+        False, "--only-this-unit", help="With --from-unit: only that unit, not the units below it."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="With --from-unit: show who would join and create nothing."),
+    as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
 ):
-    """Create a new user group."""
-    body = {"name": name, "description": description or None, "owned": owned}
-    resp = api_post("/api/admin/groups", json=body)
+    """Create a user group, or a unit group with --from-unit.
+
+    With --from-unit the group follows a unit of the directory: its members are the people there.
+    """
+    if not from_unit:
+        if only_this_unit or dry_run:
+            typer.echo("--only-this-unit and --dry-run need --from-unit.", err=True)
+            raise typer.Exit(1)
+        body = {"name": name, "description": description or None, "owned": owned}
+        resp = api_post("/api/admin/groups", json=body)
+        if resp.status_code != 201:
+            _fail(resp)
+        typer.echo(f"Created group: {name} (id={resp.json()['id']})")
+        return
+    if owned:
+        typer.echo("A unit group cannot be owned: its members come from the directory.", err=True)
+        raise typer.Exit(1)
+    unit = {"unit_path": _unit_path(from_unit), "include_below": not only_this_unit}
+    if dry_run:
+        resp = api_post("/api/admin/unit-groups/preview", json=unit)
+        if resp.status_code != 200:
+            _fail(resp)
+        if as_json:
+            typer.echo(json.dumps(resp.json(), indent=2))
+            return
+        _print_unit_preview(resp.json())
+        typer.echo("Nothing was created (dry run).")
+        return
+    resp = api_post("/api/admin/unit-groups", json={"name": name, "description": description or None, **unit})
     if resp.status_code != 201:
         _fail(resp)
-    typer.echo(f"Created group: {name} (id={resp.json()['id']})")
+    created = resp.json()
+    if as_json:
+        typer.echo(json.dumps(created, indent=2))
+        return
+    typer.echo(f"Created unit group: {name} (id={created['id']}), {created['joined']} accounts joined.")
+    if created["without_account"]:
+        typer.echo(f"{created['without_account']} people have no account yet and join when their account pairs.")
+    if created.get("bare_unit_only"):
+        typer.echo(
+            f"{created['bare_unit_only']} people name only {created['unit_path'][-1]!r} without its path "
+            "and join once the directory gives the full path."
+        )
+
+
+@group_app.command("repoint")
+def group_repoint(
+    group_ref: str = typer.Argument(..., help="Unit group id or name"),
+    to_unit: str = typer.Option("", "--to-unit", help='The new unit as a path from the top, "Company/Sales/Prague".'),
+    only_this_unit: bool | None = typer.Option(
+        None,
+        "--only-this-unit/--and-below",
+        help="Whether units below the unit count; keeps the current setting when left out.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show who would be in the group and change nothing."),
+    as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
+):
+    """Point a unit group at another unit of the directory.
+
+    Use it after the directory renamed the unit the group follows.
+    """
+    if not to_unit and only_this_unit is None:
+        typer.echo("Give --to-unit, --only-this-unit or --and-below.", err=True)
+        raise typer.Exit(1)
+    gid = _resolve_group_id(group_ref)
+    body: dict = {"dry_run": dry_run}
+    if to_unit:
+        body["unit_path"] = _unit_path(to_unit)
+    if only_this_unit is not None:
+        body["include_below"] = not only_this_unit
+    resp = api_patch(f"/api/admin/unit-groups/{gid}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    answer = resp.json()
+    if as_json:
+        typer.echo(json.dumps(answer, indent=2))
+        return
+    if dry_run:
+        _print_unit_preview(answer["preview"])
+        typer.echo(f"The group has {answer['member_count']} members now. Nothing was changed (dry run).")
+        return
+    typer.echo(
+        f"Pointed {group_ref} at {' / '.join(answer['unit_path'])}: {answer['joined']} joined, {answer['left']} left."
+    )
 
 
 @group_app.command("delete")
@@ -2562,7 +2692,7 @@ def grant_create(
     if level is not None:
         body["access_level"] = level
     resp = api_post("/api/admin/grants", json=body)
-    if resp.status_code == 409:
+    if resp.status_code == 409 and not isinstance(error_detail_object(resp), dict):
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
         ls = api_get(

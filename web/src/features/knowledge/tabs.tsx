@@ -49,7 +49,10 @@ const PAGE_HEADERS: Record<KnowledgePage, { title: string; subtitle: string }> =
   decisions: { title: 'Decisions', subtitle: 'What was agreed. Agents follow these first.' },
   memory: { title: 'Learned', subtitle: 'What Agnes picked up from conversations.' },
   review: { title: 'Needs review', subtitle: 'What is waiting on you.' },
-  map: { title: 'Map', subtitle: 'Topics and the data they use.' },
+  map: {
+    title: 'Map',
+    subtitle: 'People, clients, metrics and tables found in your sources, and how they connect.',
+  },
   data: { title: 'Data packages', subtitle: 'Tables Agnes can query.' },
   documents: { title: 'Documents', subtitle: 'Folders and files Agnes reads.' },
 }

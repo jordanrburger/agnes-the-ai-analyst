@@ -105,13 +105,22 @@ kept on this device**. Nobody else sees them: not the artifact's Editors, not
 your admins. When the browser cannot keep them, for example because the text
 is too long, the bar says **Answers not kept on this device** and why.
 
-Leaving the page asks first while some answers were not sent. A form sent
-with its own submit button counts as sent once the confirmation window
-opens; with some forms the question keeps coming until the guest leaves
-anyway. Sending works as before: the form opens a confirmation window and
-nothing is saved until the guest presses **Save** there. **Sign out** removes
-the kept answers from the device, also in the guest's other open tabs, and
-asks first when some of them were not sent yet.
+Leaving the page asks first while some answers were not sent. Sending works
+as before: the form opens a confirmation window and nothing is saved until
+the guest presses **Save** there. The page then checks that the answers were
+really saved: until it knows, the bar says **Answers not confirmed as sent
+yet**, and once every kept answer was saved it says **Answers sent**. An
+answer changed after it was sent counts as not sent again. A guest who sends
+from one device or tab and comes back on another sees the same, because the
+check is made on {{ brand }}. Pressing **Save** twice, or a retry after a
+lost connection, saves the answer once. When the version the guest is
+answering is no longer available, the confirmation window says so and saves
+nothing; the answers stay kept on the page. The same happens when the guest
+is no longer signed in there: the window asks them to sign in again and
+sends nothing. A form with so many or such long fields that the answer does
+not fit the confirmation window is refused before any window opens. **Sign out** removes the kept
+answers from the device, also in the guest's other open tabs, and asks first
+when some of them were not sent yet.
 
 The answers are also kept for the guest's account on {{ brand }}, so they
 come back when the guest opens the artifact on another device or browser and

@@ -20,9 +20,11 @@ import { IssueSections } from './IssueDetails'
 import { useLivePins } from './livePins'
 import { meetingFact, taskFact } from './rowFacts'
 import { tileLabel, tileView } from './tileView'
-import { dayStamp } from './urgent'
 
 type Client = ReturnType<typeof homeDashboardApi>
+const dayStamp = (now: Date) =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+
 export type PanelItem = Extract<DayItem, { kind: 'meeting' }> | Extract<DayItem, { kind: 'task' }>
 type Meeting = Extract<DayItem, { kind: 'meeting' }>
 

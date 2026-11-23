@@ -18,6 +18,7 @@ export type PanelSpec =
   | { name: 'help_record'; recordId: string }
   | { name: 'capability_evidence'; key: string }
   | { name: 'capability_proposal'; capabilityId: string }
+  | { name: 'correction_confirm'; correctionId: string }
   | { name: 'question_ask'; askId: string }
   | { name: 'owner_digest' }
 
@@ -85,6 +86,9 @@ export function panelFor(item: PanelItem): PanelSpec | null {
   }
   if (item.kind === 'capability_evidence') {
     return { name: 'capability_evidence', key: artifactId }
+  }
+  if (item.kind === 'directory_correction_confirm') {
+    return { name: 'correction_confirm', correctionId: artifactId }
   }
   if (item.kind === 'capability_proposal') {
     return { name: 'capability_proposal', capabilityId: artifactId }

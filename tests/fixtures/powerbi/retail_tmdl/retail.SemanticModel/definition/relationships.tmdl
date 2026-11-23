@@ -1,0 +1,18 @@
+relationship 11111111-0000-0000-0000-000000000001
+	fromColumn: Sales.DateKey
+	toColumn: Calendar.DateKey
+
+relationship 11111111-0000-0000-0000-000000000002
+	crossFilteringBehavior: bothDirections
+	fromColumn: Sales.ProductKey
+	toColumn: 'Product Group'.'Product Key'
+
+relationship 11111111-0000-0000-0000-000000000003
+	isActive: false
+	fromColumn: Sales.ShipDateKey
+	toColumn: Calendar.DateKey
+
+relationship 11111111-0000-0000-0000-000000000004
+	toCardinality: many
+	fromColumn: Sales.RegionKey
+	toColumn: Calendar.RegionKey

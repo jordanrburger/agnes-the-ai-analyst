@@ -523,6 +523,31 @@ def test_git_credential_not_found():
 # ---------------------------------------------------------------------------
 
 
+def test_draft_publish_posts_and_reports():
+    fake = _mock_response(200, {"sha": "abcdef1234", "deployment_id": None, "draft_removed": True})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(app, ["app", "draft", "publish", "sapp", "sapp--init", "--expected-head", "abc"])
+    assert result.exit_code == 0, result.output
+    assert "abcdef1" in result.stdout
+    assert mock_post.call_args.args[0] == "/api/data-apps/sapp/drafts/sapp--init/publish"
+    assert mock_post.call_args.kwargs["json"] == {"expected_head": "abc"}
+    starting = _mock_response(
+        202, {"sha": "abcdef1234", "deployment_id": "d1", "deploying": True, "draft_removed": False}
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=starting):
+        result = runner.invoke(app, ["app", "draft", "publish", "sapp", "sapp--init"])
+    assert result.exit_code == 0, result.output
+    assert "abcdef1" in result.stdout
+
+
+def test_draft_publish_behind_friendly_message():
+    fake = _mock_response(409, {"detail": "draft_behind"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake):
+        result = runner.invoke(app, ["app", "draft", "publish", "sapp", "sapp--init"])
+    assert result.exit_code == 1
+    assert "Update the draft" in result.output + str(result.stderr_bytes or b"")
+
+
 def test_draft_create_default_branch():
     fake = _mock_response(
         201,
@@ -1633,3 +1658,92 @@ def test_list_shows_not_deployed_for_a_never_deployed_app():
     assert result.exit_code == 0
     assert "not deployed" in result.stdout
     assert "created" not in result.stdout
+
+
+def test_code_show_prints_text_and_source():
+    fake = _mock_response(
+        200,
+        {"path": "public/app.js", "sha": "a" * 40, "size": 2, "binary": False, "too_large": False, "text": "hi"},
+    )
+    with patch("cli.commands.data_apps.api_get", return_value=fake) as mock_get:
+        result = runner.invoke(app, ["app", "code", "show", "wac", "public/app.js"])
+    assert result.exit_code == 0, result.output
+    assert mock_get.call_args.args[0] == "/api/data-apps/wac/code/file"
+    assert mock_get.call_args.kwargs["params"] == {"path": "public/app.js"}
+    assert result.stdout.rstrip().endswith("source: server")
+
+
+def test_code_put_skips_node_modules_and_env(tmp_path):
+    root = tmp_path / "site"
+    (root / "node_modules" / "x").mkdir(parents=True)
+    (root / "node_modules" / "x" / "i.js").write_text("n")
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("g")
+    (root / "src").mkdir()
+    (root / "src" / "app.js").write_text("a")
+    (root / ".env").write_text("S=1")
+    (root / ".env.local").write_text("S=2")
+    (root / ".DS_Store").write_text("d")
+    (root / "index.html").write_text("<p>")
+    tree = _mock_response(200, {"sha": "a" * 40})
+    saved = _mock_response(200, {"sha": "b" * 40, "reload": "restart"})
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=tree),
+        patch("cli.commands.data_apps.api_post", return_value=saved) as mock_post,
+    ):
+        result = runner.invoke(app, ["app", "code", "put", "d--zs", str(root), "--to", "web", "-m", "Add site"])
+    assert result.exit_code == 0, result.output
+    args, kwargs = mock_post.call_args
+    assert args[0] == "/api/data-apps/d--zs/code/commit"
+    manifest = json.loads(kwargs["data"]["manifest"])
+    assert manifest["base"] == "a" * 40 and manifest["message"] == "Add site"
+    assert sorted(op["path"] for op in manifest["ops"]) == ["web/index.html", "web/src/app.js"]
+    assert set(kwargs["files"]) == {op["part"] for op in manifest["ops"]}
+
+
+def test_code_update_sends_takes_and_prints_conflicts():
+    tree = _mock_response(200, {"sha": "a" * 40})
+    conflict = _mock_response(
+        409, {"detail": "update_conflicts", "conflicts": [{"path": "a.txt", "kind": "content"}], "merged": []}
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=tree),
+        patch("cli.commands.data_apps.api_post", return_value=conflict) as mock_post,
+    ):
+        result = runner.invoke(app, ["app", "code", "update", "d--zs", "--take", "live:b.txt"])
+    assert result.exit_code == 1
+    assert "a.txt (content)" in result.output
+    args, kwargs = mock_post.call_args
+    assert args[0] == "/api/data-apps/d--zs/code/update"
+    assert kwargs["json"] == {"base": "a" * 40, "main": "a" * 40, "resolutions": {"b.txt": {"take": "live"}}}
+
+
+def test_secrets_copy_from_live_sends_null_lists_by_default():
+    fake = _mock_response(
+        200, {"copied_variables": ["A"], "copied_secrets": ["B"], "skipped": [], "redeploy_required": False}
+    )
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(app, ["app", "secrets", "copy-from-live", "wac--zs"])
+    assert result.exit_code == 0
+    assert mock_post.call_args.args[0] == "/api/data-apps/wac--zs/secrets/copy-from-live"
+    assert mock_post.call_args.kwargs["json"] == {"variables": None, "secrets": None}
+    assert "Copied 1 variables and 1 secrets" in result.stdout
+
+
+def test_secrets_copy_from_live_sorts_named_values_into_variables_and_secrets():
+    draft = _mock_response(200, {"slug": "wac--zs", "parent_slug": "wac"})
+    live = _mock_response(200, {"slug": "wac", "env": json.dumps({"REGION": "eu"})})
+    live_secrets = _mock_response(200, {"secrets": [{"name": "API_KEY", "updated_at": None}]})
+    posted = _mock_response(
+        200, {"copied_variables": ["REGION"], "copied_secrets": ["API_KEY"], "skipped": [], "redeploy_required": False}
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", side_effect=[draft, live, live_secrets]),
+        patch("cli.commands.data_apps.api_post", return_value=posted) as mock_post,
+    ):
+        result = runner.invoke(
+            app, ["app", "secrets", "copy-from-live", "wac--zs", "--name", "REGION", "--name", "API_KEY", "--json"]
+        )
+    assert result.exit_code == 0
+    assert mock_post.call_args.kwargs["json"] == {"variables": ["REGION"], "secrets": ["API_KEY"]}
+    assert json.loads(result.stdout)["copied_secrets"] == ["API_KEY"]

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.directory.absences import away_by_email
 from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people import snapshot
 from src.people.hidden import hidden_people
+from src.people.agent_responsibilities import responsibilities_view
 from src.people.place import (
     accountability_for,
     effective_unit,
@@ -17,11 +19,18 @@ from src.people.place import (
 from src.people.status import DEACTIVATED, not_reported_by_email, status_fields
 from src.people.switch import people_enabled
 from src.people.text import fold, terms
-from src.repositories import agent_place_repo, agents_repo, directory_repo, job_descriptions_repo, users_repo
+from src.repositories import (
+    agent_place_repo,
+    agent_questions_repo,
+    agents_repo,
+    directory_repo,
+    job_descriptions_repo,
+    users_repo,
+)
 from src.service_accounts import is_person
 from src.user_identity import normalize_email
 
-VIEWS = ("everyone", "my_unit", "leads")
+VIEWS = ("everyone", "my_unit", "leads", "agents", "operations", "coverage", "away")
 
 
 def _is_active(u: dict[str, Any]) -> bool:
@@ -40,6 +49,10 @@ def accounts_by_email(people: list[dict[str, Any]]) -> dict[str, dict[str, Any]]
         if email:
             found.setdefault(email, u)
     return found
+
+
+def accounts_preferring_active(people: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {**accounts_by_email(people), **accounts_by_email([u for u in people if _is_active(u)])}
 
 
 def agent_status(agent: dict[str, Any]) -> str:
@@ -158,6 +171,7 @@ def search(
             agent_count[a["owner_user_id"]] = agent_count.get(a["owner_user_id"], 0) + 1
 
     hidden = hidden_people()
+    departed = directory.departed_emails()
     from src.people.agent_units import inside_any, split_by_lead_visibility, unit_records
 
     visible_records, hidden_units = split_by_lead_visibility(unit_records(), caller_id, admin=admin)
@@ -165,7 +179,7 @@ def search(
     stale = not_reported_by_email(sorted(set(attributes) | set(accounts)))
     rows: list[dict[str, Any]] = []
     for email in sorted(set(attributes) | set(accounts)):
-        if email in hidden:
+        if email in hidden or email in departed:
             continue
         attrs = attributes.get(email)
         account = known.get(email)
@@ -220,8 +234,10 @@ def search(
         hidden_ids = set(hidden.values())
         listed = [a for a in agents if a.get("owner_user_id") == caller_id or a.get("owner_user_id") not in hidden_ids]
         places = accountability_for(listed, caller_id, admin=admin)
+        agent_duties = responsibilities_view([a["id"] for a in listed]) if people_enabled() else {}
         for a in listed:
             place = places.get(a["id"]) or {}
+            duties = agent_duties.get(a["id"], [])
             if inside_any(place.get("unit_path"), hidden_units):
                 continue
             owner = place.get("owner") or {}
@@ -239,8 +255,8 @@ def search(
                     "manager": None,
                     "accountable": owner or None,
                     "under": place.get("parent"),
-                    "responsibilities": [],
-                    "matched_responsibility": None,
+                    "responsibilities": duties,
+                    "matched_responsibility": _matched(duties, wanted),
                     "agent_count": 0,
                     "agent": {
                         "description": a.get("description"),
@@ -258,6 +274,7 @@ def search(
                                 owner.get("name") or "",
                                 " / ".join(place.get("unit_path") or []),
                                 *agent_units.get(a["id"], []),
+                                *(d["text"] for d in duties),
                             ]
                         )
                     ),
@@ -275,14 +292,44 @@ def search(
         found = [r for r in found if _starts_with(r["_path"], unit)]
     people = [r for r in found if r["kind"] == "person"]
     agent_rows = [r for r in found if r["kind"] == "agent"]
+    operations: dict[str, int] = {}
+    gaps = None
+    if people_enabled():
+        from src.people.coverage import gaps_for, window_start
+
+        operations = agent_questions_repo().received_since(window_start())["by_user"]
+        if view == "coverage":
+            gaps = gaps_for(caller_id, admin=admin, agents_visible=agents_visible)
+    for r in people:
+        if view == "operations" and operations.get(r["user_id"] or ""):
+            r["operations_count"] = operations[r["user_id"]]
+        if gaps is not None and r["user_id"] in gaps.people:
+            r["coverage_reason"], r["coverage_detail"] = gaps.people[r["user_id"]][0]
+    for r in agent_rows:
+        if gaps is not None and r["key"] in gaps.agents:
+            r["coverage_reason"] = gaps.agents[r["key"]]
+    away = away_by_email([r["email"] for r in people]) if people else {}
+    for r in people:
+        r["away"] = away.get(r["email"])
+    away_now = [r for r in people if r["away"] and r["away"]["today"]]
+    covered = [r for r in found if "coverage_reason" in r]
     response["view_counts"] = {
         "everyone": len(people),
         "my_unit": sum(1 for r in people if _in_scope(r, caller_scopes)) if caller_scopes else None,
         "leads": sum(1 for r in people if r["_lead"]),
         "agents": len(agent_rows),
+        "operations": sum(1 for r in people if operations.get(r["user_id"] or "")),
+        "coverage": len(covered) if gaps is not None else None,
+        "away": len(away_now),
     }
     if view == "agents":
         matched = agent_rows
+    elif view == "operations":
+        matched = [r for r in people if "operations_count" in r]
+    elif view == "coverage":
+        matched = covered
+    elif view == "away":
+        matched = away_now
     elif view == "leads":
         matched = [r for r in people if r["_lead"]]
     elif view == "my_unit" and not own_scopes:
@@ -292,7 +339,15 @@ def search(
         if own_scopes:
             matched = [r for r in matched if _in_scope(r, own_scopes)]
     asked = " ".join(wanted)
-    matched.sort(key=lambda r: (_named(r, asked), _tier(r), fold(r["name"] or r["email"] or r["key"]), r["key"]))
+    matched.sort(
+        key=lambda r: (
+            -r.get("operations_count", 0),
+            _named(r, asked),
+            _tier(r),
+            fold(r["name"] or r["email"] or r["key"]),
+            r["key"],
+        )
+    )
     page = matched[offset : offset + limit]
     _needs(page, caller_id)
     response["total"] = len(matched)
@@ -362,6 +417,10 @@ def _tier(row: dict[str, Any]) -> int:
 
 
 def _all_effective_units(hidden_ids: set[str], caller_id: str, admin: bool) -> list[list[str]]:
+    return [path for _agent, path in agents_with_units(hidden_ids, caller_id, admin)]
+
+
+def agents_with_units(hidden_ids: set[str], caller_id: str, admin: bool) -> list[tuple[dict[str, Any], list[str]]]:
     every = agents_repo().list_for_admin()
     agents = without_system_agents(
         [
@@ -388,11 +447,11 @@ def _all_effective_units(hidden_ids: set[str], caller_id: str, admin: bool) -> l
     from src.people.agent_units import led_names
 
     led = led_names()
-    found: list[list[str]] = []
+    found: list[tuple[dict[str, Any], list[str]]] = []
     for a in agents:
         path, _source = effective_unit(a["id"], places, owner_paths, led)
         if path:
-            found.append(path)
+            found.append((a, path))
     return found
 
 

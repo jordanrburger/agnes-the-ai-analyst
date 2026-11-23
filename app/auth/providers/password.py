@@ -686,8 +686,10 @@ async def reset_confirm(
             u
             for u in colliding
             if bool(u.get("active", True))
-            and u.get("reset_token") == hashed
-            and _token_is_fresh(u.get("reset_token_created"), RESET_TOKEN_TTL)
+            and any(
+                u.get(column) == hashed and _token_is_fresh(u.get(f"{column}_created"), RESET_TOKEN_TTL)
+                for column in ("reset_token", "admin_reset_token")
+            )
         ),
         None,
     )
@@ -737,7 +739,9 @@ async def reset_confirm(
     # failed on Postgres deployments — the token was written to PG by the factory
     # but the CAS read DuckDB, so every reset / forced-rotation login 'expired'.)
     try:
-        won = repo.consume_reset_token(email=email, token=hash_token(token), cutoff=cutoff, consume_id=consume_id)
+        won = repo.consume_password_reset_token(
+            email=email, token=hash_token(token), cutoff=cutoff, consume_id=consume_id
+        )
         # `won` is the id of the stamped row — the account the token belongs to.
     except Exception as exc:
         err = str(exc).lower()
@@ -1021,6 +1025,8 @@ async def password_change(
         # password it would have set no longer matters.
         reset_token=None,
         reset_token_created=None,
+        admin_reset_token=None,
+        admin_reset_token_created=None,
         must_change_password=False,
     )
     # Set the floor BEFORE minting the caller's replacement cookie below —

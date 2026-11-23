@@ -1,5 +1,7 @@
 import type { components } from '../../api/schema'
+import { unitListHref } from './peopleView'
 import { sinceWord } from '../../patterns/moment'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface PersonRef {
   email: string
@@ -12,11 +14,45 @@ export interface AgentRef {
   name: string
 }
 
+export interface AgentBrief {
+  id: string
+  name: string
+  role?: string | null
+  description?: string | null
+  status?: string | null
+  mine?: boolean
+  card?: {
+    ownership?: {
+      kind: string
+      via_groups?: AgentRef[]
+      via_everyone?: boolean
+    }
+  } | null
+  accountability?: {
+    owner?: PersonRef | null
+    parent?: AgentRef | null
+    children?: AgentRef[]
+    leads_unit?: { name: string } | null
+    unit_path?: string[] | null
+  } | null
+  responsibilities?: { text: string }[]
+}
+
 export interface Responsibility {
   text: string
   note: string | null
   cadence: string | null
 }
+
+export interface AgentResponsibility {
+  text: string
+  proposed_by_agent: boolean
+  approved_by: PersonRef | null
+  approved_at: string | null
+}
+
+export const AGENT_RESPONSIBILITY_MAX = 300
+export const AGENT_RESPONSIBILITIES_MAX = 10
 
 export type EscalationRole = 'owner' | 'backup' | 'manager'
 
@@ -47,6 +83,44 @@ export interface PeopleAgentFacts {
 }
 
 export type PersonStatus = 'active' | 'deactivated' | 'not_reported'
+
+export type Away = components['schemas']['AwayOut']
+
+export type PersonGroup = components['schemas']['PersonGroupOut']
+export type PeopleGroupRow = components['schemas']['PeopleGroupRow']
+export type PeopleGroupList = components['schemas']['PeopleGroupList']
+export type PeopleGroupDetail = components['schemas']['PeopleGroupDetail']
+export type PeopleGroupMember = components['schemas']['PeopleGroupMember']
+export type GroupOrigin = PersonGroup['origin']
+
+export const GROUP_ORIGIN_LABELS: Record<GroupOrigin, string> = {
+  google: 'Google Workspace',
+  okta: 'Okta',
+  microsoft: 'Microsoft Entra ID',
+  keboola: 'Keboola',
+  agnes: 'Agnes',
+  directory: 'Directory',
+}
+
+export function unitScopeText(path: readonly string[], includeBelow: boolean): string {
+  return `${unitLabel(path)} ${includeBelow ? 'and below' : 'only'}`
+}
+
+export function groupSourceText(group: {
+  origin: GroupOrigin
+  unit_path?: readonly string[] | null
+  include_below?: boolean | null
+}): string {
+  if (group.origin === 'directory' && group.unit_path && group.unit_path.length > 0)
+    return `${GROUP_ORIGIN_LABELS.directory}: ${unitScopeText(group.unit_path, group.include_below !== false)}`
+  return GROUP_ORIGIN_LABELS[group.origin]
+}
+
+export const GROUPS_PATH = '/people/groups'
+
+export function groupHref(id: string): string {
+  return `${GROUPS_PATH}/${encodeURIComponent(id)}`
+}
 
 export interface PersonStatusFields {
   status?: PersonStatus | null
@@ -87,15 +161,31 @@ export interface PeopleSearchRow extends PersonStatusFields {
   agent: PeopleAgentFacts | null
   capabilities?: CapabilityOut[]
   matched_capability?: number | null
+  operations_count?: number | null
+  coverage_reason?: CoverageReason | null
+  coverage_detail?: string | null
+  away?: Away | null
 }
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents'
+export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'
+
+export type PeopleView =
+  | 'everyone'
+  | 'my_unit'
+  | 'leads'
+  | 'agents'
+  | 'operations'
+  | 'coverage'
+  | 'away'
 
 export interface PeopleViewCounts {
   everyone: number
   my_unit: number | null
   leads: number
   agents: number
+  operations?: number | null
+  coverage?: number | null
+  away?: number
 }
 
 export interface PeopleSearchResponse {
@@ -167,6 +257,8 @@ export interface DirectoryPerson extends DirectoryPersonCard {
   ask_agent: AgentRef | null
   is_self: boolean
   capabilities?: CapabilityOut[]
+  groups?: PersonGroup[]
+  away?: Away | null
 }
 
 export interface JobDescriptionIn {
@@ -259,6 +351,8 @@ export interface CorrectionOut {
   state: CorrectionState
   decided_by: PersonRef | null
   decided_at: string | null
+  confirmed_by?: PersonRef | null
+  confirmed_at?: string | null
   created_at: string
 }
 
@@ -322,7 +416,7 @@ export function unitLabel(path: readonly string[] | null | undefined): string {
 }
 
 export function unitHref(path: readonly string[]): string {
-  return `/people/units?unit=${encodeURIComponent(unitParam(path))}`
+  return unitListHref(unitParam(path))
 }
 
 export function unitPathOf(text: string): string[] {
@@ -332,7 +426,7 @@ export function unitPathOf(text: string): string[] {
     .filter((part) => part !== '')
 }
 
-export function personName(person: Pick<PersonRef, 'name' | 'email'>): string {
+export function personName(person: { email: string; name?: string | null }): string {
   return person.name?.trim() || person.email
 }
 
@@ -340,12 +434,6 @@ export function firstName(person: Pick<PersonRef, 'name' | 'email'>): string {
   const name = person.name?.trim()
   if (name) return name.split(/\s+/)[0] ?? name
   return person.email.split('@')[0] ?? person.email
-}
-
-export function alsoOwnsEmpty(person: { is_self: boolean }, first: string): string {
-  return person.is_self
-    ? 'Nothing else in Agnes names you as its owner yet.'
-    : `Nothing else in Agnes names ${first} as its owner yet.`
 }
 
 export const ANSWERS_HEADER = 'Responsibilities and Capabilities'
@@ -387,62 +475,6 @@ export function orderedResponsibilities(
   return [...first, ...all.filter((entry) => !entry.matched)].slice(0, limit)
 }
 
-export type OrgNodeKind = PeopleRowKind | 'agent_led'
-
-export interface OrgRowNode {
-  key: string
-  kind: PeopleRowKind
-  row: PeopleSearchRow
-  children: OrgNode[]
-}
-
-export interface OrgUnitNode {
-  key: string
-  kind: 'agent_led'
-  unit: UnitNode
-  children: OrgNode[]
-}
-
-export type OrgNode = OrgRowNode | OrgUnitNode
-
-const emailKey = (email: string | null | undefined) => (email ?? '').trim().toLowerCase()
-
-export function orgKey(row: Pick<PeopleSearchRow, 'kind' | 'key' | 'email'>): string {
-  return row.kind === 'person' ? `p:${emailKey(row.email ?? row.key)}` : `a:${row.key}`
-}
-
-export function unitOrgKey(unit: Pick<UnitNode, 'unit_id' | 'unit_path'>): string {
-  return `u:${unit.unit_id ?? unitParam(unit.unit_path)}`
-}
-
-export function orgName(node: OrgNode): string {
-  return node.kind === 'agent_led' ? node.unit.name : rowName(node.row)
-}
-
-function parentKey(
-  row: PeopleSearchRow,
-  present: ReadonlySet<string>,
-  ledBy: ReadonlyMap<string, string>,
-): string | null {
-  if (row.kind === 'person') {
-    const manager = row.manager ? `p:${emailKey(row.manager.email)}` : null
-    return manager && present.has(manager) ? manager : null
-  }
-  const led = row.under ? ledBy.get(row.under.id) : undefined
-  if (led) return led
-  const parent = row.under ? `a:${row.under.id}` : null
-  if (parent && present.has(parent)) return parent
-  const accountable = row.accountable ? `p:${emailKey(row.accountable.email)}` : null
-  return accountable && present.has(accountable) ? accountable : null
-}
-
-const KIND_ORDER: Record<OrgNodeKind, number> = { person: 0, agent_led: 1, agent: 2 }
-
-function byKindThenName(a: OrgNode, b: OrgNode): number {
-  if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
-  return orgName(a).localeCompare(orgName(b))
-}
-
 export function isAgentLed(unit: Pick<UnitNode, 'kind'>): boolean {
   return unit.kind === 'agent_led'
 }
@@ -451,90 +483,39 @@ export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
   return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
 }
 
-function leadKey(unit: Pick<UnitNode, 'lead'>, present: ReadonlySet<string>): string | null {
-  const key = unit.lead ? `a:${unit.lead.id}` : null
-  return key && present.has(key) ? key : null
+type UnitEntry = { unit?: string | null; unit_path?: readonly string[] | null }
+
+function unitCandidates(name: string, units: readonly UnitNode[]): string[][] {
+  return flattenUnits(units)
+    .filter((unit) => !isAgentLed(unit) && unit.unit_path.at(-1) === name)
+    .map((unit) => [...unit.unit_path])
 }
 
-function accountableKey(
-  unit: Pick<UnitNode, 'accountable'>,
-  present: ReadonlySet<string>,
-): string | null {
-  const key = unit.accountable ? `p:${emailKey(unit.accountable.email)}` : null
-  return key && present.has(key) ? key : null
+export function scopeUnitPath(entry: UnitEntry, units: readonly UnitNode[]): string[] | null {
+  const explicit = (entry.unit_path ?? []).filter(Boolean)
+  if (explicit.length > 0) return explicit
+  const name = entry.unit
+  if (!name?.trim()) return null
+  const found = unitCandidates(name, units)
+  if (found.length === 0) return [name]
+  return found.length === 1 ? (found[0] ?? null) : null
 }
 
-export function buildOrgTree(
-  rows: readonly PeopleSearchRow[],
-  agentLed: readonly UnitNode[] = [],
-): OrgNode[] {
-  const nodes = new Map<string, OrgNode>()
-  const ledBy = new Map<string, string>()
-  const unitByPath = new Map<string, string>()
-  for (const unit of agentLed) {
-    if (!unit.lead) continue
-    const key = unitOrgKey(unit)
-    if (nodes.has(key)) continue
-    nodes.set(key, { key, kind: 'agent_led', unit, children: [] })
-    ledBy.set(unit.lead.id, key)
-    unitByPath.set(unitParam(unit.unit_path), key)
+export function placedUnitPath(entry: UnitEntry, units: readonly UnitNode[]): string[] | null {
+  const explicit = (entry.unit_path ?? []).filter(Boolean)
+  if (explicit.length > 0) return explicit
+  const name = entry.unit
+  if (!name?.trim()) return null
+  const found = unitCandidates(name, units)
+  const [only, ...others] = found
+  if (!only) return [name]
+  if (others.length === 0) return [...only]
+  const common: string[] = []
+  for (const [index, part] of only.entries()) {
+    if (!others.every((path) => path[index] === part)) break
+    common.push(part)
   }
-  for (const row of rows) {
-    const key = orgKey(row)
-    if (!nodes.has(key)) nodes.set(key, { key, kind: row.kind, row, children: [] })
-  }
-  const present = new Set(nodes.keys())
-  const parents = new Map<string, string | null>()
-  for (const node of nodes.values())
-    parents.set(
-      node.key,
-      node.kind === 'agent_led'
-        ? (leadKey(node.unit, present) ??
-            unitByPath.get(unitParam(node.unit.unit_path.slice(0, -1))) ??
-            accountableKey(node.unit, present))
-        : parentKey(node.row, present, ledBy),
-    )
-  const loops = (key: string): boolean => {
-    const seen = new Set<string>([key])
-    let at = parents.get(key) ?? null
-    while (at !== null) {
-      if (seen.has(at)) return true
-      seen.add(at)
-      at = parents.get(at) ?? null
-    }
-    return false
-  }
-  for (const key of nodes.keys()) if (loops(key)) parents.set(key, null)
-  const roots: OrgNode[] = []
-  for (const node of nodes.values()) {
-    const parent = parents.get(node.key)
-    const host = parent ? nodes.get(parent) : undefined
-    if (host) host.children.push(node)
-    else roots.push(node)
-  }
-  const sortAll = (list: OrgNode[]) => {
-    list.sort(byKindThenName)
-    for (const node of list) sortAll(node.children)
-  }
-  sortAll(roots)
-  return roots
-}
-
-export type ExpandState = Readonly<Record<string, boolean>>
-
-export function defaultExpanded(kind: OrgNodeKind): boolean {
-  return kind === 'person' || kind === 'agent_led'
-}
-
-export function isExpanded(state: ExpandState, node: Pick<OrgNode, 'key' | 'kind'>): boolean {
-  return state[node.key] ?? defaultExpanded(node.kind)
-}
-
-export function toggleExpanded(
-  state: ExpandState,
-  node: Pick<OrgNode, 'key' | 'kind'>,
-): ExpandState {
-  return { ...state, [node.key]: !isExpanded(state, node) }
+  return common.length > 0 ? common : null
 }
 
 export type LinesNode = components['schemas']['ReportingLinesNode']
@@ -642,18 +623,6 @@ export function linesChain(tree: LinesTree, id: string | null | undefined): stri
     at = at.parent_id ? tree.nodes.get(at.parent_id) : undefined
   }
   return chain
-}
-
-export function linesVisible(tree: LinesTree, open: (id: string) => boolean): string[] {
-  const out: string[] = []
-  const walk = (ids: readonly string[]) => {
-    for (const id of ids) {
-      out.push(id)
-      if (open(id)) walk(tree.children.get(id) ?? [])
-    }
-  }
-  walk(tree.roots)
-  return out
 }
 
 export function lineCounts(node: LinesNode): { reports: number; agents: number | null } {
@@ -808,4 +777,36 @@ export interface AgentLedUnitRef {
   name: string
   unit_path: string[]
   agent_count: number
+}
+
+const COVERAGE_WORDS: Record<string, string> = {
+  agent_no_backup: 'No backup for this agent',
+  owner_deactivated: 'Its owner is no longer active',
+  no_backup: 'Responsibilities without a backup',
+}
+
+export function coverageWords(item: {
+  coverage_reason?: string | null
+  coverage_detail?: string | null
+}): string | undefined {
+  const reason = item.coverage_reason
+  if (!reason) return undefined
+  if (reason === 'only_holder')
+    return item.coverage_detail
+      ? `Only person holding ${item.coverage_detail}`
+      : 'Only person holding a topic'
+  return COVERAGE_WORDS[reason]
+}
+
+export function questionsWord(item: { operations_count?: number | null }): string | undefined {
+  const count = item.operations_count
+  return count ? `${pluralize(count, 'question', 'questions')} this week` : undefined
+}
+
+export function lensNote(item: {
+  coverage_reason?: string | null
+  coverage_detail?: string | null
+  operations_count?: number | null
+}): string | undefined {
+  return [coverageWords(item), questionsWord(item)].filter(Boolean).join(' · ') || undefined
 }

@@ -69,7 +69,6 @@ NOT_TEXT = {
     "sync_interval": "a duration string spliced into the generated CLAUDE.md that the agent reads; swept, never HTML",
     "experience": "an enum (preset)",
     "environment": "an enum",
-    "hide_login_features": "a list of feature ids",
     "brand_file": "a path to a brand file on the server",
     "infra_repo_url": "read by the admin config-surface API as data; not rendered on a page",
     "privacy_policy_url": "an href: its scheme is checked at write time and at render (below)",

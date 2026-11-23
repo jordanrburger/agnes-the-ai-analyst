@@ -314,6 +314,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_DIRECTORY_SWEEP_LEASE_S = 1800
 _PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
@@ -519,15 +520,44 @@ def _run_collections_purge(payload: dict) -> None:
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
+    content = payload.get("purge_content")
     if file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
-    else:
+    elif not content:
         _purge_derived_tabular_rows(corpus_id)
+
+    if content:
+        _purge_released_content(payload, content)
 
     if payload.get("reingest_after_purge") and file_id:
         from src.ingest.runner import ingest_file
 
         ingest_file(file_id)
+
+
+def _purge_released_content(payload: dict[str, Any], content: str) -> None:
+    from connectors.sharepoint.site_registration import _drop_drive_state, purge_collection_files
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    corpus_id = payload["corpus_id"]
+    sharepoint_only = content == "sharepoint"
+
+    def wanted() -> bool:
+        if file_corpora_repo().get(corpus_id) is not None and not sharepoint_only:
+            return False
+        return not (
+            sharepoint_only
+            and collection_routed(corpus_id, excluding_connection_id=payload.get("exclude_connection_id"))
+        )
+
+    if not wanted():
+        return
+    purged = purge_collection_files(
+        corpus_id, trigger="collection_purge", sharepoint_only=sharepoint_only, proceed=wanted
+    )
+    if purged and payload.get("connection_id") and payload.get("state_keys"):
+        _drop_drive_state(payload["connection_id"], payload["state_keys"])
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -1697,6 +1727,12 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     return run_maintenance_job(payload)
 
 
+def _run_artifact_thumbs_fill(payload: dict) -> dict:
+    from src.artifacts.thumbs import run_fill_job
+
+    return run_fill_job(payload)
+
+
 def _run_artifact_visits_close(payload: dict) -> dict:
     """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
     from app.artifacts.access import artifacts_enabled
@@ -1810,6 +1846,17 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
             "artifacts-reserved-expire: kept form answer cleanup failed; retrying on the next run", exc_info=True
         )
         result["reader_drafts_error"] = True
+    try:
+        from src.artifacts.response_receipts import prune as prune_response_receipts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_response_receipts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["response_receipts_error"] = True
     try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
@@ -2623,6 +2670,12 @@ def _run_capability_evidence(payload: dict) -> dict:
     return run_capability_evidence(payload)
 
 
+def _run_directory_sweep(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_sweep
+
+    return run_directory_sweep(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -2630,9 +2683,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
+    from app.render import previews
     from app.render.service import sweep
 
-    return sweep()
+    return {**sweep(), "previews": previews.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -3334,6 +3388,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-thumbs-fill",
+            handler=_run_artifact_thumbs_fill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-visits-close",
             handler=_run_artifact_visits_close,
             lane=LIGHT_LANE,
@@ -3473,6 +3536,15 @@ def register_all_kinds() -> None:
             handler=_run_capability_evidence,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-sweep",
+            handler=_run_directory_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
             retry_in_seconds=None,
         )
     )

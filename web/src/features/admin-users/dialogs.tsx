@@ -83,13 +83,15 @@ export function SetPasswordDialog({
       onSubmit={submit}
     >
       <FormGroup>
-        <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
+        <Label htmlFor="set-password-input">New password</Label>
         <PasswordInput
           id="set-password-input"
           value={password}
           onValueChange={setPassword}
           autoComplete="new-password"
+          aria-describedby="set-password-help"
         />
+        <FormGroup.Help id="set-password-help">{`At least ${MIN_PASSWORD_LENGTH} characters, not counting spaces at the start or end.`}</FormGroup.Help>
       </FormGroup>
     </FormDialog>
   )

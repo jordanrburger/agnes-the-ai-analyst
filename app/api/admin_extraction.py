@@ -856,6 +856,7 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
     "facts_older_version_documents": None,
     "facts_stop": None,
     "facts_pass_skipped": None,
+    "facts_waiting_for_ontology": False,
     "facts_pass_running": False,
     # TCRD-296 gap #67 — every in-flight partition (or the single legacy
     # job) of this connection's own pass, plus the throughput/ETA line
@@ -1030,6 +1031,7 @@ def _fleet_facts(
     out["facts_older_version_documents"] = _facts_older_version_documents(connection_id)
     out["facts_stop"] = _facts_stop(connection_id, pending)
     out["facts_pass_skipped"] = _facts_pass_skipped(connection_id, pending)
+    out["facts_waiting_for_ontology"] = _facts_waiting_for_ontology()
     out["facts_pass_running"] = _facts_job_in_flight(connection_id) is not None
     jobs = _facts_jobs_in_flight(connection_id)
     out["facts_jobs"] = jobs
@@ -1941,6 +1943,12 @@ def _facts_stop(connection_id: str, pending: int) -> Optional[Dict[str, Any]]:
     return {"reason": stop["reason"], "limit": stop.get("limit"), "at": stop.get("at"), "documents_left": pending}
 
 
+def _facts_waiting_for_ontology() -> bool:
+    from connectors.sharepoint.facts_gate import facts_waiting_for_ontology
+
+    return facts_waiting_for_ontology()
+
+
 def _facts_pass_skipped(connection_id: str, pending: int) -> Optional[Dict[str, Any]]:
     from connectors.sharepoint.facts_pass_limits import FACTS_PASS_SKIPPED_KEY
     from src.repositories import source_connections_repo
@@ -2246,6 +2254,7 @@ def extraction_status(
         "facts_older_version_documents": _facts_older_version_documents(connection_id),
         "facts_stop": _facts_stop(connection_id, facts_pending),
         "facts_pass_skipped": _facts_pass_skipped(connection_id, facts_pending),
+        "facts_waiting_for_ontology": _facts_waiting_for_ontology(),
         "facts_spend_cap": _facts_spend_cap(),
         "facts_pass_running": facts_job is not None,
         # TCRD-296 gap #67 — every in-flight partition of a fanned-out
@@ -3345,13 +3354,13 @@ def _facts_transport_row(connection: Optional[Dict[str, Any]]) -> Dict[str, Any]
     field for what a given pass actually used.
     """
     from connectors.sharepoint.facts_extraction import resolve_transport
-    from connectors.sharepoint.facts_transport import default_transport
+    from connectors.sharepoint.facts_transport import DEFAULT_TRANSPORT
 
     transport, source = resolve_transport(connection)
     return _config_row(
         "Facts transport",
         ("extraction", "facts", "transport"),
-        default=default_transport(),
+        default=DEFAULT_TRANSPORT,
         value=transport,
         note=(
             f"resolved via {source} — the Anthropic Batches API has no Vertex equivalent, so a pass "
@@ -3710,6 +3719,7 @@ _BREAKDOWN_LIVE_FIELDS: Tuple[str, ...] = (
 _BREAKDOWN_REPORT_ONLY_FIELDS: Tuple[str, ...] = (
     "permission_skips",
     "excluded_subtree_skips",
+    "label_skips",
     "requests",
     "item_seconds",
     "duration_s",
@@ -4043,6 +4053,7 @@ def extraction_breakdown(
         + values.get("skipped_unsupported", 0)
         + values.get("permission_skips", 0)
         + values.get("excluded_subtree_skips", 0)
+        + values.get("label_skips", 0)
         + values.get("oversize_files", 0)
     )
 
@@ -4060,7 +4071,7 @@ def extraction_breakdown(
                 "counters below use each run's REPORT when it finished normally, and its live "
                 "PROGRESS checkpoint otherwise (an interrupted run whose worker died before writing "
                 "a report — see runs.progress_only). Fields report-only by construction "
-                "(permission_skips, excluded_subtree_skips, requests, item_seconds, duration_s, "
+                "(permission_skips, excluded_subtree_skips, label_skips, requests, item_seconds, duration_s, "
                 "oversize_bytes) are undercounted by exactly those runs; see scalars.contributed_runs."
             ),
         },
@@ -4081,7 +4092,7 @@ def extraction_breakdown(
             "note": (
                 "seen = new + changed + unchanged + filtered_by_age, summed across the window's runs. "
                 "accounted_for = indexed + needs_review + failed + empty_text + skipped_unsupported + "
-                "permission_skips + excluded_subtree_skips + oversize_files. indexed/needs_review read "
+                "permission_skips + excluded_subtree_skips + label_skips + oversize_files. indexed/needs_review read "
                 "the corpus's CURRENT state, not just this window, so a since/until narrower than the "
                 "connection's full history makes unexplained increasingly approximate rather than "
                 "exact — it is never hidden either way."

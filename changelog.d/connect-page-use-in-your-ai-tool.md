@@ -20,8 +20,6 @@
 - The server key in the connect guides (`claude mcp add`, Codex, Cursor and VS
   Code configuration) is now a slug of the instance's short brand name (at most 20 characters) instead of `agnes`,
   and the check question is "Using <brand>, what can you see for me?".
-- The MCP connector now reports the instance brand as its server name instead
-  of `Agnes`, so a person sees the same name in their AI tool as in the product.
 
 ### Fixed
 - The first chat reply, the empty-knowledge prompt, the add-packages toast and

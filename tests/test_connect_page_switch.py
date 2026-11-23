@@ -32,17 +32,11 @@ def connect_page_on(monkeypatch):
 
 def _new_person_session():
     from app.auth.jwt import create_access_token
-    from src.db import close_system_db, get_system_db
-    from src.repositories.users import UserRepository
+    from src.repositories import users_repo
 
-    conn = get_system_db()
-    try:
-        uid = str(uuid.uuid4())
-        UserRepository(conn).create(id=uid, email="new@example.com", name="new")
-        return uid, create_access_token(user_id=uid, email="new@example.com")
-    finally:
-        conn.close()
-        close_system_db()
+    uid = str(uuid.uuid4())
+    users_repo().create(id=uid, email="new@example.com", name="new")
+    return uid, create_access_token(user_id=uid, email="new@example.com")
 
 
 def _client():
@@ -81,15 +75,9 @@ def test_a_new_person_lands_on_connect_while_on(fresh_db, connect_page_on):
 
 def test_an_onboarded_person_keeps_the_home_route_while_on(fresh_db, connect_page_on):
     uid, _session = _new_person_session()
-    from src.db import close_system_db, get_system_db
-    from src.repositories.users import UserRepository
+    from src.repositories import users_repo
 
-    conn = get_system_db()
-    try:
-        UserRepository(conn).update(uid, onboarded=True)
-    finally:
-        conn.close()
-        close_system_db()
+    users_repo().update(uid, onboarded=True)
     from app.auth._common import resolve_post_login_redirect
 
     assert resolve_post_login_redirect(uid) != "/connect"

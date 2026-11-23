@@ -30,6 +30,10 @@ export type WorkflowTemplate = components['schemas']['WorkflowTemplateOut']
 export type WorkflowTemplateList = components['schemas']['WorkflowTemplateListOut']
 export type WorkflowTemplateDetail = components['schemas']['WorkflowTemplateDetailOut']
 export type RecipientsPreview = components['schemas']['RecipientsPreviewOut']
+export type WorkflowJobGrant = components['schemas']['WorkflowJobGrantShown']
+export type WorkflowJobGranted = components['schemas']['WorkflowJobGrantOut']
+export type DataAppRow = components['schemas']['DataAppOut']
+export type AppJob = components['schemas']['DataAppJobOut']
 
 export type WorkflowRun = components['schemas']['RunConsoleOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']
@@ -39,6 +43,8 @@ export type RunCost = components['schemas']['RunCostOut']
 export type RunActivity = components['schemas']['ActivityOut']
 export type NextSchedule = components['schemas']['RunNextScheduleOut']
 export type WorkflowRunCancel = components['schemas']['CancelOut']
+export type WorkflowRerun = components['schemas']['RerunOut']
+export type RerunState = components['schemas']['RerunStateOut']
 
 export interface RunStep {
   id: string
@@ -102,7 +108,62 @@ export type WorkflowApprovalDecision =
 export type WorkflowTask = components['schemas']['WorkflowTaskItem']
 export type WorkflowTaskAnswered = components['schemas']['WorkflowTaskAnswerOut']
 
+export type WorkflowDsl = components['schemas']['DslOut']
+export type EditorCatalogue = components['schemas']['WorkflowEditorCatalogue']
+export type EditorField = components['schemas']['WorkflowEditorField']
+export type EditorKind = components['schemas']['WorkflowEditorKind']
+export type EditorPart = components['schemas']['WorkflowEditorPart']
+export type EditorKey = components['schemas']['WorkflowEditorKey']
+export type EditorIcon = components['schemas']['WorkflowEditorInsertable']['icon']
+export type EditorUnavailableAction = components['schemas']['WorkflowEditorUnavailableAction']
+export type EditorActionGroup = components['schemas']['WorkflowEditorActionGroup']
+export type EditPreviewRequest = components['schemas']['WorkflowEditPreviewIn']
+export type EditPreview = components['schemas']['WorkflowEditPreviewOut']
+export type EditOp = NonNullable<EditPreviewRequest['ops']>[number]
+export type EditOpResult = components['schemas']['WorkflowEditOpResult']
+export type EditSlot = components['schemas']['WorkflowEditSlot']
+export type EditIssue = components['schemas']['IssueOut']
+export type EditStepChange = components['schemas']['WorkflowEditStepChange']
+
+export interface ContractInput {
+  name: string
+  required: boolean
+  type: string
+  label: string
+  help: string
+  control?: EditorField['control'] | null
+  binding_kinds?: string[]
+}
+
+export interface ContractDestination {
+  path: string
+  binding_kinds: string[]
+  allow_literal: boolean
+  required?: boolean
+  label: string
+  help: string
+}
+
+export interface ContractView {
+  name: string
+  title: string
+  provider?: string
+  service?: string
+  service_icon?: EditorIcon
+  description?: string
+  effect: string
+  via?: string
+  inputs: ContractInput[]
+  destinations: ContractDestination[]
+  requires_person_approval?: boolean
+}
+
 export type Definition = Record<string, unknown>
+
+export interface StepBody {
+  title?: string
+  [key: string]: unknown
+}
 
 export interface Disclosure {
   pair_id: string

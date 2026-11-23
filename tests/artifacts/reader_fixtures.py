@@ -194,7 +194,7 @@ class FakeService:
     def reader_urls(self, artifact: dict) -> dict:
         return {"url": f"{BASE_URL}/p/{artifact['share_id']}"}
 
-    def cover_row(self, artifact: dict) -> dict:
+    def cover_row(self, artifact: dict, *, audience: str | None = None) -> dict:
         return {**artifact, "head_cover_key": None, "head_cover_sha256": None, "head_summary": None, "owner_name": None}
 
     # -- comments ---------------------------------------------------

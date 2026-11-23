@@ -130,3 +130,7 @@
   gap: var(--space-1);
   margin-left: calc(var(--space-3) * -1);
 }
+
+:root[data-comment-composer] [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: calc(var(--comment-composer-clearance, 0px) + 12px);
+}

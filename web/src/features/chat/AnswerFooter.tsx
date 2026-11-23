@@ -1,14 +1,9 @@
 import { AnswerActions, Button, type AnswerVote } from '@keboola/design'
-import { Ellipsis, FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
+import { Copy, Ellipsis, FilePlus, Info, Pin, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
-import {
-  ChatAnswerActions,
-  formatExact,
-  OverflowMenu,
-  Timestamp,
-  useLookNext,
-} from '../../patterns'
+import { ChatAnswerActions, OverflowMenu, Timestamp, useLookNext } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { copyText as copyToClipboard } from '../../patterns/useCopy'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 import type { BadAnswer, SendBadAnswer } from './badAnswer'
 import { QuickFeedbackCard } from './QuickFeedbackCard'
@@ -122,16 +117,23 @@ export const AnswerFooter = ({
         ]
       : []),
   ]
+  const plain = plainAnswerText(copyText)
+  const copyAction = plain
+    ? [
+        {
+          id: 'copy',
+          label: 'Copy answer',
+          icon: <Copy />,
+          onSelect: () => void copyToClipboard(plain, { copied: 'Answer copied' }),
+        },
+      ]
+    : []
   const actions = (
-    <ChatAnswerActions time={!next && createdAt ? <Timestamp value={createdAt} /> : undefined}>
+    <ChatAnswerActions time={createdAt ? <Timestamp value={createdAt} /> : undefined}>
       <AnswerActions
-        copyText={plainAnswerText(copyText)}
         groupDivider={next || undefined}
-        timestamp={next && createdAt ? formatExact(createdAt) : undefined}
         voteStyle={next ? 'quiet' : undefined}
-        extraActions={next ? undefined : extras}
-        onCopy={() => toast.success('Message copied')}
-        onCopyError={() => toast.warning("Couldn't copy to clipboard")}
+        extraActions={next ? copyAction : [...copyAction, ...extras]}
         vote={vote}
         onVote={rate}
         labels={{ up: 'Good answer', down: 'Bad answer' }}

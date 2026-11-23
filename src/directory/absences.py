@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from src.repositories import RequiresPostgresBackend, directory_absences_repo
+from src.user_identity import normalize_email
+
+WINDOW_DAYS = 30
+UPCOMING_DAYS = 14
+UNMATCHED_SHOWN = 100
+APPROVED = "approved"
+
+
+@dataclass(frozen=True)
+class Period:
+    start_date: date
+    end_date: date
+    start_half_day: bool = False
+    end_half_day: bool = False
+
+
+def today() -> date:
+    return datetime.now(UTC).date()
+
+
+def window(on: date) -> tuple[date, date]:
+    return on - timedelta(days=WINDOW_DAYS), on + timedelta(days=WINDOW_DAYS)
+
+
+def _approved(status: str | None) -> bool:
+    return status is None or status.strip().lower() == APPROVED
+
+
+def import_absences(source: str, rows: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any]:
+    on = today()
+    start, end = window(on)
+    kept: list[dict[str, Any]] = []
+    not_approved = 0
+    outside = 0
+    unreadable: set[str] = set()
+    for row in rows:
+        if not _approved(row.get("status")):
+            not_approved += 1
+            continue
+        if row["end_date"] < start or row["start_date"] > end:
+            outside += 1
+            continue
+        email = normalize_email(row["email"])
+        if "@" not in email:
+            unreadable.add(email)
+            continue
+        kept.append(
+            {
+                "email": email,
+                "start_date": row["start_date"],
+                "end_date": row["end_date"],
+                "start_half_day": bool(row.get("start_half_day")),
+                "end_half_day": bool(row.get("end_half_day")),
+            }
+        )
+    written = directory_absences_repo().replace(source, kept, window_start=start, window_end=end, dry_run=dry_run)
+    unmatched = sorted(unreadable | set(written["unmatched"]))
+    return {
+        "source": source,
+        "dry_run": dry_run,
+        "window_start": start,
+        "window_end": end,
+        "received": len(rows),
+        "stored": written["stored"],
+        "outside_window": outside,
+        "not_approved": not_approved,
+        "unmatched": len(unmatched),
+        "unmatched_emails": unmatched[:UNMATCHED_SHOWN],
+        "removed": written["removed"],
+        "expired": written["expired"],
+    }
+
+
+def _adjoins(last: Period, nxt: Period) -> bool:
+    if nxt.start_date <= last.end_date:
+        return True
+    return nxt.start_date == last.end_date + timedelta(days=1) and not last.end_half_day and not nxt.start_half_day
+
+
+def merged(periods: Iterable[Period]) -> list[Period]:
+    out: list[Period] = []
+    for period in sorted(periods, key=lambda p: (p.start_date, p.end_date)):
+        last = out[-1] if out else None
+        if last is None or not _adjoins(last, period):
+            out.append(period)
+            continue
+        if period.end_date > last.end_date:
+            end, end_half = period.end_date, period.end_half_day
+        elif period.end_date == last.end_date:
+            end, end_half = last.end_date, last.end_half_day and period.end_half_day
+        else:
+            end, end_half = last.end_date, last.end_half_day
+        start_half = last.start_half_day and not (period.start_date == last.start_date and not period.start_half_day)
+        out[-1] = Period(last.start_date, end, start_half, end_half)
+    return out
+
+
+def _shown(period: Period, *, now: bool) -> dict[str, Any]:
+    return {
+        "start_date": period.start_date,
+        "end_date": period.end_date,
+        "start_half_day": period.start_half_day,
+        "end_half_day": period.end_half_day,
+        "today": now,
+    }
+
+
+def away_view(periods: Iterable[Period], on: date) -> dict[str, Any] | None:
+    joined = merged(periods)
+    for period in joined:
+        if period.start_date <= on <= period.end_date:
+            return _shown(period, now=True)
+    horizon = on + timedelta(days=UPCOMING_DAYS)
+    upcoming = [p for p in joined if on < p.start_date <= horizon]
+    return _shown(upcoming[0], now=False) if upcoming else None
+
+
+def away_by_email(emails: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
+    on = today()
+    wanted = None if emails is None else sorted({normalize_email(e) for e in emails if e})
+    if wanted == []:
+        return {}
+    try:
+        found = directory_absences_repo().periods(window(on)[0], wanted)
+    except RequiresPostgresBackend:
+        return {}
+    shown: dict[str, dict[str, Any]] = {}
+    for email, periods in found.items():
+        view = away_view([Period(*p) for p in periods], on)
+        if view is not None:
+            shown[email] = view
+    return shown
+
+
+def away_today(emails: Iterable[str] | None = None) -> set[str]:
+    return {email for email, view in away_by_email(emails).items() if view["today"]}

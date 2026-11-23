@@ -936,6 +936,7 @@ export function InboxPage({
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
       onMarkRead={markReadNow}
+      onRemove={remove}
       onLeave={onLeave}
       onChanged={refreshNotifications}
     />

@@ -19,6 +19,7 @@ def project_reader_index(
 ) -> dict:
     from src.artifacts.space_index import project_index, validate_memberships
     from src.artifacts.covers import cover_extension
+    from src.artifacts.previews import MEMBER, PUBLIC, apply_rendered
     from src.repositories import artifacts_repo
 
     artifacts = artifacts_repo()
@@ -26,13 +27,16 @@ def project_reader_index(
     validate_memberships(memberships)
     metadata = artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
     authorized = resolve_space_members(request, ctx, metadata, repo=artifacts)
+    audience = MEMBER if ctx.guest is None and (ctx.actor or {}).get("id") else PUBLIC
 
     def resolve(member_id: str) -> dict | None:
         member = authorized.get(member_id)
         if member is None or member.artifact.get("index_head_state") != "live":
             return None
-        artifact = member.artifact
-        cover = {**artifact, "head_cover_key": artifact.get("index_head_cover_key")}
+        artifact = {k: v for k, v in member.artifact.items() if not k.startswith("preview_")}
+        cover = apply_rendered(
+            {**member.artifact, "head_cover_key": member.artifact.get("index_head_cover_key")}, audience=audience
+        )
         cover_url = f"/p/{artifact['share_id']}/cover.{cover_extension(cover)}"
         return {**artifact, "summary": artifact.get("index_summary"), "cover_url": cover_url}
 

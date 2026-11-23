@@ -197,6 +197,17 @@ def test_arguments_are_validated_against_the_fresh_row(seeded_app):
     upstream.assert_not_awaited()
 
 
+def test_an_unadvertised_argument_is_refused_before_forwarding(seeded_app):
+    _tool(_source(), "strict_tool", group_id=_group_for_analyst())
+    mcp = _server()
+
+    with _upstream() as upstream, pytest.raises(ToolError) as excinfo:
+        _call(mcp, "strict_tool", {"q": "Alice", "nn": 1})
+
+    assert str(excinfo.value) == "strict_tool does not take: nn. It takes q (required)."
+    upstream.assert_not_awaited()
+
+
 def test_none_arguments_are_dropped_before_forwarding(seeded_app):
     schema = {"type": "object", "properties": {"q": {"type": "string"}, "n": {"type": "integer"}}}
     _tool(_source(), "drops_none", group_id=_group_for_analyst(), schema=schema)

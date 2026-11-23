@@ -16,16 +16,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
-from app.api.tokens import MAX_PAT_TTL_DAYS, CreateTokenRequest, mint_pat
+from app.api.tokens import MAX_PAT_TTL_DAYS, CreateTokenRequest, mint_pat, server_token_name
 from app.auth.access import require_admin
 from app.auth.admin_gate import open_capped_for_request, reset_capped_for_request
 from app.auth.dependencies import require_session_token
 from app.auth.pat_resolver import pat_is_expired
-from app.auth.issue_connector import connector_error, connectors_off, require_issue_connector
+from app.auth.issue_connector import connector_error, require_issue_connector
 from app.auth.token_scopes import ISSUE_CONNECTOR_SCOPE
 from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import log_safe
-from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, VERDICT_SOLVED, answer_first_on
+from src.issue_answer_hold import MAX_TIMEOUT_MINUTES, MIN_TIMEOUT_MINUTES, VERDICT_SOLVED
 from src.db import SYSTEM_ADMIN_GROUP
 from src.issue_connector_feed import (
     CursorExpired,
@@ -66,7 +66,6 @@ from src.issue_connectors import (
     CapReached,
     InvalidCursor,
     InvalidDomain,
-    connectors_on,
     decode_cursor,
     default_title,
     encode_cursor,
@@ -87,15 +86,10 @@ SERVICE_ACCOUNT_PURPOSE = "Issue Connector"
 logger = logging.getLogger(__name__)
 
 
-def _require_connectors_on() -> None:
-    if not connectors_on():
-        raise connectors_off()
-
-
 admin_router = APIRouter(
     prefix="/api/admin/issue-connectors",
     tags=["issue-connectors"],
-    dependencies=[Depends(require_admin), Depends(_require_connectors_on)],
+    dependencies=[Depends(require_admin)],
 )
 
 
@@ -127,9 +121,6 @@ class _ConnectorRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def answer(request: Request) -> Response:
-            if not connectors_on():
-                off = connectors_off()
-                return JSONResponse(status_code=off.status_code, content={"detail": off.detail})
             if request.method in ("POST", "PUT", "PATCH"):
                 refused = await _read_json_body(request)
                 if refused is not None:
@@ -231,13 +222,13 @@ class UpdateIssueConnectorRequest(BaseModel):
     comment_cap_per_min: int | None = _CAP
     answers_first: bool | None = Field(
         default=None,
-        description="Answer each report before it is routed; one connector per instance. Needs `issue_answer_first`.",
+        description="Answer each report before it is routed; one connector per instance.",
     )
     answer_timeout_minutes: int | None = Field(
         default=None,
         ge=MIN_TIMEOUT_MINUTES,
         le=MAX_TIMEOUT_MINUTES,
-        description="Minutes a held report waits for the answer before it is routed. Needs `issue_answer_first`.",
+        description="Minutes a held report waits for the answer before it is routed.",
     )
     shares_people: bool | None = Field(default=None, description=_SHARES_PEOPLE)
     resume_filing: bool = Field(default=False, description="Clears a filing pause set by the filing breaker.")
@@ -292,7 +283,7 @@ def _clean_domains(domains: list[str]) -> list[str]:
 
 def _mint(connector: dict[str, Any], expires_in_days: int | None) -> IssueConnectorToken:
     request = CreateTokenRequest(
-        name=f"Issue Connector {connector['name']}",
+        name=server_token_name(f"Issue Connector {connector['name']}"),
         expires_in_days=expires_in_days or default_token_ttl_days(),
     )
     minted = mint_pat(
@@ -399,14 +390,9 @@ def update_issue_connector(
 ) -> IssueConnectorResponse:
     """Change a connector's name, enabled, opens_threads, shares_people, email domains, caps, answers_first or
     answer_timeout_minutes; `resume_filing: true` clears a filing pause. A field left out stays as it is.
-    `409 answers_first_taken` when another connector already answers first, `409 answer_first_off` for turning
-    answers_first on or setting answer_timeout_minutes while the `issue_answer_first` switch is off."""
+    `409 answers_first_taken` when another connector already answers first."""
     connector = _connector_or_404(connector_id)
     changes = payload.model_dump(exclude_unset=True, exclude_none=True, exclude={"resume_filing"})
-    if (changes.get("answers_first") or "answer_timeout_minutes" in changes) and not answer_first_on():
-        raise connector_error(
-            409, "answer_first_off", "Turn on the issue_answer_first switch before setting answers_first."
-        )
     if "name" in changes:
         changes["name"] = _clean_name(changes["name"])
     if "match_email_domains" in changes:
@@ -788,9 +774,9 @@ def _comment_author(
 
 
 def _may_join(row: dict[str, Any], matched: dict[str, Any] | None, kind: str) -> bool:
-    from src.issue_participants import may_see, participants_on
+    from src.issue_participants import may_see
 
-    return matched is not None and kind == "participant" and participants_on() and may_see(row, matched["id"])
+    return matched is not None and kind == "participant" and may_see(row, matched["id"])
 
 
 def _message_id_taken() -> HTTPException:
@@ -1086,13 +1072,10 @@ async def answer_connector_report(
 ) -> ConnectorAnswered:
     """Answer a report held for this answer-first connector, once, with a verdict. `solved` needs a body and moves
     the report to waiting on its reporter; `escalate` routes it to its responder. The body is stored as a staff
-    comment marked `automated`. A repeat of the same answer answers `replayed: true`. `404 not_found` while the
-    `issue_answer_first` switch is off; `404 unknown_thread`, `409 not_held` (with the hold's `outcome`),
-    `409 already_answered`, `409 message_id_taken`."""
+    comment marked `automated`. A repeat of the same answer answers `replayed: true`.
+    `404 unknown_thread`, `409 not_held` (with the hold's `outcome`), `409 already_answered`, `409 message_id_taken`."""
     from app.api.issues import _clean, _public_base_url
 
-    if not answer_first_on():
-        raise connector_error(404, "not_found", "Automated answers are switched off on this instance.")
     if (payload.thread_ref is None) == (payload.report_id is None):
         raise _invalid("Name the report with exactly one of thread_ref or report_id.")
     body = _clean(payload.body)

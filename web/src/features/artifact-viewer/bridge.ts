@@ -201,3 +201,25 @@ export class Budget {
     return this.stamps.length < this.limit ? now : this.stamps[0]! + this.windowMs
   }
 }
+
+const LANG_CODE = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/
+
+export function translatedOf(
+  value: unknown,
+  anchored: ReadonlySet<string>,
+): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (!value || typeof value !== 'object') return out
+  for (const [tid, lang] of Object.entries(value as Record<string, unknown>)) {
+    if (anchored.has(tid) && typeof lang === 'string' && LANG_CODE.test(lang)) out[tid] = lang
+  }
+  return out
+}
+
+export function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code
+  } catch {
+    return code
+  }
+}

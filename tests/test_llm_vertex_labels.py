@@ -71,7 +71,6 @@ def _labels_with(monkeypatch, tmp_path, overlay, public_url, project):
     state_dir.mkdir(parents=True, exist_ok=True)
     payload = {
         **overlay,
-        "features": {vertex_labels.SWITCH: True},
         "server": {"public_url": public_url},
     }
     (state_dir / "instance.yaml").write_text(yaml.safe_dump(payload))
@@ -195,3 +194,44 @@ def test_gcp_project_is_read_once_from_the_metadata_server(monkeypatch):
     vertex_labels._fetch_gcp_project()
     assert vertex_labels._gcp_project == (None, None)
     assert vertex_labels.gcp_project() == (None, None)
+
+
+def test_a_label_failure_never_fails_the_call_and_a_caller_cannot_set_labels(monkeypatch):
+    import httpx
+
+    import src.llm_vertex_labels as vertex_labels
+
+    sent: list[httpx.Headers] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers)
+        return httpx.Response(200)
+
+    spoofed = {HEADER: "spoofed", f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance": "spoofed", "x-other": "kept"}
+    client = httpx.Client(
+        transport=httpx.MockTransport(upstream), event_hooks={"request": [vertex_labels.label_request]}
+    )
+    monkeypatch.setattr(vertex_labels, "_gcp_project", (None, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(vertex_labels, "request_labels", lambda workload=None: {"agnes_instance": "acme"})
+        assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
+        assert json.loads(base64.b64decode(sent[-1][HEADER])) == {"agnes_instance": "acme"}
+        assert sent[-1][f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance"] == "acme"
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("label building is broken")
+
+    for name in ("build_labels", "encode_headers", "label_headers"):
+        with monkeypatch.context() as patch:
+            patch.setattr(vertex_labels, name, broken)
+            assert client.post("https://vertex.invalid/v1", headers=spoofed).status_code == 200
+            assert sent[-1]["x-other"] == "kept"
+            assert HEADER not in sent[-1]
+            assert f"{OBSERVABILITY_HEADER_PREFIX}agnes_instance" not in sent[-1]
+    with monkeypatch.context() as patch:
+        patch.setattr(vertex_labels, "request_labels", broken)
+        assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}
+    with monkeypatch.context() as patch:
+        patch.setattr(vertex_labels, "build_labels", broken)
+        assert vertex_labels.label_headers("chat") == {}
+        assert vertex_labels.labelled_google_settings({"temperature": 0}) == {"temperature": 0}

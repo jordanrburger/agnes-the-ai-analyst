@@ -20,9 +20,9 @@ import { TerminalAllowNote, TerminalSetup } from './TerminalSetup'
 import { TerminalTroubleshooting, Troubleshooting } from './Troubleshooting'
 
 const PROMPTS = [
+  'Which data and documents can I ask you about?',
   'Summarise the latest documents shared with me',
-  'Which of my numbers changed this week?',
-  'What do we know about this client?',
+  'Find documents about <a client name>',
 ]
 
 const CHOICE_NOTE: Record<ToolChoice, string> = {
@@ -81,7 +81,6 @@ export function ConnectChoice({
     <div className="tw:flex tw:flex-col tw:items-center">
       <Segmented
         type="single"
-        className="setup-tools"
         aria-label="Choose your AI tool"
         value={choice}
         onValueChange={(next: string) => next && onPick(next as ToolChoice)}
@@ -124,7 +123,13 @@ function ConnectorsMock({ brand }: { brand: string }) {
         action="Connect"
         rows={[
           { id: 'drive', icon: <PlugIcon size={14} />, label: 'Google Drive', status: 'Connected' },
-          { id: 'brand', icon: <SparklesIcon size={14} />, label: brand, status: '', highlight: true },
+          {
+            id: 'brand',
+            icon: <SparklesIcon size={14} />,
+            label: brand,
+            status: '',
+            highlight: true,
+          },
           { id: 'calendar', icon: <PlugIcon size={14} />, label: 'Calendar', status: 'Connected' },
         ]}
       />
@@ -244,7 +249,7 @@ export function ConnectBody({
 
   const main =
     choice === 'terminal' ? (
-      <OsProvider>
+      <>
         <TerminalSetup
           client={client}
           brandShort={brandShort}
@@ -263,7 +268,7 @@ export function ConnectBody({
             />
           </div>
         ) : null}
-      </OsProvider>
+      </>
     ) : (
       <>
         {choice === 'other' && pickedOther ? (
@@ -292,7 +297,9 @@ export function ConnectBody({
         if (event.target instanceof Element && event.target.closest('a, button')) markSeen()
       }}
     >
-      <SetupLayout main={main} aside={aside} below={trouble} />
+      <OsProvider>
+        <SetupLayout main={main} aside={aside} below={trouble} />
+      </OsProvider>
     </div>
   )
 }

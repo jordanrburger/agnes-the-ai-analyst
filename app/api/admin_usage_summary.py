@@ -50,6 +50,7 @@ class UsageSummaryResponse(BaseModel):
     dau_avg: float
     slow_actions: list[dict[str, Any]]
     query_telemetry: dict[str, Any]
+    mcp_clients: list[dict[str, Any]]
 
 
 class UsageFacetCount(BaseModel):
@@ -125,6 +126,7 @@ def usage_summary(
 
     slow_actions = repo.summary_slow_actions(cutoff)
     query_telemetry = repo.summary_query_telemetry(cutoff)
+    mcp_clients = repo.summary_mcp_clients(cutoff)
 
     actor_id = user.get("id") or "anonymous"
     if _should_audit(actor_id, {"endpoint": "usage.summary", "window": window}):
@@ -148,6 +150,7 @@ def usage_summary(
         "dau_avg": round(dau_avg, 1),
         "slow_actions": slow_actions,
         "query_telemetry": query_telemetry,
+        "mcp_clients": mcp_clients,
     }
 
 

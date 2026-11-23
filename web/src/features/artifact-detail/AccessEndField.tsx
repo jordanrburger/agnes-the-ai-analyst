@@ -1,15 +1,20 @@
-import { Badge, Button, DateInput, FormGroup, Label } from '@keboola/design'
-import { Calendar } from '@keboola/design/icons'
+import { Badge, Button, DatePicker, FormGroup } from '@keboola/design'
+import { Calendar, XIcon } from '@keboola/design/icons'
 import { useState } from 'react'
+import { IconButton } from '../../patterns'
 import {
   accessEndedText,
   dayOfEnd,
   endFromDay,
+  endOfDayText,
+  endPresets,
   endedText,
   endsSoon,
   hasEnded,
   lastDayBefore,
+  lastDayText,
   untilText,
+  weekStartFor,
 } from './accessEnds'
 import { endSummary } from './sharing'
 
@@ -58,6 +63,7 @@ export function AccessEndField({
   const [seenOpen, setSeenOpen] = useState(open)
   const [before, setBefore] = useState<string | null>(endsAt ?? null)
   const [givingAgain, setGivingAgain] = useState(false)
+  const [picking, setPicking] = useState(false)
   if (open !== seenOpen) {
     setSeenOpen(open)
     if (open && !givingAgain) setBefore(endsAt ?? null)
@@ -125,33 +131,74 @@ export function AccessEndField({
           aria-label={`Add an access end date for ${target}`}
           onClick={() => setOpen(true)}
         >
+          <Calendar aria-hidden size={14} />
           Add end date
         </Button>
       </div>
     )
+  const chosen = dayOfEnd(endsAt)
+  const presets = closed ? [] : endPresets(today, last)
+  const sameDay = (a: Date | null, b: Date) => !!a && a.getTime() === b.getTime()
+  const fromPreset = presets.some((preset) => sameDay(chosen, preset.day))
+  const pick = (day: Date) => {
+    onChange(endFromDay(day))
+    setPicking(false)
+    if (controlled) setOpen(false)
+  }
+  const off = disabled || closed
   return (
     <FormGroup>
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <Label>Access ends</Label>
-        <DateInput
-          autoFocus={open && !endsAt}
-          aria-label={`Access ends for ${target}`}
-          placeholder="No end date"
-          value={dayOfEnd(endsAt)}
-          disabled={disabled || closed}
-          onValueChange={(day) => {
-            onChange(day ? endFromDay(day) : null)
-            if (controlled && day) setOpen(false)
-          }}
+      <div
+        role="group"
+        aria-label={`Access ends for ${target}`}
+        className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
+      >
+        <span className="tw:mr-1 tw:text-xs tw:font-semibold tw:text-muted-foreground">
+          Access ends
+        </span>
+        {presets.map((preset, index) => (
+          <Button
+            key={preset.label}
+            variant={sameDay(chosen, preset.day) ? 'primary' : 'secondary'}
+            size="small"
+            autoFocus={open && !endsAt && index === 0}
+            disabled={off}
+            disabledReason={disabled ? disabledReason : closed ? latestReason : undefined}
+            aria-pressed={sameDay(chosen, preset.day)}
+            title={endOfDayText(endFromDay(preset.day)) ?? undefined}
+            onClick={() => pick(preset.day)}
+          >
+            {preset.label}
+          </Button>
+        ))}
+        <DatePicker
+          mode="single"
+          open={picking}
+          onOpenChange={(next) => setPicking(off ? false : next)}
+          selected={chosen ?? undefined}
+          defaultMonth={chosen ?? today}
+          onSelect={(day: Date | undefined) => day && pick(day)}
+          weekStartsOn={weekStartFor(
+            typeof navigator === 'undefined' ? undefined : navigator.language,
+          )}
           startMonth={today}
           endMonth={closed ? today : last}
-          disabledDays={[{ before: today }, { after: last }]}
-        />
-        {controlled && (
-          <Button variant="invisible" size="small" onClick={cancel}>
-            Cancel
+          disabled={[{ before: today }, { after: last }]}
+          align="start"
+          alignOffset={0}
+          sideOffset={6}
+        >
+          <Button
+            variant={chosen && !fromPreset ? 'primary' : 'secondary'}
+            size="small"
+            disabled={off}
+            disabledReason={disabled ? disabledReason : closed ? latestReason : undefined}
+            aria-label={`Pick the last day of access for ${target}`}
+          >
+            <Calendar aria-hidden size={14} />
+            {endsAt && chosen && !fromPreset ? lastDayText(endsAt) : 'Pick a date…'}
           </Button>
-        )}
+        </DatePicker>
         {endsAt && (
           <Button
             variant="invisible"
@@ -167,8 +214,13 @@ export function AccessEndField({
             Clear
           </Button>
         )}
+        {controlled && (
+          <IconButton label="Cancel" variant="invisible" size="icon-sm" onClick={cancel}>
+            <XIcon aria-hidden size={16} />
+          </IconButton>
+        )}
       </div>
-      {endsAt && <FormGroup.Help>{endSummary(endsAt)}</FormGroup.Help>}
+      {endsAt && <FormGroup.Help>{endOfDayText(endsAt) ?? endSummary(endsAt)}</FormGroup.Help>}
       {closed && !disabled && latestReason && <FormGroup.Help>{latestReason}</FormGroup.Help>}
       {problem && <FormGroup.Error role="alert">{problem}</FormGroup.Error>}
     </FormGroup>

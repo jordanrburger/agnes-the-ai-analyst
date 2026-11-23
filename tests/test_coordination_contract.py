@@ -211,6 +211,31 @@ class TestIncr:
         assert backend.permit_take("p1") is False
 
 
+class TestTokenBucket:
+    def test_capacity_passes_then_the_wait_until_the_next_token(self, backend):
+        taken = [backend.bucket_take("b1", capacity=3, refill_s=60, ttl_s=600) for _ in range(3)]
+        assert taken == [0.0, 0.0, 0.0]
+        wait = backend.bucket_take("b1", capacity=3, refill_s=60, ttl_s=600)
+        assert 0.0 < wait <= 60
+        assert backend.bucket_take("b2", capacity=3, refill_s=60, ttl_s=600) == 0.0
+
+    def test_concurrent_takes_never_hand_out_more_than_capacity(self, backend):
+        results: list[float] = []
+        lock = threading.Lock()
+
+        def take() -> None:
+            wait = backend.bucket_take("b3", capacity=5, refill_s=60, ttl_s=120)
+            with lock:
+                results.append(wait)
+
+        threads = [threading.Thread(target=take) for _ in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert sum(1 for wait in results if wait == 0.0) == 5
+
+
 class TestMemoryExpiredKeysAreSwept:
     def test_an_expired_key_nobody_touches_again_is_removed(self, monkeypatch):
         backend = MemoryCoordinationBackend()

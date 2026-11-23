@@ -59,7 +59,6 @@ from app.api.mcp.foundation_tools import (
     register_foundation_tools,
 )
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.instance_config import get_instance_brand
 from app.middleware.single_response import SingleResponseMiddleware
 from src.mcp_tooling import surface_tool_failure_reasons
 
@@ -88,7 +87,7 @@ _current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar("_mcp_use
 # multiple pods can point this at the in-cluster service URL.
 _BASE = os.environ.get("AGNES_MCP_INTERNAL_URL", "http://localhost:8000").rstrip("/")
 
-mcp = MCPServer(get_instance_brand(), instructions=SERVER_INSTRUCTIONS)
+mcp = MCPServer("Agnes", instructions=SERVER_INSTRUCTIONS)
 attach_server_instructions(mcp)
 surface_tool_failure_reasons(mcp)
 

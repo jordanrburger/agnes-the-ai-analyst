@@ -7,7 +7,7 @@ CODE = "instance_definition_refused"
 _ALLOWED_TOP = frozenset(
     {"dsl", "workflow", "version", "owner", "goal", "description", "trigger", "budget", "do", "tests"}
 )
-_ALLOWED_STEP = frozenset({"call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"})
+_ALLOWED_STEP = frozenset({"title", "call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"})
 
 
 def issues(raw: dict[str, Any]) -> list[tuple[str, str]]:

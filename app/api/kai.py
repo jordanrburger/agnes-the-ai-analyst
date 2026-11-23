@@ -2137,7 +2137,9 @@ def _build_workspace_archive_once(
         # `is not None`: a zero-byte template file still gets the contract,
         # as it does natively.
         if claude_md is not None:
-            claude_md = ensure_provenance_rails(claude_md)
+            from app.chat.views_rails import sync_views_rails
+
+            claude_md = sync_views_rails(ensure_provenance_rails(claude_md))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)

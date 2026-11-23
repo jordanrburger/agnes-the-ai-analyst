@@ -1,6 +1,6 @@
 import { humanError } from '../../api/errorMessages'
 import { Button, Label, Select } from '@keboola/design'
-import { ChevronDown, ChevronUp } from '@keboola/design/icons'
+import { Check, ChevronDown, ChevronUp } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -112,6 +112,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
           return (
             <ListRow
               key={v.number}
+              mark={isHead ? <Check aria-hidden size={16} /> : <span aria-hidden />}
               title={`Version ${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
               sub={[
                 isHead ? 'Current version' : null,

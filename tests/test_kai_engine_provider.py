@@ -779,8 +779,8 @@ def test_manager_resume_env_states_whether_the_session_is_co_driven():
 
     mgr = ChatManager.__new__(ChatManager)
     mgr._config = SimpleNamespace(approval_timeout_seconds=1, question_timeout_seconds=2, approvals_enabled=True)
-    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False)
-    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True)
+    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False, surface="web")
+    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True, surface="web")
 
     assert mgr._provider_resume_env(solo)["AGNES_CO_SESSION"] == ""
     assert mgr._provider_resume_env(co)["AGNES_CO_SESSION"] == "1"
@@ -1249,6 +1249,44 @@ def test_approval_round_trip():
         frames = await _drain_until_done(handle)
         await handle.kill()
         assert any(f.get("type") == "tool_result" and f.get("tool_use_id") == "call-9" for f in frames)
+
+    asyncio.run(_run())
+
+
+def test_approval_card_flags_arguments_it_cut():
+    async def _card(command: str) -> dict:
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-1",
+                        "toolName": "Bash",
+                        "input": {"command": command},
+                    },
+                    {"type": "tool-approval-request", "toolCallId": "call-1"},
+                ],
+                "gate": asyncio.Event(),
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        while True:
+            frame = json.loads(await handle.stdout.readline())
+            if frame.get("type") == "approval_request":
+                await handle.kill()
+                return frame
+
+    async def _run():
+        tail = "; rm -rf /data"
+        cut = await _card("x" * runner.APPROVAL_COMMAND_MAX_CHARS + tail)
+        whole = await _card("ls")
+        assert tail not in cut["command"]
+        assert cut["command_cut"] is True
+        assert "command_cut" not in whole
 
     asyncio.run(_run())
 
@@ -1869,7 +1907,7 @@ def test_resume_takes_owner_from_env_with_repo_fallback(monkeypatch):
         assert handle.sandbox_id == f"kai-engine:{chat_id}"
         assert handle._user_email == "owner@x"
         assert handle._approvals_enabled is False
-        assert handle._approval_timeout_seconds == 900
+        assert handle._approval_timeout_seconds == 300
         await handle.kill()
         fake_repo.get_session.assert_not_called()
         # Fallback: an env-less caller recovers the owner through the factory.
@@ -2204,7 +2242,7 @@ def test_approvals_kill_switch_auto_denies():
     asyncio.run(_run())
 
 
-def test_approval_card_timeout_label_follows_operator_config():
+def test_approval_card_timeout_label_is_the_window_the_engine_enforces():
     async def _run():
         engine = FakeEngine()
         engine.turns = [
@@ -2231,7 +2269,7 @@ def test_approval_card_timeout_label_follows_operator_config():
         frames = await _drain_until_done(handle)
         await handle.kill()
         card = next(f for f in frames if f["type"] == "approval_request")
-        assert card["timeout_seconds"] == 900
+        assert card["timeout_seconds"] == 300
 
     asyncio.run(_run())
 

@@ -1,7 +1,17 @@
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
-import { useId, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
@@ -20,6 +30,7 @@ import {
 import { toast } from '../../patterns/toast'
 import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
+import { languageName } from './bridge'
 import { humanError, placeErrors } from '../../api/errorMessages'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
@@ -29,7 +40,11 @@ type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 type Status = Exclude<Filter, 'all'>
-type Order = 'newest' | 'oldest'
+type Order = 'document' | 'newest' | 'oldest'
+
+function translatedLabel(lang: string | null): string | null {
+  return lang ? `on the ${languageName(lang)} version` : null
+}
 
 export interface Passage {
   exact: string
@@ -43,10 +58,11 @@ const STATUS_WORDS: Record<Status, string> = {
   addressed: 'Resolved',
   dismissed: 'Dismissed',
 }
-const ORDERS = [
+const TIME_ORDERS = [
   { value: 'newest', label: 'Newest first' },
   { value: 'oldest', label: 'Oldest first' },
-] as const
+]
+const ALL_ORDERS = [{ value: 'document', label: 'In document order' }, ...TIME_ORDERS]
 const OPEN_ONLY: FacetSelection = { status: ['open'] }
 
 function threadStatus(t: Thread): Status {
@@ -179,6 +195,7 @@ export interface CommentsContext {
   foldUrl: string | null
   onShowVersion?: (n: number) => void
   onShowPassage?: (t: Thread) => void
+  translatedFrom?: (t: Thread) => string | null
   onOpenPage?: (pageId: string) => void
   onDeleted?: (t: Thread) => void
   extraActions?: (t: Thread) => ReactNode
@@ -203,7 +220,10 @@ type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' | 'del
 
 export function useComments(ctx: CommentsContext) {
   const [selection, setSelection] = useState<FacetSelection>(OPEN_ONLY)
-  const [order, setOrder] = useState<Order>('newest')
+  const [places, setPlaces] = useState<string[] | null>(null)
+  const [chosenOrder, setOrder] = useState<Order>('document')
+  const defaultOrder: Order = places ? 'document' : 'newest'
+  const order: Order = chosenOrder === 'document' && !places ? 'newest' : chosenOrder
   const [draft, setDraft] = useState('')
   const [title, setTitle] = useState('')
   const [offer, setOffer] = useState<Passage | null>(null)
@@ -226,15 +246,22 @@ export function useComments(ctx: CommentsContext) {
         (people.length === 0 || participants(t).some((n) => people.includes(n))),
     )
     const at = (t: Thread) => (t.created_at ? Date.parse(String(t.created_at)) || 0 : 0)
-    return [...rows].sort((a, b) => (order === 'newest' ? at(b) - at(a) : at(a) - at(b)))
-  }, [threads, selection, order])
+    if (order !== 'document' || !places)
+      return [...rows].sort((a, b) => (order === 'newest' ? at(b) - at(a) : at(a) - at(b)))
+    const spot = new Map(places.map((id, i) => [id, i]))
+    const group = (t: Thread) => (t.kind === 'document' ? 0 : spot.has(t.id) ? 1 : 2)
+    return [...rows].sort(
+      (a, b) =>
+        group(a) - group(b) || (spot.get(a.id) ?? 0) - (spot.get(b.id) ?? 0) || at(b) - at(a),
+    )
+  }, [threads, selection, order, places])
   const statusPick = selection.status?.length === 1 ? (selection.status[0] as Status) : null
   const filter: Filter = statusPick ?? 'all'
   const showOpen = () =>
     setSelection((now) =>
       now.status?.length && !now.status.includes('open') ? { ...now, status: ['open'] } : now,
     )
-  const showAll = () => setSelection({})
+  const showAll = useCallback(() => setSelection({}), [])
   const refresh = () => queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.threads(ctx.id) })
   const status = useMutation({
     mutationFn: (v: { thread: Thread; body: Record<string, unknown>; done: string }) =>
@@ -262,6 +289,11 @@ export function useComments(ctx: CommentsContext) {
   })
   const [pending, setPending] = useState<Pending>(null)
   const [active, setActive] = useState<string | null>(null)
+  const [reveal, setReveal] = useState<string | null>(null)
+  const focus = useCallback((id: string) => {
+    setActive(id)
+    setReveal(id)
+  }, [])
   const [passage, setPassage] = useState<Passage | null>(null)
   const select = (next: Passage) => {
     if (!draft.trim() && !title.trim()) {
@@ -284,6 +316,9 @@ export function useComments(ctx: CommentsContext) {
     setSelection,
     order,
     setOrder,
+    places,
+    setPlaces,
+    defaultOrder,
     showOpen,
     showAll,
     threads,
@@ -298,7 +333,23 @@ export function useComments(ctx: CommentsContext) {
     client,
     active,
     setActive,
+    focus,
+    reveal,
+    setReveal,
   }
+}
+
+export const threadDomId = (id: string) => `comment-thread-${id}`
+
+function bringIntoView(node: HTMLElement) {
+  let box: HTMLElement | null = node.parentElement
+  while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+  const edges = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  const card = node.getBoundingClientRect()
+  if (card.top >= edges.top && card.bottom <= edges.bottom) return
+  const tall = card.height > edges.bottom - edges.top
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  node.scrollIntoView({ block: tall ? 'start' : 'center', behavior: calm ? 'auto' : 'smooth' })
 }
 
 export type CommentsState = ReturnType<typeof useComments>
@@ -312,7 +363,28 @@ export function CommentsBody({
   state: CommentsState
   composer?: ReactNode
 }) {
-  const { query, filter, remove, threads, visible, selection } = state
+  const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll, places } =
+    state
+  const unsorted = useRef<string | null>(null)
+  useEffect(() => {
+    if (!reveal) return
+    if (!visible.some((t) => t.id === reveal)) {
+      if (threads.some((t) => t.id === reveal)) showAll()
+      return
+    }
+    const node = document.getElementById(threadDomId(reveal))
+    if (!node) return
+    setReveal(null)
+    unsorted.current = places ? null : reveal
+    bringIntoView(node)
+  }, [reveal, visible, threads, showAll, setReveal, places])
+  useEffect(() => {
+    const id = unsorted.current
+    if (!places || !id) return
+    unsorted.current = null
+    const node = document.getElementById(threadDomId(id))
+    if (node) bringIntoView(node)
+  }, [places])
   const data = query.data
   const scopeOwn = data?.scope === 'own'
   const facets = useMemo(() => facetsFor(threads), [threads])
@@ -333,12 +405,13 @@ export function CommentsBody({
           }}
           display={{
             ordering: {
-              items: ORDERS,
+              items: state.defaultOrder === 'document' ? ALL_ORDERS : TIME_ORDERS,
               value: state.order,
-              onChange: (next) => state.setOrder(next === 'oldest' ? 'oldest' : 'newest'),
+              onChange: (next) =>
+                state.setOrder(next === 'oldest' || next === 'newest' ? next : 'document'),
             },
-            changed: state.order !== 'newest',
-            onReset: () => state.setOrder('newest'),
+            changed: state.order !== state.defaultOrder,
+            onReset: () => state.setOrder(state.defaultOrder),
           }}
         />
       )}
@@ -358,7 +431,7 @@ export function CommentsBody({
         <StateView
           state="empty"
           title="No comments yet"
-          message={`${data?.may_comment ? (ctx.emptyHint ?? 'Select text in the page to comment on it, or write a comment above.') : ''}${ownNote}`}
+          message={`${data?.may_comment ? (ctx.emptyHint ?? commentHint()) : ''}${ownNote}`}
         />
       ) : visible.length === 0 ? (
         <StateView
@@ -401,7 +474,7 @@ export function CommentsBody({
           body={
             state.pending.kind === 'dismiss'
               ? 'It stays in the list as dismissed; its author can see that.'
-              : 'It stays in the list as withdrawn.'
+              : 'Editors stop treating it as open. It stays in the list as withdrawn, so the discussion keeps its history. Delete removes it for good.'
           }
           confirmLabel={state.pending.kind === 'dismiss' ? 'Dismiss' : 'Withdraw'}
           busy={state.status.isPending}
@@ -423,8 +496,22 @@ export function CommentsBody({
 
 function statusText(t: Thread): string | null {
   if (t.status === 'addressed') return `Resolved in v${t.addressed_in_version ?? '?'}`
-  if (t.status === 'dismissed') return 'Dismissed'
+  if (t.status === 'dismissed')
+    return t.status_by && t.status_by === t.author_user_id ? 'Withdrawn' : 'Dismissed'
   return null
+}
+
+export function commentHint(touch = isTouchScreen()): string {
+  return touch
+    ? 'Long-press text in the page to comment on it, or write a comment above.'
+    : 'Select text in the page to comment on it, or write a comment above.'
+}
+
+function isTouchScreen(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(hover: none) and (pointer: coarse)').matches === true
+  )
 }
 
 function quoteOf(t: Thread): string | undefined {
@@ -454,10 +541,9 @@ function ReplyBox({
   const withImages = ctx.imagesEnabled === true
   const send = useMutation({
     mutationFn: () => state.client.reply(t.id, text.trim()),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: () => {
       setText('')
-      toast.success('Reply posted')
       onDone()
       void state.refresh()
     },
@@ -580,7 +666,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
     })
   if (!ctx.manage && t.mine && open)
     items.push({
-      label: 'Withdraw',
+      label: 'Withdraw…',
       separator: items.length > 0,
       onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
     })
@@ -596,6 +682,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
   const mayReply = state.query.data?.may_comment !== false
   return (
     <CommentThread
+      id={threadDomId(t.id)}
       author={{ name: t.author_name || 'A reader' }}
       when={t.created_at ? relativeAgo(String(t.created_at)) : undefined}
       meta={[
@@ -603,6 +690,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         t.version_number ? `v${t.version_number}` : null,
         passage ? null : 'whole page',
         originallyLabel(t),
+        translatedLabel(ctx.translatedFrom?.(t) ?? null),
       ]
         .filter(Boolean)
         .join(' · ')}
@@ -765,14 +853,13 @@ export function CommentComposer({
               ...(page ? { page_id: page.id } : {}),
             },
       ),
-    meta: { errorShownInline: true },
+    meta: { errorShownInline: true, success: { inPlace: true } },
     onSuccess: () => {
       setTitle('')
       setBody('')
       setOpen(false)
       state.setPassage(null)
       state.setOffer(null)
-      toast.success('Comment posted')
       state.showOpen()
       void state.refresh()
     },
@@ -784,6 +871,10 @@ export function CommentComposer({
     post.isPending ? 'Wait until the comment is posted, then add the image.' : null,
   )
   const server = placeErrors(post.error, { title: [], body: [] })
+  const root = useToastClearance()
+  const submit = () => {
+    if (body.trim() && !images.uploading && !post.isPending) post.mutate()
+  }
   if (trashed)
     return <StateView state="empty" message="It’s in the trash and takes no new comments." />
   if (state.query.data && !state.query.data.may_comment)
@@ -792,7 +883,7 @@ export function CommentComposer({
   const whole = page ? `Comment on ${page.title || 'this page'}` : 'Comment on the whole page'
   const label = passage ? 'Comment on the selected passage' : whole
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
+    <div ref={root} className="tw:flex tw:flex-col tw:gap-2" {...(withImages ? images.form : {})}>
       {passage && (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -844,6 +935,11 @@ export function CommentComposer({
           placeholder={passage ? 'Comment on this passage…' : `${whole}…`}
           onFocus={() => setOpen(true)}
           onValueChange={setBody}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+            event.preventDefault()
+            submit()
+          }}
           maxLength={204800}
         />
         {expanded && (
@@ -894,11 +990,39 @@ export function CommentComposer({
           disabledReason={
             images.uploading ? UPLOAD_WAIT : body.trim() ? undefined : 'Write a comment first.'
           }
-          onClick={() => post.mutate()}
+          onClick={submit}
         >
           {post.isPending ? 'Posting…' : 'Post'}
         </Button>
       </div>
     </div>
   )
+}
+
+function useToastClearance() {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const html = document.documentElement
+    const place = () => {
+      const top = el.getBoundingClientRect().top
+      if (top <= 0) return
+      html.style.setProperty(
+        '--comment-composer-clearance',
+        `${Math.round(window.innerHeight - top)}px`,
+      )
+      html.dataset.commentComposer = ''
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(el)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      delete html.dataset.commentComposer
+      html.style.removeProperty('--comment-composer-clearance')
+    }
+  }, [el])
+  return setEl
 }

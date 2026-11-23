@@ -82,11 +82,7 @@ function ScriptPreview({ setupScript }: { setupScript: string }) {
   )
 }
 
-function Onboarding({
-  onMarkOnboarded,
-}: {
-  onMarkOnboarded: () => Promise<void>
-}) {
+function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> }) {
   const [confirm, setConfirm] = useState(false)
   const [marking, setMarking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -156,9 +152,7 @@ export function TerminalSetup({
       ),
       actions: <LoginStep client={client} automode={automode} />,
       extra: (
-        <p>
-          Your login stays in a file on this computer for 90 days. It never goes into the chat.
-        </p>
+        <p>Your login stays in a file on this computer for 90 days. It never goes into the chat.</p>
       ),
     },
     {
@@ -204,9 +198,9 @@ export function TerminalAllowNote({ brandShort }: { brandShort: string }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <p className="tw:m-0">
-        It starts Claude Code in auto mode and pre-approves the {brandShort} CLI's own commands, so the
-        setup doesn't stop for a yes or no on each one. Claude still asks before anything it judges
-        risky, and a plain <Code>claude</Code> later starts without it.
+        It starts Claude Code in auto mode and pre-approves the {brandShort} CLI's own commands, so
+        the setup doesn't stop for a yes or no on each one. Claude still asks before anything it
+        judges risky, and a plain <Code>claude</Code> later starts without it.
       </p>
       <p className="tw:m-0">
         The setup also adds a reviewed allowlist to <Code>~/.claude/settings.local.json</Code>.{' '}

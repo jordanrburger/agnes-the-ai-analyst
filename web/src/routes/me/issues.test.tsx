@@ -1441,8 +1441,8 @@ describe('Shared with me', () => {
   it('lists the reports someone added you to under their own tab', async () => {
     mount(
       {
-        'GET /api/issues/mine': () => json({ data: [], count: 0, shared_with_me: true }),
-        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1, shared_with_me: true }),
+        'GET /api/issues/mine': () => json({ data: [], count: 0 }),
+        'GET /api/issues/shared': () => json({ data: [OPEN_ONE], count: 1 }),
       },
       PILOT + '?scope=shared',
     )
