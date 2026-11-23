@@ -1536,13 +1536,13 @@ short tool calls included, goes to the replica with the fewest requests in
 flight (`lb_policy least_conn`), which spreads those streams evenly. Caddy
 counts requests in flight per replica address across all proxies, so the
 open streams, about forty per replica on a busy instance, dominate that
-count. API requests outside those three transport paths therefore take the
-replicas in turn: a replica that has just restarted lost its streams, has the
+count. For other requests that Caddy forwards to the api replicas, it
+therefore takes the replicas in turn: a replica that has just restarted lost its streams, has the
 lowest count, and would otherwise receive nearly every new request until
 clients reconnect their streams to it, which overloads it for tens of
-minutes. That includes the connector's OAuth endpoints under
-`/api/mcp/http/` (registration, token, revocation); on a legacy domain its
-authorization requests are redirected to the primary domain first. The
+minutes. The connector's other endpoints under `/api/mcp/http/` rotate too,
+for example registration, token exchange and revocation. On a legacy domain
+its authorization requests are redirected to the primary domain first. The
 connector is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
