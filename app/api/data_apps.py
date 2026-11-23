@@ -61,6 +61,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -1409,7 +1410,16 @@ def _revoke_service_token(row: dict) -> None:
         logger.warning("failed to revoke previous service token %s for data app %s", token_id, row["slug"])
 
 
-def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None, ...] = ()) -> None:
+def revoke_app_credentials_or_raise(row: dict) -> None:
+    _revoke_container_git_tokens_for_row(row, strict=True)
+    token_id = row.get("service_token_id")
+    if token_id:
+        access_token_repo().revoke(token_id)
+
+
+def _revoke_container_git_tokens_for_row(
+    row: dict, *, holders: tuple[str | None, ...] = (), strict: bool = False
+) -> None:
     """``_revoke_container_git_tokens`` with the slugs resolved off an app row.
 
     A draft clones its PARENT's repo, so the scope half of the name is the
@@ -1423,7 +1433,7 @@ def _revoke_container_git_tokens_for_row(row: dict, *, holders: tuple[str | None
     if not repo_slug:
         return
     for holder in container_token_holders(row, *holders):
-        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "")
+        _revoke_container_git_tokens(holder, repo_slug, row.get("slug") or "", strict=strict)
 
 
 def container_token_holders(row: dict, *also: str | None) -> list[str]:
@@ -1602,7 +1612,9 @@ def _container_git_token_name(repo_slug: str, app_slug: str) -> str:
     return f"data-app-git:{repo_slug} (container {app_slug})"
 
 
-def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None) -> None:
+def _revoke_container_git_tokens(
+    owner_id: str, repo_slug: str, app_slug: str, *, keep: str | None = None, strict: bool = False
+) -> None:
     """Revoke this app's container git tokens, optionally sparing the newest.
 
     Best-effort per token: on the deploy path this runs after a deploy the
@@ -1613,11 +1625,16 @@ def _revoke_container_git_tokens(owner_id: str, repo_slug: str, app_slug: str, *
     try:
         tokens = access_token_repo().list_for_user(owner_id, include_revoked=False)
     except Exception:
+        if strict:
+            raise
         logger.warning("could not list tokens to revoke container git credentials for %s", app_slug, exc_info=True)
         return
     for token in tokens:
         if token.get("name") == name and token.get("id") != keep:
-            _revoke_quietly(token["id"])
+            if strict:
+                access_token_repo().revoke(token["id"])
+            else:
+                _revoke_quietly(token["id"])
 
 
 def _credential_window_days(key: str) -> int:
@@ -3567,6 +3584,11 @@ async def deploy_data_app(
     return await run_recorded_deploy(slug, payload, user, conn, row, trigger="manual")
 
 
+def _owner_changed_since(row: dict) -> bool:
+    current = data_apps_repo().get(row["id"])
+    return current is not None and current.get("owner_user_id") != row.get("owner_user_id")
+
+
 async def run_recorded_deploy(
     slug: str,
     payload: DeployRequest,
@@ -3582,16 +3604,23 @@ async def run_recorded_deploy(
     from src.data_apps import deployments
 
     holder = await run_in_threadpool(_deploy_lease, slug, row)
-    deployment_id = await run_in_threadpool(
-        _begin_deployment,
-        row,
-        sha=payload.sha or "",
-        trigger=trigger,
-        triggered_by=user.get("email") or user["id"],
-        rollback_of=rollback_of,
-    )
-    if recorded_ids is not None:
-        recorded_ids.append(deployment_id)
+    try:
+        if await run_in_threadpool(_owner_changed_since, row):
+            raise HTTPException(status_code=409, detail="app_ownership_changed")
+        deployment_id = await run_in_threadpool(
+            _begin_deployment,
+            row,
+            sha=payload.sha or "",
+            trigger=trigger,
+            triggered_by=user.get("email") or user["id"],
+            rollback_of=rollback_of,
+        )
+        if recorded_ids is not None:
+            recorded_ids.append(deployment_id)
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(release_op_lease, slug, holder)
+        raise
     try:
         with app_alerts.deploy_scope(deployment_id is not None):
             result = await _deploy_locked(

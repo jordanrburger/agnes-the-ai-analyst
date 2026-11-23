@@ -20887,7 +20887,10 @@ def register_foundation_tools(
         data access (``data_identity='owner'``) the call answers ``409
         transfer_needs_confirmation`` until ``confirm_owner_data_access`` is
         true: afterwards the app reads whatever the new owner can reach.
-        Never set it without asking the user first.
+        Never set it without asking the user first. Credentials are revoked
+        before the new owner is saved: a ``503 credential_revocation_failed``
+        means the owner is unchanged and the app may already be stopped, so call
+        again with the same arguments to finish the cleanup.
 
         Args:
             slug: The app's slug.
