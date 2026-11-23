@@ -141,7 +141,10 @@ async def upload_cover_image(
     public_url = f"/uploads/covers/{digest}{ext}"
     logger.info(
         "admin upload: cover-image %s bytes=%d sha=%s by=%s",
-        ext, total, digest[:12], user.get("email") or user.get("id"),
+        ext,
+        total,
+        digest[:12],
+        user.get("email") or user.get("id"),
     )
     return {
         "url": public_url,

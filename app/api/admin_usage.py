@@ -197,7 +197,7 @@ def _spool_text(spool_rows):
         text = io.TextIOWrapper(io.BufferedWriter(SpoolSink(sink)), encoding="utf-8", newline="")
         row_count = spool_rows(cols, rows, text)
         text.flush()
-        text.detach()
+        text.detach().flush()
         return row_count
 
     return spool

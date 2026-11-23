@@ -254,7 +254,10 @@ def _spool_ipc(table, job_info: dict | None) -> IO[bytes]:
         spool = new_spool()
     except BaseException:
         if isinstance(table, pa.RecordBatchReader):
-            table.close()
+            try:
+                table.close()
+            except Exception:
+                logger.warning("closing the scan reader after a spool failure raised", exc_info=True)
         raise
     try:
         truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), SpoolSink(spool))

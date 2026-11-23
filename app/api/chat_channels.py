@@ -1184,7 +1184,9 @@ def _tool_calls(channel: dict, page: list[dict], viewer_id: str) -> dict[str, li
                 "contributed_by_user_id": c.get("contributor_user_id"),
                 "contributed_by_name": names.get(c.get("contributor_user_id") or ""),
                 "arguments": (c.get("arguments") or {}) if c.get("contributor_user_id") in (None, viewer_id) else {},
-                "result_summary": c.get("result_summary") if c.get("contributor_user_id") in (None, viewer_id) else None,
+                "result_summary": c.get("result_summary")
+                if c.get("contributor_user_id") in (None, viewer_id)
+                else None,
                 "status": c["status"],
                 "guard_rails": list(c.get("guard_rails") or []),
                 "blocked_by": c.get("blocked_by"),

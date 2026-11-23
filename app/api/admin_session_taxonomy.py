@@ -39,7 +39,8 @@ class TaxonomyTrendPoint(BaseModel):
     conversations: int
     success_rate: float | None
     small_sample: bool = Field(
-        default=False, description="Fewer conversations that week than `min_rate_count` on /history: read the rate as noise."
+        default=False,
+        description="Fewer conversations that week than `min_rate_count` on /history: read the rate as noise.",
     )
 
 
@@ -207,7 +208,9 @@ def _with_health(nodes: list[dict[str, Any]], days: int) -> list[dict[str, Any]]
         {
             **node,
             "health": health.get(node["id"]),
-            "impact": None if impact is None or node["id"] not in health else impact.get(node["id"], empty_node_impact()),
+            "impact": None
+            if impact is None or node["id"] not in health
+            else impact.get(node["id"], empty_node_impact()),
         }
         for node in nodes
     ]
@@ -253,8 +256,7 @@ def get_tree(
     days: int = _DAYS,
     trend: bool = Query(
         default=False,
-        description="Add each node's weekly success over `trend_range`. Needs the "
-        "`session_analysis_hierarchy` switch.",
+        description="Add each node's weekly success over `trend_range`. Needs the `session_analysis_hierarchy` switch.",
     ),
     trend_range: TrendRange = Query(
         default="4w",

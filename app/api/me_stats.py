@@ -329,7 +329,9 @@ def _on_or_after(value, since: datetime | None) -> bool:
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=MAX_OFFSET),
-    days: int | None = Query(None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"),
+    days: int | None = Query(
+        None, ge=1, le=365, description="Only sessions started or ended in the last N calendar days (UTC)"
+    ),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:

@@ -45,6 +45,7 @@ class SourceTablesListing(BaseModel):
     database: str
     schemas: list[SourceSchema]
 
+
 # Source types whose catalog this endpoint can browse. Keboola is absent on
 # purpose: its listing is per-connection and already served by
 # `/api/admin/source-connections/{id}/tables`.

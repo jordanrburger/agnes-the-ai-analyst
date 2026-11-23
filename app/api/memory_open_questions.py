@@ -674,8 +674,9 @@ def list_curated_open_questions(
     return OpenQuestionListResponse(
         total=None,
         questions=[
-            _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []}) for q in questions
-        ]
+            _out(q, titles, domains).model_copy(update={"samples": [], "suggested_merges": [], "linked_gaps": []})
+            for q in questions
+        ],
     )
 
 

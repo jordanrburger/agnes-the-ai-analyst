@@ -1206,7 +1206,9 @@ def _summary(
     shared_with = sharing.describe(scope, domain_ids).as_dict()
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {})
+        if gap and row["status"] in OPEN_STATUSES
+        else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -2116,7 +2118,9 @@ def decide_memory_proposal(
     if body.groups:
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
     guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
-    edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    edits = (
+        body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    )
     as_decision_owner = reviewer.decides_as_owner(row)
     try:
         result = decide(

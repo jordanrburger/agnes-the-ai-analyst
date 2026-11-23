@@ -465,6 +465,7 @@ class RefitResult(BaseModel):
     status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
 
+
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
 #:
@@ -673,7 +674,8 @@ def _taxonomy(repo: Any) -> dict:
     _cfg, reason = _clustering_availability(needs_embedder=False)
     return {
         "available": False,
-        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+        "reason": reason
+        or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
     }
 
 

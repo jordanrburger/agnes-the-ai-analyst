@@ -38,6 +38,9 @@ class SpoolSink(io.RawIOBase):
     def writable(self) -> bool:
         return True
 
+    def close(self) -> None:
+        return None
+
     def write(self, data) -> int:
         try:
             return self._spool.write(data)

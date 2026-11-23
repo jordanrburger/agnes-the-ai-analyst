@@ -1967,7 +1967,9 @@ def curated_detail_payload(
         marketplace_name=meta["name"],
         plugin_name=plugin_name,
         manifest_name=(raw.get("name") if isinstance(raw, dict) else None) or plugin_name,
-        prefixed_name=curated_prefixed_name(marketplace_id, plugin_name) if (marketplace_id, plugin_name) in subs else None,
+        prefixed_name=curated_prefixed_name(marketplace_id, plugin_name)
+        if (marketplace_id, plugin_name) in subs
+        else None,
         description=plugin_row.get("description"),
         version=plugin_row.get("version"),
         category=plugin_row.get("category"),
