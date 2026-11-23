@@ -336,9 +336,11 @@ export function ShareDialog({
     ? saveRefusal(check, { changes: Boolean(effective?.dirty) || extraDirty })
     : undefined
   const footerText = summary?.dirty
-    ? extraDirty
-      ? `${summaryText} Link changes save too.`
-      : summaryText
+    ? refusal && check.data?.refused
+      ? 'This cannot be saved yet.'
+      : extraDirty
+        ? `${summaryText} Link changes save too.`
+        : summaryText
     : extraDirty
       ? 'Changes not saved yet.'
       : draftNote

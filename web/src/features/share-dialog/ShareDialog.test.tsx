@@ -281,6 +281,7 @@ describe('who will see the live data', () => {
     await waitFor(() =>
       expect(dialog.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true'),
     )
+    expect(dialog.getByText('This cannot be saved yet.')).toBeVisible()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove Bo' }))
     expect(dialog.queryByText(/Cannot be added/)).toBeNull()
     expect(dialog.getByRole('button', { name: 'Done' })).toBeEnabled()

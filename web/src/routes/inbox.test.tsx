@@ -1898,6 +1898,19 @@ describe('Inbox resolves in place', () => {
     },
   )
 
+  it('disables Approve with the reason when the requester needs data approval', async () => {
+    handlers.set('GET /api/artifacts/access-requests', () =>
+      json({ items: [{ id: 'req_1', data_outcome: { approvable: false } }] }),
+    )
+    mount([access()], [[]])
+    const approve = await screen.findByRole('button', { name: 'Approve: Churn drivers' })
+    await waitFor(() => expect(approve).toHaveAttribute('aria-disabled', 'true'))
+    await userEvent.click(approve)
+    await act(async () => vi.advanceTimersByTime(5500))
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    expect(screen.getByRole('button', { name: 'Decline: Churn drivers' })).toBeEnabled()
+  })
+
   it.each([
     ['request_closed', true],
     ['audience_exceeded', false],
