@@ -21,6 +21,9 @@
   message you send carries your unsaved changes and the step you have open, so
   "this step" means that step; opening a step never makes the designer change
   anything by itself.
+- **A service workflow's diagram has no People or Agents band.** Every step
+  runs an app job, so the diagram is drawn without bands and **Made of** says
+  "1 step: it runs an app job" instead of counting agent and person steps.
 - **Open app settings from a step that runs an app job.** In a service
   workflow, the step's panel links to the app's variables and secrets, in a new
   tab, for an app you may see.

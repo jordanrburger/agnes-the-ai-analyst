@@ -22,9 +22,9 @@ import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
 import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
-import { countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
+import { APP_JOB, countSteps, summarizeSteps, triggerText, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import type { AskDesignerAbout } from './editor/AskDesigner'
 import { useDiagramEditor } from './editor/DiagramEditor'
 import { SavedVersionNote } from './SavedVersionNote'
@@ -390,12 +390,15 @@ export function DiagramTab({
           { label: 'Starts', value: triggerText(drawn) },
           {
             label: 'Made of',
-            value: [
-              pluralize(counts.steps, 'step'),
-              pluralize(counts.agents, 'agent step'),
-              pluralize(counts.actions, 'action'),
-              pluralize(counts.people, 'person step'),
-            ].join(', '),
+            value:
+              show.instance === true
+                ? serviceMadeOf(steps)
+                : [
+                    pluralize(counts.steps, 'step'),
+                    pluralize(counts.agents, 'agent step'),
+                    pluralize(counts.actions, 'action'),
+                    pluralize(counts.people, 'person step'),
+                  ].join(', '),
           },
         ]
       : []
@@ -509,10 +512,21 @@ export function DiagramTab({
       {designable && !narrow && surface.dock ? (
         <div
           aria-hidden
-          className={designer.view === 'open' ? DESIGNER_DOCK_ROOM.open : DESIGNER_DOCK_ROOM.closed}
+          className="tw:shrink-0"
+          style={{
+            height: designer.view === 'open' ? DESIGNER_DOCK_ROOM.open : DESIGNER_DOCK_ROOM.closed,
+          }}
         />
       ) : null}
       {bubble}
     </div>
   )
+}
+
+function serviceMadeOf(steps: readonly StepSummary[]): string {
+  if (steps.length === 0) return 'No steps yet'
+  const jobs = steps.filter((step) => step.call === APP_JOB).length
+  if (jobs === steps.length)
+    return `${pluralize(steps.length, 'step')}: ${pluralWord(steps.length, 'it runs', 'each runs')} an app job`
+  return `${pluralize(steps.length, 'step')}, ${pluralize(jobs, 'app job')}`
 }

@@ -480,7 +480,7 @@ export function useDiagramEditor({
           label="Workflow diagram"
           nodes={model.nodes}
           edges={model.edges}
-          lanes={WORKFLOW_LANES}
+          lanes={instance ? undefined : WORKFLOW_LANES}
           selectedId={selectedNode}
           onOpen={open}
           insertMenu={live ? structure.insertMenu : undefined}
