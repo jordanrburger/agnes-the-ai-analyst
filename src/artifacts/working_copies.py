@@ -1379,14 +1379,18 @@ class WorkingCopies:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
 
-    def _version_note(self, row: dict, base_markdown: str) -> str:
+    def _version_note(self, row: dict, base_markdown: str) -> str | None:
         from src.artifacts.version_notes import authored_by_agnes, edit_note
         from src.artifacts.visual_diff import markdown_changes
 
-        changed = markdown_changes(base_markdown, row["markdown"])
-        kept = {int(edit["revision"]): edit for edit in self.repo.list_edits(row["id"])}
-        steps = [kept.get(number, {"revision": number}) for number in range(2, int(row["revision"]) + 1)]
-        return edit_note(changed["text"], changed["formatting"], agnes=authored_by_agnes(steps))
+        try:
+            changed = markdown_changes(base_markdown, row["markdown"])
+            kept = {int(edit["revision"]): edit for edit in self.repo.list_edits(row["id"])}
+            steps = [kept.get(number, {"revision": number}) for number in range(2, int(row["revision"]) + 1)]
+            return edit_note(changed["text"], changed["formatting"], agnes=authored_by_agnes(steps))
+        except Exception:
+            log.warning("version note for working copy %s failed", row.get("id"), exc_info=True)
+            return None
 
     def _publish_page(self, user: Any, user_id: str, row: dict, token: str, summary: Any, keywords: Any) -> dict:
         from src.artifacts.pages import ArtifactPagesService

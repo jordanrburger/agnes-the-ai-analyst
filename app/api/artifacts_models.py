@@ -294,6 +294,10 @@ class ArtifactViewerContext(_Out):
     is_admin: bool
     owner_name: str | None = None
     ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
+    agnes_panel: bool = Field(
+        default=False,
+        description="The caller gets the Agnes panel on this artifact: managers to ask and edit, readers to ask.",
+    )
     may_start_chat: bool = Field(description="The caller may open a chat, e.g. to incorporate a comment.")
     last_read: ArtifactLastRead | None = Field(
         default=None, description="The version the caller last opened and when, while readership is on."

@@ -31545,6 +31545,7 @@ export interface components {
             group_id?: string | null;
         };
         ArtifactViewerContext: {
+            agnes_panel: boolean;
             ai_available: boolean;
             ask_url?: string | null;
             can_edit_summary: boolean;

@@ -5522,8 +5522,12 @@ def list_comments(
     if page_id is not None:
         resolutions = _service().anchor_resolutions(ctx.artifact_id, page_id, revision, out["data"])
     staleness = resolutions
-    if staleness is None and ctx.artifact.get("head_version") is not None:
-        staleness = _service().anchor_resolutions(ctx.artifact_id, None, ctx.artifact["head_version"], out["data"])
+    anchored = [row for row in out["data"] if row.get("selector")]
+    if staleness is None and anchored and ctx.artifact.get("head_version") is not None:
+        try:
+            staleness = _service().anchor_resolutions(ctx.artifact_id, None, ctx.artifact["head_version"], anchored)
+        except ArtifactError:
+            staleness = None
     names = _author_names(ctx.artifact_id, out["data"], signed_in=ctx.actor is not None)
     response = JSONResponse(
         {

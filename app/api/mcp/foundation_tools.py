@@ -19703,7 +19703,7 @@ def register_foundation_tools(
         resolved = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/artifacts/{_path_segment(resolved)}/working-copy")
 
-    @tool(read_only=False, idempotent=True, title="Publish The Caller's Working Copy Of An Artifact")
+    @tool(read_only=False, idempotent=False, title="Publish The Caller's Working Copy Of An Artifact")
     async def artifact_working_copy_publish(
         artifact_id: str,
         expected_revision: int,

@@ -12068,6 +12068,8 @@ class ChatManager:
     async def _working_copy_edit_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         if live.profile != ARTIFACT_DISCUSS_SLUG or not live.artifact_bound or live.surface != Surface.WEB.value:
             return None
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
         if approval_preview.bare_tool_name(frame.get("tool"), engine=engine) != "artifact_edit":
             return None
         arguments = approval_preview.arguments_of(frame)

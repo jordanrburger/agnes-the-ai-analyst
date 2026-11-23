@@ -753,7 +753,7 @@ export function LiveEditor({
   const agnesPanelOn =
     !embedded &&
     bootstrap.switches?.artifact_agnes_panel === true &&
-    !!artifactView.data?.viewer?.ask_url &&
+    (artifactView.data?.viewer?.agnes_panel ?? !!artifactView.data?.viewer?.ask_url) &&
     artifactId !== null &&
     pageId === null &&
     !copy.parent_working_copy_id
@@ -2129,7 +2129,7 @@ export function LiveEditor({
           >
             <div style={surfaceStyle(frontMatter, embedded)}>
               {embedded && renaming && (
-                <div style={{ marginBottom: 'var(--space-4)' }}>
+                <div className="tw:mb-4">
                   <TextInput
                     aria-label="Title"
                     value={title}

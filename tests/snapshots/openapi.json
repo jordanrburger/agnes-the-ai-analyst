@@ -26480,6 +26480,12 @@
       "ArtifactViewerContext": {
         "description": "What the artifact viewer needs about the caller (``include=viewer``).",
         "properties": {
+          "agnes_panel": {
+            "default": false,
+            "description": "The caller gets the Agnes panel on this artifact: managers to ask and edit, readers to ask.",
+            "title": "Agnes Panel",
+            "type": "boolean"
+          },
           "ai_available": {
             "default": false,
             "description": "A server-side model is configured, so summary and decision suggestions work.",

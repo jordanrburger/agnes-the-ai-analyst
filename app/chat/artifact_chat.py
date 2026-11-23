@@ -185,7 +185,8 @@ def validate_artifact_chat(user: Any, binding: ArtifactChatBinding) -> ArtifactC
 
     deny_principal(user)
     pub = _resolve_readable(user, binding.artifact_id)
-    _check_chat_on(pub)
+    if not _may_edit_working_copy(user, pub):
+        _check_chat_on(pub)
     agent = _check_pin(pub, binding)  # type: ignore[arg-type]  # reads .agent_id only
     return ArtifactChatResolution(
         binding=binding,
@@ -251,7 +252,8 @@ def resolve_for_discuss_creation(context: dict[str, Any], user: Any) -> Artifact
     deny_principal(user)
     ctx = _creation_context(context)
     pub = _resolve_readable(user, ctx.artifact_id)
-    _check_chat_on(pub)
+    if not _may_edit_working_copy(user, pub):
+        _check_chat_on(pub)
     pinned_id = pub.get("chat_agent_id") or None
     probe = validate_artifact_chat(
         user,

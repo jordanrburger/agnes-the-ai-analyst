@@ -712,7 +712,10 @@ export function useArtifactViewer(
   const showingRow = versionRows?.find((v) => v.number === showing)
   const [agnesPassage, setAgnesPassage] = useState<AgnesPassage | null>(null)
   const clearAgnesPassage = useCallback(() => setAgnesPassage(null), [])
-  const agnesOn = bootstrap.switches?.artifact_agnes_panel === true && !!viewer?.ask_url && !trashed
+  const agnesOn =
+    bootstrap.switches?.artifact_agnes_panel === true &&
+    (viewer?.agnes_panel ?? !!viewer?.ask_url) &&
+    !trashed
   const agnesEdits =
     agnesOn &&
     manage &&

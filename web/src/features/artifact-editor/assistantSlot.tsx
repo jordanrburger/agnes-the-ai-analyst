@@ -65,7 +65,7 @@ export function useAssistantTab(
           fill: true,
           body: (
             <>
-              <div style={{ alignSelf: 'flex-start', paddingBottom: 'var(--space-2)' }}>
+              <div className="tw:self-start tw:pb-2">
                 <ButtonInline onClick={agnes.back}>
                   <ChevronLeftIcon aria-hidden size={14} />
                   Back
