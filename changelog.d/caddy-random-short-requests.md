@@ -1,6 +1,6 @@
 ### Fixed
 - **A restarted api replica no longer draws nearly all new requests.** With
-  several api replicas, Caddy now takes them in turn for every request it
+  several api replicas, Caddy now picks one at random for every request it
   forwards to them except the MCP connector's long-lived transport paths
   (`/api/mcp/http`), which
   still go to the replica with the fewest requests in flight. This replaces

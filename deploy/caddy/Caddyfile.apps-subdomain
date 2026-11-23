@@ -35,9 +35,8 @@
 		}
 	}
 	reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
-		lb_policy round_robin
+		lb_policy random
 		fail_duration {$AGNES_API_FAIL_DURATION:0s}
-		lb_retries 2
 		header_up X-Forwarded-Proto https
 		header_up X-Forwarded-Host {host}
 		# Immediate flush for SSE (see the main Caddyfile for the full

@@ -1497,7 +1497,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
-  takes the replicas in turn (`lb_policy round_robin`), except the MCP
+  picks an available replica at random (`lb_policy random`), except the MCP
   connector's transport paths (see below), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
@@ -1507,15 +1507,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   opened, and a GET whose upstream failed after connecting but before the
   response headers; Caddy's load balancer does not fail a POST that was
   already sent over to another replica. The parquet
-  download check and the hosted data apps proxy have no retry window; they
-  retry at most twice, immediately (`lb_retries 2`), under the same rules,
-  which also covers a turn-by-turn selection that finds no available replica
-  because concurrent requests took the healthy one's turn while another
-  replica is left out. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream the policy has nothing to
-  choose from, so a deployment without replicas balances as before; only the
-  download check and the hosted data apps proxy now redial that upstream up
-  to twice after a refused connection.
+  choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
@@ -1543,10 +1537,10 @@ flight (`lb_policy least_conn`), which spreads those streams evenly. Caddy
 counts requests in flight per replica address across all proxies, so the
 open streams, about forty per replica on a busy instance, dominate that
 count. For other requests that Caddy forwards to the api replicas, it
-therefore takes the replicas in turn: a replica that has just restarted lost its streams, has the
+therefore picks an available replica at random: a replica that has just restarted lost its streams, has the
 lowest count, and would otherwise receive nearly every new request until
 clients reconnect their streams to it, which overloads it for tens of
-minutes. The connector's other endpoints under `/api/mcp/http/` rotate too,
+minutes. The connector's other endpoints under `/api/mcp/http/` are spread at random too,
 for example registration, token exchange and revocation. On a legacy domain
 its authorization requests are redirected to the primary domain first. The
 connector is stateless, so any replica serves any request.
