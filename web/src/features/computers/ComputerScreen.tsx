@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { Maximize2Icon, Minimize2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
@@ -190,8 +191,19 @@ export function ComputerScreen({
         ) : null}
         {full || (!waiting && !serving.isError) ? (
           <span data-enlarge style={{ marginLeft: 'auto' }}>
-            <Button size="small" onClick={() => setFull(!full)}>
-              {full ? 'Back to the page' : 'Enlarge'}
+            <Button
+              variant="invisible"
+              size="small"
+              onClick={() => setFull(!full)}
+              aria-label={full ? 'Back to the page' : 'Enlarge the screen'}
+              title={full ? 'Back to the page' : 'Enlarge the screen'}
+              aria-pressed={full}
+            >
+              {full ? (
+                <Minimize2Icon aria-hidden size={16} />
+              ) : (
+                <Maximize2Icon aria-hidden size={16} />
+              )}
             </Button>
           </span>
         ) : null}
