@@ -730,8 +730,8 @@ same dialog:
   closes the dialog when nothing changed. **More options** opens the full
   sharing section for passwords and access end dates.
 
-When the artifact's live data runs under a service account, the **People &
-access** dialog also says who will get the numbers:
+When the artifact's live data runs under a service account, the **Share** dialog
+and the inline **Sharing** section also say who will get the numbers:
 
 - Beside a person you pick: **Will see the data**, **Needs data approval** or
   why they cannot be added. A person marked **Needs data approval** is someone
@@ -742,7 +742,11 @@ access** dialog also says who will get the numbers:
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: ask an admin to add
   them to a group the account may serve. A group or Everyone the account may
-  not serve is still refused, and then nothing is saved.
+  not serve is still refused, and then nothing is saved. When nothing could be
+  saved, **Save** is disabled and says why. If the check fails, choose **Try
+  again** or save: saving checks it too.
+- A person whose account was deactivated is marked as unable to open it. Remove
+  an email that has no active account to save the rest.
 - The check covers the saved link settings, and saving checks everything again.
   If someone else changes the sharing meanwhile, nothing is overwritten: the
   list shows what is saved now with your changes kept, and you save again.
@@ -978,7 +982,7 @@ request email: **Share as Reader**, **Decline**, and the **Commenter** and
 made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
 request closes while you are answering it, {{ brand }} refreshes its status
-and removes the decision buttons. If the live-data account may not serve the requester, **Approve** is disabled with the reason and the request stays open; you can still decline it. If something blocks the live data for everyone, you can approve, and a warning says the person gets the document without the data. If you change the artifact's sharing so the
+and removes the decision buttons. If the live-data account may not serve the requester, **Approve** is disabled with the reason and the request stays open; you can still decline it. If something blocks the live data for everyone, you can approve, and a warning says the person gets the document without the data. Approving someone whose earlier access ended opens the artifact again in the role you choose. The Inbox disables **Approve** the same way. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
 to everyone or making it public counts too: a request email you received
 earlier then opens a page saying the person already had access. Admins see and can

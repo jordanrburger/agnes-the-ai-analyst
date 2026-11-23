@@ -266,7 +266,10 @@ def test_all_skipped_writes_nothing_and_tells_nobody(world, monkeypatch):
     assert _levels(world) == {BOB: "read"}
     assert _generation(world) == before == r.json()["share_generation"]
     assert world.events == [] and world.told == [] and emitted == []
-    assert _audits(world, "artifact.share.update")[-1]["skipped"] == [{"user_id": CAROL, "reason": "not_covered"}]
+    assert _audits(world, "artifact.share.update") == []
+    left = _audits(world, "artifact.share.left_out")
+    assert left[-1]["skipped"] == [{"user_id": CAROL, "reason": "not_covered"}]
+    assert left[-1]["checked_user_ids"] == [CAROL]
 
 
 def test_without_the_flag_one_uncovered_person_still_refuses_everything(world):
@@ -335,7 +338,9 @@ def test_the_check_writes_nothing_and_audits_counts_only(world):
     assert r.status_code == 200, r.text
     assert _levels(world) == {CAROL: "read"} and _generation(world) == before
     assert world.events == [] and world.told == []
-    assert _audits(world, "artifact.share.outcome_check") == [{"people": 2, "skipped": 1, "blockers": 1}]
+    rows = _audits(world, "artifact.share.outcome_check")
+    assert rows == [{"people": 2, "skipped": 1, "blockers": 1, "user_ids": sorted([BOB, CAROL])}]
+    assert "@" not in json.dumps(rows)
     assert world.allowed not in r.text and "allowed-team" not in r.text
 
 
@@ -351,15 +356,65 @@ def test_a_check_by_someone_who_may_not_share_looks_nobody_up(world, monkeypatch
     assert looked == []
 
 
-def test_the_check_is_capped_and_rate_limited_per_person_across_artifacts(world, monkeypatch):
-    too_many = [{"email": f"p{i}@example.com", "level": "read"} for i in range(201)]
-    assert _check(world, users=too_many).status_code == 422
+def test_the_people_cap_counts_only_people_who_would_gain_access(world, monkeypatch):
+    monkeypatch.setattr("app.api.sharing.OUTCOME_PEOPLE_PER_CHECK", 1)
+    _store(world, {BOB: "read", DAVE: "manage"})
+    fine = _check(world, users=_people((BOB, "read", {}), (DAVE, "read", {}), (CAROL, "read", {})))
+    assert fine.status_code == 200, fine.text
+    over = _check(world, users=_people((BOB, "manage", {}), (DAVE, "manage", {}), (CAROL, "read", {})))
+    assert over.status_code == 422 and over.json()["detail"]["error"] == "too_many_people"
+    assert _audits(world, "artifact.share.outcome_check")[-1] == {
+        "error": "too_many_people",
+        "status": 422,
+        "user_ids": sorted([BOB, CAROL]),
+    }
+
+
+@pytest.mark.parametrize("limit", ["OUTCOME_CHECKS_PER_MINUTE", "OUTCOME_PEOPLE_PER_MINUTE"])
+def test_the_check_is_rate_limited_per_person_across_artifacts(world, monkeypatch, limit):
     second = world.c.post("/api/artifacts", json={"markdown": "# Two"}, headers=world.owner).json()
-    monkeypatch.setattr("app.api.sharing.OUTCOME_CHECKS_PER_MINUTE", 1)
-    monkeypatch.setattr("app.api.sharing._outcome_window", lambda: 1)
-    assert _check(world).status_code == 200
-    r = world.c.post(f"/api/sharing/artifact/{second['id']}/outcome", json={}, headers=world.owner)
+    monkeypatch.setattr(f"app.api.sharing.{limit}", 1)
+    monkeypatch.setattr("app.api.sharing._outcome_window", lambda: limit)
+    body = {"users": _people((BOB, "read", {}))}
+    assert _check(world, **body).status_code == 200
+    r = world.c.post(f"/api/sharing/artifact/{second['id']}/outcome", json=body, headers=world.owner)
     assert r.status_code == 429 and r.json()["detail"]["error"] == "rate_limited"
+
+
+def test_a_partial_save_spends_the_same_budget_as_the_check(world, monkeypatch):
+    monkeypatch.setattr("app.api.sharing.OUTCOME_PEOPLE_PER_MINUTE", 1)
+    monkeypatch.setattr("app.api.sharing._outcome_window", lambda: "put")
+    body = {"users": _people((CAROL, "read", {})), "skip_uncovered": True}
+    assert _put(world, **body).status_code == 200
+    again = _put(world, **body)
+    assert again.status_code == 429 and again.json()["detail"]["error"] == "rate_limited"
+    assert _put(world, users=_people((BOB, "read", {})), skip_uncovered=True).status_code == 200
+    denied = _audits(world, "artifact.share.outcome_check")[-1]
+    assert denied == {"error": "rate_limited", "status": 429, "user_ids": [CAROL]}
+
+
+def test_the_check_is_refused_when_its_budget_cannot_be_read(world, monkeypatch):
+    class Down:
+        def incr(self, *a, **k):
+            raise RuntimeError("down")
+
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: Down())
+    r = _check(world, users=_people((BOB, "read", {})))
+    assert r.status_code == 503 and r.json()["detail"]["error"] == "sharing_check_unavailable"
+
+
+def test_a_deactivated_stored_person_is_kept_but_never_promised_the_data(world):
+    from src.repositories import artifacts_repo
+
+    _store(world, {BOB: "read"})
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :u"), {"u": BOB})
+    preview = _check(world, users=_people((BOB, "read", {}))).json()
+    bob = _by_id(preview, "people")[BOB]
+    assert (bob["disposition"], bob["data"], bob["reason"]) == ("unchanged", "not_possible", "account_inactive")
+    assert preview["refused"] is None
+    assert _put(world, users=_people((BOB, "read", {})), skip_uncovered=True).status_code == 200
+    assert _levels(world) == {BOB: "read"}
 
 
 def _request_by(world, uid: str) -> str:
@@ -375,7 +430,12 @@ def _request_by(world, uid: str) -> str:
 def test_an_access_request_says_what_approving_would_give(world):
     request_id = _request_by(world, CAROL)
     listed = world.c.get("/api/artifacts/access-requests", headers=world.owner).json()["items"]
-    assert listed[0]["data_outcome"] == {"data": "needs_data_approval", "reason": "not_covered", "blockers": []}
+    assert listed[0]["data_outcome"] == {
+        "data": "needs_data_approval",
+        "reason": "not_covered",
+        "approvable": False,
+        "blockers": [],
+    }
     refused = world.c.post(
         f"/api/artifacts/access-requests/{request_id}/decision", json={"decision": "approve"}, headers=world.owner
     )
@@ -396,9 +456,76 @@ def test_a_blocked_artifact_is_named_on_the_request_and_approving_still_works(wo
     assert listed[0]["data_outcome"] == {
         "data": "blocked",
         "reason": "artifact_blocked",
+        "approvable": True,
         "blockers": [{"kind": "person", "id": CAROL, "name": CAROL.title()}],
     }
     approved = world.c.post(
         f"/api/artifacts/access-requests/{request_id}/decision", json={"decision": "approve"}, headers=world.owner
     )
     assert approved.status_code == 200 and approved.json()["status"] == "approved", approved.text
+
+
+def _decide(world, request_id: str, decision: str = "approve"):
+    return world.c.post(
+        f"/api/artifacts/access-requests/{request_id}/decision", json={"decision": decision}, headers=world.owner
+    )
+
+
+def _listed_outcome(world) -> dict:
+    return world.c.get("/api/artifacts/access-requests", headers=world.owner).json()["items"][0]["data_outcome"]
+
+
+@pytest.mark.parametrize("broken", ["account switched off", "audience removed"])
+def test_a_broken_account_does_not_hide_that_the_requester_is_not_covered(world, broken):
+    from src.repositories import artifacts_repo
+
+    column = "active = FALSE" if broken == "account switched off" else "artifact_audience_group_ids = NULL"
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text(f"UPDATE users SET {column} WHERE id = :u"), {"u": world.account})
+    request_id = _request_by(world, CAROL)
+    outcome = _listed_outcome(world)
+    assert (outcome["data"], outcome["approvable"]) == ("needs_data_approval", False)
+    assert [b["kind"] for b in outcome["blockers"]] == ["account"]
+    refused = _decide(world, request_id)
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "audience_exceeded"
+
+
+def _expired(world, uid: str, level: str = "manage") -> str:
+    _store(world, {uid: level}, {uid: datetime.now(UTC) - timedelta(minutes=5)})
+    return _request_by(world, uid)
+
+
+def test_approving_someone_whose_access_ended_really_opens_the_artifact(world):
+    request_id = _expired(world, BOB)
+    assert _listed_outcome(world)["data"] == "will_see_data"
+    approved = _decide(world, request_id)
+    assert approved.status_code == 200 and approved.json()["status"] == "approved", approved.text
+    assert _levels(world) == {BOB: "read"} and _end_of(world, BOB) is None
+    opened = world.c.get(f"/api/artifacts/{world.id}", headers=_bearer(create_access_token(BOB, _email(BOB))))
+    assert opened.status_code == 200
+    assert world.events == [BOB, BOB]
+
+
+def test_an_uncovered_person_whose_access_ended_is_refused_and_stays_ended(world):
+    request_id = _expired(world, CAROL)
+    end = _end_of(world, CAROL)
+    outcome = _listed_outcome(world)
+    assert (outcome["data"], outcome["approvable"]) == ("needs_data_approval", False)
+    refused = _decide(world, request_id)
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "audience_exceeded"
+    assert _levels(world) == {CAROL: "manage"} and _end_of(world, CAROL) == end
+
+
+def test_the_approval_card_names_who_is_left_out(world):
+    from app.chat import approval_actions
+    from src.repositories import artifacts_repo, users_repo
+
+    ctx = approval_actions._Ctx(
+        "artifact_share", {"users": [_email(BOB), _email(CAROL)]}, users_repo().get_by_id("analyst1")
+    )
+    ctx.artifact = artifacts_repo().get(world.id)
+    approval_actions._share_outcome(ctx, None, [_email(BOB), _email(CAROL)], None)
+    assert ctx.facts == [
+        {"label": "Live data", "value": f"{_email(BOB)}: will see the data; {_email(CAROL)}: needs data approval"}
+    ]
+    assert _email(CAROL) in ctx.refusals[0] and _email(BOB) not in ctx.refusals[0]

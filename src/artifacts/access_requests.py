@@ -469,15 +469,21 @@ def get_for_decider(request_id: str, user: Any) -> dict:
     }
 
 
-def data_outcome_for(row: dict, user: Any) -> dict | None:
-    from src.artifacts.share_plan import prospective_reader_outcome
+def data_outcomes(rows: list[dict], user: Any) -> dict[str, dict]:
+    from src.artifacts.share_plan import prospective_reader_outcomes
 
-    if row.get("status") != "pending":
-        return None
-    artifact = _artifacts().get(row["artifact_id"])
-    if artifact is None or not _may_grant(artifact, user):
-        return None
-    return prospective_reader_outcome(artifact, str(row["requester_user_id"]))
+    asking: dict[str, list[dict]] = {}
+    for row in rows:
+        if row.get("status") == "pending":
+            asking.setdefault(str(row["artifact_id"]), []).append(row)
+    out: dict[str, dict] = {}
+    for artifact_id, requests in asking.items():
+        artifact = _artifacts().get(artifact_id)
+        if artifact is None or not _may_grant(artifact, user):
+            continue
+        outcomes = prospective_reader_outcomes(artifact, [str(r["requester_user_id"]) for r in requests])
+        out.update({r["id"]: outcomes[str(r["requester_user_id"])] for r in requests})
+    return out
 
 
 def approve(request_id: str, decider: Any, level: str = REQUEST_LEVEL) -> dict:
@@ -511,6 +517,7 @@ def approve(request_id: str, decider: Any, level: str = REQUEST_LEVEL) -> dict:
             in_transaction=_mark_approved,
             should_grant=_still_needed,
             on_skip=_mark_resolved,
+            reopen_ended=True,
         )
     except HTTPException as exc:
         if exc.status_code == 404:

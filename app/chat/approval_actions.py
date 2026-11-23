@@ -413,6 +413,83 @@ def _access_end(value: Any) -> str | None:
     return _str(value)
 
 
+_DATA_OUTCOME_WORDS = {
+    "will_see_data": "will see the data",
+    "needs_data_approval": "needs data approval",
+    "blocked": "data is blocked for everyone",
+    "not_possible": "no active account",
+}
+
+
+def _blocker_words(blockers: list[dict]) -> str:
+    words = {
+        "account": "the service account is not available",
+        "everyone": "Everyone",
+        "public_link": "the public link",
+        "owner": "the owner",
+    }
+    return ", ".join(_bounded(str(b.get("name") or words.get(str(b.get("kind")), "other access"))) for b in blockers)
+
+
+def _share_outcome(ctx: _Ctx, raw_group: Any, people: list[str], level: Any) -> None:
+    artifact = ctx.artifact
+    if not artifact or artifact.get("data_mode") != "shared" or not _user_id(ctx.user) or not (people or raw_group):
+        return
+    from fastapi import HTTPException
+
+    try:
+        from app.api.mcp.foundation_tools import _NO_END_ARG, _access_end_arg, _artifact_share_body
+        from app.api.sharing import ShareOutcomeRequest, _artifact_levels, _share_users, share_outcome
+        from app.artifacts.access import normalize_level
+        from app.services.library_sharing import current_share_group_ids, share_targets
+
+        artifact_id = str(artifact["id"])
+        wanted = str(raw_group or "").strip().lower()
+        targets = share_targets(str(ctx.user["id"]), is_admin=False) if wanted else []
+        group = next((t.id for t in targets if wanted in (t.id.lower(), t.name.lower())), None)
+        state = {
+            "users": _share_users(artifact_id),
+            "group_ids": sorted(current_share_group_ids("artifact", artifact_id)),
+            "levels": _artifact_levels(artifact_id),
+        }
+        given, end = _access_end_arg("ends_at", ctx.args.get("ends_at"))
+        body = _artifact_share_body(
+            state,
+            group,
+            [p for p in people if "@" in p],
+            normalize_level(level) if isinstance(level, str) else None,
+            end_value=end if given else _NO_END_ARG,
+        )
+        if not body:
+            return
+        answer = share_outcome(artifact_id, ShareOutcomeRequest(**body), dict(ctx.user))
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            ctx.note("Who would get the live data could not be checked.")
+        return
+    except Exception:
+        logger.debug("action approval preview: share outcome failed", exc_info=True)
+        ctx.note("Who would get the live data could not be checked.")
+        return
+    named = {p.strip().lower() for p in people}
+    shown = [p for p in answer["people"] if str(p.get("email") or "").lower() in named]
+    ctx.fact(
+        "Live data",
+        "; ".join(
+            f"{_bounded(str(p['email']))}: {_DATA_OUTCOME_WORDS[p['data']]}"
+            for p in shown
+            if p["data"] in _DATA_OUTCOME_WORDS
+        ),
+    )
+    skipped = [p for p in shown if p["disposition"] == "skip" and p["user_id"]]
+    if skipped and ctx.args.get("skip_uncovered") is not True:
+        ctx.refuse("the artifact's live-data account may not serve " + _names([str(p["email"]) for p in skipped]))
+    if answer["refused"] == "audience_exceeded":
+        ctx.refuse("the artifact's live-data account may not serve " + _blocker_words(answer["blockers"]))
+    elif answer["blockers"]:
+        ctx.warn("The live data stays blocked for everyone because of " + _blocker_words(answer["blockers"]) + ".")
+
+
 def _share(ctx: _Ctx) -> None:
     _resolve(ctx)
     raw_group = ctx.get("group_id")
@@ -453,8 +530,11 @@ def _share(ctx: _Ctx) -> None:
     if ctx.has("ends_at"):
         ends_at = ctx.get("ends_at")
         ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    _share_outcome(ctx, raw_group, people, level)
     if ctx.get("skip_uncovered") is True:
         ctx.note("People whom the artifact's live-data account may not serve are left out; the rest is saved.")
+    if level is None and not end_only:
+        ctx.note("Anyone named who already has a role keeps it.")
     if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
     elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
@@ -979,6 +1059,26 @@ def _quick_share_enabled() -> bool:
         return False
 
 
+def _request_outcome(ctx: _Ctx, row: dict | None) -> None:
+    if not row:
+        return
+    try:
+        from src.artifacts.access_requests import data_outcomes
+
+        outcome = data_outcomes([row], ctx.user).get(row["id"])
+    except Exception:
+        logger.debug("action approval preview: request outcome failed", exc_info=True)
+        ctx.note("Whether they would get the live data could not be checked.")
+        return
+    if not outcome:
+        return
+    ctx.fact("Live data", _DATA_OUTCOME_WORDS.get(outcome["data"]))
+    if not outcome["approvable"]:
+        ctx.refuse("the artifact's live-data account may not serve this person")
+    elif outcome["blockers"]:
+        ctx.warn("The live data stays blocked for everyone because of " + _blocker_words(outcome["blockers"]) + ".")
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
@@ -1011,6 +1111,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
     if decision != "approve" and isinstance(role_arg, str) and role_arg:
         ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
+        _request_outcome(ctx, row)
         ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")

@@ -164,6 +164,29 @@ def test_cli_share_names_the_people_left_out(runner, api):
     assert "cy@example.com  needs data approval; keeps Reader" in result.output
 
 
+@pytest.mark.parametrize("verb", ["list", "approve"])
+def test_cli_access_requests_say_what_approving_gives(runner, api, verb, monkeypatch):
+    import cli.commands.artifact_access as access_mod
+
+    monkeypatch.setattr(access_mod, "api_get", api.get)
+    monkeypatch.setattr(access_mod, "api_post", api.post)
+    row = {
+        "id": "r1",
+        "status": "pending",
+        "requester": {"name": "Ann", "email": "ann@example.com"},
+        "data_outcome": {"data": "needs_data_approval", "approvable": False, "blockers": []},
+    }
+    api.route("GET", "/api/artifacts/access-requests", httpx.Response(200, json={"items": [row]}))
+    api.route(
+        "POST",
+        "/api/artifacts/access-requests/r1/decision",
+        httpx.Response(409, json={"detail": {"error": "audience_exceeded", "message": "not covered"}}),
+    )
+    result = runner.invoke(app, ["artifact", "access-requests", verb, *(["r1"] if verb == "approve" else [])])
+    assert result.exit_code == (1 if verb == "approve" else 0)
+    assert "live data: needs data approval; approving is refused" in result.output
+
+
 def test_cli_share_check_saves_nothing(runner, api):
     state = {"group_ids": ["g1"], "levels": {}, "users": [], "share_generation": 4}
     api.route("GET", "/api/sharing/artifact/p1", httpx.Response(200, json=state))

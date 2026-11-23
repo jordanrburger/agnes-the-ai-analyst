@@ -45,6 +45,9 @@ class AccessRequestDataOutcome(BaseModel):
         description="What the requester would get from the live data if the request were approved now."
     )
     reason: str | None = None
+    approvable: bool = Field(
+        description="Whether approving would be accepted; false when the live-data account may not serve the requester."
+    )
     blockers: list[ShareDataBlocker] = Field(
         default_factory=list, description="What stops the live data for everyone who can open the artifact."
     )
@@ -170,9 +173,10 @@ def list_access_requests(
     deactivated, or whose artifact is in the bin are left out."""
     try:
         rows = access_requests.list_requests(user, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
+        outcomes = access_requests.data_outcomes(rows, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    return {"items": [{**_item(r), "data_outcome": access_requests.data_outcome_for(r, user)} for r in rows]}
+    return {"items": [{**_item(r), "data_outcome": outcomes.get(r["id"])} for r in rows]}
 
 
 @router.get("/mine", response_model=AccessRequestMine)
@@ -224,12 +228,13 @@ def get_access_request(
     response.headers["Referrer-Policy"] = "no-referrer"
     try:
         row = access_requests.get_for_decider(request_id, user)
+        outcome = access_requests.data_outcomes([row], user).get(row["id"])
     except ArtifactError as exc:
         raise _translate(exc) from exc
     return {
         **_item(row),
         "granted_level": row.get("granted_level"),
-        "data_outcome": access_requests.data_outcome_for(row, user),
+        "data_outcome": outcome,
     }
 
 

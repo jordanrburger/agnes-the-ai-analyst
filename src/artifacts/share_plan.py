@@ -16,6 +16,7 @@ ACCOUNT_UNAVAILABLE = "account_unavailable"
 ACCESS_ENDED = "access_ended"
 OWNER = "owner"
 UNKNOWN_USER = "unknown_user"
+ACCOUNT_INACTIVE = "account_inactive"
 
 _RANK = {"read": 1, "contribute": 2, "manage": 3}
 
@@ -59,6 +60,12 @@ def person_widens(held: HeldGrant | None, level: str, ends: dict[str, datetime |
     return held is not None and user_id in ends and end_widens(held.end_row(), ends[user_id])
 
 
+def changed_people(
+    held: dict[str, HeldGrant], requested: dict[str, str], ends: dict[str, datetime | None]
+) -> list[str]:
+    return [uid for uid, level in requested.items() if person_widens(held.get(uid), level, ends, uid)]
+
+
 def _unchanged(held: HeldGrant | None, level: str, ends: dict[str, datetime | None], user_id: str) -> bool:
     if held is None or held.level != level:
         return False
@@ -94,13 +101,16 @@ def data_outcome(
     covered: bool,
     blockers: list[dict],
     ended: bool = False,
+    active: bool = True,
 ) -> tuple[DataOutcome, str | None]:
+    if not active:
+        return "not_possible", ACCOUNT_INACTIVE
     if (artifact.get("data_mode") or "none") != "shared":
         return "no_shared_data", None
-    if any(b["kind"] == "account" for b in blockers):
-        return "blocked", ACCOUNT_UNAVAILABLE
     if not covered:
         return "needs_data_approval", NOT_COVERED
+    if any(b["kind"] == "account" for b in blockers):
+        return "blocked", ACCOUNT_UNAVAILABLE
     if blockers:
         return "blocked", ARTIFACT_BLOCKED
     if ended:
@@ -108,16 +118,21 @@ def data_outcome(
     return "will_see_data", None
 
 
-def prospective_reader_outcome(artifact: dict, user_id: str) -> dict[str, Any]:
+def prospective_reader_outcomes(artifact: dict, user_ids: list[str]) -> dict[str, dict[str, Any]]:
     from src.artifacts.audience import data_blockers, live_reach, people_not_covered
     from src.artifacts.service import service
     from src.repositories import artifacts_repo
 
     if (artifact.get("data_mode") or "none") != "shared":
-        return {"data": "no_shared_data", "reason": None, "blockers": []}
+        return {uid: {"data": "no_shared_data", "reason": None, "approvable": True, "blockers": []} for uid in user_ids}
     artifact_id = str(artifact["id"])
-    users = list(dict.fromkeys([*artifacts_repo().share_user_ids(artifact_id), user_id]))
-    reach = live_reach(artifact, service().share_group_ids(artifact_id), users)
+    asking = set(user_ids)
+    reach = live_reach(artifact, service().share_group_ids(artifact_id), artifacts_repo().share_user_ids(artifact_id))
     blockers = data_blockers(artifact, reach)
-    data, reason = data_outcome(artifact, covered=not people_not_covered(artifact, [user_id]), blockers=blockers)
-    return {"data": data, "reason": reason, "blockers": [b for b in blockers if b["id"] != user_id]}
+    uncovered = set(people_not_covered(artifact, user_ids))
+    out: dict[str, dict[str, Any]] = {}
+    for uid in asking:
+        others = [b for b in blockers if b["id"] != uid]
+        data, reason = data_outcome(artifact, covered=uid not in uncovered, blockers=others)
+        out[uid] = {"data": data, "reason": reason, "approvable": uid not in uncovered, "blockers": others}
+    return out

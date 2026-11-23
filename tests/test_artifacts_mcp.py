@@ -1265,9 +1265,29 @@ def test_artifact_share_skip_uncovered_sends_the_generation_it_read():
 
 def test_artifact_share_check_posts_the_prospective_sharing():
     state = {"group_ids": [], "levels": {}, "users": [{"email": "ann@example.com", "level": "manage"}]}
-    _result, client = _call("artifact_share_check", REF, users=["bob@example.com"], responses={"get": state})
+    _result, client = _call(
+        "artifact_share_check",
+        REF,
+        users=["bob@example.com", "ann@example.com"],
+        ends_at="2026-12-31T00:00:00+01:00",
+        responses={"get": state},
+    )
     assert client.post.call_args[0][0].endswith("/api/sharing/artifact/P1/outcome")
     assert client.post.call_args[1]["json"] == {
-        "users": [{"email": "ann@example.com", "level": "manage"}, {"email": "bob@example.com", "level": "read"}]
+        "users": [
+            {"email": "ann@example.com", "level": "manage", "ends_at": "2026-12-31T00:00:00+01:00"},
+            {"email": "bob@example.com", "level": "read", "ends_at": "2026-12-31T00:00:00+01:00"},
+        ]
     }
     client.put.assert_not_called()
+
+
+def test_artifact_share_without_a_level_keeps_the_role_someone_holds():
+    state = {"group_ids": [], "levels": {}, "users": [{"email": "ann@example.com", "level": "manage"}]}
+    _result, client = _call(
+        "artifact_share", REF, users=["ann@example.com", "bob@example.com"], responses={"get": [state, {}], "put": state}
+    )
+    assert client.put.call_args[1]["json"]["users"] == [
+        {"email": "ann@example.com", "level": "manage"},
+        {"email": "bob@example.com", "level": "read"},
+    ]

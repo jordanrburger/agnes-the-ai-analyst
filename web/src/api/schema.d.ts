@@ -28231,6 +28231,7 @@ export interface components {
             status: "pending" | "approved" | "declined" | "resolved" | "cancelled";
         };
         AccessRequestDataOutcome: {
+            approvable: boolean;
             blockers?: components["schemas"]["ShareDataBlocker"][];
             data: "will_see_data" | "needs_data_approval" | "blocked" | "no_shared_data";
             reason?: string | null;

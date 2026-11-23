@@ -1759,6 +1759,11 @@
       },
       "AccessRequestDataOutcome": {
         "properties": {
+          "approvable": {
+            "description": "Whether approving would be accepted; false when the live-data account may not serve the requester.",
+            "title": "Approvable",
+            "type": "boolean"
+          },
           "blockers": {
             "description": "What stops the live data for everyone who can open the artifact.",
             "items": {
@@ -1791,7 +1796,8 @@
           }
         },
         "required": [
-          "data"
+          "data",
+          "approvable"
         ],
         "title": "AccessRequestDataOutcome",
         "type": "object"
@@ -146888,13 +146894,14 @@
                 "items": {
                   "$ref": "#/components/schemas/ShareOutcomeUser"
                 },
-                "maxItems": 200,
+                "maxItems": 5000,
                 "type": "array"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "The people as in the PUT. At most 200 of them may gain access by this request (added, raised, or with a later or removed end); people who stay as they are do not count.",
             "title": "Users"
           }
         },
@@ -147040,7 +147047,7 @@
                 "type": "null"
               }
             ],
-            "description": "not_covered | artifact_blocked | account_unavailable | access_ended | unknown_user | owner",
+            "description": "not_covered | artifact_blocked | account_unavailable | access_ended | unknown_user | account_inactive | owner",
             "title": "Reason"
           },
           "requested_level": {
@@ -287928,7 +287935,7 @@
     },
     "/api/sharing/artifact/{artifact_id}/outcome": {
       "post": {
-        "description": "Who would get the artifact's live data if this sharing were saved; nothing is written.\n\nOwner or admin, like the save itself (`404` for anyone else, before any\nemail is looked up). The body is the same desired state as `PUT\n/api/sharing/artifact/{id}`, with at most 200 people. The answer is for\n`skip_uncovered` and is advisory: the save checks everything again. It\ncovers the saved link settings and the artifact's saved live-data account,\nand never names a person's groups or the groups the account may serve.\n`429` past 30 checks a minute per person, across artifacts.",
+        "description": "Who would get the artifact's live data if this sharing were saved; nothing is written.\n\nOwner or admin, like the save itself (`404` for anyone else, before any\nemail is looked up). The body is the same desired state as `PUT\n/api/sharing/artifact/{id}`; at most 200 people in it may gain access\n(`422 too_many_people`; people who stay as they are do not count). The\nanswer is for `skip_uncovered` and is advisory: the save checks everything\nagain. It covers the saved link settings and the artifact's saved\nlive-data account, and never names a person's groups or the groups the\naccount may serve. `429` past 30 checks or 500 checked people a minute per\nperson, across artifacts; `503 sharing_check_unavailable` when that limit\ncannot be read.",
         "operationId": "check_artifact_share_outcome_api_sharing_artifact__artifact_id__outcome_post",
         "parameters": [
           {

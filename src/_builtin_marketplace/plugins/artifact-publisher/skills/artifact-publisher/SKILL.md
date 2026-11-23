@@ -444,6 +444,9 @@ artifact_share_check(id, users=["colleague@example.com"])  # who would get the l
 When live data runs under a service account, check first and tell the person
 who needs data approval. `artifact_share(..., skip_uncovered=True)` saves
 everyone it can; name the people in `not_added` and in skipped `outcomes`.
+Omit `level` to keep the role someone already holds. Before approving an
+access request read its `data_outcome`: `approvable: false` means the approval
+would be refused.
 
 
 The MCP tool takes a group id or name. CLI: `agnes artifact share ID

@@ -2410,7 +2410,9 @@ def share(
         help="Save everyone the live data may serve and list the people left out, instead of refusing the whole change",
     ),
     check: bool = typer.Option(
-        False, "--check", help="Show who would get the live data, without saving; alone it checks the current sharing"
+        False,
+        "--check",
+        help="Show who would get the live data, without saving; alone it checks the current sharing (at most 200 people who gain access, 500 a minute)",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -2619,10 +2621,10 @@ def _check_share(artifact_id: str, body: dict[str, Any], as_json: bool) -> None:
         typer.echo("The whole change would be refused: a group or Everyone is outside what the account may serve.")
     elif result.get("refused") == "unknown_user":
         typer.echo("The whole change would be refused: one email is not an active person's account.")
-    if any(
-        p.get("data") == "needs_data_approval" and p.get("disposition") == "skip" for p in result.get("people") or []
-    ):
-        typer.echo(f"Use --skip-uncovered to save the others. {_APPROVAL_STEP}")
+    people = result.get("people") or []
+    if any(p.get("disposition") == "skip" and p.get("user_id") for p in people):
+        others = any(p.get("disposition") == "apply" for p in people)
+        typer.echo(("Use --skip-uncovered to save the others. " if others else "") + _APPROVAL_STEP)
 
 
 def _echo_outcomes(people: list[dict], blockers: list[dict]) -> None:
@@ -2632,9 +2634,13 @@ def _echo_outcomes(people: list[dict], blockers: list[dict]) -> None:
             held = person.get("effective_level")
             words += f"; keeps {_role_name(held)}" if held else "; not added"
         typer.echo(f"  {person.get('email') or person.get('user_id')}  {words}")
+    _echo_blockers(blockers)
+
+
+def _echo_blockers(blockers: list[dict], prefix: str = "") -> None:
     if blockers:
         names = [b.get("name") or _BLOCKER_WORDS.get(str(b.get("kind")), str(b.get("kind"))) for b in blockers]
-        typer.echo(f"The live data is blocked for everyone because of: {', '.join(names)}.")
+        typer.echo(f"{prefix}The live data is blocked for everyone because of: {', '.join(names)}.")
 
 
 def _echo_save_result(result: dict) -> None:
