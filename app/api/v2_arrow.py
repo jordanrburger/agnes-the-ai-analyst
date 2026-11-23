@@ -61,10 +61,11 @@ def write_ipc_capped(
     auto-snapshot, which can permit a fetch several times larger than this
     cap) had no way to tell a complete Arrow stream from a silently
     truncated prefix, and so could store an incomplete table as if it were
-    whole. `truncated` is `True` whenever the cap was reached, which includes
-    every case where a batch is fully or partially dropped and, because the
-    slice is sized by average row width, can also mark a last batch that
-    turned out to fit whole; `False` when the cap was never reached.
+    whole. `truncated` records that the loop stopped at the budget or sliced
+    a batch: every dropped row sets it, and because a slice is sized by
+    average row width it can also mark a last batch that fit whole. Telling
+    them apart can pull one batch past the cap. A last batch that fits by
+    `nbytes` but whose IPC framing crosses the cap leaves it `False`.
     `rows_written` is the row count of the stream, so a caller never has to
     decode the stream again just to count them. The cap counts the bytes
     written to `sink` from its position at the call.

@@ -47,7 +47,7 @@ from src.access_policy import (
     policy_fingerprint,
     row_scope_payload,
 )
-from src.audit_helpers import client_kind_from_user, identity_for_audit
+from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.db import _open_duckdb, get_analytics_db_readonly
 from src.identifier_validation import validate_identifier
 from src.rbac import can_access_table
@@ -1330,25 +1330,21 @@ def scan_endpoint(
                 else:
                     response_headers["X-Agnes-Policy-Table-Id"] = policied_id
         response = SpooledResponse(spool, media_type=CONTENT_TYPE, headers=response_headers)
-        rows_written = job_info.get("rows_written")
-        try:
-            audit_repo().log(
-                user_id=identity_for_audit(user)[0],
-                action="snapshot.create",
-                resource=resource,
-                params={
-                    "rows_written": rows_written,
-                    "bytes_scanned": job_info.get("bytes_scanned"),
-                    "bytes_billed": job_info.get("bytes_billed"),
-                    "bq_job_id": job_info.get("bq_job_id"),
-                    "snapshot_name": snapshot_name,
-                    "duration_ms": int((time.monotonic() - t0) * 1000),
-                },
-                result="success",
-                client_kind=client_kind_from_user(user),
-            )
-        except Exception:
-            logger.exception("audit_log write failed for snapshot.create; continuing")
+        log_safe(
+            user_id=identity_for_audit(user)[0],
+            action="snapshot.create",
+            resource=resource,
+            params={
+                "rows_written": job_info.get("rows_written"),
+                "bytes_scanned": job_info.get("bytes_scanned"),
+                "bytes_billed": job_info.get("bytes_billed"),
+                "bq_job_id": job_info.get("bq_job_id"),
+                "snapshot_name": snapshot_name,
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+            },
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
         spool = None
         return response
     except SourceAccessRefusal as refusal:

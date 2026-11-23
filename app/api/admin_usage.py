@@ -24,7 +24,6 @@ from itertools import islice
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.spooled_response import SpooledResponse, SpoolSink, discard_spool, new_spool, read_spool
@@ -95,6 +94,7 @@ router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 
 _FORMATS = ("csv", "json", "parquet")
 _PARQUET_ROW_GROUP_ROWS = 50_000
+_PARQUET_CONVERT_ROWS = 2_000
 
 
 @router.get("/export")
@@ -148,14 +148,24 @@ def export_usage(
     return response
 
 
-def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
+def _export_response(format, filters, user) -> tuple[SpooledResponse, int]:
     masked = not reads_transcript_derived(user)
     cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
     try:
         rows = _without_transcript_columns(cols, source_rows, user.get("id")) if masked else source_rows
-        return _spooled_response(format, cols, rows)
-    finally:
+        result = _spooled_response(format, cols, rows)
+    except BaseException:
+        try:
+            source_rows.close()
+        except Exception:
+            logger.warning("closing the usage export cursor after a failed export raised", exc_info=True)
+        raise
+    try:
         source_rows.close()
+    except BaseException:
+        result[0].discard()
+        raise
+    return result
 
 
 def _without_transcript_columns(cols, rows, own_id):
@@ -235,6 +245,19 @@ def _merged_type(left, right):
     raise TypeError(f"usage_events export: incompatible column types {left} and {right}")
 
 
+def _conformed(table, schema):
+    import pyarrow as pa
+
+    if table.schema.equals(schema):
+        return table
+    return pa.concat_tables(
+        [
+            pa.Table.from_pylist(batch.to_pylist(), schema=schema)
+            for batch in table.to_batches(max_chunksize=_PARQUET_CONVERT_ROWS)
+        ]
+    )
+
+
 def _merged_schema(schemas):
     import pyarrow as pa
 
@@ -271,7 +294,7 @@ def _spool_parquet(cols, rows, sink) -> int:
         with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
             for start, length in segments:
                 staged = pa.ipc.open_stream(read_spool(staging, start, length)).read_all()
-                parquet.write_table(pa.Table.from_pylist(staged.to_pylist(), schema=schema))
+                parquet.write_table(_conformed(staged, schema))
         return row_count
     finally:
         discard_spool(staging)
@@ -284,7 +307,7 @@ _SPOOLED_FORMATS = {
 }
 
 
-def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
+def _spooled_response(format, cols, rows) -> tuple[SpooledResponse, int]:
     spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
     spool = new_spool()
     try:

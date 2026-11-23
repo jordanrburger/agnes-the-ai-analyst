@@ -95,6 +95,9 @@ class SpooledResponse(StreamingResponse):
 
         super().__init__(chunks(), headers={**(headers or {}), "Content-Length": str(size)}, **kwargs)
 
+    def discard(self) -> None:
+        discard_spool(self._spool)
+
     async def __call__(self, scope, receive, send) -> None:
         try:
             await super().__call__(scope, receive, send)

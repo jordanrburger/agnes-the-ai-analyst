@@ -5,7 +5,7 @@
   `GET /api/admin/telemetry/export` now write the response batch by batch to a temporary
   file under `AGNES_TEMP_DIR` and stream it from there, so the API no longer builds the whole
   serialized response in memory (measured: a 1.3 GB scan body peaked at about 400 MB instead of
-  1.6 GB, a 1 million row parquet export at about 375 MB instead of 1.8 GB). Databricks
+  1.6 GB, a 1 million row parquet export at about 440 MB instead of 1.8 GB). Databricks
   scans, policied scans with delegated BigQuery credentials and the DuckDB-backed telemetry
   export still collect their result in memory before writing it. Scan responses keep the same
   body, status, `X-Agnes-*` headers, `Content-Length` and content type. The parquet export now arrives in row groups of 50,000 rows and carries a
