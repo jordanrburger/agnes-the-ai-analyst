@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
-from app.api.spooled_response import SpooledResponse, SpoolStorageError, new_spool
+from app.api.spooled_response import SpooledResponse, SpoolSink, discard_spool, new_spool, rewind_spool
 from app.api.v2_arrow import CONTENT_TYPE, write_ipc_capped
 from app.api.v2_quota import (
     KIND_DAILY_BYTES,
@@ -252,13 +252,10 @@ def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | No
 def _spool_ipc(table, job_info: dict | None) -> IO[bytes]:
     spool = new_spool()
     try:
-        truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), spool)
-        spool.seek(0)
-    except OSError as exc:
-        spool.close()
-        raise SpoolStorageError(f"cannot write the scan result spool file: {exc}") from exc
+        truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), SpoolSink(spool))
+        rewind_spool(spool)
     except BaseException:
-        spool.close()
+        discard_spool(spool)
         raise
     if job_info is not None:
         job_info["rows_written"] = rows_written
@@ -285,7 +282,7 @@ def _materialize_remote_select(
         )
     except BaseException:
         for orphan in spools:
-            orphan.close()
+            discard_spool(orphan)
         raise
     if job_info is not None and policy_info.get("policied_table_ids"):
         job_info["policied_table_ids"] = policy_info["policied_table_ids"]
@@ -1230,10 +1227,9 @@ def run_scan(
 
         # Record bytes for daily quota
         try:
-            quota.record_bytes(user=user_id, n=spool.seek(0, 2))
-            spool.seek(0)
+            quota.record_bytes(user=user_id, n=rewind_spool(spool))
         except BaseException:
-            spool.close()
+            discard_spool(spool)
             raise
         return spool
 
@@ -1465,4 +1461,4 @@ def scan_endpoint(
         )
     finally:
         if spool is not None:
-            spool.close()
+            discard_spool(spool)

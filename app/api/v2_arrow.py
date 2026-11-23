@@ -7,11 +7,17 @@ deserializes back. Content-Type is `application/vnd.apache.arrow.stream`.
 from __future__ import annotations
 
 import io
-from typing import IO
+from typing import IO, Protocol
 
 import pyarrow as pa
 
 CONTENT_TYPE = "application/vnd.apache.arrow.stream"
+
+
+class IpcSink(Protocol):
+    def write(self, data, /) -> int: ...
+
+    def tell(self) -> int: ...
 
 
 def arrow_table_to_ipc_bytes(source: pa.Table | pa.RecordBatchReader) -> bytes:
@@ -31,7 +37,7 @@ def arrow_table_to_ipc_bytes(source: pa.Table | pa.RecordBatchReader) -> bytes:
 def write_ipc_capped(
     source: pa.Table | pa.RecordBatchReader,
     max_bytes: int,
-    sink: IO[bytes],
+    sink: IpcSink,
 ) -> tuple[bool, int]:
     """Serialize to Arrow IPC stream bytes, truncating near `max_bytes`.
 

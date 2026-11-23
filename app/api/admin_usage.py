@@ -27,7 +27,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.api.spooled_response import SpooledResponse, new_spool
+from app.api.spooled_response import SpooledResponse, SpoolSink, discard_spool, new_spool
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_usage_export_statement_timeout_ms
@@ -239,22 +239,22 @@ def _spool_parquet(cols, rows, sink) -> int:
         for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
             table = pa.Table.from_pylist([dict(zip(cols, row)) for row in chunk])
             start = staging.tell()
-            with pa.ipc.new_stream(staging, table.schema) as writer:
+            with pa.ipc.new_stream(SpoolSink(staging), table.schema) as writer:
                 writer.write_table(table)
             segments.append((start, staging.tell() - start))
             schemas.append(table.schema)
             row_count += table.num_rows
         if not segments:
-            pq.write_table(pa.table({c: pa.array([], type=pa.string()) for c in cols}), sink)
+            pq.write_table(pa.table({c: pa.array([], type=pa.string()) for c in cols}), SpoolSink(sink))
             return 0
         schema = _with_sorted_struct_fields(pa.unify_schemas(schemas, promote_options="permissive"))
-        with pq.ParquetWriter(sink, schema) as parquet:
+        with pq.ParquetWriter(SpoolSink(sink), schema) as parquet:
             for start, length in segments:
                 staging.seek(start)
                 parquet.write_table(pa.ipc.open_stream(staging.read(length)).read_all().cast(schema))
         return row_count
     finally:
-        staging.close()
+        discard_spool(staging)
 
 
 _SPOOLED_FORMATS = {
@@ -275,7 +275,7 @@ def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
             headers={"Content-Disposition": f"attachment; filename={filename}"},
         )
     except BaseException:
-        spool.close()
+        discard_spool(spool)
         raise
     return response, row_count
 
