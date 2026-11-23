@@ -375,9 +375,13 @@ describe('layout without lanes', () => {
     expect(placeLanes(stacked, LANED_NODES, EDGES, LANES)).toBe(stacked)
   })
 
-  it('keeps a layout key that ignores what a run overlay changes', () => {
-    const noted = LANED_NODES.map((n) => ({ ...n, detail: `${n.detail ?? ''} · ran 2 times` }))
+  it('keeps a layout key when a run overlay adds to a detail, and changes it when a card gains one', () => {
+    const noted = LANED_NODES.map((n) =>
+      n.detail ? { ...n, detail: `${n.detail} · ran 2 times` } : n,
+    )
     expect(layoutKey(noted, EDGES, LANES)).toBe(layoutKey(LANED_NODES, EDGES, LANES))
+    const gained = LANED_NODES.map((n) => (n.id === 'start' ? { ...n, detail: 'ran 2 times' } : n))
+    expect(layoutKey(gained, EDGES, LANES)).not.toBe(layoutKey(LANED_NODES, EDGES, LANES))
   })
 })
 
