@@ -359,6 +359,12 @@ control of its own, for example one that appears over text you select, using it
 sends that question to the same panel, as if you had typed it in the bar. Only
 the app shown on the page can do this, and only when the bar is available.
 
+When the app's agents are limited to a chosen few (see **Only some agents**),
+those are the app's own agents: a question asked in the app goes to the one whose
+description fits it best, a model picks it and, if no model is available, the
+words of the description do, and the bar says **Responded by** that agent. Give
+each agent a description of what it is good at; that is what the choice rests on.
+
 The bar is switched off, with the reason beside it, until agent access is on for
 the app and its description is synced. Allow it in the app's settings first; the
 message links to them. If you can't use chat, the bar is not shown.

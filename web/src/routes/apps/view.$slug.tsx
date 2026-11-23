@@ -123,8 +123,8 @@ function DataAppViewRoute() {
   const splitArea = useRef<HTMLDivElement | null>(null)
   const askChatId = ask.chatId
   useEffect(() => {
-    if (askChatId) setChats((known) => rememberAskChat(slug, known, askChatId, lastQuestion.current))
-  }, [askChatId, slug])
+    if (askChatId) setChats((known) => rememberAskChat(slug, known, askChatId, lastQuestion.current, ask.agentId))
+  }, [askChatId, slug, ask.agentId])
   const submit = (text: string) => {
     lastQuestion.current = text
     ask.ask(text)
@@ -215,6 +215,8 @@ function DataAppViewRoute() {
             />
           )
         }
+        const responderName =
+          access.data?.allowed_agents?.find((agent) => agent.id === ask.agentId)?.name ?? brand
         const askBar = (
           <AskAppBar
             brand={brand}
@@ -232,7 +234,7 @@ function DataAppViewRoute() {
                   )
                 : null
             }
-            responder={panel === ASK_PANEL && ask.started ? brand : null}
+            responder={panel === ASK_PANEL && ask.started ? responderName : null}
             fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
             onSubmit={(text) => {
               ask.setValue('')

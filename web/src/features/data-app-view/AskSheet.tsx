@@ -10,7 +10,7 @@ export interface AskSheetProps {
   session: ChatSession
   chatId: string | null
   chats: AskChat[]
-  onSelect: (id: string | null) => void
+  onSelect: (id: string | null, agentId?: string | null) => void
   onClose: () => void
   share: number
   footer: ReactNode
@@ -46,7 +46,7 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onClose, sha
               role="tab"
               aria-selected={chat.id === chatId}
               title={chat.title}
-              onClick={() => onSelect(chat.id)}
+              onClick={() => onSelect(chat.id, chat.agentId)}
               className={`tw:max-w-48 tw:shrink-0 tw:truncate tw:rounded-md tw:border-0 tw:px-3 tw:py-1 tw:text-sm ${
                 chat.id === chatId
                   ? 'tw:bg-muted tw:font-medium'

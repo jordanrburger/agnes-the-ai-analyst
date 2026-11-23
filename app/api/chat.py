@@ -112,7 +112,13 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
+from app.chat.profiles import (
+    ARTIFACT_COMPANION_SLUG,
+    ARTIFACT_DISCUSS_SLUG,
+    DATA_APP_ASK_SLUG,
+    WORKFLOW_DESIGNER_SLUG,
+    get_profile,
+)
 from app.chat.provider import SandboxCapacityError
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
@@ -436,6 +442,18 @@ def _default_agent_id(owner_user_id: str) -> str:
         return agents_repo().get_or_create_default(owner_user_id)["id"]
 
 
+def _routed_ask_agent(context: dict[str, Any], user: dict[str, Any]) -> str | None:
+    from app.api.data_apps import _get_row_or_404
+    from app.chat.ask_agent_router import route_ask_agent
+    from app.chat.profile_context import _DataAppAskContext
+
+    ctx = _DataAppAskContext(**context)
+    if not ctx.question:
+        return None
+    row = _get_row_or_404(ctx.data_app_slug, user=user)
+    return route_ask_agent(user, row, ctx.question)
+
+
 def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     """Which agent this session runs as — a named one, else the default.
 
@@ -651,6 +669,8 @@ async def create_session(
             )
         action_run = await asyncio.to_thread(_action_preview_for_create, body.action_preview, user, request)
         agent_slug = str(action_run["agent_id"])
+    if body.profile == DATA_APP_ASK_SLUG and not agent_slug and body.profile_context:
+        agent_slug = await asyncio.to_thread(_routed_ask_agent, body.profile_context, user)
     agent_id = _resolve_agent_id(agent_slug, user)
     wanted = body.model.strip() if body.model else ""
     chosen = (

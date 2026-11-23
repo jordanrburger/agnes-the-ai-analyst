@@ -19,3 +19,7 @@
 - **The panel can be made taller or shorter.** Drag the edge between the app and
   the panel, use the up and down arrow keys on it, or double-click it to go back
   to the default height; the height is remembered.
+- **An app's own agents answer questions asked in it.** When an app's agents are
+  limited to a chosen few under **Only some agents**, a question asked in the app
+  goes to the one of them whose description fits it best, and the conversation
+  says which agent responded. With no list, the default agent answers as before.

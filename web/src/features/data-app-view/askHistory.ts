@@ -1,6 +1,7 @@
 export interface AskChat {
   id: string
   title: string
+  agentId?: string | null
 }
 
 const MAX_CHATS = 12
@@ -25,10 +26,16 @@ export function readAskChats(slug: string): AskChat[] {
   }
 }
 
-export function rememberAskChat(slug: string, chats: AskChat[], id: string, question: string): AskChat[] {
+export function rememberAskChat(
+  slug: string,
+  chats: AskChat[],
+  id: string,
+  question: string,
+  agentId: string | null = null,
+): AskChat[] {
   if (chats.some((chat) => chat.id === id)) return chats
   const title = question.trim().replace(/\s+/g, ' ').slice(0, MAX_TITLE) || 'Question'
-  const next = [{ id, title }, ...chats].slice(0, MAX_CHATS)
+  const next = [{ id, title, agentId }, ...chats].slice(0, MAX_CHATS)
   try {
     window.localStorage.setItem(storageKey(slug), JSON.stringify(next))
   } catch {

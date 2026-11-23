@@ -313,10 +313,12 @@ class _DataAppAskContext:
         class _Model(BaseModel):
             data_app_slug: str = Field(min_length=1, max_length=64)
             tab_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+            question: str | None = Field(default=None, max_length=2000)
 
         parsed = _Model(**raw)
         self.data_app_slug = parsed.data_app_slug
         self.tab_id = parsed.tab_id
+        self.question = parsed.question
 
 
 def _data_app_ask_context(context: dict[str, Any], user: dict[str, Any]) -> str:
