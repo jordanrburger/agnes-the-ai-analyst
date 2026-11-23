@@ -8,6 +8,7 @@ from typing import Any
 from src.job_priority import PERSON_STARTED
 from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import form as form_rules
+from src.workflows import jira_events
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
@@ -25,6 +26,7 @@ class RunRefused(WorkflowError):
         self.code = code
         self.status = status
         self.retry_after = retry_after
+        self.run_id: str | None = None
 
 
 def _workflow(artifact_id: str) -> dict[str, Any]:
@@ -91,22 +93,181 @@ def _require_owner(workflow: dict[str, Any], caller_user_id: str, principal: Any
         raise RunRefused("not_owner", "only the workflow's owner starts a run", 403)
 
 
+def may_test_versions(user: Any, workflow: dict[str, Any] | None, caller_user_id: str) -> bool:
+    if workflow is None:
+        return False
+    try:
+        _require_tester(workflow, caller_user_id, user, editors=True)
+    except RunRefused:
+        return False
+    return True
+
+
+def editor_version_refusal(
+    workflow: dict[str, Any], version_number: int, saved_by: str | None, activated: bool
+) -> str | None:
+    if activated or (saved_by is not None and saved_by == workflow.get("owner_user_id")):
+        return None
+    return (
+        f"a test reads with the owner's access, so an Editor tests only a version the owner saved or one that was "
+        f"activated; ask the owner to test version {version_number} or to save it"
+    )
+
+
+def version_test_refusals(
+    user: Any, workflow: dict[str, Any] | None, caller_user_id: str, versions: list[dict[str, Any]]
+) -> dict[int, str]:
+    if workflow is None:
+        return {}
+    try:
+        tester = _require_tester(workflow, caller_user_id, user, editors=True)
+    except RunRefused:
+        return {}
+    if tester != "editor":
+        return {}
+    refusals: dict[int, str] = {}
+    for version in versions:
+        number = int(version["version_number"])
+        reason = editor_version_refusal(
+            workflow, number, version.get("created_by"), version.get("last_activation") is not None
+        )
+        if reason is not None:
+            refusals[number] = reason
+    return refusals
+
+
+def _require_editor_may_test(workflow: dict[str, Any], version_number: int) -> None:
+    from src.repositories import workflow_activations_repo, workflows_repo
+
+    version = workflows_repo().get_version(workflow["artifact_id"], version_number)
+    if version is None:
+        return
+    activated = bool(workflow_activations_repo().latest_for_versions(workflow["artifact_id"], [version_number]))
+    reason = editor_version_refusal(workflow, version_number, version.get("created_by"), activated)
+    if reason is not None:
+        raise RunRefused("owner_must_test", reason, 403)
+
+
+def _require_tester(workflow: dict[str, Any], caller_user_id: str, principal: Any, *, editors: bool) -> str:
+    from app.artifacts.access import PRINCIPAL_TYPES, at_least
+    from src.workflows import exposure
+
+    try:
+        _require_owner(workflow, caller_user_id, principal, "test_run")
+        return "owner"
+    except RunRefused:
+        if not editors or exposure.is_instance_workflow(workflow) or isinstance(principal, PRINCIPAL_TYPES):
+            raise
+    if not at_least(_level(principal, workflow["artifact_id"]), "manage"):
+        raise RunRefused("not_owner", "only the workflow's owner or one of its Editors starts a test run", 403)
+    return "editor"
+
+
+def _start_version_test(
+    *,
+    caller_user_id: str,
+    artifact_id: str,
+    version_number: int,
+    idempotency_key: str | None,
+    input_value: Any,
+) -> dict[str, Any]:
+    import json
+    from datetime import UTC
+
+    from src.repositories import workflow_runs_repo, workflows_repo
+    from src.workflows.errors import ActivationConflict, EpochMismatch, PayloadConflict
+    from src.workflows.readiness import readiness
+
+    version = workflows_repo().get_version(artifact_id, version_number)
+    if version is None:
+        raise RunRefused("version_not_found", f"this workflow has no version {version_number}", 404)
+    definition = version.get("definition") or {}
+    test_input = _test_input(definition, input_value, False)
+    report = readiness(artifact_id, version_number, probe=True)
+    if report.blocking_count or not report.checks or report.digest is None or report.authority_epoch is None:
+        count = report.blocking_count or 1
+        raise RunRefused(
+            "not_ready",
+            f"version {version_number} is not ready to test: its readiness check lists {count} "
+            f"{'problem' if count == 1 else 'problems'} to fix first",
+        )
+    stamp = datetime.now(UTC).isoformat()
+    disclosure = [
+        {
+            "pair_id": pair["pair_id"],
+            "source": pair["source"],
+            "destination": pair["destination"],
+            "text": pair["text"],
+            "shown_to": caller_user_id,
+            "at": stamp,
+        }
+        for pair in report.disclosure["acknowledgements_required"]
+    ]
+    usd = (definition.get("budget") or {}).get("usd")
+    try:
+        run, created = workflow_runs_repo().create_version_test_run(
+            artifact_id=artifact_id,
+            version_number=version_number,
+            expected_digest=report.digest,
+            expected_epoch=report.authority_epoch,
+            initiator_user_id=caller_user_id,
+            pins=json.loads(json.dumps(report.pins, default=str)),
+            execution_snapshot=json.loads(json.dumps(report.execution_snapshot, default=str)),
+            disclosure=json.loads(json.dumps(disclosure, default=str)),
+            trigger_key=f"test:{idempotency_key}" if idempotency_key else None,
+            budget_cap_usd=Decimal(str(usd)) if usd is not None else None,
+            input_value=test_input,
+        )
+    except WorkflowPaused as exc:
+        raise RunRefused("workflow_paused", exc.message) from exc
+    except (EpochMismatch, PayloadConflict) as exc:
+        raise RunRefused("readiness_changed", f"{exc.message}; try again") from exc
+    except ActivationConflict as exc:
+        raise RunRefused("not_ready", exc.message) from exc
+    except ActivationInactive as exc:
+        raise RunRefused("activation_inactive", exc.message) from exc
+    kick_run(run["id"], priority=PERSON_STARTED)
+    return {**run, "created": created}
+
+
+def _refuse_ungranted_job(workflow: dict[str, Any], activation: dict[str, Any], trigger_key: str | None) -> None:
+    from src.repositories import workflow_runs_repo
+    from src.workflows import exposure, job_grants
+
+    if not exposure.is_instance_workflow(workflow):
+        return
+    if trigger_key is not None and workflow_runs_repo().find_by_trigger(activation["id"], "manual", trigger_key):
+        return
+    refusal = job_grants.start_refusal(str(activation["artifact_id"]), _active_definition(activation))
+    if refusal is not None:
+        raise RunRefused(refusal, f"The job cannot start: {job_grants.refusal_message(refusal)}.")
+
+
 def start_run(
-    *, caller_user_id: str, artifact_id: str, idempotency_key: str | None = None, principal: Any = None
+    *,
+    caller_user_id: str,
+    artifact_id: str,
+    idempotency_key: str | None = None,
+    principal: Any = None,
+    expected_activation_id: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 
     workflow = _workflow(artifact_id)
     _require_owner(workflow, caller_user_id, principal, "start_run")
     activation = _active(artifact_id)
+    if expected_activation_id is not None and expected_activation_id != activation["id"]:
+        raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     if form_rules.declares_form(_active_definition(activation)):
         raise RunRefused("form_required", "this workflow starts from its form; submit the form instead")
+    trigger_key = f"live:{idempotency_key}" if idempotency_key else None
+    _refuse_ungranted_job(workflow, activation, trigger_key)
     try:
         run, created = workflow_runs_repo().create_root_run(
             activation_id=activation["id"],
             initiator_user_id=caller_user_id,
             trigger_kind="manual",
-            trigger_key=f"live:{idempotency_key}" if idempotency_key else None,
+            trigger_key=trigger_key,
             mode="live",
             budget_cap_usd=_budget_cap(activation),
         )
@@ -131,20 +292,41 @@ def start_test_run(
     input_value: Any = None,
     replay_run_id: str | None = None,
     expected_activation_id: str | None = None,
+    version_number: int | None = None,
 ) -> dict[str, Any]:
-    from src.repositories import workflow_runs_repo, workflows_repo
+    from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
     from src.workflows import service as workflow_service
 
     workflow = _workflow(artifact_id)
-    _require_owner(workflow, caller_user_id, user, "test_run")
+    plain = from_step is None and seed_run_id is None and replay_run_id is None
+    if version_number is not None and not plain:
+        raise RunRefused(
+            "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
+        )
+    if expected_activation_id is not None and version_number is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with version", 422)
+    tester = _require_tester(workflow, caller_user_id, user, editors=plain)
+    if tester == "editor" and version_number is not None:
+        _require_editor_may_test(workflow, version_number)
+    current = workflow_activations_repo().get_active(artifact_id)
+    if version_number is not None and (current is None or int(current["version_number"]) != version_number):
+        return _start_version_test(
+            caller_user_id=caller_user_id,
+            artifact_id=artifact_id,
+            version_number=version_number,
+            idempotency_key=idempotency_key,
+            input_value=input_value,
+        )
+    if current is None and plain:
+        raise RunRefused("not_activated", "this workflow has no active version; name a saved version to test")
     activation = _active(artifact_id)
     if (from_step is None) != (seed_run_id is None):
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
     if replay_run_id is not None and seed_run_id is not None:
         raise RunRefused("invalid_request", "replay_run_id cannot be combined with from_step or seed_run_id", 422)
-    if expected_activation_id is not None and replay_run_id is None:
-        raise RunRefused("invalid_request", "expected_activation_id goes with replay_run_id", 422)
-    if replay_run_id is not None and expected_activation_id is not None and expected_activation_id != activation["id"]:
+    if expected_activation_id is not None and seed_run_id is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with from_step", 422)
+    if expected_activation_id is not None and expected_activation_id != activation["id"]:
         raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     test_input = _test_input(
         _active_definition(activation), input_value, seed_run_id is not None or replay_run_id is not None
@@ -236,21 +418,40 @@ def _level(user: Any, artifact_id: str) -> str | None:
     return effective_level(user, artifact) if artifact else None
 
 
-def authorize_run(user: Any, run: dict[str, Any], caller_user_id: str, *, whole_tree: bool = False) -> dict[str, Any]:
-    from app.artifacts.access import PRINCIPAL_TYPES, at_least
+def deputy_of(artifact_id: str, user_id: str) -> bool:
+    from datetime import UTC
 
+    from src.repositories import artifacts_repo, workflow_authority_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or artifact.get("status") == "trashed":
+        return False
+    return workflow_authority_repo().is_active_deputy(artifact_id, user_id, datetime.now(UTC))
+
+
+def authorize_run(
+    user: Any,
+    run: dict[str, Any],
+    caller_user_id: str,
+    *,
+    whole_tree: bool = False,
+    deputy_may_view: bool = False,
+) -> dict[str, Any]:
+    from app.artifacts.access import PRINCIPAL_TYPES, at_least
     from src.workflows import exposure
 
     root = run if run["id"] == run["root_run_id"] else run_for(run["root_run_id"])
     level = _level(user, root["artifact_id"])
-    if level is None:
-        raise RunRefused("run_not_found", "no such run", 404)
-    if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user):
-        raise RunRefused("insufficient_level", "only an admin operates an instance workflow", 403)
     is_person = not isinstance(user, PRINCIPAL_TYPES)
+    deputy = deputy_may_view and is_person and deputy_of(root["artifact_id"], caller_user_id)
+    if level is None and not deputy:
+        raise RunRefused("run_not_found", "no such run", 404)
+    if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user, stopping=True):
+        raise RunRefused("insufficient_level", "only an admin operates a service workflow", 403)
     submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (
         at_least(level, "manage")
+        or deputy
         or (
             is_person
             and not submitted_by_other
@@ -274,13 +475,30 @@ def cancel_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]
     from src.repositories import workflow_runs_repo
 
     run = run_for(run_id)
-    root = authorize_run(user, run, caller_user_id)
+    try:
+        root = authorize_run(user, run, caller_user_id)
+    except RunRefused as exc:
+        if exc.code == "run_not_found" and _opens_run(user, caller_user_id, run):
+            raise RunRefused(
+                "insufficient_level",
+                "only an Editor of the workflow or the person who started the run can stop it",
+                403,
+            ) from None
+        raise
     root_id = root["id"]
     if root["state"] in TERMINAL_STATES:
         return {"run_id": root_id, "state": root["state"], "already_finished": True}
     workflow_runs_repo().request_cancel(root_id)
     kick_run(root_id, priority=PERSON_STARTED)
     return {"run_id": root_id, "state": "cancelling", "already_finished": False}
+
+
+def _opens_run(user: Any, caller_user_id: str, run: dict[str, Any]) -> bool:
+    try:
+        authorize_run(user, run, caller_user_id, deputy_may_view=True)
+    except RunRefused:
+        return can_settle_any(user, caller_user_id, run)
+    return True
 
 
 def list_runs(
@@ -324,6 +542,7 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "parent_run_id",
         "replayed_from_run_id",
         "replay_context",
+        "rerun_of_run_id",
         "error",
         "cancel_requested_at",
         "created_at",
@@ -331,7 +550,8 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "finished_at",
         "definition_version",
     )
-    return {k: run.get(k) for k in keys}
+    started_from = "jira" if jira_events.started_by_jira(run.get("trigger_kind"), run.get("trigger_key")) else None
+    return {k: run.get(k) for k in keys} | {"started_from": started_from}
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
@@ -381,7 +601,7 @@ def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[st
     mine = [
         i
         for i in engine.invocations_for_root(root_id)
-        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)
+        if i["state"] == "outcome_unknown" and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)
     ]
     if not mine:
         return None
@@ -414,7 +634,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     from src.workflows.reconcile import can_reconcile
 
     run = run_for(run_id)
-    authorize_run(user, run, caller_user_id)
+    authorize_run(user, run, caller_user_id, deputy_may_view=True)
     root_id = run["root_run_id"]
     engine = workflow_engine_repo()
     from src.workflows.engine import console
@@ -429,7 +649,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     artifacts = {r["id"]: r["artifact_id"] for r in tree}
     is_person = not isinstance(user, PRINCIPAL_TYPES)
     invocations = [
-        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i)}
+        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)}
         for i in snapshot["invocations"]
         if i["run_id"] in seen
     ]
@@ -441,7 +661,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
             else engine.definition_for(tree_run["activation_id"])
         )
         definitions[tree_run["id"]] = (row or {}).get("definition") or {}
-    shown = [s for s in steps if not _internal(s["step_path"])]
+    shown = [s for s in steps if not internal_step(s["step_path"])]
     result: dict[str, Any] = {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
@@ -450,10 +670,17 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
     result["console"] = console.detail_view(snapshot, shown, invocations)
+    from src.workflows.engine.rerun import rerun_view
+
+    result["console"]["rerun"] = rerun_view(
+        user, caller_user_id, tree[0], tree, steps, snapshot["definition"], snapshot["invocations"]
+    )
+    if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
+        result["console"]["definition"] = None
     return result
 
 
-def _internal(step_path: str) -> bool:
+def internal_step(step_path: str) -> bool:
     return step_path in INTERNAL_STEPS or step_path.endswith(INTERNAL_STEP_SUFFIXES)
 
 
@@ -492,7 +719,7 @@ def paths_report(
         for run in runs
         for name in (step_names(definitions.get(run["id"]) or {}) if definitions.get(run["id"]) else [])
     }
-    shown = [s for s in steps if not _internal(s["step_path"]) and s["run_id"] in owners]
+    shown = [s for s in steps if not internal_step(s["step_path"]) and s["run_id"] in owners]
     ran = {label(s["run_id"], s["step_path"]) for s in shown if s["state"] != "pending"}
 
     def flagged(key: str) -> list[str]:
@@ -521,9 +748,11 @@ __all__ = [
     "cancel_run",
     "inspect_run",
     "list_runs",
+    "may_test_versions",
     "paths_report",
     "run_for",
     "runs_exist",
     "start_run",
     "start_test_run",
+    "version_test_refusals",
 ]

@@ -1,5 +1,13 @@
 import { ChevronRightIcon, Link2Icon, LockIcon } from '@keboola/design/icons'
-import { useId, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { AppLink } from './AppLink'
 import './ContentsTree.css'
 
@@ -51,6 +59,79 @@ function groupsOf(items: ContentsItem[]): { label: string | null; items: Content
   ]
 }
 
+const TreeFocus = createContext<{ active: string | null; setActive: (id: string) => void }>({
+  active: null,
+  setActive: () => undefined,
+})
+
+const ITEM = '[role="treeitem"]'
+
+function visibleItems(from: HTMLElement): HTMLElement[] {
+  const tree = from.closest('[role="tree"]')
+  return tree ? Array.from(tree.querySelectorAll<HTMLElement>(ITEM)) : []
+}
+
+function moveFocus(from: HTMLElement, key: string): boolean {
+  const all = visibleItems(from)
+  const at = all.indexOf(from)
+  const target =
+    key === 'ArrowDown'
+      ? all[at + 1]
+      : key === 'ArrowUp'
+        ? all[at - 1]
+        : key === 'Home'
+          ? all[0]
+          : key === 'End'
+            ? all.at(-1)
+            : undefined
+  if (!target) return false
+  target.focus()
+  return true
+}
+
+function activate(row: HTMLElement) {
+  const own = row.querySelector<HTMLElement>(':scope > .contents-tree__row')
+  const locked = own?.querySelector<HTMLElement>('.contents-tree__action')
+  const name = own?.querySelector<HTMLElement>('a.contents-tree__name, button.contents-tree__name')
+  ;(locked ?? name)?.click()
+}
+
+function Tree({
+  label,
+  first,
+  children,
+}: {
+  label: string
+  first: string | undefined
+  children: ReactNode
+}) {
+  const [active, setActive] = useState<string | null>(first ?? null)
+  const [seen, setSeen] = useState(first)
+  if (seen !== first) {
+    setSeen(first)
+    setActive(first ?? null)
+  }
+  return (
+    <TreeFocus.Provider value={{ active, setActive }}>
+      <ul role="tree" aria-label={label} className="contents-tree__list">
+        {children}
+      </ul>
+    </TreeFocus.Provider>
+  )
+}
+
+function firstFocus(items: ContentsItem[]): string | undefined {
+  const find = (list: ContentsItem[]): ContentsItem | undefined => {
+    for (const item of list) {
+      if (item.current) return item
+      const deeper = item.alias ? undefined : find(item.children ?? [])
+      if (deeper) return deeper
+    }
+    return undefined
+  }
+  return (find(items) ?? items[0])?.id
+}
+
 function Row({
   item,
   depth,
@@ -63,6 +144,29 @@ function Row({
   const kids = item.alias ? [] : (item.children ?? [])
   const [open, setOpen] = useState(item.onPath || item.current || depth === 0)
   const branch = kids.length > 0
+  const focus = useContext(TreeFocus)
+  const self = useRef<HTMLLIElement>(null)
+  const collapse = () => {
+    if (self.current?.querySelector(`${ITEM}[tabindex="0"]`)) focus.setActive(item.id)
+    setOpen(false)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
+    if (event.target !== event.currentTarget) return
+    const row = event.currentTarget
+    let handled = true
+    if (event.key === 'ArrowRight') {
+      if (branch && !open) setOpen(true)
+      else if (branch) row.querySelector<HTMLElement>(ITEM)?.focus()
+    } else if (event.key === 'ArrowLeft') {
+      if (branch && open) collapse()
+      else row.parentElement?.closest<HTMLElement>(ITEM)?.focus()
+    } else if (event.key === 'Enter') {
+      activate(row)
+    } else {
+      handled = moveFocus(row, event.key)
+    }
+    if (handled) event.preventDefault()
+  }
   const name = item.locked ? (
     <span className="contents-tree__name contents-tree__name--locked">
       <LockIcon aria-hidden size={12} />
@@ -72,18 +176,20 @@ function Row({
       <span className="tw:sr-only">, you can’t open it</span>
     </span>
   ) : !item.current && item.onSelect ? (
-    <button type="button" className="contents-tree__name" title={item.meta} onClick={item.onSelect}>
+    <button
+      type="button"
+      className="contents-tree__name"
+      title={item.meta}
+      tabIndex={-1}
+      onClick={item.onSelect}
+    >
       {item.icon}
       <span className="contents-tree__text" title={item.label}>
         {item.label}
       </span>
     </button>
   ) : item.current || !item.href ? (
-    <span
-      className="contents-tree__name"
-      aria-current={item.current ? 'page' : undefined}
-      tabIndex={item.current ? -1 : undefined}
-    >
+    <span className="contents-tree__name">
       {item.icon}
       <span className="contents-tree__text" title={item.label}>
         {item.label}
@@ -94,6 +200,7 @@ function Row({
       className="contents-tree__name"
       href={item.href}
       title={item.meta}
+      tabIndex={-1}
       onClick={(event) => {
         if (!onNavigate || item.external) return
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
@@ -110,7 +217,21 @@ function Row({
     </AppLink>
   )
   return (
-    <li className="contents-tree__item">
+    <li
+      ref={self}
+      role="treeitem"
+      className="contents-tree__item"
+      data-tree-id={item.id}
+      aria-expanded={branch ? open : undefined}
+      aria-selected={item.current ? true : undefined}
+      aria-current={item.current ? 'page' : undefined}
+      tabIndex={focus.active === item.id ? 0 : -1}
+      onFocus={(event) => {
+        if ((event.target as HTMLElement).closest(ITEM) === event.currentTarget)
+          focus.setActive(item.id)
+      }}
+      onKeyDown={onKeyDown}
+    >
       <div
         className="contents-tree__row"
         data-current={item.current || undefined}
@@ -122,9 +243,9 @@ function Row({
           <button
             type="button"
             className="contents-tree__toggle"
-            aria-expanded={open}
-            aria-label={open ? `Collapse ${item.label}` : `Expand ${item.label}`}
-            onClick={() => setOpen(!open)}
+            aria-hidden
+            tabIndex={-1}
+            onClick={() => (open ? collapse() : setOpen(true))}
           >
             <ChevronRightIcon aria-hidden size={14} />
           </button>
@@ -141,6 +262,7 @@ function Row({
         {item.locked?.action && (
           <AppLink
             className="contents-tree__action"
+            tabIndex={-1}
             href={item.locked.action.href}
             {...(item.locked.action.external ? { target: '_blank', rel: 'noopener' } : {})}
           >
@@ -148,7 +270,9 @@ function Row({
           </AppLink>
         )}
       </div>
-      {branch && open && <List items={kids} depth={depth + 1} onNavigate={onNavigate} />}
+      {branch && open && (
+        <List items={kids} depth={depth + 1} onNavigate={onNavigate} role="group" />
+      )}
     </li>
   )
 }
@@ -166,9 +290,10 @@ function Group({
 }) {
   const id = useId()
   return (
-    <li className="contents-tree__group">
+    <li role="none" className="contents-tree__group">
       {label && (
         <div
+          role="presentation"
           id={id}
           className="contents-tree__group-label"
           style={{ paddingInlineStart: `calc(${depth} * var(--space-4) + 28px)` }}
@@ -176,7 +301,11 @@ function Group({
           {label}
         </div>
       )}
-      <ul className="contents-tree__list" aria-labelledby={label ? id : undefined}>
+      <ul
+        role={label ? 'group' : 'none'}
+        className="contents-tree__list"
+        aria-labelledby={label ? id : undefined}
+      >
         {items.map((item) => (
           <Row key={item.id} item={item} depth={depth} onNavigate={onNavigate} />
         ))}
@@ -189,13 +318,15 @@ function List({
   items,
   depth,
   onNavigate,
+  role = 'none',
 }: {
   items: ContentsItem[]
   depth: number
   onNavigate?: (href: string) => void
+  role?: 'none' | 'group'
 }) {
   return (
-    <ul className="contents-tree__list">
+    <ul role={role} className="contents-tree__list">
       {groupsOf(items).map((group, index) => (
         <Group
           key={`${group.label ?? ''}-${index}`}
@@ -220,16 +351,22 @@ export function ContentsTree({
 }: ContentsTreeProps) {
   return (
     <nav className="contents-tree" aria-label={label}>
-      {items.length > 0 && <List items={items} depth={0} onNavigate={onNavigate} />}
+      {items.length > 0 && (
+        <Tree label={label} first={firstFocus(items)}>
+          <li role="none">
+            <List items={items} depth={0} onNavigate={onNavigate} />
+          </li>
+        </Tree>
+      )}
       {footer}
       {choices && choices.items.length > 0 && (
         <section className="contents-tree__group contents-tree__choices">
           <h3 className="contents-tree__group-label">{choices.heading}</h3>
-          <ul className="contents-tree__list">
+          <Tree label={choices.heading} first={choices.items[0]?.id}>
             {choices.items.map((choice) => (
               <Row key={choice.id} item={choice} depth={0} onNavigate={onNavigate} />
             ))}
-          </ul>
+          </Tree>
         </section>
       )}
       {notice && <p className="contents-tree__notice">{notice}</p>}

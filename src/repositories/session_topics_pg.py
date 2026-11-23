@@ -510,3 +510,20 @@ class SessionTopicsPgRepository:
             for row in conn.execute(stmt):
                 texts.setdefault(row.topic_id, []).append(f"{row.task_label or ''} {row.task_summary or ''}")
         return texts
+
+    def nodes_for_threads(self, thread_ids: list[str], source: str = "chat") -> dict[str, str]:
+        ids = sorted({t for t in thread_ids if t})
+        if not ids:
+            return {}
+        run = self.active_run()
+        if run is None:
+            return {}
+        stmt = sa.text(
+            "SELECT a.thread_id, t.node_id FROM session_topic_assignments a "
+            "JOIN session_topics t ON t.run_id = a.run_id AND t.topic_id = a.topic_id "
+            "WHERE a.run_id = :run AND a.source = :source AND a.thread_id = ANY(:ids) "
+            f"AND t.node_id IS NOT NULL AND NOT t.is_misc AND {not_private_sql('a')}"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(stmt, {"run": run["id"], "source": source, "ids": ids}).all()
+        return {r[0]: r[1] for r in rows}

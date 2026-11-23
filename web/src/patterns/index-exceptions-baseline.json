@@ -5,16 +5,12 @@
     "artifacts/edit/$working_copy_id.tsx",
     "artifacts/index.tsx",
     "artifacts/sheet/$artifact_id.tsx",
-    "auth/logout.tsx",
     "chat.tsx",
     "features/$slug.tsx",
     "features/index.tsx",
     "first-time-setup.tsx",
     "home.tsx",
     "inbox.tsx",
-    "login/email.tsx",
-    "login/index.tsx",
-    "login/password.tsx",
     "privacy.tsx",
     "slack/bind.tsx"
   ]

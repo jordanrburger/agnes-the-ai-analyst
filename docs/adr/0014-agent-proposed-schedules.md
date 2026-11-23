@@ -44,3 +44,18 @@ The owner can ask the agent in plain words to change, pause, resume or delete on
 - Delete stops future scheduling; queued and running runs continue and run history stays.
 - Audit: the applied action is recorded as `agent_schedules.create`, `agent_schedules.update` (update, pause, resume) or `agent_schedules.delete` with `created_via` `agent_proposal` and `confirmed_by_user_id`.
 
+
+## Amendment (2026-11-16, draft for sign-off): "Everything" lets schedules from chat apply at once
+
+Status: proposed (TEAG-2106; needs the product owner's and the security reviewer's sign-off before `settings_follow_approval_level` is turned on outside development instances).
+
+Since `agent_chat_setup`, an agent changes its own schedules through `agent_settings_update` (and `my_settings_update`, `my_schedule_set`) in the owner's live turn, and those changes applied at once with an Undo. That broke the invariant above. With the rollout switch `settings_follow_approval_level` on, the invariant becomes:
+
+> An agent never grants itself unattended runs, unless the person chose "Everything" for that agent.
+
+- The owner's approval level for the agent (`approval_level.effective_level`; with `approval_levels` off, everyone counts as "Everything except critical") decides. At "Always ask" and "Everything except critical", adding a schedule, changing its cadence or prompt, or turning it on is a critical settings change: it becomes a proposal. At "Everything" it applies at once with Undo, like every other change the person asks for in their live turn. Removing or turning off a schedule narrows and is never critical.
+- A settings-change proposal that touches schedules is confirmed, and an applied one undone, only from the owner's interactive browser session: a personal token, the CLI login token, an MCP connector token and every chat-session credential get `403 schedule_needs_browser`, as decision 3 requires for schedule proposals.
+- A scheduled, triggered, delegated or API run still only proposes, at every level.
+- `agent_schedule_propose` and its browser-only confirm are unchanged.
+
+Consequence: a person who chose "Everything" accepts that an agent may set up its own routines in their live chat, and sees each one with an Undo.

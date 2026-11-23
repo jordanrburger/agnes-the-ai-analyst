@@ -110,31 +110,70 @@ class OpenRunExists(WorkflowError):
 
 PENDING = "pending"
 EVENT_LOCK_CLASS = 0x5746454B
+WORKFLOW_EVENT_SOURCE = "workflow"
+STEP_EVENT_SOURCE_PREFIX = "agnes:step:"
+
+
+def step_event_source(step: str) -> str:
+    return f"{STEP_EVENT_SOURCE_PREFIX}{step}"
+
+
+def step_key_sources(step: str) -> tuple[str, tuple[str, ...]]:
+    return step_event_source(step), (WORKFLOW_EVENT_SOURCE,)
+
+
+def lock_source(source: str) -> str:
+    return WORKFLOW_EVENT_SOURCE if source.startswith(STEP_EVENT_SOURCE_PREFIX) else source
 
 
 def lock_event(conn: Connection, artifact_id: str, source: str, key: str) -> None:
     conn.execute(
         sa.text("SELECT pg_advisory_xact_lock(:class_id, hashtext(CAST(:key AS TEXT)))"),
-        {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{source}|{key}"},
+        {"class_id": EVENT_LOCK_CLASS, "key": f"{artifact_id}|{lock_source(source)}|{key}"},
     )
 
 
-def claim_events_in(conn: Connection, artifact_id: str, source: str, keys: list[str], owner: str) -> list[str]:
+def claim_events_in(
+    conn: Connection, artifact_id: str, source: str, keys: list[str], owner: str, also: tuple[str, ...] = ()
+) -> list[str]:
     mine: list[str] = []
     done: list[str] = []
     foreign: list[str] = []
-    for key in sorted(set(keys)):
-        params = {"a": artifact_id, "s": source, "k": key, "owner": owner, "p": PENDING}
-        lock_event(conn, artifact_id, source, key)
+    unique = sorted(set(keys))
+    for scope, key in sorted({(lock_source(s), k) for s in (source, *also) for k in unique}):
+        lock_event(conn, artifact_id, scope, key)
+    for key in unique:
+        params = {
+            "a": artifact_id,
+            "s": source,
+            "k": key,
+            "owner": owner,
+            "p": PENDING,
+            "sources": [source, *also],
+            "also": list(also),
+        }
         notified = conn.execute(
             sa.text(
-                "SELECT notified_at IS NOT NULL FROM workflow_event_revisions WHERE artifact_id = :a "
-                "AND source = :s AND event_key = :k AND revision = ''"
+                "SELECT bool_or(notified_at IS NOT NULL) FROM workflow_event_revisions WHERE artifact_id = :a "
+                "AND source = ANY(CAST(:sources AS VARCHAR[])) AND event_key = :k AND revision = ''"
             ),
             params,
         ).scalar()
         if notified:
             done.append(key)
+            continue
+        if (
+            also
+            and conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_event_revisions WHERE artifact_id = :a "
+                    "AND source = ANY(CAST(:also AS VARCHAR[])) AND event_key = :k AND revision = :p "
+                    "AND first_run_id IS DISTINCT FROM :owner LIMIT 1"
+                ),
+                params,
+            ).first()
+        ):
+            foreign.append(key)
             continue
         inserted = conn.execute(
             sa.text(
@@ -171,8 +210,8 @@ def settle_pending_in(conn: Connection, owner: str, notified: bool) -> None:
         ),
         {"p": PENDING, "owner": owner},
     ).all()
-    for artifact_id, source, event_key in sorted(tuple(r) for r in held):
-        lock_event(conn, artifact_id, source, event_key)
+    for artifact_id, scope, event_key in sorted({(r[0], lock_source(r[1]), r[2]) for r in held}):
+        lock_event(conn, artifact_id, scope, event_key)
     rows = conn.execute(
         sa.text(
             "DELETE FROM workflow_event_revisions WHERE revision = :p AND first_run_id = :owner "
@@ -201,19 +240,21 @@ RETIRING_SQL = (
 )
 
 
-def require_rework_switch() -> None:
-    from src.workflows.errors import ReworkSwitchedOff
-    from src.workflows.rework import rework_enabled
-
-    if not rework_enabled():
-        raise ReworkSwitchedOff("workflow rework loops are switched off")
-
-
 def iteration_retiring_in(conn: Connection, step_run_id: str) -> bool:
     return bool(
         conn.execute(
             sa.text(f"SELECT {RETIRING_SQL} FROM workflow_step_runs s WHERE s.id = :id"), {"id": step_run_id}
         ).scalar()
+    )
+
+
+def cancel_planned_in(conn: Connection, root_run_id: str) -> None:
+    conn.execute(
+        sa.text(
+            "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
+            "WHERE root_run_id = :root AND state = 'planned'"
+        ),
+        {"root": root_run_id},
     )
 
 
@@ -623,10 +664,10 @@ class WorkflowEnginePgRepository:
                 conn.execute(
                     sa.text(
                         "WITH RECURSIVE chain AS ("
-                        "SELECT id, parent_run_id, artifact_id, activation_id, authority_epoch, state, cancel_requested_at "
-                        "FROM workflow_runs WHERE id = :run "
+                        "SELECT id, parent_run_id, artifact_id, activation_id, authority_epoch, state, cancel_requested_at, "
+                        "mode FROM workflow_runs WHERE id = :run "
                         "UNION ALL SELECT p.id, p.parent_run_id, p.artifact_id, p.activation_id, p.authority_epoch, "
-                        "p.state, p.cancel_requested_at "
+                        "p.state, p.cancel_requested_at, p.mode "
                         "FROM workflow_runs p JOIN chain c ON p.id = c.parent_run_id) "
                         "SELECT r.state AS run_state, r.cancel_requested_at AS run_cancel, "
                         "r.authority_epoch AS run_epoch, r.mode AS mode, root.state AS root_state, "
@@ -635,7 +676,8 @@ class WorkflowEnginePgRepository:
                         "JOIN workflows w ON w.artifact_id = c.artifact_id) AS workflow_paused, "
                         "(SELECT COALESCE(bool_or(w.authority_epoch <> c.authority_epoch), FALSE) FROM chain c "
                         "JOIN workflows w ON w.artifact_id = c.artifact_id) AS epoch_moved, "
-                        "(SELECT COALESCE(bool_or(a.state <> 'active' OR a.authority_epoch <> c.authority_epoch), FALSE) "
+                        "(SELECT COALESCE(bool_or(NOT (a.state = 'active' OR (a.state = 'test' AND c.mode = 'test')) "
+                        "OR a.authority_epoch <> c.authority_epoch), FALSE) "
                         "FROM chain c JOIN workflow_activations a ON a.id = c.activation_id) AS activation_inactive, "
                         "(SELECT COALESCE(bool_or(c.cancel_requested_at IS NOT NULL OR c.state = 'cancelled'), FALSE) "
                         "FROM chain c) AS chain_cancelled, "
@@ -1106,7 +1148,6 @@ class WorkflowEnginePgRepository:
             assert_fence(conn, fence)
             if cancel_requested_in(conn, root_run_id):
                 raise CancelPending("a cancel is pending")
-            require_rework_switch()
             conn.execute(
                 sa.text(
                     "UPDATE workflow_step_runs SET state = 'running', decision = CAST(:decision AS jsonb), "
@@ -1124,7 +1165,6 @@ class WorkflowEnginePgRepository:
             assert_fence(conn, fence)
             if cancel_requested_in(conn, root_run_id):
                 raise CancelPending("a cancel is pending")
-            require_rework_switch()
             result = conn.execute(
                 sa.text(
                     "UPDATE workflow_step_runs SET state = 'running', decision = CAST(:decision AS jsonb), "
@@ -1167,6 +1207,12 @@ class WorkflowEnginePgRepository:
                 .first()
             )
 
+    def cancel_planned_invocations(self, root_run_id: str, *, fence: Fence | None) -> None:
+        with self._engine.begin() as conn:
+            lock_root(conn, root_run_id)
+            assert_fence(conn, fence)
+            cancel_planned_in(conn, root_run_id)
+
     def finalize_cancel(self, root_run_id: str, *, fence: Fence | None) -> list[str]:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
@@ -1197,13 +1243,7 @@ class WorkflowEnginePgRepository:
                 .scalars()
                 .all()
             )
-            conn.execute(
-                sa.text(
-                    "UPDATE workflow_invocations SET state = 'cancelled', updated_at = CURRENT_TIMESTAMP "
-                    "WHERE root_run_id = :root AND state = 'planned'"
-                ),
-                {"root": root_run_id},
-            )
+            cancel_planned_in(conn, root_run_id)
             if root_run_id in ids:
                 enqueue_run_event_in(conn, root_run_id, EVENT_FINISHED)
         telemetry.steps_finished(self, step_ids)

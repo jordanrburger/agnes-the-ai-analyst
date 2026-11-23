@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.workflows import approvals as A
+from src.workflows import notify as N
 
 
 class _Artifacts:
@@ -44,7 +45,7 @@ def test_a_long_or_messy_title_is_normalised_and_clipped(repos):
     state.title = "  Big \n\t report " + "x" * 200
     context = A.notice_context("a1", "post")
     title = context.split(" · step ")[0]
-    assert len(title) == A.MAX_NOTICE_TITLE_CHARS and "\n" not in title and title.endswith("…")
+    assert len(title) == N.MAX_NOTICE_TITLE_CHARS and "\n" not in title and title.endswith("…")
 
 
 def test_a_missing_title_gives_no_context(repos):

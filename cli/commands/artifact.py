@@ -35,6 +35,7 @@ from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
+from src.artifacts.share_markdown import with_share_markdown
 
 artifact_app = typer.Typer(
     help="Publish, share and follow HTML and Markdown documents.",
@@ -62,17 +63,19 @@ def _resolve_ref(ctx: typer.Context, value: str) -> str:
     bare token may be either (both have the same shape), so it is tried as a
     share id first and used as the id when that finds nothing.
     """
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     if ctx.resilient_parsing or value is None:
         return value
     try:
-        kind, token = parse_artifact_ref(value)
+        kind, token = parse_argument_ref(value)
     except ArtifactRefError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
     if kind == "id":
         return token
+    if kind == "words":
+        return str(by_link_words(value, token).get("id") or token)
     resp = api_get(f"{_BASE}/by-share/{token}")
     if resp.status_code == 200:
         return str(resp.json().get("id") or token)
@@ -89,15 +92,39 @@ def _ref_as_given(ctx: typer.Context, value: str) -> str:
     id, and open a public link only when addressed by its CURRENT share id
     (``app/artifacts/access.py::agent_read_level``) — trading a link for the
     internal id (:func:`_resolve_ref`) would lose exactly that."""
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     if ctx.resilient_parsing or value is None:
         return value
     try:
-        return parse_artifact_ref(value)[1]
+        kind, token = parse_argument_ref(value)
     except ArtifactRefError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(2) from exc
+    if kind == "words":
+        return str(by_link_words(value, token).get("share_id") or token)
+    return token
+
+
+def by_link_words(value: str, words: str) -> dict[str, Any]:
+    from cli.config import get_server_url
+    from src.artifacts.refs import link_origin
+
+    same_origin = not link_origin(value) or link_origin(value) == link_origin(get_server_url())
+    params = {} if same_origin else {"origin": link_origin(value)}
+    resp = api_get(f"{_BASE}/by-code/{quote(words, safe='')}", params=params)
+    other_instance = resp.status_code == 404 and "other_instance_link" in resp.text
+    if resp.status_code != 200 and not other_instance:
+        _fail(resp, ref=value)
+    body = {} if other_instance else resp.json()
+    body = body if isinstance(body, dict) else {}
+    if not same_origin and body.get("origin_checked") is not True:
+        typer.echo(
+            f"Error: {value} is a readable link of another Agnes instance; this CLI is connected to {get_server_url()}",
+            err=True,
+        )
+        raise typer.Exit(2)
+    return body
 
 
 #: The artifact argument every command takes: an id, a share id or a link.
@@ -105,7 +132,7 @@ _ARTIFACT_REF = typer.Argument(
     ...,
     metavar="ARTIFACT",
     callback=_resolve_ref,
-    help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
+    help="Artifact id, share id, or link (https://<agnes>/a/<four-words> or https://<reader host>/p/<share_id>)",
 )
 
 #: ``read`` / ``query``: the same argument, passed to the route as given.
@@ -113,7 +140,7 @@ _ARTIFACT_REF_AS_GIVEN = typer.Argument(
     ...,
     metavar="ARTIFACT",
     callback=_ref_as_given,
-    help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
+    help="Artifact id, share id, or link (https://<agnes>/a/<four-words> or https://<reader host>/p/<share_id>)",
 )
 
 #: A first ``viewer``-mode read computes the caller's own rows by running
@@ -150,6 +177,10 @@ def _fail(resp, *, ref: str | None = None) -> None:
         if isinstance(paths, list):
             for item in paths[:20]:
                 typer.echo(f"  edited: {_safe(item)}", err=True)
+        candidates = detail.get("candidates")
+        if isinstance(candidates, list):
+            for item in candidates[:20]:
+                typer.echo(f"  candidate: {_safe(item)}", err=True)
     elif isinstance(detail, str) and detail:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     elif isinstance(body, dict) and body.get("error"):
@@ -197,14 +228,43 @@ def _print_notices(row: dict) -> None:
         typer.echo(f"note: {notice.get('message')}", err=True)
 
 
+def _echo_links(row: dict) -> None:
+    share_url = row.get("share_url")
+    url = row.get("url")
+    if share_url:
+        typer.echo(share_url)
+        if url:
+            typer.echo(f"reader link: {url}")
+    elif url:
+        typer.echo(url)
+
+
+def _share_link_fields(artifact_id: str) -> dict[str, Any]:
+    resp = api_get(f"{_BASE}/{artifact_id}")
+    row = resp.json() if resp.status_code == 200 else None
+    if not isinstance(row, dict):
+        return {}
+    with_share_markdown(row)
+    return {key: row[key] for key in ("share_url", "share_markdown", "url") if row.get(key)}
+
+
+def _echo_share_link(fields: dict[str, Any]) -> None:
+    link = fields.get("share_url") or fields.get("url")
+    if link:
+        typer.echo(f"link: {link}")
+
+
+def _without_url(fields: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in fields.items() if key != "url"}
+
+
 def _print_publish_result(row: dict, *, as_json: bool) -> None:
+    with_share_markdown(row)
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
-    url = row.get("url")
     typer.echo(f"id={row.get('id')} title={row.get('title')!r} head_version={row.get('head_version')}")
-    if url:
-        typer.echo(url)
+    _echo_links(row)
     _print_notices(row)
 
 
@@ -1098,7 +1158,7 @@ def list_artifacts(
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    rows = body.get("data", [])
+    rows = [with_share_markdown(row) for row in body.get("data", [])]
     if as_json and envelope:
         payload = {
             "data": rows,
@@ -1172,6 +1232,8 @@ def list_artifacts(
         if head_summary and not snippet:
             line = " ".join(str(head_summary).split())
             typer.echo(f"{'':<25}{line[:100] + ('…' if len(line) > 100 else '')}")
+        if r.get("share_url"):
+            typer.echo(f"{'':<25}{r['share_url']}")
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
@@ -1437,6 +1499,8 @@ def show(
     from src.artifacts.agent_access import fence_properties
 
     row = fence_properties(resp.json())
+    if version is None:
+        with_share_markdown(row)
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
@@ -1453,9 +1517,7 @@ def show(
         typer.echo(f"summary={row.get('head_summary')!r}")
     if row.get("head_keywords"):
         typer.echo(f"keywords={', '.join(row['head_keywords'])}")
-    url = row.get("url")
-    if url:
-        typer.echo(url)
+    _echo_links(row)
 
 
 @artifact_app.command("versions", rich_help_panel=_SECTION_VERSIONS)
@@ -2189,8 +2251,9 @@ def share(
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         state = resp.json()
+        links = _share_link_fields(artifact_id)
         if as_json:
-            typer.echo(json.dumps(state, indent=2, default=str))
+            typer.echo(json.dumps({**state, **_without_url(links)}, indent=2, default=str))
             return
         group_ends = state.get("group_ends") or {}
         group_ids = state.get("group_ids") or []
@@ -2210,6 +2273,7 @@ def share(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
         _echo_share_rows(state)
+        _echo_share_link(links)
         return
 
     if group_op and bool(group) == bool(remove):
@@ -2289,6 +2353,7 @@ def share(
 
     if end_given and level is None and state.get("share_generation") is not None:
         body["expected_share_generation"] = state["share_generation"]
+    links = _share_link_fields(artifact_id)
     resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
     if resp.status_code == 409 and _detail_code(resp) == "share_changed_since":
         typer.echo("The artifact's sharing changed meanwhile, so nothing was written. Run the command again.", err=True)
@@ -2297,11 +2362,12 @@ def share(
         _fail(resp, ref=artifact_id)
     result = resp.json()
     if as_json:
-        typer.echo(json.dumps(result, indent=2, default=str))
+        typer.echo(json.dumps({**result, **_without_url(links)}, indent=2, default=str))
         return
     typer.echo("Sharing saved.")
     everyone_end = (result.get("group_ends") or {}).get("everyone") or {}
     _echo_share_rows(result)
+    _echo_share_link(links)
     if everyone_end.get("ended") and "everyone" not in (result.get("group_ids") or []):
         ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
         typer.echo(f"The Everyone access ended on {ended_on}.")
@@ -2705,6 +2771,81 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
         typer.echo(f"{label}:")
         for item in items:
             typer.echo(f"  {item.get('id', ''):<24} {item.get('status', ''):<9}{item.get('title', '')}")
+
+
+def _printable(value: object) -> str:
+    return "".join(ch if ch.isprintable() else " " for ch in str(value or ""))
+
+
+@artifact_app.command("nearby", rich_help_panel=_SECTION_FIND)
+def nearby(
+    artifact_id: str = _ARTIFACT_REF,
+    page: str | None = typer.Option(None, "--page", help="Compare one Page of the artifact"),
+    heading: str | None = typer.Option(
+        None,
+        "--heading",
+        help="Compare one section by its heading path or its last part; with --page, a section of that Page",
+    ),
+    limit: int = typer.Option(10, "--limit", min=1, max=25, help="At most this many results (1-25)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Find artifacts that cover a topic similar to this one.
+
+    Compares the artifact, one Page (--page) or one section (--heading, a
+    heading path such as "Plan > Risks", or just "Risks" when no other section
+    ends with it, or "" for text without a heading) with every other artifact
+    you may read, using the section index the
+    search keeps. Each result shows how much of the source it covers, the
+    sections that matched and where to read them. The score is not a
+    duplicate check.
+
+    Server-only: the section index lives on the server and is never pulled
+    locally.
+    """
+    params: dict = {"limit": limit}
+    if page is not None:
+        params["page_id"] = page
+    if heading is not None:
+        params["heading"] = heading
+    resp = api_get(f"{_BASE}/{artifact_id}/nearby", params=params)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    from src.artifacts.agent_access import NEARBY_UNTRUSTED_NOTICE, fence_nearby
+
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(fence_nearby(body), indent=2, default=str))
+        return
+    index = body.get("index") or {}
+    if index.get("status") != "ok":
+        typer.echo(f"No comparison ({index.get('status')}): {index.get('reason')}")
+        typer.echo("source: server")
+        return
+    if index.get("reason"):
+        typer.echo(index["reason"])
+    if index.get("partial"):
+        typer.echo("Some artifacts were left out because their index is being rebuilt.")
+    items = body.get("data") or []
+    if not items:
+        typer.echo("Nothing nearby. Search by words with: agnes artifact list QUERY")
+    else:
+        typer.echo(NEARBY_UNTRUSTED_NOTICE)
+    for item in items:
+        where = f" / {_printable(item.get('page_title') or item.get('page_id'))}" if item.get("page_id") else ""
+        linked = " (linked)" if item.get("already_linked") else ""
+        typer.echo(
+            f"{item.get('score', 0):.2f}  {item.get('artifact_id', ''):<24} {_printable(item.get('title'))}{where}{linked}"
+        )
+        sentence = (item.get("explanation") or {}).get("sentence")
+        if sentence:
+            typer.echo(f"      {_printable(sentence)}")
+        for pair in item.get("pairs") or []:
+            source = _printable(pair.get("source_heading")) or "(no heading)"
+            target = _printable(pair.get("heading")) or "(no heading)"
+            typer.echo(f"      {source}  ->  {target}")
+            if pair.get("snippet"):
+                typer.echo(f"      {_printable(pair['snippet'])[:120]}")
+    typer.echo("source: server")
 
 
 def _knowledge_comment_line(row: dict) -> str:
@@ -3218,7 +3359,7 @@ def rotate_link(artifact_id: str = _ARTIFACT_REF):
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     row = resp.json()
-    typer.echo(row.get("url") or f"share_id={row.get('share_id')}")
+    typer.echo(row.get("share_url") or row.get("url") or f"share_id={row.get('share_id')}")
 
 
 @artifact_app.command("trash", rich_help_panel=_SECTION_PUBLISH)

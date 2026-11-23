@@ -26,6 +26,7 @@ from src.session_telemetry.ledger import (
 )
 from src.session_telemetry.ownership import mask_hints
 from src.session_telemetry.policy import required_group_names
+from src.session_telemetry.suggestions import add_suggestions
 
 WINDOWS: dict[str, timedelta] = {
     "1h": timedelta(hours=1),
@@ -418,6 +419,7 @@ def _coverage(period: Period) -> dict[str, Any]:
     sessions = client_sessions_repo()
     nobody = sessions.sessions_without_account(period.since, period.until, LISTED_IDENTITIES)
     mask_hints(nobody["identities"])
+    add_suggestions(nobody["identities"])
     return {
         "required": _required_people(period.since),
         "senders": sessions.senders(period.since, period.until),

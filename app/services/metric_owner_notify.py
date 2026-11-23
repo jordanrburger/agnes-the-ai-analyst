@@ -4,7 +4,6 @@ import logging
 from typing import Any
 from urllib.parse import quote
 
-from app.services.improvement_waiting import one_count_on
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +32,7 @@ def _payload(metric_id: str, waiting: dict[str, Any]) -> dict[str, Any]:
     if waiting["reports"]:
         parts.append(_plural(waiting["reports"], "report of a wrong answer", "reports of a wrong answer"))
     verb = "waits" if total == 1 else "wait"
-    if one_count_on():
-        title, body = str(waiting["name"])[:200], f"{' · '.join(parts)} {verb} on you" if parts else None
-    else:
-        title, body = f"{waiting['name']}: {_plural(total, 'thing', 'things')} {verb} on you"[:200], " · ".join(parts)
+    title, body = str(waiting["name"])[:200], f"{' · '.join(parts)} {verb} on you" if parts else None
     return {
         "kind": KIND,
         "event_key": event_key(metric_id),

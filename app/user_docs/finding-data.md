@@ -207,7 +207,23 @@ If an admin has also turned on **Mark facts from drafts as provisional**, every 
 
 The status comes from the source when it reports one for the file. Otherwise it comes from the document itself: the status the graph read off it, a `Status:` line near the top, a status word in its first heading such as "(draft)", or one in its file name. A sentence in the body that mentions a draft doesn't count. A draft that says so nowhere in those places still goes unmarked. An admin sets which statuses count as provisional, and can turn off a place that marks final documents by mistake, such as file names on an instance with a `proposal-template` folder; each extraction pass reports how many documents each place marked.
 
+If an admin has also turned on **Typed numbers, dates and lists in the graph**, attributes the ontology declares as numbers, dates or lists are read as such when a document is read into the graph:
+
+- A declared number reads "1,200" and "$1,200" both as 1200, and keeps `$` as its unit. Text such as "about a dozen" still counts as **unparsed**.
+- Values in different units are never added together. A sum or average over several units shows no single number; it lists each unit's own count and value instead, and a value with no unit counts as its own unit.
+- Dates can be filtered with `after` and `before`, and both are strict: after 2024-11-18 starts on the 19th. A date and time compares in UTC.
+- A list attribute, written as a list in the document's facts, can be filtered with `contains`, which matches one item. If two documents you can read give a thing different lists, it counts as **conflicted**, not as a match.
+
+```bash
+agnes graph search engagement --filter start_date:after=2024-11-18
+agnes graph aggregate count --type engagement --filter "standards:contains=ASC 606"
+```
+
+The value as written and its quote stay unchanged. Facts read before the setting was turned on need a one-off rebuild by an admin.
+
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
+
+Where SharePoint permissions are read per document, an exact answer counts only facts from documents you can open, and it needs an admin to have turned that on as well. The first answer about a large subject can take too long and answer on a retry.
 
 ### The knowledge map
 
@@ -233,9 +249,11 @@ If you can't find the data you expected, work through these steps:
 4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
 
-When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
+When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. It does this without asking you for approval, so it also works in a run nobody watches, such as a schedule. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
 
-When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each; the agent can show you the same list.
+If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has also turned on source hints (they work only where Can't-Answer Reports are on), the agent passes what you said with the report, so the admin knows where to look. It includes your own words as a quote, and the admins see that quote; in a private conversation the agent passes where the data lives but not your words. From the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`.
+
+When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each, including **in progress** once an admin has started on it; the agent can show you the same list.
 
 Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
 

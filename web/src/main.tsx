@@ -6,11 +6,13 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
+import { refreshAgentOnWrite } from './features/agents-list/agentQueries'
 import { watchIdentity } from './api/identityChange'
 import { watchNewVersion } from './api/newVersion'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
-import { routeLinkClick } from './clientLinks'
+import { navigateInApp, routeLinkClick, setAppNavigate } from './clientLinks'
+import { leavesShell } from './routePattern'
 import { ToastHost, toast } from './patterns/toast'
 import { createAppRouter } from './router'
 import './styles.css'
@@ -40,9 +42,17 @@ if (bootstrap.version)
     }),
   )
 const queryClient = createQueryClient()
+api.use(refreshAgentOnWrite(queryClient))
 watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
 window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))
+window.agnesNavigateInApp = (href: string) => navigateInApp(href)
+setAppNavigate((href) => {
+  if (leavesShell(bootstrap.routes, bootstrap.route, href, false)) return false
+  if (router.history._getBlockers().length > 0) return false
+  router.history.push(href)
+  return true
+})
 
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')

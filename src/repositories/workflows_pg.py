@@ -23,10 +23,15 @@ class WorkflowsPgRepository:
 
     def create_in(self, conn: Connection, artifact_id: str, owner_user_id: str, schema_version: int) -> None:
         artifact = conn.execute(
-            sa.text("SELECT owner_user_id, status FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+            sa.text("SELECT owner_user_id, status, import_state FROM artifacts WHERE id = :id FOR UPDATE"),
+            {"id": artifact_id},
         ).first()
-        owner = artifact[0] if artifact else owner_user_id
-        trashed = bool(artifact) and artifact[1] == "trashed"
+        if artifact is not None and artifact[2] is not None:
+            from src.workflows.errors import NotEligible
+
+            raise NotEligible("an artifact that is still being imported cannot become a workflow")
+        owner = artifact[0] if artifact is not None else owner_user_id
+        trashed = artifact is not None and artifact[1] == "trashed"
         conn.execute(
             sa.text(
                 "INSERT INTO workflows (artifact_id, owner_user_id, schema_version, paused_at, paused_reason) "

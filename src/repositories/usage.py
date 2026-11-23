@@ -252,6 +252,21 @@ class UsageRepository:
             for r in rows
         ]
 
+    def summary_mcp_clients(self, cutoff: datetime, limit: int = 20) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT json_extract_string(params, '$.client') AS client,
+                      COUNT(*) AS n,
+                      COUNT(DISTINCT user_id) AS users,
+                      SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END) AS failed
+               FROM audit_log
+               WHERE timestamp >= ? AND action = 'mcp.tool_call'
+               GROUP BY client ORDER BY n DESC, client LIMIT ?""",
+            [cutoff, limit],
+        ).fetchall()
+        return [
+            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)} for r in rows
+        ]
+
     def summary_dau(self, start_date: date) -> dict[date, int]:
         """DAU map: day → distinct active users, for days >= start_date."""
         rows = self.conn.execute(

@@ -309,6 +309,17 @@
   backdrop-filter: blur(8px);
 }
 
+.artifact-card__hosting {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.artifact-card__hosting > svg {
+  flex: none;
+}
+
 .artifact-card__meta {
   display: flex;
   flex-wrap: nowrap;
@@ -474,8 +485,17 @@
 }
 
 @media (hover: none) {
-  .card-control {
+  .card-control:not(.card-control--select) {
     opacity: 1;
+  }
+
+  .card-control--select {
+    pointer-events: none;
+  }
+
+  [data-selecting] > .card-control--select,
+  .artifact-card[data-selecting] .card-control--select {
+    pointer-events: auto;
   }
 }
 

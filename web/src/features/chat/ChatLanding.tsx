@@ -1,120 +1,111 @@
-import { Button } from '@keboola/design'
-import { ArrowUpRight, Link2, Moon, Sun } from '@keboola/design/icons'
+import { ArrowUpRight, Link2 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AppLink } from '../../patterns/AppLink'
-import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
-import { RecordTitle } from '../../patterns/RecordTitle'
+import { LandingPage } from '../../patterns/LandingPage'
+import { Note } from '../../patterns/Note'
+import { PageTitledContext, useListTitleTag } from '../../patterns/PaneHost'
 import { ResourceChip } from '../../patterns/ResourceChip'
 import { ReachLineView } from './ReachLineView'
 import type { LandingView } from './useLanding'
 
+const BARE_COLUMN = { maxWidth: 784, marginBlock: 'auto' }
+const LEAD =
+  'tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-2 tw:text-center tw:text-sm tw:text-muted-foreground'
+
 export const ChatLanding = ({
   view,
-  brand,
-  branded,
-  brandMark,
   agentId,
   picker,
   composer,
   starters,
+  recent,
+  described = false,
   bare = false,
 }: {
   view: LandingView
-  brand: string
-  branded: boolean
-  brandMark: string | null
   agentId: string | null
   picker: ReactNode
   composer: ReactNode
   starters: ReactNode
+  recent?: ReactNode
+  described?: boolean
   bare?: boolean
 }) => {
-  const TimeIcon = view.greeting.night ? Moon : Sun
-  return (
-    <section
-      aria-label="Start a conversation"
-      className={
-        bare
-          ? 'chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center'
-          : 'chat-gutter tw:mx-auto tw:grid tw:w-full tw:flex-1 tw:gap-3 tw:px-4 tw:py-8 tw:text-center'
-      }
-      style={
-        bare
-          ? { maxWidth: 784, marginBlock: 'auto' }
-          : { maxWidth: 784, gridTemplateRows: '1fr auto 1fr' }
-      }
-    >
-      {!bare && (
-        <div className="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:self-end">
-          <p className="tw:m-0 tw:flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-muted-foreground">
-            <TimeIcon aria-hidden size={15} />
-            {view.greeting.text}
-          </p>
-          {branded && !agentId ? (
-            <LogoOrMonogram name={brand} src={brandMark} seed={brand} size={88} />
-          ) : (
-            <AgentAvatar
-              seed={agentId ?? 'default'}
-              size={88}
-              kind={agentId ? 'named' : 'default'}
-              track
-            />
-          )}
-          {!view.setup && (
-            <>
-              {picker}
-              <p className="tw:m-0 tw:max-w-prose tw:text-sm tw:text-muted-foreground">
-                {view.description}
-              </p>
-              <ReachLineView line={view.reach} />
-            </>
-          )}
-          {!view.setup && view.skills.names.length > 0 && (
-            <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-1.5 tw:text-sm tw:text-muted-foreground">
-              <span>Skills</span>
-              {view.skills.names.map((name) => (
-                <ResourceChip key={name} kind="skill" name={name} size="sm" />
-              ))}
-              {view.skills.more > 0 && <span>+{view.skills.more}</span>}
-            </div>
-          )}
-          {view.setup && (
-            <>
-              <RecordTitle className="chat-landing__title tw:m-0 tw:text-3xl tw:font-semibold">
-                {view.setup.heading}
-              </RecordTitle>
-              <p className="tw:m-0 tw:max-w-prose tw:text-base tw:text-muted-foreground">
-                {view.setup.lede}
-              </p>
-              <Button asChild>
-                <AppLink href={view.setup.action.href}>{view.setup.action.label}</AppLink>
-              </Button>
-            </>
-          )}
-          {view.trust && <p className="tw:m-0 tw:max-w-prose tw:text-sm">{view.trust}</p>}
-          {view.lede && <p className="tw:m-0 tw:max-w-prose tw:text-sm">{view.lede}</p>}
-          {view.composerNote && (
-            <div className="tw:flex tw:justify-center tw:pb-2">
-              <ReachLineView line={view.composerNote} />
-            </div>
-          )}
-        </div>
-      )}
-      <div className="tw:w-full tw:pt-3 tw:text-left">{composer}</div>
-      <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:self-start">
-        {starters}
-        {!bare && view.offerTools && (
-          <AppLink
-            href="/home#connect"
-            className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-sm tw:text-primary"
-          >
-            <Link2 aria-hidden size={14} />
-            Use this same knowledge in Claude Code, Cursor or your terminal
-            <ArrowUpRight aria-hidden size={13} />
-          </AppLink>
+  const titleTag = useListTitleTag()
+  if (bare)
+    return (
+      <section
+        aria-label="Start a conversation"
+        className="chat-gutter tw:mx-auto tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3 tw:px-4 tw:py-8 tw:text-center"
+        style={BARE_COLUMN}
+      >
+        <div className="tw:w-full tw:pt-3 tw:text-left">{composer}</div>
+        <div className="tw:flex tw:w-full tw:flex-col tw:items-center tw:gap-3">{starters}</div>
+      </section>
+    )
+  const introduced = agentId || picker || described || view.skills.names.length > 0 || view.trust
+  const lead = introduced ? (
+    <PageTitledContext.Provider value>
+      <div className={LEAD}>
+        {agentId && <AgentAvatar seed={agentId} size={40} kind="named" track />}
+        {picker}
+        {(agentId || described) && <p className="tw:m-0 tw:max-w-prose">{view.description}</p>}
+        {agentId && view.reach.kind !== 'none' && <ReachLineView line={view.reach} />}
+        {view.skills.names.length > 0 && (
+          <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-1.5">
+            <span>Skills</span>
+            {view.skills.names.map((name) => (
+              <ResourceChip key={name} kind="skill" name={name} size="sm" />
+            ))}
+            {view.skills.more > 0 && <span>+{view.skills.more}</span>}
+          </div>
         )}
+        {view.trust && <p className="tw:m-0 tw:max-w-prose">{view.trust}</p>}
       </div>
-    </section>
+    </PageTitledContext.Provider>
+  ) : undefined
+  return (
+    <div className="chat-gutter tw:w-full tw:overflow-x-clip tw:px-4 tw:pt-4">
+      <LandingPage
+        narrow
+        title={view.greeting.text}
+        titleTag={titleTag}
+        lead={lead}
+        hero={
+          <div className="ask-bar">
+            <div className="tw:text-left">{composer}</div>
+            {view.setup && (
+              <Note
+                tone="neutral"
+                heading={view.setup.heading}
+                actions={[{ label: view.setup.action.label, href: view.setup.action.href }]}
+              >
+                {view.setup.lede}
+              </Note>
+            )}
+            {view.composerNote && (
+              <div className="tw:flex tw:justify-center">
+                <ReachLineView line={view.composerNote} />
+              </div>
+            )}
+            {view.lede && <p className={`${LEAD} tw:m-0`}>{view.lede}</p>}
+            {starters}
+            {view.offerTools && (
+              <AppLink
+                href="/home#connect"
+                className="tw:inline-flex tw:items-center tw:justify-center tw:gap-1.5 tw:text-sm tw:text-primary"
+              >
+                <Link2 aria-hidden size={14} />
+                Use this same knowledge in Claude Code, Cursor or your terminal
+                <ArrowUpRight aria-hidden size={13} />
+              </AppLink>
+            )}
+          </div>
+        }
+      >
+        {recent}
+      </LandingPage>
+    </div>
   )
 }

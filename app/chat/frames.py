@@ -36,6 +36,7 @@ class ReadyFrame(_Stamped):
     turn_in_flight: bool | None = None
     heartbeat: bool | None = None
     steering_supported: bool | None = None
+    computer_starting: bool | None = None
 
 
 class AdmissionReadyFrame(_Frame):
@@ -100,6 +101,7 @@ class UserMessageNackFrame(_Frame):
     type: Literal["user_message_nack"]
     reason: str
     client_msg_id: str | None = None
+    message: str | None = None
 
 
 class SteerResultFrame(_TurnStamped):
@@ -313,6 +315,7 @@ class ApprovalRequestFrame(_TurnStamped):
     request_id: str
     tool: str
     command: str
+    command_cut: bool | None = None
     reason: str
     timeout_seconds: int
     plan: str | None = None
@@ -397,6 +400,14 @@ class StandingInstructionFrame(_TurnStamped):
     changes: list[StandingInstructionChange]
 
 
+class ComputerFallbackFrame(_Stamped):
+    """This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do."""
+
+    type: Literal["computer_fallback"]
+    reason: str
+    message: str
+
+
 class ContextClearedFrame(_Stamped):
     """``/clear`` restarted the agent's context; ``message_id`` is the stored divider."""
 
@@ -439,13 +450,20 @@ ServerFrame = Annotated[
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame,
+    | ContextClearedFrame
+    | ComputerFallbackFrame,
     Field(discriminator="type"),
 ]
 
 
 class ArtifactAttachment(_Frame):
     ref: str
+
+
+class WorkingCopy(_Frame):
+    artifact_id: str = Field(min_length=1, max_length=64)
+    base_version: int = Field(ge=1)
+    yaml: str = Field(min_length=1, max_length=262144)
 
 
 class UserMsgFrame(_Frame):
@@ -457,6 +475,7 @@ class UserMsgFrame(_Frame):
     artifacts: list[ArtifactAttachment] | None = None
     selection: dict[str, JsonValue] | None = None
     about: dict[str, JsonValue] | None = None
+    working_copy: WorkingCopy | None = None
     admission_protocol: Literal[1] | SkipJsonSchema[None] = None
 
     @field_validator("admission_protocol", mode="before")

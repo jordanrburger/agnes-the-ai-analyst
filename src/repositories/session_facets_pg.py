@@ -27,8 +27,14 @@ from src.models.rbac import User
 from src.models.session_facets import SessionFacet
 from src.models.session_taxonomy import SessionTaxonomyNode
 from src.models.session_topics import SessionTopic, SessionTopicAssignment
-from src.repositories.session_taxonomy_pg import CURRENT_SIGNAL_SQL, not_private_sql, started_by_sql
+from src.repositories.session_taxonomy_pg import (
+    CURRENT_SIGNAL_SQL,
+    not_private_only_sql,
+    not_private_sql,
+    started_by_sql,
+)
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
+from src.session_telemetry.clients import STORED_CLIENTS
 
 _DELETE_CHUNK = 1000
 
@@ -440,6 +446,18 @@ class SessionFacetsPgRepository:
         with self._engine.connect() as conn:
             return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
+    def final_answers(self, thread_ids: list[str], *, chars: int) -> dict[str, str]:
+        wanted = list(dict.fromkeys(t for t in thread_ids if t))
+        if not wanted:
+            return {}
+        stmt = sa.text(
+            "SELECT ids.sid, LEFT(m.content, :chars) FROM unnest(CAST(:ids AS text[])) AS ids(sid) "
+            "JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND role = 'assistant' "
+            "AND content IS NOT NULL AND TRIM(content) <> '' ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+        )
+        with self._engine.connect() as conn:
+            return {sid: text or "" for sid, text in conn.execute(stmt, {"ids": wanted, "chars": int(chars)})}
+
     def get_cache_keys(self, source: str, thread_ids: list[str]) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for the given threads of one corpus.
 
@@ -687,6 +705,67 @@ class SessionFacetsPgRepository:
                     }
                     for r in conn.execute(by_agent)
                 ],
+            }
+
+    def _history_terms(self, since: datetime | None, until: datetime) -> list[Any]:
+        table = SessionFacet.__table__
+        terms = [
+            table.c.conversation_start.isnot(None),
+            table.c.conversation_start < until,
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        ]
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        return terms
+
+    def first_conversation_start(self) -> datetime | None:
+        table = SessionFacet.__table__
+        stmt = sa.select(sa.func.min(table.c.conversation_start)).where(
+            table.c.conversation_start.isnot(None),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            _not_private(),
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
+    def adoption(self, *, since: datetime | None, until: datetime) -> dict[str, int]:
+        table = SessionFacet.__table__
+        stmt = sa.select(
+            sa.func.count().label("conversations"),
+            sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+            sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+        ).where(*self._history_terms(since, until))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).one()
+        return {"conversations": int(row.conversations), "people": int(row.people), "succeeded": int(row.succeeded)}
+
+    def weekly_history(self, *, since: datetime, until: datetime) -> dict[int, dict[str, int]]:
+        table = SessionFacet.__table__
+        bucket = sa.cast(
+            sa.func.floor(sa.extract("epoch", table.c.conversation_start - sa.literal(since)) / 604800),
+            sa.Integer,
+        ).label("bucket")
+        stmt = (
+            sa.select(
+                bucket,
+                sa.func.count().label("conversations"),
+                sa.func.count(sa.distinct(table.c.user_id)).label("people"),
+                sa.func.count().filter(table.c.task_succeeded.is_(True)).label("succeeded"),
+            )
+            .where(*self._history_terms(since, until))
+            .group_by(bucket)
+        )
+        with self._engine.connect() as conn:
+            return {
+                int(r.bucket): {
+                    "conversations": int(r.conversations),
+                    "people": int(r.people),
+                    "succeeded": int(r.succeeded),
+                }
+                for r in conn.execute(stmt)
             }
 
     def daily_trend(
@@ -963,6 +1042,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[Any]:
         """The WHERE terms shared by `list_facets` and `count_facets`.
 
@@ -970,7 +1050,9 @@ class SessionFacetsPgRepository:
         rows is worse than one with no count at all.
         """
         table = SessionFacet.__table__
-        terms: list[Any] = [_not_private()]
+        terms: list[Any] = [
+            sa.text(not_private_only_sql(SessionFacet.__tablename__)) if include_held else _not_private()
+        ]
         if thread_id:
             terms.append(table.c.thread_id == thread_id)
         terms.extend(_audience_terms(started_by, user_id, agent_id))
@@ -1049,6 +1131,7 @@ class SessionFacetsPgRepository:
         signal: str | None = None,
         memory_reached: bool = False,
         correct_refusal: bool | None = None,
+        include_held: bool = False,
     ) -> list[dict[str, Any]]:
         """One page of rows, newest conversation first.
 
@@ -1085,6 +1168,7 @@ class SessionFacetsPgRepository:
             signal=signal,
             memory_reached=memory_reached,
             correct_refusal=correct_refusal,
+            include_held=include_held,
         ):
             stmt = stmt.where(term)
         stmt = (
@@ -1331,7 +1415,7 @@ class SessionFacetsPgRepository:
             )
 
     def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
-        params = {"before": before, "limit": limit, "after": after, "clients": ["claude_code", "codex"]}
+        params = {"before": before, "limit": limit, "after": after, "clients": list(STORED_CLIENTS)}
         with self._engine.connect() as conn:
             return list(conn.execute(_ORPHANED_ANALYST_THREADS, params).scalars())
 

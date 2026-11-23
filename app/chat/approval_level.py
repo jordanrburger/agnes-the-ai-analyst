@@ -86,6 +86,10 @@ def _everyone_names() -> set[str]:
     return names
 
 
+def is_everyone_target(ref: Any) -> bool:
+    return isinstance(ref, str) and ref.strip().casefold() in _everyone_names()
+
+
 def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().casefold() in ("true", "1", "yes", "on")
@@ -297,6 +301,7 @@ __all__ = [
     "first_party_name",
     "frame_arguments",
     "is_critical",
+    "is_everyone_target",
     "is_human_turn",
     "raises",
     "opens_sharing",

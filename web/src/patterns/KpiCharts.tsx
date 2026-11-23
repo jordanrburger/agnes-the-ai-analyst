@@ -1,17 +1,37 @@
-import { ChartPanel, StatCard, StatCardGrid } from '@keboola/design'
-import {
-  AreaChart,
-  BarChart,
-  LineChart,
-  type ChartDatum,
-  type ChartSeries,
-} from '@keboola/design/charts'
-import { useId, type ReactNode } from 'react'
+import { ButtonInline, ChartPanel, StatCard, StatCardGrid } from '@keboola/design'
+import type { ChartDatum, ChartSeries } from '@keboola/design/charts'
+import { CatchBoundary } from '@tanstack/react-router'
+import { lazy, Suspense, useId, type CSSProperties, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { useLookNext } from './look'
 import { MetricCard, MetricCardGrid } from './MetricCard'
 import { StateView } from './StateView'
 import './patterns.css'
+
+const loadCharts = () => import('@keboola/design/charts')
+const AreaChart = lazy(() => loadCharts().then(({ AreaChart }) => ({ default: AreaChart })))
+const BarChart = lazy(() => loadCharts().then(({ BarChart }) => ({ default: BarChart })))
+const LineChart = lazy(() => loadCharts().then(({ LineChart }) => ({ default: LineChart })))
+const chartResetKey = () => 'chart'
+const SPARK_HEIGHT = 72
+
+function SparkPlaceholder() {
+  return <div aria-hidden="true" className="kpi-spark-placeholder" />
+}
+
+function ChartLoadFailed() {
+  return (
+    <StateView
+      state="failed"
+      message="Could not load the chart."
+      action={
+        <ButtonInline type="button" onClick={() => window.location.reload()}>
+          Reload page
+        </ButtonInline>
+      }
+    />
+  )
+}
 
 export interface KpiTile {
   label: string
@@ -103,16 +123,20 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
             {tile.footnote ? <StatCard.Footnote>{tile.footnote}</StatCard.Footnote> : null}
             {tile.spark ? (
               <div className="kpi-spark" aria-hidden="true" inert>
-                <AreaChart
-                  data={tile.spark.data}
-                  xKey={tile.spark.xKey}
-                  series={[{ dataKey: tile.spark.dataKey, name: tile.spark.name, color: 1 }]}
-                  height={72}
-                  showGrid={false}
-                  showYAxis={false}
-                  showLegend={false}
-                  showTooltip={false}
-                />
+                <CatchBoundary getResetKey={chartResetKey} errorComponent={SparkPlaceholder}>
+                  <Suspense fallback={<SparkPlaceholder />}>
+                    <AreaChart
+                      data={tile.spark.data}
+                      xKey={tile.spark.xKey}
+                      series={[{ dataKey: tile.spark.dataKey, name: tile.spark.name, color: 1 }]}
+                      height={SPARK_HEIGHT}
+                      showGrid={false}
+                      showYAxis={false}
+                      showLegend={false}
+                      showTooltip={false}
+                    />
+                  </Suspense>
+                </CatchBoundary>
               </div>
             ) : null}
           </StatCard>
@@ -176,15 +200,22 @@ export function Chart({
     'aria-labelledby': label ? undefined : labelledBy,
     'aria-describedby': descriptionId,
   }
+  const chartSize: CSSProperties = { minHeight: height }
   return (
     <>
-      {kind === 'bar' ? (
-        <BarChart {...chrome} stacked={stacked} />
-      ) : kind === 'area' ? (
-        <AreaChart {...chrome} stacked={stacked} />
-      ) : (
-        <LineChart {...chrome} />
-      )}
+      <div style={chartSize}>
+        <CatchBoundary getResetKey={chartResetKey} errorComponent={ChartLoadFailed}>
+          <Suspense fallback={<StateView state="loading" message="Loading chart…" />}>
+            {kind === 'bar' ? (
+              <BarChart {...chrome} stacked={stacked} />
+            ) : kind === 'area' ? (
+              <AreaChart {...chrome} stacked={stacked} />
+            ) : (
+              <LineChart {...chrome} />
+            )}
+          </Suspense>
+        </CatchBoundary>
+      </div>
       <p id={descriptionId} className="tw:sr-only">
         Chart values are available in the following data table.
       </p>

@@ -23,6 +23,13 @@ from src.session_analysis.agent_findings import (
     AgentFindingThresholds,
 )
 from src.session_analysis.naming import NamingPolicy
+from src.session_sensitivity.policy import ACTIONS as SENSITIVITY_ACTIONS
+from src.session_sensitivity.policy import AGGREGATES as SENSITIVITY_AGGREGATES
+from src.session_sensitivity.policy import DEFAULT_ACTIONS as SENSITIVITY_DEFAULT_ACTIONS
+from src.session_sensitivity.policy import DEFAULT_BUILTIN_CATEGORIES as SENSITIVITY_DEFAULT_CATEGORIES
+from src.session_sensitivity.policy import ERASE as SENSITIVITY_ERASE
+from src.session_sensitivity.policy import RESTRICT as SENSITIVITY_RESTRICT
+from src.session_sensitivity.policy import BuiltinCategory, SensitivityConfig
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
 
@@ -1353,6 +1360,12 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
+def get_agent_data_app_access_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_data_app_access"))
+
+
 def get_unsaved_changes_guard_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1395,10 +1408,10 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_new_version_notice_enabled() -> bool:
+def get_texting_style_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("new_version_notice"))
+    return bool(switch_value("texting_style"))
 
 
 def get_inline_agent_output_enabled() -> bool:
@@ -1541,12 +1554,6 @@ def get_agent_workflows_works() -> bool:
     from src.workflows import exposure
 
     return exposure.engine_on()
-
-
-def get_workflow_jira_actions_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_jira_actions"))
 
 
 def get_agnes_features_enabled() -> bool:
@@ -2002,6 +2009,13 @@ def get_instance_name() -> str:
     return _GENERIC_INSTANCE_NAME
 
 
+def instance_name_is_generic() -> bool:
+    """True when :func:`get_instance_name` would answer the vendor placeholder,
+    because neither ``instance.name`` nor a customized brand is set. The
+    signed-out pages then name the product instead of a deployment nobody named."""
+    return get_instance_name() == _GENERIC_INSTANCE_NAME
+
+
 def _configured_instance_name() -> str:
     """``instance.name`` as a stripped string, or ``""`` when unset.
 
@@ -2351,41 +2365,6 @@ def get_instance_support() -> str:
     return (raw or "").strip()
 
 
-def get_hidden_login_features() -> frozenset[str]:
-    """Stable keys of the ``/login`` feature cards to hide on this instance.
-
-    The ``/login`` left panel renders a fixed set of feature-card tiles, each
-    tagged with a stable key (``data``, ``marketplace``, ``mcp``, ``memory``,
-    ``anywhere``). Listing a key here drops that card — a generic,
-    per-deployment way to trim the landing chrome without forking the
-    template.
-
-    Resolution: ``AGNES_INSTANCE_HIDE_LOGIN_FEATURES`` env (comma-separated,
-    e.g. ``"mcp,memory"``) > ``instance.hide_login_features`` in instance.yaml
-    (a YAML list *or* a comma-separated string) > empty. Values are split on
-    commas, stripped, lowercased, de-duplicated, and empties dropped, yielding
-    a ``frozenset`` the template membership-tests against.
-
-    The empty default hides nothing — the shipped OSS renders every card, so
-    the concrete choice of what to hide stays a deployment-level decision and
-    the public repo stays vendor-neutral. Mirrors :func:`get_instance_overview`
-    in the env-overrides-yaml shape.
-    """
-    raw = os.environ.get("AGNES_INSTANCE_HIDE_LOGIN_FEATURES")
-    if raw is None:
-        raw = get_value("instance", "hide_login_features", default="")
-    # Accept a YAML list (``["mcp", "memory"]``) or a comma-separated string
-    # (``"mcp, memory"``) interchangeably — split every piece on commas so
-    # either form normalizes the same way.
-    if isinstance(raw, (list, tuple)):
-        tokens: list[str] = []
-        for item in raw:
-            tokens.extend(str(item).split(","))
-    else:
-        tokens = str(raw or "").split(",")
-    return frozenset(token.strip().lower() for token in tokens if token.strip())
-
-
 def get_ssrf_allowed_hosts() -> frozenset[str]:
     """Deployer-trusted hostnames exempt from the private/reserved-network
     SSRF guard in ``app.api.admin._validate_url_not_private``.
@@ -2410,8 +2389,7 @@ def get_ssrf_allowed_hosts() -> frozenset[str]:
     Resolution: ``AGNES_SSRF_ALLOWED_HOSTS`` env (comma-separated) >
     ``security.ssrf_allowed_hosts`` in instance.yaml (a YAML list *or* a
     comma-separated string) > empty. Hostnames are split on commas, stripped,
-    and lowercased. Mirrors :func:`get_hidden_login_features` in accepting
-    either form.
+    and lowercased.
     """
     raw = os.environ.get("AGNES_SSRF_ALLOWED_HOSTS")
     if raw is None:
@@ -3083,6 +3061,12 @@ def get_mcp_source_url_strict() -> bool:
     return feature_enabled("mcp", "source_url_strict", env_var="AGNES_MCP_SOURCE_URL_STRICT", default=False)
 
 
+def get_connect_page_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
+
+
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
@@ -3298,23 +3282,18 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
-def get_workflow_runs_retention_days() -> int | None:
-    """How many days to keep the detail of finished workflow runs before the daily
-    ``retention-prune`` sweep deletes them.
+WORKFLOW_RUNS_MIN_DAYS = 7
 
-    Reads ``retention.workflow_runs_days``. Unset (the default): runs of instance
-    workflows are kept 30 days and people's workflows forever. A set value applies
-    to every workflow; ``0`` keeps every run forever. Open runs, a workflow's newest
-    50 runs and runs something unresolved still points at are never pruned; the
-    ``workflow.run.finish`` audit record stays. Postgres-only.
-    """
+
+def get_workflow_runs_retention_days() -> int | None:
     val = get_value("retention", "workflow_runs_days", default=None)
     if val is None or val == "":
         return None
     try:
-        return max(int(val), 0)
+        days = int(val)
     except (TypeError, ValueError):
         return None
+    return 0 if days <= 0 else max(days, WORKFLOW_RUNS_MIN_DAYS)
 
 
 def get_artifact_visits_retention_days() -> int:
@@ -3744,6 +3723,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_comment_image_bytes": 10485760,
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
+    "draft_retention_days": 30,
+    "response_receipt_retention_days": 90,
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
@@ -4482,6 +4463,137 @@ def get_session_analysis_config() -> dict | None:
     }
 
 
+_SENSITIVITY_LEGACY_ACTIONS = {"restricted": SENSITIVITY_RESTRICT, "not_saved": SENSITIVITY_ERASE}
+_SENSITIVITY_DEFAULTS = SensitivityConfig()
+SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
+    ("http", "retries"): (_SENSITIVITY_DEFAULTS.http_retries, 0, 10),
+    ("erase_hold_days",): (_SENSITIVITY_DEFAULTS.erase_hold_days, 1, 3650),
+    ("triggers", "seal_chars"): (_SENSITIVITY_DEFAULTS.seal_chars, 1000, 200_000),
+    ("triggers", "tail_after_minutes"): (_SENSITIVITY_DEFAULTS.tail_after_minutes, 1, 10_080),
+    ("triggers", "quiet_minutes"): (_SENSITIVITY_DEFAULTS.quiet_minutes, 1, 10_080),
+    ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
+    ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
+    ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
+    ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
+}
+SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
+    ("http", "timeout_s"): (_SENSITIVITY_DEFAULTS.http_timeout_s, 1.0, 600.0),
+}
+SESSION_SENSITIVITY_THRESHOLD_BOUNDS = (0.0, 100.0)
+
+
+def _sensitivity_int(*keys: str) -> int:
+    default, lo, hi = SESSION_SENSITIVITY_INT_BOUNDS[keys]
+    return clamped_int(
+        get_value("session_analysis", "sensitivity", *keys, default=default), default=default, lo=lo, hi=hi
+    )
+
+
+def _sensitivity_action(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    action = _SENSITIVITY_LEGACY_ACTIONS.get(raw.strip(), raw.strip())
+    return action if action in SENSITIVITY_ACTIONS else None
+
+
+def _sensitivity_actions() -> dict[str, str]:
+    actions: dict[str, str] = dict(SENSITIVITY_DEFAULT_ACTIONS)
+    legacy = get_value("session_analysis", "sensitivity", "categories", default=None)
+    if isinstance(legacy, dict):
+        for name, entry in legacy.items():
+            action = _sensitivity_action(entry.get("action")) if isinstance(entry, dict) else None
+            if isinstance(name, str) and name.strip() and action:
+                actions[name.strip()] = action
+    raw = get_value("session_analysis", "sensitivity", "actions", default=None)
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            action = _sensitivity_action(value)
+            if isinstance(name, str) and name.strip() and action:
+                actions[name.strip()] = action
+    return actions
+
+
+def _sensitivity_builtin_categories() -> dict[str, BuiltinCategory]:
+    categories: dict[str, BuiltinCategory] = dict(SENSITIVITY_DEFAULT_CATEGORIES)
+    raw = get_value("session_analysis", "sensitivity", "builtin", "categories", default=None)
+    if not isinstance(raw, dict):
+        return categories
+    lo, hi = SESSION_SENSITIVITY_THRESHOLD_BOUNDS
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(entry, dict):
+            continue
+        key = name.strip()
+        base = categories.get(key)
+        question = entry.get("question")
+        question = question.strip() if isinstance(question, str) and question.strip() else None
+        if question is None and base is None:
+            continue
+        aggregate = entry.get("aggregate")
+        categories[key] = BuiltinCategory(
+            question=question or (base.question if base else ""),
+            threshold=_clamped_float(entry.get("threshold"), default=base.threshold if base else 50.0, lo=lo, hi=hi),
+            aggregate=aggregate if aggregate in SENSITIVITY_AGGREGATES else (base.aggregate if base else "max"),
+        )
+    return categories
+
+
+def get_session_sensitivity_config() -> SensitivityConfig | None:
+    """Resolved ``session_analysis.sensitivity`` block, or ``None`` when rating is off.
+
+    Off means the switch is off or session analysis itself is. A malformed
+    value keeps its shipped default, because a bad edit must not switch the
+    gate off. The retired ``categories.<name>.action`` and
+    ``not_saved_hold_days`` keys are still read where ``actions`` and
+    ``erase_hold_days`` are unset.
+    """
+    from app.switches import switch_value
+
+    if get_session_analysis_config() is None or not switch_value("session_sensitivity"):
+        return None
+    provider = str(get_value("session_analysis", "sensitivity", "provider", default="") or "").strip().lower()
+    url = str(get_value("session_analysis", "sensitivity", "http", "url", default="") or "").strip()
+    timeout_default, timeout_lo, timeout_hi = SESSION_SENSITIVITY_FLOAT_BOUNDS[("http", "timeout_s")]
+    return SensitivityConfig(
+        provider="http" if provider == "http" else "builtin",
+        http_url=url or None,
+        http_timeout_s=_clamped_float(
+            get_value("session_analysis", "sensitivity", "http", "timeout_s", default=timeout_default),
+            default=timeout_default,
+            lo=timeout_lo,
+            hi=timeout_hi,
+        ),
+        http_retries=_sensitivity_int("http", "retries"),
+        http_gzip=bool(switch_value("session_sensitivity_http_gzip")),
+        actions=_sensitivity_actions(),
+        erase_hold_days=get_session_sensitivity_hold_days(),
+        owner_reads_restricted=coerce_flag_value(
+            get_value(
+                "session_analysis",
+                "sensitivity",
+                "owner_reads_restricted",
+                default=_SENSITIVITY_DEFAULTS.owner_reads_restricted,
+            ),
+            _SENSITIVITY_DEFAULTS.owner_reads_restricted,
+        ),
+        seal_chars=_sensitivity_int("triggers", "seal_chars"),
+        tail_after_minutes=_sensitivity_int("triggers", "tail_after_minutes"),
+        quiet_minutes=_sensitivity_int("triggers", "quiet_minutes"),
+        min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
+        error_after_attempts=_sensitivity_int("error_after_attempts"),
+        concurrency=_sensitivity_int("concurrency"),
+        builtin_categories=_sensitivity_builtin_categories(),
+        builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
+    )
+
+
+def get_session_sensitivity_hold_days() -> int:
+    default, lo, hi = SESSION_SENSITIVITY_INT_BOUNDS[("erase_hold_days",)]
+    raw = get_value("session_analysis", "sensitivity", "erase_hold_days", default=None)
+    if raw is None:
+        raw = get_value("session_analysis", "sensitivity", "not_saved_hold_days", default=default)
+    return clamped_int(raw, default=default, lo=lo, hi=hi)
+
+
 APPROVAL_POLICIES = ("review", "auto")
 MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
@@ -4747,10 +4859,6 @@ SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
 
 def get_session_analysis_failure_issues_config() -> dict | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_failure_issues"):
         return None
     return {
         key: clamped_int(

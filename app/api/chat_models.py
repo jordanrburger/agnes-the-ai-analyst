@@ -52,6 +52,7 @@ class ToolsetSnapshotFields(BaseModel):
     tools_unavailable: list[ToolsetUnavailableTool] | None = None
     tools_limited: list[ToolsetLimitedTool] | None = None
     tools_hidden_unavailable: int | None = None
+    tools_scope: Literal["all", "selected"] | None = None
 
 
 class SessionSubject(BaseModel):
@@ -377,7 +378,7 @@ class SessionRuntimeUnavailableDetail(BaseModel):
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
 
     detail: SessionRuntimeUnavailableDetail
 
@@ -526,6 +527,10 @@ class AgentQuestionCard(BaseModel):
     answered: bool
     answered_late: bool
     for_owner: bool = False
+    why: str | None = Field(
+        default=None,
+        description="Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.",
+    )
     exchange: AgentExchangeCard | None = None
 
 
@@ -535,6 +540,11 @@ class AgentHandoffPermission(BaseModel):
     state: str
     from_agent: str
     to_agent: str
+    other_owner: str | None = None
+    from_agent_owner: str | None = None
+    from_agent_id: str | None = None
+    to_agent_id: str | None = None
+    goal: str | None = None
 
 
 class AgentHandoffChainAgent(BaseModel):
@@ -545,6 +555,13 @@ class AgentHandoffChainAgent(BaseModel):
     openable: bool
 
 
+class AgentHandoffChainStep(BaseModel):
+    """Where one handoff in a chain stands, by the agent it was handed to."""
+
+    to_agent_id: str | None = None
+    status: str
+
+
 class AgentHandoffChain(BaseModel):
     """The agents a piece of work passed through, in order, and where it stands."""
 
@@ -552,6 +569,7 @@ class AgentHandoffChain(BaseModel):
     agents: list[AgentHandoffChainAgent]
     status: str
     stoppable: bool
+    steps: list[AgentHandoffChainStep] = []
 
 
 class AgentHandoffCard(BaseModel):

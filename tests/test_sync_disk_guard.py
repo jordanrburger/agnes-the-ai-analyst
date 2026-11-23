@@ -106,8 +106,6 @@ def test_unreadable_disk_fails_open(monkeypatch, tmp_path):
     ("source_type", "path", "storage", "last", "output", "scratch", "concurrent"),
     [
         ("keboola", disk_guard.PATH_EXTENSION, 8 * GIB, 2 * GIB, 8 * GIB, 16 * GIB, False),
-        ("keboola", disk_guard.PATH_STORAGE_EXPORT, 0, 4 * GIB, 0, 0, False),
-        ("keboola", disk_guard.PATH_STORAGE_EXPORT, None, 4 * GIB, 4 * GIB, 1 * GIB, False),
         ("keboola", disk_guard.PATH_LEGACY_DOWNLOAD, 1 * GIB, None, 1 * GIB, 4 * GIB, True),
         ("keboola", disk_guard.PATH_MATERIALIZE, 99 * GIB, 2 * GIB, 2 * GIB, 5 * GIB, False),
         ("bigquery", disk_guard.PATH_MATERIALIZE, None, 4 * GIB, 4 * GIB, 1 * GIB, False),
@@ -131,7 +129,7 @@ def test_need_is_keyed_by_the_path_a_table_takes_and_unknown_is_zero(
 )
 def test_a_measured_scratch_peak_only_raises_the_estimate(last, peak, scratch):
     need = disk_guard.estimate_need_bytes(
-        "keboola", disk_guard.PATH_STORAGE_EXPORT, last_size_bytes=last, last_scratch_peak_bytes=peak
+        "bigquery", disk_guard.PATH_MATERIALIZE, last_size_bytes=last, last_scratch_peak_bytes=peak
     )
     assert need.scratch_bytes == scratch
 
@@ -308,19 +306,15 @@ def test_materialized_pass_waits_on_a_low_disk_and_an_explicit_trigger_still_che
 
 
 @pytest.mark.parametrize(
-    ("export", "row", "path"),
+    ("row", "path"),
     [
-        (True, {}, disk_guard.PATH_STORAGE_EXPORT),
-        (False, {}, disk_guard.PATH_EXTENSION),
-        (False, {"where_filters": [{"column": "a"}]}, disk_guard.PATH_LEGACY_DOWNLOAD),
-        (True, {"sync_strategy": "incremental"}, None),
-        (False, {"sync_strategy": "partitioned"}, None),
+        ({}, disk_guard.PATH_EXTENSION),
+        ({"where_filters": [{"column": "a"}]}, disk_guard.PATH_LEGACY_DOWNLOAD),
+        ({"sync_strategy": "incremental"}, None),
+        ({"sync_strategy": "partitioned"}, None),
     ],
 )
-def test_the_path_a_keboola_table_takes_follows_the_export_switch_filters_and_strategy(monkeypatch, export, row, path):
-    monkeypatch.setattr(
-        "app.switches.switch_value", lambda name, *a, **kw: export if name == "keboola_export_full_refresh" else False
-    )
+def test_the_path_a_keboola_table_takes_follows_filters_and_strategy(row, path):
     assert sync_api._keboola_local_path(row) == path
 
 

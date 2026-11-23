@@ -1,4 +1,3 @@
-import { Button } from '@keboola/design'
 import { FileTextIcon, FolderIcon, StickyNoteIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -226,11 +225,7 @@ function SpaceMapDialog({
       size="wide"
       title={`Map of ${map.root.title}`}
       onDismiss={onClose}
-      actions={
-        <Button variant="invisible" onClick={onClose}>
-          Close
-        </Button>
-      }
+      actions={null}
     >
       <>
         {map.partial ? (

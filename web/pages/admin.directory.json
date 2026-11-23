@@ -1,0 +1,15 @@
+{
+  "path": "/admin/directory",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Directory",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "directory",
+    "section_tabs": true
+  },
+  "gate": {}
+}

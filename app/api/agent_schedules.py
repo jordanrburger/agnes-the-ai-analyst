@@ -840,11 +840,15 @@ def _own_zone(owner_user_id: str, override: str | None) -> tuple[str, Any]:
     return name, zone_of(name)
 
 
-def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
-    from src.agent_tasks.when import schedule_to_local
+def shown_local(row: dict[str, Any], zone: Any, now: datetime) -> str:
+    from src.agent_tasks.when import schedule_between, zone_of
 
+    return schedule_between(row["schedule"], zone_of(row.get("timezone")), zone, now)
+
+
+def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime) -> dict[str, Any]:
     out = _serialize(row)
-    out["schedule_local"] = schedule_to_local(row["schedule"], zone, now)
+    out["schedule_local"] = shown_local(row, zone, now)
     out["schedule_local_label"] = describe_schedule(out["schedule_local"]).replace(" UTC", f" {zone_name}")
     out["timezone"] = zone_name
     return out
@@ -889,9 +893,7 @@ def set_own_schedule(
     existing = repo.get_by_name(agent["id"], name)
     if existing is None:
         schedule_id = str(uuid.uuid4())
-        _create_own_routine(
-            agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled
-        )
+        _create_own_routine(agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled)
     else:
         schedule_id = existing["id"]
         try:
@@ -903,7 +905,9 @@ def set_own_schedule(
                 enabled=payload.enabled,
             )
         except ScheduleConflict as exc:
-            raise _err(409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry") from exc
+            raise _err(
+                409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry"
+            ) from exc
     row = repo.get(schedule_id)
     if row is None:
         raise _err(409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry")
@@ -917,15 +921,18 @@ def set_own_schedule(
     return {**_own_serialize(row, zone_name, zone, now), "created": existing is None}
 
 
-@own_router.delete("/{name}", status_code=204)
+@own_router.delete("/{name}", status_code=204, responses={202: {"model": AgentSettingsChangeOut}})
 def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
+    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run). With `settings_follow_approval_level` on, an owner who approves every change gets `202` with a settings-change proposal instead, and nothing is deleted until they confirm it."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_schedules_repo()
     row = repo.get_by_name(agent["id"], (name or "").strip())
     if row is None:
         raise _err(404, "schedule_not_found", "Schedule not found")
+    proposal = _own_delete_proposal(principal[0], agent, owner_id, row["name"])
+    if proposal is not None:
+        return proposal
     try:
         repo.delete(row["id"])
     except ScheduleConflict as exc:
@@ -986,6 +993,21 @@ def _own_schedule_proposal(
     return None if view is None else JSONResponse(status_code=202, content=view)
 
 
+def _own_delete_proposal(session_id: str, agent: dict[str, Any], owner_id: str, name: str) -> JSONResponse | None:
+    from app.api.agent_settings_changes import own_setup_proposal
+    from app.api.agent_settings_level import enabled as follows_level
+
+    if not follows_level():
+        return None
+    rows = [
+        {"name": r["name"], "schedule": r["schedule"], "prompt": r["prompt"], "enabled": bool(r["enabled"])}
+        for r in agent_schedules_repo().list_for_agent(agent["id"])
+        if r["name"] != name
+    ]
+    view = own_setup_proposal(session_id, agent, owner_id, {"schedules": rows})
+    return None if view is None else JSONResponse(status_code=202, content=view)
+
+
 def require_live_chat(session_id: str) -> None:
     from src.agent_runs import UNATTENDED_TRIGGER_KINDS
 
@@ -1000,7 +1022,9 @@ def require_live_chat(session_id: str) -> None:
         )
 
 
-def _create_own_routine(agent_id: str, schedule_id: str, name: str, *, schedule: str, prompt: str, enabled: bool) -> None:
+def _create_own_routine(
+    agent_id: str, schedule_id: str, name: str, *, schedule: str, prompt: str, enabled: bool
+) -> None:
     try:
         outcome = agent_schedules_repo().create_within_cap(
             MAX_SCHEDULES_PER_AGENT,

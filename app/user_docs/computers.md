@@ -36,6 +36,8 @@ When the agent needs your hands, for a sign-in, a code sent to your phone or a c
 
 To limit which sites the browser may open, list them: `agnes computer sites <computer> example.com app.example.com`. Other sites are refused. `agnes computer sites <computer>` shows the list and `--clear` allows any site again. A change applies to conversations that start afterwards. The computer's page lists them under **Allowed sites**, where you can add and remove them too. With saved logins on, the browser can also reach {{ brand }} itself, which its sign-in helper talks to. This limits the browser only, not the agent's other tools: the shell and Docker in the computer reach the internet through the host, and the sandbox's list of allowed hosts for commands does not apply inside a computer.
 
+Where your administrator has turned on links for refused sites, an agent whose browser is refused a site that is not on the list tells you which site it was and gives you a link. The link opens the computer in [Computers](/computers) with **Add an allowed site** filled in with that site; check that it is a site you want the browser to open and choose **Add site**. Nothing is added until you do, and agents still cannot change the list themselves. A site you add applies to conversations that start afterwards, so start a new conversation and ask again.
+
 If the computer was made from an out-of-date image, it has no browser: the computer's page and the agent panel say **This computer has no browser**, and the agent is told it has none. {{ brand }} builds a new image on the host; once it is ready, restart the computer (**Reset** keeps your files and logins).
 
 ## Saved logins
@@ -66,15 +68,13 @@ The sites you sign in to on **Your screen** reach your agents. **Take control** 
 
 ## Your agents' computers
 
-Each of your agents gets its own computer the first time it needs one, named after the agent, and keeps it: what one agent installs or leaves running does not get in the way of another. **My computer** stays yours, for conversations that are not with one of your agents; your default agent works on **My computer** too. The agent's computer appears on [Computers](/computers) next to yours. From the command line, `agnes agent computer <agent>` shows it, `agnes agent computer start <agent>` and `agnes agent computer hibernate <agent>` wake it or put it to sleep, and `agnes agent computer assign <agent> --computer <id>` (or `--own`, `--none`) chooses it.
-
-When you already have as many computers as your admin allows, or the host that runs computers is short of space, a new agent works on **My computer** instead.
-
-To let several agents work on one computer, assign them to it. In a chat you can ask the agent to use another computer of yours, its own again, or none; the change is made at once and the chat shows it with **Undo**, like any other change to an agent's settings. With no computer assigned, the agent gets its own again on its next run.
+Your agents share your computer, **My computer**: every agent you own works on it unless you give it another one, and it is created the first time one of them needs it. Your default agent and conversations without an agent use it too. From the command line, `agnes agent computer <agent>` shows the computer an agent works on, `agnes agent computer start <agent>` and `agnes agent computer hibernate <agent>` wake it or put it to sleep, and `agnes agent computer assign <agent> --computer <id>` (or `--own`, `--none`) chooses it.
 
 ## More computers and assigning agents
 
-You can have more than one computer, up to the limit your admin sets. Choose **New computer** and give it a name.
+By default you have one computer. Your admin can let you have more, for example so that an agent that reaches sensitive sign-ins or files works apart from the others. When you are at your limit, **New computer**, **+ New computer for this agent** and asking an agent in a chat to get its own computer are refused with a message that says so; your agents keep sharing the computer you have. If you already had more computers than the limit, you keep them all and they keep working; you just cannot add another.
+
+To give an agent a computer of its own, choose **+ New computer for this agent** in the agent's panel, or `agnes agent computer assign <agent> --own`; it is named after the agent. In a chat you can ask the agent to use another computer of yours, its own, or none; the change is made at once and the chat shows it with **Undo**, like any other change to an agent's settings. With no computer assigned, the agent works on **My computer** again.
 
 To assign agents on the Computers page, open the computer, **Agents**, **Assign…** and pick the agents; an agent's page shows **Runs on** with the computer's name and a link to change it. From the command line: `agnes computer assign <agent> --computer <id>`. You can assign only agents you own, and only to your own computers. Scheduled runs of an assigned agent execute on that computer too.
 
@@ -92,7 +92,7 @@ An admin can set the instance to delete computers that stay asleep for a number 
 
 ## When the computer is unavailable
 
-If the computer cannot be reached, for instance because the host that runs computers is down or full, a conversation does not fail. It runs in a temporary sandbox instead, and the first reply starts with this notice: "Your computer is unavailable right now, so this conversation runs in a temporary sandbox without its files and services." Nothing from that conversation is kept on the computer; start the conversation again once the computer is back.
+If the computer cannot start, a conversation does not fail. It runs in a temporary sandbox instead, without the computer's files, and the chat says why and what to do, for example: "The host that runs computers is already running as many as it allows, so this conversation runs in a temporary sandbox without the computer's files. Start a new conversation once one of them has gone to sleep, or ask an admin to raise the limit." Other reasons are a host that cannot be reached, a computer that did not get ready in time, or one that failed to start. The conversation keeps working in that sandbox for now, and nothing from it is kept on the computer; to work on the computer, start a new conversation once it can start. While a conversation really waits for its computer, the chat shows **Starting your computer…**.
 
 ## Teach a task
 

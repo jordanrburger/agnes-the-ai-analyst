@@ -92,6 +92,7 @@ class Ctx:
     request: Request | None
     reveals: list[dict[str, Any]] = field(default_factory=list)
     template: dict[str, Any] = field(default_factory=dict)
+    admin: bool = False
 
 
 @dataclass(frozen=True)
@@ -734,7 +735,6 @@ SETTINGS: dict[str, Setting] = {
         read=_artifact_read,
         plan=_artifact_plan,
         apply=_artifact_apply,
-        available=_voice_enabled,
         show=_artifact_show,
     ),
     "channels_allowed": Setting(

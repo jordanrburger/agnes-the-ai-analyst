@@ -27,7 +27,8 @@ export function ArtifactQuickLook({
 }) {
   const title = row.title || 'Untitled artifact'
   const version = row.head_version ?? null
-  const when = row.updated_at ? formatTimestamp(row.updated_at, { mode: 'relative' }) : ''
+  const edited = row.effective_updated_at ?? row.updated_at
+  const when = edited ? formatTimestamp(edited, { mode: 'relative' }) : ''
   const meta = [ownerName(row, me), when && `updated ${when}`, version && `v${version}`]
     .filter(Boolean)
     .join(' · ')

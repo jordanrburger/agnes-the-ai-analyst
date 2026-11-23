@@ -26,6 +26,34 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('says the computer is starting only while the server says so, and tells a fallback', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(starting.computerStarting).toBe(true)
+    expect(
+      run([frame({ type: 'ready', steering_supported: true })], starting).computerStarting,
+    ).toBe(false)
+    const fellBack = run(
+      [
+        frame({
+          type: 'computer_fallback',
+          reason: 'computer_capacity',
+          message: 'The host that runs computers is already running as many as it allows.',
+        }),
+      ],
+      starting,
+    )
+    expect(fellBack.computerStarting).toBe(false)
+    expect(notices(fellBack)).toEqual([
+      expect.objectContaining({
+        tone: 'warn',
+        text: 'The host that runs computers is already running as many as it allows.',
+      }),
+    ])
+  })
+
   it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
     const state = run([
       { type: 'send', clientMsgId: 'q1', text: 'First question', at: 'now' },

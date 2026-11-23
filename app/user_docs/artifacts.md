@@ -612,9 +612,10 @@ reference index; it does not claim to include links written inside Pages.
 
 ### Spaces in the Artifacts list
 
-Spaces sit in the [Artifacts](/artifacts) list next to everything else. A
-space's cover shows a small stack of the first artifacts in it, and its row
-says how many of its artifacts you can open. An artifact's row names the
+Spaces appear first in the default [Artifacts](/artifacts) list. A
+space's cover shows a small stack of the first artifacts in it, each with its
+own cover when it has one you may see, and its row says how many of its
+artifacts you can open. An artifact's row names the
 spaces it sits in.
 
 Pick **Kind: Space** in the filter to see only spaces, or **In space** to see
@@ -626,8 +627,7 @@ several artifacts are selected, a space that holds only some of them shows a
 dash; click it to put all of them in, again to take them all out. Each row
 says what saving will do, the button names the change, and the confirmation
 offers **Undo**. **New space** at the bottom names a new space; it is made
-when you save. Adding or removing never changes who can open an artifact. If
-you can't edit any space, the action isn't shown.
+when you save. Adding or removing never changes who can open an artifact.
 
 ### Publishing a space homepage
 
@@ -801,11 +801,53 @@ Only the owner can share, make the link public, set a password or
 add directly can be notified — by email, or in their linked Slack or
 Telegram, or in Google Chat — when your instance has those set up.
 
+### The readable link
+
+Once an artifact has its first published version, it also gets a **readable
+link** on {{ brand }}'s own address, made of four random English words, for
+example `https://<your {{ brand }} address>/a/brisk-otter-lunar-plaza`. The
+words have nothing to do with the title, so the address says nothing about
+what is inside; a renamed artifact keeps its words. The address you already
+know, `https://<reader address>/p/<share id>`, keeps working.
+
+- Someone signed in who can open the artifact lands in the artifact viewer.
+- Anyone else continues to the reader link, where the usual checks decide:
+  sign-in, a request for access, a guest invitation or the password.
+- Typing matters: capital letters are fine, any other change (a typo, a space,
+  another kind of dash, a missing word) shows "This link does not exist", and
+  {{ brand }} never suggests a near match.
+- The `agnes artifact` commands and the artifact tools an agent uses take the
+  whole link or just its four words (`brisk-otter-lunar-plaza`).
+- A link opened very often from one address or one account slows down: after
+  100 opens, one more every two seconds, and a burst beyond that gets "Try again
+  in a moment".
+- Add `?lang=en` (any language code) to the readable link or the reader link to
+  open a document written in two languages in that language.
+
+Share messages (email, Slack, Telegram, Google Chat), watch digests and webhooks
+send the readable link. **Copy link** in the artifact viewer, the Artifacts
+list and the Share dialog copies it together with the title: pasted into a
+calendar invite, a document, an email, Slack or Notion it shows as the title
+linked to the address, and where only plain text fits (an address bar,
+WhatsApp, a terminal) the bare address is pasted. Copy link in the reader's
+menu copies the address. Before the first published version Copy link copies
+the reader link.
+Links to a page, a version, a comment or a passage keep the reader link. The
+command line and agents print it as the artifact's link (`share_url`); agents
+also get it with the title as a Markdown link.
+
+**Rotate the link** gives the artifact new words together with a new reader
+link: the old words show "This link does not exist" from then on and are never
+given to any artifact again. An artifact in the bin answers "does not exist"
+on both links; restoring it brings its words back. Deleting it for good
+retires them. Handing an artifact over to a new owner keeps its words, and an
+imported artifact gets words of its own.
+
 ### Cover image and link previews
 
 Every artifact has a **cover image**. When you share a public link in
 Facebook, LinkedIn, Slack or Teams, that image, the title and the summary are
-what the link shows. The cover comes from one of three places, in this order:
+what the link shows. The cover comes from one of four places, in this order:
 
 1. **author** — an image an Editor uploaded.
 2. **extracted** — the image the document itself names for link previews
@@ -816,10 +858,21 @@ what the link shows. The cover comes from one of three places, in this order:
    uses a picture of the top of your document, laid out on a narrow page so the
    text stays readable at link-preview size; a document whose top part holds a
    table with more than six columns gets no such picture.
-3. **generated** — a card {{ brand }} draws from the title, summary, owner and
+3. **rendered** — a screenshot {{ brand }} takes in the background, usually
+   within a minute of publishing, of a version that has neither of the above.
+   It is never taken when readers see their own data (`viewer`), when the
+   artifact reads live data from tools, shared data from a table whose access
+   rule depends on the time, or has a password; setting a password
+   or switching to `viewer` later deletes these screenshots. Someone who may
+   not see the artifact's shared data sees the generated card instead, and a
+   public link shows the screenshot of shared data only when you allowed a
+   public data snapshot. Until a new version's screenshot is ready the card
+   keeps the previous one, unless the new version changed its queries.
+4. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 
-Every cover is shown at 1200 by 630 pixels. Upload PNG, JPEG, WebP or GIF
+Every cover is shown at 1200 by 630 pixels; a screenshot Agnes took is 1200 by
+900 (4:3), the shape of a card. Upload PNG, JPEG, WebP or GIF
 files of about 2 MB at most. Setting or clearing a cover does not publish a new
 version. Library tiles show the same image.
 
@@ -841,8 +894,20 @@ document, so check it before you make a link public.
 Or ask your agent: "use this image as the cover of my artifact". Clearing an
 uploaded cover hands over to the extracted or generated one.
 
+Cards in the Artifacts grid and on a space's home show a small copy of the
+cover, made when the cover changes. A blurred preview shows first and the
+picture follows. The grid fetches pictures only for the cards on your screen
+and the next row, and the rest as you scroll. Reloading the page reuses the pictures your browser already
+has, so the grid fills in faster. An artifact without an uploaded or extracted
+cover keeps its page sheet. Older artifacts get their small copies in the
+background over the next minutes after an update.
+
 Only a public link without a password shows a preview. A link that needs
-sign-in or a password shows none. A preview that Facebook, Slack, LinkedIn or
+sign-in or a password shows none. The readable link shows the same preview for
+such a public artifact; for every other artifact, and for a public link that
+has ended or an instance that does not allow outside access, it shows a plain
+{{ brand }} card that says "Open in {{ brand }}", without the title, the summary
+or the owner. A preview that Facebook, Slack, LinkedIn or
 another service has already copied cannot be retracted by {{ brand }}; those
 services refresh it on their own schedule, so choose the cover before you make
 a link public.
@@ -874,12 +939,14 @@ asked, their message and when. **Approve as Reader** gives them Reader access;
 
 Where the Share dialog is turned on, you choose the role instead: Reader,
 Commenter or Editor, then **Share**. You can also answer straight from the
-request email: **Share as Reader**, **Share as Commenter**, **Share as Editor**
-and **Decline** each open the request in {{ brand }} with that choice made, and
-one more click shares or declines. Nothing changes until you click, so a link
+request email: **Share as Reader**, **Decline**, and the **Commenter** and
+**Editor** links under them each open the request in {{ brand }} with that choice
+made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
 request was already answered, the page says how. If you change the artifact's sharing so the
-person can already open it, the request closes by itself. Admins see and can
+person can already open it, the request closes by itself. Opening the artifact
+to everyone or making it public counts too: a request email you received
+earlier then opens a page saying the person already had access. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
 From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
 
@@ -959,7 +1026,11 @@ comment, whatever its status. Your status and order choices are remembered in
 your browser for every artifact you review.
 
 Click a passage comment in the side panel to scroll the document to the
-quoted passage; its highlight flashes briefly so you can spot it.
+quoted passage; its highlight flashes briefly so you can spot it. In a
+document that carries two languages and shows one at a time, a comment made
+on the hidden language highlights the same passage in the language you are
+reading. In the artifact viewer the comment's card also says which version it
+was made on, for example *on the English version*.
 
 When the list has comments from at least two people, the **Filter and
 sort comments** menu has a *People* field; click into it and the list of
@@ -1554,7 +1625,10 @@ read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
 A query can also name a certified query by its slug, with fixed parameters.
-It needs a current certification to publish, and its number is marked
+It needs a current certification to publish. A certified query that reads
+inputs from MCP tools cannot be used in an artifact yet: publishing it answers
+`certified_query_inputs_not_supported`, so use a certified query without
+inputs. Its number is marked
 *verified* only while that certification stands and its daily check passes.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
@@ -1895,6 +1969,12 @@ another channel leaves the default as it is, and **Make default** on your
 watches page changes it. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
+Your agent's answer reaches you in your Inbox, or in Telegram, Slack or Google
+Chat once {{ brand }} can reach you there; a choice you can't pick yet says what
+to do. A channel that keeps failing pauses itself, and the watches page shows
+the last error, such as the HTTP status a URL answered; a redirect counts as a
+failure.
+
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
 `X-…` header). The watches page shows the header's name, never its value. You
@@ -1951,7 +2031,7 @@ depth**. Readers see the notice "Reads, time and scroll depth are recorded".
   change it and a forwarded link carries the same label, so two people can share
   one label. Do not put an email address in it. Build a link with
   `agnes artifact utm-link <id> --content acme-jana`, or ask your agent. In the
-  web, use **Create UTM link** in Access analytics.
+  web, use **Tracked links** in Access analytics.
 - A visit is one load: a reload or another Page is another visit, and the label
   follows links to the same artifact's Pages.
 - A visit ends 15 minutes after the last report. A load with no input, such as a
@@ -2021,7 +2101,17 @@ for access, or that the artifact is in the trash. The panel button opens the
 panel on the right, next to the artifact (on a smaller screen the left menu
 folds while it is open), with four tabs: **Comments** (narrow them with the filter
 button), **Versions** (with **Compare**), **Decisions** and **Details**
-(summary, related artifacts, facts and your tags). **Settings…** opens one
+(summary, related artifacts, facts and your tags). In **Comments** the box
+for a new comment sits at the top. While the tab is open, selecting text in
+the artifact puts it straight into that box; if you have already started
+writing, your comment stays on its passage and **Move it there** moves it to
+the new selection. The filter button narrows comments by status and by the
+people taking part, and the display button orders them. The default is
+document order: comments on the whole page first, then passage comments in the
+order their highlights appear, then comments whose passage isn't on the version
+you're reading. Newest first and oldest first are the other choices. Clicking a
+highlight in the artifact scrolls the panel to its comment, and **Reply** works
+on resolved and dismissed comments too. **Settings…** opens one
 sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
 live data, who opened it and notifications; each change applies as soon as
 you make it, with no Save button.
@@ -2155,7 +2245,10 @@ way the search ran in a `search:` line above `source: server`, and `--json --env
 carries it as `search_mode`, `reranked` and `partial`.
 
 On the web list, a search ranked this way says so above the results: **Ranked by
-meaning**, or, when the search fell back to matching words, **Ranked by words
+meaning**, with what the search did beside it (how many vectors it compared and how
+fast, left out on an instance with fewer than 100 sections, and how many top results a
+second AI model re-read) and **How it worked** for the
+steps, or, when the search fell back to matching words, **Ranked by words
 only** with a note that this search did not use meaning ranking. A result whose
 best match is inside the document names the section under the title (with the
 Page's name first when the match is on a Page), followed by the start of that
@@ -2254,6 +2347,11 @@ copies any of the four. In the command line the Knowledge map is
 - **Present** shows an artifact as slides — choose *Present as slides* in the
   document menu. A deck that runs its own slide controls opens as its
   author built it, and *Present as slides* still works.
+- **On a phone**, a deck of fixed-size slides shows each slide whole, scaled
+  to fit. Held upright, the deck becomes a scrollable stack of full-width
+  slides, with a short hint to turn the phone; the arrows and the slide list
+  scroll to a slide, and the counter follows as you scroll. Turned sideways,
+  it shows one slide at a time.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not

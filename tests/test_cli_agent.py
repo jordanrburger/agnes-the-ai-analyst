@@ -782,3 +782,43 @@ class TestAgentComputer:
         assert m.call_args.kwargs["json"] == {"computer": "own"}
         assert "Research works on computer c1." in result.output
         assert refused.exit_code == 2
+
+
+class TestUpdatePlace:
+    def test_place_options_send_only_what_was_given(self):
+        listed = _resp(200, {"data": [_AGENT_ROW], "has_more": False, "next_cursor": None})
+        with (
+            patch("cli.commands.agent.api_get", return_value=listed),
+            patch("cli.commands.agent.api_put", return_value=_resp(200, _AGENT_ROW)) as m,
+        ):
+            placed = runner.invoke(
+                app,
+                [
+                    "agent",
+                    "update",
+                    "research",
+                    "--unit",
+                    " Finance / Treasury ",
+                    "--backup",
+                    "u_2",
+                    "--leads-unit",
+                    "Desk",
+                ],
+            )
+            assert placed.exit_code == 0, placed.output
+            assert m.call_args.args[0] == "/api/v1/agents/ag_1"
+            assert m.call_args.kwargs["json"] == {
+                "unit_path": ["Finance", "Treasury"],
+                "backup_user_id": "u_2",
+                "leads_unit": "Desk",
+            }
+            moved = runner.invoke(app, ["agent", "update", "research", "--parent-agent", "Lead", "--clear-backup"])
+            assert moved.exit_code == 0, moved.output
+            assert m.call_args.kwargs["json"] == {"parent_agent_id": "Lead", "backup_user_id": None}
+            cleared = runner.invoke(app, ["agent", "update", "research", "--clear-parent-agent", "--clear-unit"])
+            assert m.call_args.kwargs["json"] == {"parent_agent_id": None, "unit_path": None}
+            assert cleared.exit_code == 0, cleared.output
+            calls = m.call_count
+            both = runner.invoke(app, ["agent", "update", "research", "--unit", "Finance", "--clear-unit"])
+            empty = runner.invoke(app, ["agent", "update", "research", "--unit", " / "])
+        assert (both.exit_code, empty.exit_code, m.call_count) == (2, 2, calls)

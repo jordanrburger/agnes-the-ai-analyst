@@ -74,7 +74,9 @@ Mint a token with **Mint token** on the account's page or its row on
 [People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
 signed-in session, never with another token. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
-stops every token it holds at once.
+stops every token it holds at once. A token's name is plain text of at most
+200 characters: line breaks, tabs and invisible formatting characters are
+refused.
 
 A token lasts 90 days unless you set an expiry when you mint it (at most a
 year). Change the 90 days for every new token with **Service account token
@@ -95,6 +97,14 @@ groups are granted.
 - `read:data` reads data: queries, the catalog, table schemas and samples,
   downloads, metrics and the glossary. Nothing else, not even its own
   account details.
+- `directory-import:<source>` lets a job refresh one directory source, for
+  example `directory-import:hr`, through `PUT /api/directory/sources/hr` and
+  that source's absences through `PUT /api/directory/sources/hr/absences`, and
+  nothing else (see [Admin guide: the
+  directory](/documentation/admin-directory#refresh-from-a-job)). You can mint
+  it from the CLI or the API (`--scope directory-import:hr`); the Mint token
+  dialog offers only `read:data`. The import is planned and applied in one
+  step and the directory's guards apply to it.
 - `write:own-groups` lets a job create owned groups and change the ones its
   account owns: members and deletion.
 - `read:user-lookup` lets a job find the user id of a person by exact id,
@@ -104,7 +114,7 @@ groups are granted.
 - `write:access-policies` lets a job replace the access policy of the tables
   you allowed it to write.
 
-You cannot mint the last four yourself. They are [job rights](#job-rights):
+You cannot mint the last four listed here yourself. They are [job rights](#job-rights):
 {{ brand }} puts them only on the token of one job run.
 
 In the **Mint token** dialog, **Only read data** is ticked, so a new token
@@ -130,6 +140,11 @@ owner leaves. Only an admin binds an app or moves it back to its owner or to
 each viewer. `agnes admin service-account show` lists the apps that run as an
 account.
 
+Such an app is a service app: lists mark it **Service app** with the account's
+name, and only an admin shares it with a group or with everyone, after
+confirming that everyone in that group will see what the account may see.
+Binding an app that is already shared asks for the same confirmation.
+
 Deactivating the account revokes the tokens of every app that runs as it, so
 those apps stop reading data. The Deactivate and Delete dialogs name those
 apps before you confirm. Turning the account back on does not restore
@@ -152,6 +167,8 @@ Tick **Job rights** when you create the account or with **Edit** on its page:
   in their inbox about a problem the job cannot fix itself. New problems in
   one report share one post to the instance alert webhook, even when earlier
   problems remain open. Repeating or closing a problem sends no further post.
+  A post the webhook does not take is tried again for about two hours, unless
+  its problems are closed by then.
 - **Write access policies** (`write:access-policies`): replace the access
   policy of the tables you allowed the account to write, with the same checks
   as your own edit: the table must not be distributed, the policy needs a note,

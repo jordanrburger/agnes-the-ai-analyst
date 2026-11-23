@@ -102,7 +102,7 @@ export function QueryCostSection({ api, app }: { api: ApiClient; app: DataAppDet
   )
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div className="tw:grid tw:gap-4">
       <TimeRange label="Query cost period" value={period} options={PERIODS} onChange={setPeriod} />
       {report}
     </div>

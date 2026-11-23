@@ -140,7 +140,12 @@ def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = Fals
                 continue
             seen.add(token)
             checked += 1
-            target = repo.get(token) if kind == "id" else repo.get_by_share_id(token)
+            if kind == "id":
+                target = repo.get(token)
+            elif kind == "words":
+                target = repo.get_by_link_words(token)
+            else:
+                target = repo.get_by_share_id(token)
             if target is not None and target["id"] not in found:
                 found.append(target["id"])
     return found
@@ -416,7 +421,10 @@ def run_index_job(payload: dict) -> dict:
         return run_backfill(svc)
     artifact_id = payload.get("artifact_id")
     if artifact_id:
-        return {"status": index_artifact(svc, str(artifact_id))}
+        status = index_artifact(svc, str(artifact_id))
+        if status == "indexed" and semantic_indexing() is not None:
+            enqueue_index()
+        return {"status": status}
     attempted: set[str] = set()
     errors = 0
     indexed = 0
@@ -442,12 +450,22 @@ def run_index_job(payload: dict) -> dict:
         errors += section_errors
         indexed += sectioned
         if not sectioned:
+            _detect_templates(config)
             return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     elif exhausted:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     if indexed:
         enqueue_index(continuation=True)
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
+
+
+def _detect_templates(config: EmbeddingsConfig) -> None:
+    from src.artifacts import templates
+
+    try:
+        templates.detect(config)
+    except Exception:
+        log.exception("artifacts: template detection failed")
 
 
 def enqueue_page_index(artifact_id: str) -> None:

@@ -399,7 +399,7 @@ describe('DataPackageDetail — Sharing section', () => {
   it('renders one share row per group, with its member count and tier', async () => {
     mount(PATH, ok(overview()))
     const row = (await screen.findByText('Finance')).closest('.apd-share-row') as HTMLElement
-    expect(within(row).getByText('4 members · gets it automatically')).toBeInTheDocument()
+    expect(within(row).getByText('4 members · Automatic')).toBeInTheDocument()
   })
 
   it('renders an Everyone grant as the whole company, not a member count', async () => {
@@ -421,7 +421,7 @@ describe('DataPackageDetail — Sharing section', () => {
       ),
     )
     const row = (await screen.findByText('Everyone')).closest('.apd-share-row') as HTMLElement
-    expect(row).toHaveTextContent('the whole company — every account · can add it themselves')
+    expect(row).toHaveTextContent('the whole company — every account · Optional')
     expect(row.querySelector('.apd-ava')).toHaveClass('is-everyone')
   })
 

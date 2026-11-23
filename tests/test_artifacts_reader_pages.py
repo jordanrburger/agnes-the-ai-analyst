@@ -373,9 +373,26 @@ class El {
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
   removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter((x) => x !== f); }
   focus() { document.activeElement = this; }
+  canvasBox() {
+    const base = this.rect || [0, 0, 100, 20];
+    const zoom = parseFloat(this.style.getPropertyValue("zoom") || "1");
+    const set = parseFloat(this.style.getPropertyValue("width"));
+    const width = (isNaN(set) ? base[2] : set) * zoom;
+    return { width, height: (width * 9) / 16 };
+  }
   getBoundingClientRect() {
     const base = this.rect || [0, 0, 100, 20];
     let left = base[0], top = base[1], width = base[2], height = base[3];
+    if (cfg.flow && this.classList.contains("slide")) {
+      const box = this.canvasBox();
+      width = box.width; height = box.height;
+      left = Math.max(0, (cfg.viewport[0] - width) / 2);
+      const slides = this.parentNode.childNodes.filter((n) => n.nodeType === 1 && n.classList.contains("slide"));
+      top = base[1];
+      for (const prior of slides.slice(0, slides.indexOf(this))) {
+        if (!(html.classList.contains("agnes-presenting") && prior.hasAttribute("data-agnes-slide-hidden"))) { top += prior.canvasBox().height + 16; }
+      }
+    }
     measures.push({
       id: this.attrs.id || null,
       presenting: html.classList.contains("agnes-presenting"),
@@ -385,8 +402,9 @@ class El {
     const authorWins = this.style.getPropertyValue("transform") && this.style.getPropertyPriority("transform") !== "important";
     if (this.hasAttribute("data-agnes-slide-scale") && !cfg.scaleBlocked && !authorWins) {
       const s = parseFloat(this.style.getPropertyValue("--agnes-present-scale") || "1");
-      left += parseFloat(this.style.getPropertyValue("--agnes-present-tx") || "0");
-      top += parseFloat(this.style.getPropertyValue("--agnes-present-ty") || "0");
+      const zoomed = cfg.flow ? parseFloat(this.style.getPropertyValue("zoom") || "1") : 1;
+      left += parseFloat(this.style.getPropertyValue("--agnes-present-tx") || "0") * zoomed;
+      top += parseFloat(this.style.getPropertyValue("--agnes-present-ty") || "0") * zoomed;
       width *= s; height *= s;
     }
     top -= window.scrollY; left -= window.scrollX;
@@ -446,6 +464,18 @@ if (cfg.ownEngine) {
     return { display: hidden ? "none" : "block" };
   };
 }
+if (cfg.zoom) {
+  window.CSS = { supports: (prop) => prop === "zoom" };
+}
+if (cfg.canvas) {
+  window.getComputedStyle = (el) => ({
+    display: "block",
+    aspectRatio: el.classList.contains("slide") || el.tagName === "IMG" ? "16 / 9" : "auto",
+    maxWidth: cfg.maxWidth || "none",
+    overflowX: "visible",
+    overflowY: "visible",
+  });
+}
 const docState = cfg.historyState === undefined ? null : cfg.historyState;
 global.history = {
   state: docState,
@@ -472,6 +502,7 @@ function snapshot() {
       scale: d.style.getPropertyValue("--agnes-present-scale") || null,
       tx: d.style.getPropertyValue("--agnes-present-tx") || null,
       ty: d.style.getPropertyValue("--agnes-present-ty") || null,
+      ...(cfg.flow && d.classList.contains("slide") ? { box: (({ left, top, right, bottom }) => [left, top, right, bottom].map(Math.round))(d.getBoundingClientRect()) } : {}),
     };
   });
   return {
@@ -479,6 +510,7 @@ function snapshot() {
     scrolling: html.classList.contains("agnes-present-scroll"),
     htmlClass: html.getAttribute("class"),
     counter: counter ? counter.textContent : null,
+    hint: !!body.descendants().find((d) => d.className === "agnes-present-hint"),
     chromeHidden: chrome ? chrome.hidden : null,
     focused: document.activeElement && document.activeElement !== body ? document.activeElement.textContent : null,
     hidden: html.querySelectorAll("[data-agnes-slide-hidden]").map(describe),
@@ -1072,6 +1104,97 @@ def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
         body, steps=[("style", "s1", "transform", "rotate(5deg)"), ("click", "Exit")], hash="#present"
     )
     assert "transform: rotate(5deg);" in changed["fitted"]["s1"]["style"]
+
+
+def test_present_fits_a_whole_canvas_slide_on_a_turned_phone_and_restores_it_on_exit():
+    deck = _slides("s1", "s2", rect=[8, 28, 744, 360])
+    presenting, left = _present(
+        deck, steps=[("click", "Exit")], viewport=(760, 390), hash="#present", canvas=True, zoom=True, flow=True
+    )
+    x0, y0, x1, y1 = presenting["fitted"]["s1"]["box"]
+    assert 0 <= x0 and x1 <= 760 and 0 <= y0 and y1 <= 390
+    assert abs((x0 + x1) / 2 - 380) <= 1
+    assert x1 - x0 > 600
+    assert presenting["scrolling"] is False
+    assert left["fitted"]["s1"]["style"] is None
+    assert left["fitted"]["s1"]["scaled"] is False
+
+
+def test_present_leaves_a_slide_wider_than_the_screen_to_the_regular_fit():
+    (snap,) = _present(
+        _slides("s1", "s2", rect=[0, 0, 1920, 1080]), viewport=(390, 760), hash="#present", canvas=True, zoom=True
+    )
+    assert "width" not in (snap["fitted"]["s1"]["style"] or "")
+    assert snap["fitted"]["s1"]["scale"] is not None
+
+
+def test_present_keeps_a_report_with_a_wide_figure_at_its_own_width_on_a_phone():
+    body = [
+        {"tag": "h2", "id": "h-a", "kids": [{"text": "A"}], "rect": [8, 0, 374, 40]},
+        {"tag": "img", "id": "fig", "rect": [8, 40, 374, 210]},
+        {"tag": "p", "id": "p-a", "kids": [{"text": "a"}], "rect": [8, 250, 374, 200]},
+        {"tag": "h2", "id": "h-b", "kids": [{"text": "B"}]},
+    ]
+    (snap,) = _present(body, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
+    assert all("width" not in (snap["fitted"][i]["style"] or "") for i in ("h-a", "fig", "p-a"))
+
+
+def test_present_lays_a_canvas_slide_out_at_the_authors_max_width_when_it_has_one():
+    (snap,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 374, 210]),
+        viewport=(390, 760),
+        hash="#present",
+        canvas=True,
+        zoom=True,
+        flow=True,
+        maxWidth="960px",
+    )
+    assert "width: 960px !important" in snap["fitted"]["s1"]["style"]
+
+
+def test_present_stacks_a_canvas_deck_into_a_reading_view_on_an_upright_phone():
+    deck = _slides("s1", "s2", "s3", rect=[8, 28, 374, 210])
+    entered, moved, left = _present(
+        deck,
+        steps=[("click", "\u203a"), ("click", "Exit")],
+        viewport=(390, 760),
+        hash="#present",
+        canvas=True,
+        zoom=True,
+        flow=True,
+    )
+    assert entered["hidden"] == []
+    assert entered["scrolling"] is True
+    assert entered["hint"] is True
+    boxes = [entered["fitted"][slide]["box"] for slide in ("s1", "s2", "s3")]
+    for x0, _, x1, _ in boxes:
+        assert 0 <= x0 and x1 <= 390 and x1 - x0 >= 360
+    assert all(boxes[i][1] >= boxes[i - 1][3] for i in (1, 2))
+    assert moved["counter"] == "2 / 3"
+    assert moved["hash"] == "#present=2"
+    assert left["hint"] is False
+    assert left["htmlClass"] is None
+    assert all(left["fitted"][slide]["style"] is None for slide in ("s1", "s2", "s3"))
+
+
+def test_present_keeps_one_slide_at_a_time_for_a_turned_phone_a_horizontal_deck_or_no_zoom():
+    (landscape,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 744, 360]), viewport=(760, 390), hash="#present", canvas=True, zoom=True
+    )
+    assert landscape["hidden"] == ["s2"]
+    assert landscape["hint"] is False
+
+    row = [
+        {"tag": "section", "id": "s1", "cls": "slide", "kids": [{"text": "s1"}], "rect": [8, 28, 374, 210]},
+        {"tag": "section", "id": "s2", "cls": "slide", "kids": [{"text": "s2"}], "rect": [390, 28, 374, 210]},
+    ]
+    (horizontal,) = _present(row, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
+    assert horizontal["hidden"] == ["s2"]
+
+    (no_zoom,) = _present(_slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True)
+    assert no_zoom["hidden"] == ["s2"]
+    assert no_zoom["hint"] is False
+    assert "width" not in (no_zoom["fitted"]["s1"]["style"] or "")
 
 
 def test_present_fit_scrolls_when_the_scale_did_not_take_effect():

@@ -24,7 +24,7 @@ def confirm_instance_admin_in(conn: Connection, owner_user_id: str | None, actor
     if agnes is None:
         raise NotEligible("only the workflow's owner can do this")
     if not is_user_admin(actor_user_id):
-        raise NotEligible("only an admin operates an instance workflow")
+        raise NotEligible("only an admin operates a service workflow")
 
 
 def _row(mapping: Any) -> dict[str, Any] | None:

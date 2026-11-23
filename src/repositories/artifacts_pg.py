@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import time
+import unicodedata
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids, original_dates
+from src.artifacts import ids, link_words, original_dates
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
@@ -39,6 +40,7 @@ from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
 from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
+from src.repositories.artifact_previews_pg import rendered_lateral
 
 _PUB_COLS_BASE = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
@@ -48,10 +50,13 @@ _PUB_COLS_BASE = (
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, open_as, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, live_cursors, cover_key, cover_sha256, cover_updated_at, "
-    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, created_at, updated_at"
+    "original_created_at, original_updated_at, last_edited_at, origin, imported_from, content_kind, link_words, "
+    "created_at, updated_at"
 )
 
-_PUB_COLS = f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}"
+_PUB_COLS = (
+    f"{_PUB_COLS_BASE}, {_ends.ended_columns('id')}, {original_dates.CONTENT_EDITED_ROW_SQL} AS content_edited_at"
+)
 
 _REFERENCED_KEYS_SQL = (
     "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
@@ -64,7 +69,8 @@ _REFERENCED_KEYS_SQL = (
     "UNION SELECT html_key AS k FROM artifact_page_versions "
     "UNION SELECT source_key AS k FROM artifact_page_versions "
     "UNION SELECT object_key AS k FROM artifact_data_snapshots "
-    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready')"
+    "UNION SELECT object_key AS k FROM artifact_assets WHERE state IN ('pending', 'ready') "
+    "UNION SELECT cover_key AS k FROM artifact_previews WHERE status = 'done' AND cover_key IS NOT NULL"
 )
 
 _IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
@@ -147,17 +153,19 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: Sort keys of :meth:`ArtifactsPgRepository.list_view`. ``opens`` sorts on
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
-_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance")
+_LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
+_IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
 def _list_sort(sort: str) -> str:
-    updated = original_dates.updated_sql()
+    updated = original_dates.content_updated_sql()
     return {
         "updated": f"{updated} DESC",
         "created": f"{original_dates.created_sql()} DESC",
         "title": "lower(p.title) ASC",
         "opens": f"opens_total DESC NULLS LAST, {updated} DESC",
         "relevance": f"search_rank DESC, {updated} DESC",
+        "spaces_first": f"{_IS_SPACE} DESC, {updated} DESC",
     }[sort]
 
 
@@ -194,6 +202,24 @@ class ReservationLost(LookupError):
 def _escape_like(value: str) -> str:
     """Make ``value`` a literal inside an ``ILIKE ... ESCAPE '\\'`` pattern."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _fold(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch))
+
+
+def _accent_map() -> tuple[str, str]:
+    letters = [(ch, _fold(ch)) for ch in map(chr, range(0xC0, 0x250))]
+    folded = [(ch, base) for ch, base in letters if len(base) == 1 and base != ch]
+    return "".join(ch for ch, _ in folded), "".join(base for _, base in folded)
+
+
+_ACCENTED, _UNACCENTED = _accent_map()
+_FOLD_TABLE = str.maketrans(_ACCENTED, _UNACCENTED)
+
+
+def _folded(column: str) -> str:
+    return f"translate({column}, :acc, :unacc)"
 
 
 #: Ordering for "the strongest level these groups give me".
@@ -254,6 +280,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: searches. ``head_version`` is NULL on an artifact with no live version, and
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
+_RENDERED_JOIN = rendered_lateral("p")
 
 _TITLE_MATCH_RANK = 100
 
@@ -484,6 +511,163 @@ def _semantic_entries(rows: Any) -> list[dict[str, Any]]:
     return sorted(by_id.values(), key=lambda e: (-e["similarity"], e["id"]))
 
 
+_ITERATIVE_SCAN_VERSION = (0, 8, 0)
+
+
+def _version_tuple(text: str | None) -> tuple[int, ...]:
+    parts = []
+    for part in (text or "").split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def _supports_iterative_scan(conn: Connection) -> bool:
+    version = conn.execute(sa.text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
+    return _version_tuple(version) >= _ITERATIVE_SCAN_VERSION
+
+
+_NEARBY_JOINS = f"""
+      JOIN artifacts p ON p.id = s.artifact_id
+      LEFT JOIN users u ON u.id = p.owner_user_id
+      {_HEAD_VERSION_JOIN}
+      LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
+"""
+
+
+def _nearby_queries(dims: int) -> str:
+    return (
+        f"SELECT q.i, CAST(q.v AS vector({dims})) AS v FROM unnest(CAST(:qi AS int[]), CAST(:qv AS text[])) AS q(i, v)"
+    )
+
+
+def _nearby_live(where: str, pages: bool) -> str:
+    return (
+        f"{where} AND p.status <> 'trashed' AND s.version_number = p.head_version "
+        f"AND s.model_fingerprint = :fp AND s.embedding IS NOT NULL AND s.text <> '' AND {_page_rows_sql(pages)} "
+        "AND NOT (CAST(:skip_templates AS boolean) AND s.template)"
+    )
+
+
+def _nearby_ann_sql(where: str, dims: int, pages: bool) -> str:
+    return f"""
+        WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
+        s AS MATERIALIZED (
+          SELECT q.i, n.*
+            FROM q CROSS JOIN LATERAL (
+              SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint,
+                     1 - (s.embedding::vector({dims}) <=> q.v) AS sim
+                FROM artifact_search_sections s
+               WHERE vector_dims(s.embedding) = {dims} AND s.artifact_id <> :source
+                 AND NOT (CAST(:skip_templates AS boolean) AND s.template)
+               ORDER BY s.embedding::vector({dims}) <=> q.v
+               LIMIT :ann
+            ) n
+        )
+        SELECT s.i, s.artifact_id, s.page_id, s.sim,
+               COALESCE(s.version_number = p.head_version AND s.model_fingerprint = :fp
+                        AND {_page_rows_sql(pages)}, FALSE) AS usable,
+               CAST(NULL AS bigint) AS listed
+          FROM s
+          {_NEARBY_JOINS}
+         WHERE {where} AND p.status <> 'trashed' AND p.id <> :source
+        UNION ALL
+        SELECT q.i, CAST(NULL AS varchar), CAST(NULL AS varchar), CAST(NULL AS float8), FALSE, count(s.i)
+          FROM q LEFT JOIN s ON s.i = q.i
+         GROUP BY q.i
+    """
+
+
+def _nearby_memory_sql(where: str, pages: bool) -> str:
+    return f"""
+        WITH v AS MATERIALIZED (
+          SELECT * FROM unnest(CAST(:v_i AS int[]), CAST(:v_artifact AS varchar[]), CAST(:v_page AS varchar[]),
+                               CAST(:v_ordinal AS bigint[]), CAST(:v_version AS bigint[]),
+                               CAST(:v_generation AS bigint[]), CAST(:v_sim AS float8[]))
+                 AS v(i, artifact_id, page_id, ordinal, version_number, generation, sim)
+        )
+        SELECT v.i, v.artifact_id, v.page_id, v.sim,
+               COALESCE(s.artifact_id IS NOT NULL AND s.version_number = p.head_version
+                        AND s.model_fingerprint = :fp AND {_page_rows_sql(pages)}, FALSE) AS usable
+          FROM v
+          JOIN artifacts p ON p.id = v.artifact_id
+          LEFT JOIN users u ON u.id = p.owner_user_id
+          {_HEAD_VERSION_JOIN}
+          LEFT JOIN artifact_search_sections s
+            ON s.artifact_id = v.artifact_id AND s.page_id = v.page_id AND s.ordinal = v.ordinal
+           AND s.version_number = v.version_number AND s.generation = v.generation
+          LEFT JOIN artifact_pages ap ON ap.id = v.page_id AND ap.artifact_id = v.artifact_id AND ap.kind = 'page'
+         WHERE {where} AND p.status <> 'trashed' AND p.id <> :source
+           AND NOT (CAST(:skip_templates AS boolean) AND COALESCE(s.template, FALSE))
+    """
+
+
+def _nearby_pool_sql(page_level: bool) -> str:
+    pool = "SELECT * FROM unnest(CAST(:pool_artifact AS varchar[]), CAST(:pool_page AS varchar[])) AS c(artifact_id, page_id)"
+    match = "c.artifact_id = s.artifact_id" + (" AND c.page_id = s.page_id" if page_level else "")
+    return f"EXISTS (SELECT 1 FROM ({pool}) c WHERE {match})"
+
+
+def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool) -> str:
+    group = "s.artifact_id, s.page_id" if page_level else "s.artifact_id"
+    return f"""
+        WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
+        t AS MATERIALIZED (
+          SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.version_number, s.page_version, s.generation,
+                 s.embedding::vector({dims}) AS embedding, count(*) OVER (PARTITION BY {group}) AS total
+            FROM artifact_search_sections s
+            {_NEARBY_JOINS}
+           WHERE {_nearby_pool_sql(page_level)} AND p.id <> :source AND vector_dims(s.embedding) = {dims}
+             AND {_nearby_live(where, pages)}
+        )
+        SELECT q.i, t.artifact_id, t.page_id, t.ordinal, t.heading_path, t.version_number, t.page_version,
+               t.generation, t.total, d.sim
+          FROM t CROSS JOIN q
+          CROSS JOIN LATERAL (
+            SELECT 1 - (t.embedding <=> q.v) AS sim
+          ) d
+         WHERE d.sim >= :threshold
+    """
+
+
+def _nearby_valid_sql(where: str, pages: bool) -> str:
+    return f"""
+        WITH v AS MATERIALIZED (
+          SELECT * FROM unnest(CAST(:v_artifact AS varchar[]), CAST(:v_page AS varchar[]),
+                               CAST(:v_ordinal AS bigint[]), CAST(:v_generation AS bigint[]))
+                 AS v(artifact_id, page_id, ordinal, generation)
+        )
+        SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.version_number, s.page_version, s.generation
+          FROM v
+          JOIN artifact_search_sections s
+            ON s.artifact_id = v.artifact_id AND s.page_id = v.page_id AND s.ordinal = v.ordinal
+           AND s.generation = v.generation
+          {_NEARBY_JOINS}
+         WHERE p.id <> :source AND {_nearby_live(where, pages)}
+    """
+
+
+def _nearby_hydrate_sql(where: str, pages: bool) -> str:
+    return f"""
+        WITH v AS MATERIALIZED (
+          SELECT * FROM unnest(CAST(:v_artifact AS varchar[]), CAST(:v_page AS varchar[]),
+                               CAST(:v_ordinal AS bigint[]), CAST(:v_version AS bigint[]),
+                               CAST(:v_page_version AS bigint[]), CAST(:v_generation AS bigint[]))
+                 AS v(artifact_id, page_id, ordinal, version_number, page_version, generation)
+        )
+        SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.text, p.title, ap.title AS page_title
+          FROM v
+          JOIN artifact_search_sections s
+            ON s.artifact_id = v.artifact_id AND s.page_id = v.page_id AND s.ordinal = v.ordinal
+           AND s.version_number = v.version_number AND s.page_version = v.page_version
+           AND s.generation = v.generation
+          {_NEARBY_JOINS}
+         WHERE p.id <> :source AND {_nearby_live(where, pages)}
+    """
+
+
 class ArtifactsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -615,8 +799,11 @@ class ArtifactsPgRepository:
             rows = conn.execute(
                 sa.text(
                     f"SELECT a.*, {_ends.ended_columns('a.id')}, h.state AS index_head_state, "
-                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key FROM artifacts a "
+                    "h.summary AS index_summary, h.cover_key AS index_head_cover_key, "
+                    "h.cover_sha256 AS index_head_cover_sha256, "
+                    "rendered.* FROM artifacts a "
                     "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+                    f"{rendered_lateral('a')} "
                     "WHERE a.id = ANY(:ids) AND a.import_state IS NULL"
                 ),
                 {"ids": artifact_ids},
@@ -1137,6 +1324,25 @@ class ArtifactsPgRepository:
             rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
         return [r[0] for r in rows]
 
+    def owned_by(self, owner_user_ids: list[str]) -> list[dict[str, Any]]:
+        ids = sorted({o for o in owner_user_ids if o})
+        if not ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT p.id, p.title, p.owner_user_id FROM artifacts p "
+                        "WHERE p.owner_user_id = ANY(:ids) AND p.status <> 'trashed' AND p.import_state IS NULL "
+                        "ORDER BY lower(p.title), p.id"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def live_ids_for_principal(
         self, artifact_ids: list[str], agent_id: str | None, owner_user_id: str | None
     ) -> list[str]:
@@ -1258,7 +1464,7 @@ class ArtifactsPgRepository:
             search_join = _SEARCH_JOIN
             rank_col = (
                 f"COALESCE(ts_rank(si.tsv, {_search_tsquery('qraw')}), 0) "
-                f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
+                f"+ CASE WHEN {_folded('p.title')} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         via_group_grant = _resource_grant_reach("g", include_everyone)
         via_everyone_instance = (
@@ -1319,6 +1525,8 @@ class ArtifactsPgRepository:
                    hv.source_type AS head_source_type,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   rendered.*,
+                   {original_dates.CONTENT_EDITED_SQL} AS content_edited_at,
                    {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
@@ -1331,6 +1539,7 @@ class ArtifactsPgRepository:
               LEFT JOIN users u ON u.id = p.owner_user_id
               {_HEAD_VERSION_JOIN}
               LEFT JOIN agents ag ON ag.id = p.created_by_agent_id
+              {_RENDERED_JOIN}
               {search_join}
               LEFT JOIN LATERAL (
                 SELECT COUNT(*) AS opens_total,
@@ -1412,8 +1621,8 @@ class ArtifactsPgRepository:
               {_SEARCH_JOIN}
              WHERE {where}
              ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
-                      + CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
-                      {original_dates.updated_sql()} DESC, p.id
+                      + CASE WHEN {_folded("p.title")} ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
+                      {original_dates.content_updated_sql()} DESC, p.id
              LIMIT :limit
         """
         params["limit"] = max(1, min(int(limit), 1000))
@@ -1489,6 +1698,231 @@ class ArtifactsPgRepository:
                 .all()
             )
         return _semantic_entries(rows)
+
+    def _nearby_where(self, user_id: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        args = self._candidate_scope(
+            {
+                "group_ids": list(scope.get("group_ids") or []),
+                "include_everyone": bool(scope.get("include_everyone", False)),
+                "principal_ids": scope.get("principal_ids"),
+                "principal_agent_id": scope.get("principal_agent_id"),
+            }
+        )
+        args.update(view="all", is_admin=False, include_trashed=False)
+        where, params, _personal = self._list_view_where(user_id, q=None, **args)
+        return where, params
+
+    def nearby_source(
+        self, artifact_id: str, *, fingerprint: str, dimensions: int, pages: bool, page_id: str | None
+    ) -> dict[str, Any]:
+        from src.repositories.artifact_search_sections_pg import _PAGE_STAMP, INDEX_FORMAT
+
+        params = {
+            "id": artifact_id,
+            "fp": fingerprint,
+            "dims": int(dimensions),
+            "format": str(INDEX_FORMAT),
+            "pages": bool(pages),
+            "page": page_id,
+        }
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            state = (
+                conn.execute(
+                    sa.text(
+                        "SELECT p.title, "
+                        "(CAST(:page AS varchar) IS NULL OR CAST(:page AS varchar) = '' OR EXISTS (SELECT 1 FROM artifact_pages ap "
+                        "WHERE ap.id = :page AND ap.artifact_id = p.id AND ap.kind = 'page' "
+                        "AND ap.trashed_at IS NULL)) AS page_known, "
+                        "EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = p.id "
+                        "AND s.page_id = '' AND s.ordinal = 0 AND s.version_number = p.head_version "
+                        f"AND s.model_fingerprint = :fp AND s.index_stamp = {_PAGE_STAMP}) AS fresh, "
+                        "EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = p.id "
+                        "AND s.page_id = '' AND s.ordinal = 0 AND s.version_number = p.head_version "
+                        "AND s.model_fingerprint NOT IN ('', :fp)) AS other_model "
+                        "FROM artifacts p WHERE p.id = :id"
+                    ),
+                    params,
+                )
+                .mappings()
+                .first()
+            )
+            if state is None or not state["page_known"] or not state["fresh"]:
+                return {**dict(state or {}), "rows": []}
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT s.page_id, s.ordinal, s.heading_path, s.text, s.page_version, s.template, ap.title AS page_title, "
+                        "s.embedding::real[] AS embedding FROM artifact_search_sections s "
+                        "JOIN artifacts p ON p.id = s.artifact_id "
+                        "LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id "
+                        "AND ap.kind = 'page' "
+                        "WHERE s.artifact_id = :id AND s.version_number = p.head_version AND s.model_fingerprint = :fp "
+                        "AND s.embedding IS NOT NULL AND s.text <> '' AND cardinality(s.embedding::real[]) = :dims "
+                        f"AND {_page_rows_sql(pages)} "
+                        "AND (CAST(:page AS varchar) IS NULL OR s.page_id = :page) "
+                        "ORDER BY s.page_id <> '', s.page_id, s.ordinal"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        return {**dict(state), "rows": [dict(r) for r in rows]}
+
+    def nearby_index_ready(self, dimensions: int) -> bool:
+        from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
+
+        dims = int(dimensions)
+        if not 0 < dims <= HNSW_MAX_DIMENSIONS:
+            return False
+        with self._engine.connect() as conn:
+            return hnsw_index_state(conn, dims) is True
+
+    def nearby_neighbours(
+        self,
+        user_id: str,
+        scope: dict[str, Any],
+        *,
+        source: str,
+        fingerprint: str,
+        pages: bool,
+        dimensions: int,
+        queries: list[tuple[int, str]],
+        ann: int,
+        templates: bool = True,
+    ) -> tuple[list[dict[str, Any]], dict[int, int]]:
+        if not queries:
+            return [], {}
+        where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
+        params.update(
+            source=source,
+            fp=fingerprint,
+            ann=max(1, int(ann)),
+            qi=[i for i, _ in queries],
+            qv=[v for _, v in queries],
+        )
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, int(ann)))})
+            if _supports_iterative_scan(conn):
+                conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+            rows = conn.execute(sa.text(_nearby_ann_sql(where, int(dimensions), pages)), params).mappings().all()
+        found = [dict(r) for r in rows if r["listed"] is None]
+        listed = {int(r["i"]): int(r["listed"]) for r in rows if r["listed"] is not None}
+        return found, listed
+
+    def nearby_memory_neighbours(
+        self,
+        user_id: str,
+        scope: dict[str, Any],
+        *,
+        source: str,
+        fingerprint: str,
+        pages: bool,
+        found: dict[str, list[Any]],
+        templates: bool = True,
+    ) -> list[dict[str, Any]]:
+        if not found.get("v_i"):
+            return []
+        where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
+        params.update(source=source, fp=fingerprint, **found)
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(_nearby_memory_sql(where, pages)), params).mappings().all()
+        return [dict(r) for r in rows]
+
+    def nearby_exact(
+        self,
+        user_id: str,
+        scope: dict[str, Any],
+        *,
+        source: str,
+        fingerprint: str,
+        pages: bool,
+        dimensions: int,
+        queries: list[tuple[int, str]],
+        pool: list[tuple[str, str]],
+        page_level: bool,
+        threshold: float,
+        templates: bool = True,
+    ) -> list[dict[str, Any]]:
+        if not queries or not pool:
+            return []
+        where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
+        params.update(
+            source=source,
+            fp=fingerprint,
+            qi=[i for i, _ in queries],
+            qv=[v for _, v in queries],
+            pool_artifact=[a for a, _ in pool],
+            pool_page=[pg for _, pg in pool],
+            threshold=float(threshold),
+        )
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level)), params)
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def nearby_valid_rows(
+        self,
+        user_id: str,
+        scope: dict[str, Any],
+        *,
+        source: str,
+        fingerprint: str,
+        pages: bool,
+        found: dict[str, list[Any]],
+        templates: bool = True,
+    ) -> list[dict[str, Any]]:
+        if not found.get("v_artifact"):
+            return []
+        where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
+        params.update(source=source, fp=fingerprint, **found)
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(_nearby_valid_sql(where, pages)), params).mappings().all()
+        return [dict(r) for r in rows]
+
+    def nearby_hydrate(
+        self,
+        user_id: str,
+        scope: dict[str, Any],
+        *,
+        source: str,
+        fingerprint: str,
+        pages: bool,
+        found: dict[str, list[Any]],
+        templates: bool = True,
+    ) -> tuple[list[dict[str, Any]], set[str]]:
+        if not found.get("v_artifact"):
+            return [], set()
+        where, params = self._nearby_where(user_id, scope)
+        params["skip_templates"] = bool(templates)
+        params.update(source=source, fp=fingerprint, **found)
+        with self._engine.connect() as conn:
+            rows = [dict(r) for r in conn.execute(sa.text(_nearby_hydrate_sql(where, pages)), params).mappings()]
+            targets = sorted({r["artifact_id"] for r in rows})
+            linked = (
+                {
+                    r[0]
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT CASE WHEN l.source_artifact_id = :source THEN l.target_artifact_id "
+                            "ELSE l.source_artifact_id END FROM artifact_links l "
+                            "WHERE (l.source_artifact_id = :source AND l.target_artifact_id = ANY(:ids)) "
+                            "OR (l.target_artifact_id = :source AND l.source_artifact_id = ANY(:ids))"
+                        ),
+                        {"source": source, "ids": targets},
+                    )
+                }
+                if targets
+                else set()
+            )
+        return rows, linked
 
     def list_view_facets(
         self,
@@ -1857,8 +2291,7 @@ class ArtifactsPgRepository:
             )
             params["space"] = space
         if is_space is not None:
-            exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
-            where += f" AND {exists}" if is_space else f" AND NOT {exists}"
+            where += f" AND {_IS_SPACE}" if is_space else f" AND NOT {_IS_SPACE}"
         if artifact_ids is not None:
             where += " AND p.id = ANY(:artifact_ids)"
             params["artifact_ids"] = list(artifact_ids)
@@ -1875,19 +2308,21 @@ class ArtifactsPgRepository:
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "
-                "WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND ut.tag ILIKE :q ESCAPE '\\') "
+                f"WHERE ut.user_id = :uid AND ut.artifact_id = p.id AND {_folded('ut.tag')} ILIKE :q ESCAPE '\\') "
                 if personal
                 else ""
             )
             where += (
-                " AND (p.title ILIKE :q ESCAPE '\\' OR u.name ILIKE :q ESCAPE '\\' "
-                f"OR u.email ILIKE :q ESCAPE '\\' {tag_match}"
-                "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
+                f" AND ({_folded('p.title')} ILIKE :q ESCAPE '\\' OR {_folded('u.name')} ILIKE :q ESCAPE '\\' "
+                f"OR {_folded('u.email')} ILIKE :q ESCAPE '\\' {tag_match}"
+                f"OR {_folded('hv.summary')} ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
-                "WHERE kw.k ILIKE :q ESCAPE '\\') "
+                f"WHERE {_folded('kw.k')} ILIKE :q ESCAPE '\\') "
                 f"OR si.tsv @@ {_search_tsquery('qraw')})"
             )
-            params["q"] = f"%{_escape_like(q.strip())}%"
+            params["q"] = f"%{_escape_like(q.strip().translate(_FOLD_TABLE))}%"
+            params["acc"] = _ACCENTED
+            params["unacc"] = _UNACCENTED
             params["qraw"] = q.strip()
         return where, params, personal
 
@@ -1976,19 +2411,71 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = ids.new_id()
         with self._engine.begin() as conn:
-            # The generation moves in the SAME statement: rotation exists to
-            # cut off everyone holding the old URL, and a data token minted
-            # under it would otherwise keep answering for up to 15 minutes.
+            return self.rotate_share_id_in(conn, artifact_id)
+
+    def rotate_share_id_in(self, conn: Connection, artifact_id: str) -> str:
+        share_id = ids.new_id()
+        current = (
             conn.execute(
-                sa.text(
-                    "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
-                    "updated_at = current_timestamp WHERE id = :id"
-                ),
-                {"s": share_id, "id": artifact_id},
+                sa.text("SELECT link_words, head_version FROM artifacts WHERE id = :id FOR UPDATE"),
+                {"id": artifact_id},
             )
+            .mappings()
+            .first()
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET share_id = :s, share_generation = share_generation + 1, "
+                "password_epoch = password_epoch + 1, updated_at = current_timestamp WHERE id = :id"
+            ),
+            {"s": share_id, "id": artifact_id},
+        )
+        if current is not None and (current["link_words"] is not None or current["head_version"] is not None):
+            self._replace_link_words(conn, artifact_id, current["link_words"])
         return share_id
+
+    def get_by_link_words(self, words: str) -> dict[str, Any] | None:
+        return self._one("link_words = :v", words)
+
+    def ensure_link_words_in(self, conn: Connection, artifact_id: str) -> str:
+        current = conn.execute(
+            sa.text("SELECT link_words FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+        ).scalar_one()
+        if current is not None:
+            return str(current)
+        return self._replace_link_words(conn, artifact_id, None)
+
+    def _replace_link_words(self, conn: Connection, artifact_id: str, old: str | None) -> str:
+        words = self._issue_link_words(conn, artifact_id)
+        conn.execute(sa.text("UPDATE artifacts SET link_words = :w WHERE id = :id"), {"w": words, "id": artifact_id})
+        if old is not None:
+            self._retire_link_words(conn, artifact_id, old)
+        return words
+
+    @staticmethod
+    def _issue_link_words(conn: Connection, artifact_id: str) -> str:
+        for _ in range(32):
+            words = conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_link_words (words, artifact_id) VALUES (:w, :id) "
+                    "ON CONFLICT (words) DO NOTHING RETURNING words"
+                ),
+                {"w": link_words.new_words(), "id": artifact_id},
+            ).scalar_one_or_none()
+            if words is not None:
+                return str(words)
+        raise RuntimeError("could not draw unused link words")
+
+    @staticmethod
+    def _retire_link_words(conn: Connection, artifact_id: str, words: str | None = None) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_link_words SET retired_at = current_timestamp "
+                "WHERE artifact_id = :id AND retired_at IS NULL" + ("" if words is None else " AND words = :w")
+            ),
+            {"id": artifact_id, "w": words},
+        )
 
     def set_data_settings(
         self, artifact_id: str, *, guard: Callable[[Connection], None] | None = None, **fields: Any
@@ -2197,6 +2684,7 @@ class ArtifactsPgRepository:
             ).scalars()
         )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        self._retire_link_words(conn, artifact_id)
         return keys
 
     # -- versions ------------------------------------------------------
@@ -2772,6 +3260,7 @@ class ArtifactsPgRepository:
             if live:
                 self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
                 self.sync_metric_usage(conn, artifact_id)
+                self.ensure_link_words_in(conn, artifact_id)
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -2792,6 +3281,8 @@ class ArtifactsPgRepository:
         )
         self._mirror_head_refs(conn, artifact_id, latest)
         self.sync_metric_usage(conn, artifact_id)
+        if latest is not None:
+            self.ensure_link_words_in(conn, artifact_id)
         return int(latest) if latest is not None else None
 
     @staticmethod
@@ -4201,7 +4692,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS} FROM artifacts p WHERE ({where}) AND p.import_state IS NULL "
-                        f"ORDER BY {original_dates.updated_sql()} DESC, p.id LIMIT :limit"
+                        f"ORDER BY {original_dates.content_updated_sql(original_dates.CONTENT_EDITED_ROW_SQL)} DESC, p.id LIMIT :limit"
                     ),
                     {**params, "limit": max(1, min(int(limit), 1000))},
                 )

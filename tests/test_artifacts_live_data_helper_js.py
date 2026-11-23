@@ -371,7 +371,7 @@ Object.assign(scenarios, {
 
   async filtered_kpi_keeps_waiting() {
     routes = {
-      'GET /': [[200, {mode: 'shared', reader_parameters: true, queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
+      'GET /': [[200, {mode: 'shared', queries: [{name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}]}]],
       'GET /a': [[200, {columns: ['value'], rows: [[5]]}]],
       'POST /a/runs': [[202, {run_key: 'k1', status: 'running', name: 'a', max_wait_s: 3660}]],
       'GET /a/runs/k1': runAnswer({filters: {params: {from: '2026-08-12', to: '2026-11-10'}}}),

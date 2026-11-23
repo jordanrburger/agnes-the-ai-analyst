@@ -42,7 +42,8 @@ export const isAsleep = (row: Pick<Computer, 'status'>): boolean =>
   row.status === 'hibernated' || row.status === 'stopped'
 
 export function capacityLine(capacity: ComputerCapacity): string {
-  const used = `${formatNumber(capacity.running)} of ${formatNumber(capacity.max)} running`
+  if (capacity.max <= 0) return `${formatNumber(capacity.running)} running`
+  const used = `${formatNumber(capacity.running)} of ${formatNumber(capacity.max)} running on this host`
   return capacity.running >= capacity.max ? `${used} · new starts wait for an idle one` : used
 }
 

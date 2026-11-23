@@ -15,6 +15,17 @@ export function isDisclosureRow(check: WorkflowCheck): boolean {
   return check.code === 'disclosure_unacknowledged'
 }
 
+const LENDER_CODES = new Set([
+  'agent_loan_missing',
+  'consent_missing',
+  'consent_resources',
+  'consent_outputs',
+])
+
+export function waitsForLender(check: WorkflowCheck): boolean {
+  return check.status === 'red' && LENDER_CODES.has(check.code)
+}
+
 export function isBlocking(check: WorkflowCheck): boolean {
   return (check.status === 'red' || check.status === 'unknown') && !isDisclosureRow(check)
 }

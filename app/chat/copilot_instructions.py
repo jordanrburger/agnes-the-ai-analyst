@@ -511,8 +511,30 @@ def project_mcp_servers(
     return servers
 
 
+_PROMPT_TOO_LONG = ("prompt is too long", "prompt budget", "prompt as too long")
+_CONTEXT_WARNINGS = frozenset({"compaction_static_context_blocked"})
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def context_signal(kind: str, data: dict) -> str | None:
+    if kind == "session.warning" and data.get("warningType") in _CONTEXT_WARNINGS:
+        return "static_context"
+    if kind == "session.usage_info":
+        current, limit = _count(data.get("currentTokens")), _count(data.get("tokenLimit"))
+        if current is not None and limit is not None and limit > 0:
+            return "prompt_budget" if current > limit else "within_budget"
+    if kind == "model.call_failure" and data.get("errorType") == "invalid_request_error":
+        message = data.get("errorMessage")
+        if isinstance(message, str) and _PROMPT_TOO_LONG[0] in message.lower():
+            return "provider_rejected"
+    return None
+
+
 def context_exhausted(data: dict) -> bool:
     message = data.get("message")
     return data.get("errorType") == "context_limit" or (
-        isinstance(message, str) and "prompt is too long" in message.lower()
+        isinstance(message, str) and any(marker in message.lower() for marker in _PROMPT_TOO_LONG)
     )

@@ -52,7 +52,7 @@ export const moreLabel = (count: number, expanded: boolean): string =>
 export const artifactsFromHistory = (
   rows: readonly HistoryMessage[],
 ): readonly ConversationArtifact[] | null => {
-  const carrying = rows.filter((row) => row.role === 'assistant' && Array.isArray(row.artifacts))
+  const carrying = rows.filter((row) => Array.isArray(row.artifacts))
   const newest = carrying.reduce<HistoryMessage | null>(
     (best, row) => (!best || (row.created_at ?? '') >= (best.created_at ?? '') ? row : best),
     null,

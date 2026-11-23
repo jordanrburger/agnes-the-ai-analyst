@@ -503,6 +503,30 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
+    def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
+        params = {"user_email": user_email, "profile": profile, "subject": profile_subject_id}
+        live = (
+            "SELECT * FROM chat_sessions WHERE user_email = :user_email AND profile = :profile "
+            "AND profile_subject_id = :subject AND archived = FALSE"
+        )
+        newest = " ORDER BY started_at DESC, id DESC LIMIT 1"
+        with self._engine.connect() as conn:
+            current = conn.execute(sa.text(live + newest), params).mappings().first()
+            if current is None:
+                return []
+            earlier = (
+                conn.execute(
+                    sa.text(
+                        live + " AND (started_at, id) < (:started_at, :id) "
+                        "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id)" + newest
+                    ),
+                    {**params, "started_at": current["started_at"], "id": current["id"]},
+                )
+                .mappings()
+                .first()
+            )
+        return [_row_to_session(row) for row in (current, earlier) if row is not None]
+
     def release_profile_subject(self, profile_subject_id: str) -> int:
         """Let go of the sessions that were building ``profile_subject_id``.
 

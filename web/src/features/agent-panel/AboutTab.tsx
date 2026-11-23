@@ -5,6 +5,7 @@ import { computersAvailable } from '../computers/api'
 import { ComputerSection } from './ComputerSection'
 import { openEndedLine, otherChannelsLine } from './model'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { PlaceAbout, peopleAvailable } from './PlaceAbout'
 
 type Area = NonNullable<AgentPanel['reach']>['areas'][number]
 
@@ -138,6 +139,9 @@ export function AboutTab({ panel, api }: { panel: AgentPanel; api?: AgentPanelAp
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <FactList facts={aboutFacts(panel)} layout="columns" />
+      {peopleAvailable() && panel.kind !== 'default' ? (
+        <PlaceAbout agentId={panel.agent_id} canEdit={panel.relation === 'owner'} />
+      ) : null}
       {computer ? <ComputerSection api={api} panel={panel} /> : null}
     </div>
   )

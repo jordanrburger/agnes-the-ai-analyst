@@ -170,7 +170,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
           },
           {
             label: 'Last 24 hours',
-            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the limit ${data.rate_limited_24h} · Refused ${data.rejected_24h}`,
+            value: `Started ${data.accepted_24h} · Ignored ${data.ignored_24h} · Over the hourly limit ${data.rate_limited_24h} · Too many open runs or an old address ${data.rejected_24h}. Calls with a wrong signature or an old timestamp are refused and not counted; the audit log keeps them.`,
           },
         ]
       : []
@@ -275,7 +275,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       )}
       <ConfirmAction
         open={arming}
-        title="Turn on starting from another system?"
+        title={jira ? 'Turn on starting from Jira?' : 'Turn on starting from another system?'}
         body={
           jira
             ? 'You get the address for Jira to call and a signing secret shown once.'
@@ -355,7 +355,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       </ConfirmAction>
       <ConfirmAction
         open={disarming}
-        title="Turn off starting from another system?"
+        title={jira ? 'Turn off starting from Jira?' : 'Turn off starting from another system?'}
         body="Calls are refused from now on. Runs already started continue. Turning it on again makes a new secret."
         confirmLabel="Turn off"
         busyLabel="Turning off…"

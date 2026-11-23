@@ -9,6 +9,7 @@ import {
   type Topic,
 } from '../../features/admin-session-analysis/api'
 import { useAudit } from '../../features/admin-session-analysis/audit'
+import { useSensitivity } from '../../features/admin-session-analysis/sensitivity'
 import {
   rowKey,
   useAudienceFilters,
@@ -41,6 +42,7 @@ import {
   useTaxonomyEvents,
 } from '../../features/admin-session-analysis/taxonomy'
 import { TopicPanel, useTopics } from '../../features/admin-session-analysis/topics'
+import { useHistory, useSnapshots } from '../../features/admin-session-analysis/history'
 import { DetailPage, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
@@ -98,11 +100,14 @@ function SessionAnalysisRoute() {
   const attentionFindings = useAttentionFindings(client, needsAttention && findingsOn)
   const hierarchy = status.data?.hierarchy ?? false
   const overview = resolved.view === 'overview'
-  const taxonomy = useTaxonomy(client, resolved.days, hierarchy)
+  const taxonomy = useTaxonomy(client, resolved.days, resolved.range, hierarchy)
+  const history = useHistory(client, resolved.range, overview)
+  const snapshots = useSnapshots(client, overview)
   const index = useMemo(() => (taxonomy.data ? indexTree(taxonomy.data) : null), [taxonomy.data])
   const range = changesRange(search)
   const changes = useTaxonomyEvents(client, range, hierarchy && overview)
   const audit = useAudit(client, resolved.days, resolved.corpus, resolved.view === 'audit')
+  const sensitivity = useSensitivity(client, resolved.days, resolved.view === 'sensitivity')
 
   useEffect(() => {
     document.title = `Session analysis — ${bootstrap.instance.name}`
@@ -162,6 +167,7 @@ function SessionAnalysisRoute() {
     audience,
     conversations,
     audit,
+    sensitivity,
     topics,
     openKey: openRow ? rowKey(openRow) : null,
     onOpen,
@@ -181,6 +187,8 @@ function SessionAnalysisRoute() {
         }
       : null,
     taxonomy,
+    history,
+    snapshots,
     index,
     openNode: search.node ?? null,
     onOpenNode: (nodeId: string) => setSearch({ node: nodeId }),

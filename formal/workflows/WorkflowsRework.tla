@@ -22,7 +22,6 @@ CONSTANTS
   ClaimChecksApproved,
   CancelChecked,
   AtomicAdvance,
-  SwitchChecked,
   ApproverPinned
 
 Steps == {"r", "p"}
@@ -38,17 +37,17 @@ Phases == {"run", "retiring", "done", "rejected", "cancelled"}
 ASSUME /\ MaxRepeats \in 1..5 /\ MaxCrashes \in Nat
 
 VARIABLES
-  it, phase, vd, cancelled, clear, switchOn, apChanged, rejSeen,
+  it, phase, vd, cancelled, clear, apChanged, rejSeen,
   st, apIt, who, esc, rpath, asks, ag,
   sends, acc, bkey, crashes, losses,
   badApproval, rejDispatch, badFence, badStart, badKey, badRepeat, badAdvance,
-  badReopen, badResult, badSwitch, badApprover
+  badReopen, badResult, badApprover
 
-core == <<it, phase, vd, cancelled, clear, switchOn, apChanged, rejSeen>>
+core == <<it, phase, vd, cancelled, clear, apChanged, rejSeen>>
 slots == <<st, apIt, who, esc, rpath, asks, ag>>
 sent == <<sends, acc, bkey, crashes, losses>>
 ghosts == <<badApproval, rejDispatch, badFence, badStart, badKey, badRepeat, badAdvance,
-            badReopen, badResult, badSwitch, badApprover>>
+            badReopen, badResult, badApprover>>
 vars == <<core, slots, sent, ghosts>>
 
 Cur == K(it)
@@ -61,7 +60,7 @@ ApproverBlocked == ApproverPinned /\ apChanged
 
 TypeOK ==
   /\ it \in Its /\ phase \in Phases /\ vd \in BOOLEAN /\ cancelled \in BOOLEAN
-  /\ clear \in BOOLEAN /\ switchOn \in BOOLEAN /\ apChanged \in BOOLEAN
+  /\ clear \in BOOLEAN /\ apChanged \in BOOLEAN
   /\ rejSeen \subseteq Its
   /\ st \in [Ks -> [Steps -> StStates]]
   /\ ag \in [Ks -> AgStates]
@@ -73,7 +72,7 @@ TypeOK ==
 
 Init ==
   /\ it = 0 /\ phase = "run" /\ vd = FALSE /\ cancelled = FALSE /\ clear = FALSE
-  /\ switchOn = TRUE /\ apChanged = FALSE /\ rejSeen = {}
+  /\ apChanged = FALSE /\ rejSeen = {}
   /\ st = [k \in Ks |-> [s \in Steps |-> "none"]]
   /\ ag = [k \in Ks |-> "none"]
   /\ apIt = [k \in Ks |-> [s \in Steps |-> 0]]
@@ -85,7 +84,7 @@ Init ==
   /\ bkey = "free" /\ crashes = 0 /\ losses = 0
   /\ badApproval = FALSE /\ rejDispatch = FALSE /\ badFence = FALSE
   /\ badStart = FALSE /\ badKey = FALSE /\ badRepeat = FALSE /\ badAdvance = FALSE
-  /\ badReopen = FALSE /\ badResult = FALSE /\ badSwitch = FALSE /\ badApprover = FALSE
+  /\ badReopen = FALSE /\ badResult = FALSE /\ badApprover = FALSE
 
 -----------------------------------------------------------------------------
 
@@ -114,7 +113,7 @@ AgentAllow ==
   /\ rpath' = [rpath EXCEPT ![Cur] = @ \cup {"agent"}]
   /\ badApprover' = (badApprover \/ apChanged)
   /\ UNCHANGED <<core, apIt, who, esc, ag, sent, badApproval, rejDispatch, badFence, badStart, badKey,
-                 badRepeat, badAdvance, badReopen, badResult, badSwitch>>
+                 badRepeat, badAdvance, badReopen, badResult>>
 
 AgentDeny ==
   /\ CanAsk /\ AgentPending(Cur)
@@ -152,7 +151,7 @@ StaleReopen ==
        /\ st' = [st EXCEPT ![k]["r"] = "pending"]
   /\ badReopen' = TRUE
   /\ UNCHANGED <<core, apIt, who, esc, rpath, asks, ag, sent, badApproval, rejDispatch, badFence, badStart,
-                 badKey, badRepeat, badAdvance, badResult, badSwitch, badApprover>>
+                 badKey, badRepeat, badAdvance, badResult, badApprover>>
 
 -----------------------------------------------------------------------------
 
@@ -168,7 +167,7 @@ AgentFinish(k) ==
         THEN /\ ag' = [ag EXCEPT ![k] = "stopped"] /\ UNCHANGED badResult
         ELSE /\ ag' = [ag EXCEPT ![k] = "done"] /\ badResult' = (badResult \/ ~live)
   /\ UNCHANGED <<core, st, apIt, who, esc, rpath, asks, sent, badApproval, rejDispatch, badFence, badStart,
-                 badKey, badRepeat, badAdvance, badReopen, badSwitch, badApprover>>
+                 badKey, badRepeat, badAdvance, badReopen, badApprover>>
 
 AgentStop(k) ==
   /\ phase = "retiring" /\ ag[k] = "running"
@@ -184,7 +183,6 @@ AgentAck(k) ==
 
 Claim(k, s) ==
   /\ ~cancelled
-  /\ (SwitchChecked => switchOn)
   /\ (ApproverPinned => ~(s = "r" /\ apChanged))
   /\ IF FenceRetired THEN phase = "run" /\ k = Cur ELSE TRUE
   /\ st[k][s] = "approved" \/ (~ClaimChecksApproved /\ st[k][s] = "denied")
@@ -196,7 +194,6 @@ Claim(k, s) ==
   /\ rejDispatch' = (rejDispatch \/ st[k][s] = "denied")
   /\ badFence' = (badFence \/ phase # "run" \/ k # Cur \/ Cur \in rejSeen)
   /\ badKey' = (badKey \/ (s = "p" /\ Dedupe /\ \E j \in Ks : st[j]["p"] \in {"claimed", "received"}))
-  /\ badSwitch' = (badSwitch \/ ~switchOn)
   /\ badApprover' = (badApprover \/ (s = "r" /\ apChanged /\ "agent" \in rpath[k]))
   /\ UNCHANGED <<core, apIt, who, esc, rpath, asks, ag, acc, crashes, losses, badStart, badRepeat, badAdvance,
                  badReopen, badResult>>
@@ -238,14 +235,14 @@ ObserveReject ==
      THEN /\ phase' = "retiring" /\ vd' = FALSE
           /\ badRepeat' = (badRepeat \/ ~(\E s \in Steps : st[Cur][s] = "denied"))
      ELSE /\ phase' = "rejected" /\ UNCHANGED <<vd, badRepeat>>
-  /\ UNCHANGED <<it, cancelled, clear, switchOn, apChanged, slots, sent, badApproval, rejDispatch, badFence,
-                 badStart, badKey, badAdvance, badReopen, badResult, badSwitch, badApprover>>
+  /\ UNCHANGED <<it, cancelled, clear, apChanged, slots, sent, badApproval, rejDispatch, badFence,
+                 badStart, badKey, badAdvance, badReopen, badResult, badApprover>>
 
 EndRejected ==
   /\ RepeatOnlyDenial /\ phase = "run" /\ ~cancelled
   /\ \E s \in Steps : st[Cur][s] \in {"unavailable", "expired"}
   /\ phase' = "rejected"
-  /\ UNCHANGED <<it, vd, cancelled, clear, switchOn, apChanged, rejSeen, slots, sent, ghosts>>
+  /\ UNCHANGED <<it, vd, cancelled, clear, apChanged, rejSeen, slots, sent, ghosts>>
 
 Void ==
   /\ phase = "retiring" /\ ~vd
@@ -254,37 +251,35 @@ Void ==
                                                       THEN "cancelled" ELSE st[Cur][s]]]
            ELSE st
   /\ vd' = TRUE
-  /\ UNCHANGED <<it, phase, cancelled, clear, switchOn, apChanged, rejSeen, apIt, who, esc, rpath, asks, ag,
+  /\ UNCHANGED <<it, phase, cancelled, clear, apChanged, rejSeen, apIt, who, esc, rpath, asks, ag,
                  sent, ghosts>>
 
 CheckClear ==
   /\ ~AtomicAdvance /\ phase = "retiring" /\ vd /\ ~clear /\ ~cancelled
   /\ clear' = TRUE
-  /\ UNCHANGED <<it, phase, vd, cancelled, switchOn, apChanged, rejSeen, slots, sent, ghosts>>
+  /\ UNCHANGED <<it, phase, vd, cancelled, apChanged, rejSeen, slots, sent, ghosts>>
 
 Advance ==
   /\ phase = "retiring" /\ vd /\ it < HardMax
   /\ (DrainBeforeNext => ~Unsettled)
   /\ (ConfirmAgents => ~AgentActive)
   /\ (CancelChecked => IF AtomicAdvance THEN ~cancelled ELSE clear)
-  /\ (SwitchChecked => switchOn)
   /\ it' = it + 1 /\ phase' = "run" /\ vd' = FALSE /\ clear' = FALSE
   /\ badStart' = (badStart \/ Unsettled \/ AgentActive)
   /\ badAdvance' = (badAdvance \/ cancelled)
-  /\ badSwitch' = (badSwitch \/ ~switchOn)
-  /\ UNCHANGED <<cancelled, switchOn, apChanged, rejSeen, slots, sent, badApproval, rejDispatch, badFence,
+  /\ UNCHANGED <<cancelled, apChanged, rejSeen, slots, sent, badApproval, rejDispatch, badFence,
                  badKey, badRepeat, badReopen, badResult, badApprover>>
 
 Finish ==
   /\ phase = "run" /\ \A s \in Steps : st[Cur][s] \in {"received", "carried"}
   /\ ag[Cur] \in {"none", "done"}
   /\ phase' = "done"
-  /\ UNCHANGED <<it, vd, cancelled, clear, switchOn, apChanged, rejSeen, slots, sent, ghosts>>
+  /\ UNCHANGED <<it, vd, cancelled, clear, apChanged, rejSeen, slots, sent, ghosts>>
 
 Finalize ==
   /\ cancelled /\ phase \in {"run", "retiring"}
   /\ phase' = "cancelled"
-  /\ UNCHANGED <<it, vd, cancelled, clear, switchOn, apChanged, rejSeen, slots, sent, ghosts>>
+  /\ UNCHANGED <<it, vd, cancelled, clear, apChanged, rejSeen, slots, sent, ghosts>>
 
 InvalidateApproval ==
   /\ ApproverPinned /\ apChanged
@@ -295,17 +290,12 @@ InvalidateApproval ==
 Cancel ==
   /\ ~cancelled
   /\ cancelled' = TRUE
-  /\ UNCHANGED <<it, phase, vd, clear, switchOn, apChanged, rejSeen, slots, sent, ghosts>>
-
-SwitchOff ==
-  /\ switchOn
-  /\ switchOn' = FALSE
-  /\ UNCHANGED <<it, phase, vd, cancelled, clear, apChanged, rejSeen, slots, sent, ghosts>>
+  /\ UNCHANGED <<it, phase, vd, clear, apChanged, rejSeen, slots, sent, ghosts>>
 
 EditApprover ==
   /\ ~apChanged
   /\ apChanged' = TRUE
-  /\ UNCHANGED <<it, phase, vd, cancelled, clear, switchOn, rejSeen, slots, sent, ghosts>>
+  /\ UNCHANGED <<it, phase, vd, cancelled, clear, rejSeen, slots, sent, ghosts>>
 
 Crash ==
   /\ ~PersistPath /\ crashes < MaxCrashes
@@ -319,13 +309,13 @@ CrashRetiring ==
   /\ ~PersistRetiring /\ phase = "retiring" /\ crashes < MaxCrashes
   /\ crashes' = crashes + 1
   /\ phase' = "run" /\ vd' = FALSE /\ clear' = FALSE
-  /\ UNCHANGED <<it, cancelled, switchOn, apChanged, rejSeen, slots, sends, acc, bkey, losses, ghosts>>
+  /\ UNCHANGED <<it, cancelled, apChanged, rejSeen, slots, sends, acc, bkey, losses, ghosts>>
 
 RestartRetiring ==
   /\ PersistRetiring /\ phase = "retiring" /\ crashes < MaxCrashes
   /\ crashes' = crashes + 1
   /\ vd' = FALSE /\ clear' = FALSE
-  /\ UNCHANGED <<it, phase, cancelled, switchOn, apChanged, rejSeen, slots, sends, acc, bkey, losses, ghosts>>
+  /\ UNCHANGED <<it, phase, cancelled, apChanged, rejSeen, slots, sends, acc, bkey, losses, ghosts>>
 
 -----------------------------------------------------------------------------
 
@@ -339,7 +329,7 @@ Engine ==
 
 Env ==
   \/ \E k \in Ks, s \in Steps : PersonAnswer(k, s) \/ Lose(k, s) \/ Reconcile(k, s)
-  \/ Cancel \/ SwitchOff \/ EditApprover \/ Crash \/ CrashRetiring \/ RestartRetiring
+  \/ Cancel \/ EditApprover \/ Crash \/ CrashRetiring \/ RestartRetiring
 
 Next == Engine \/ Env
 
@@ -353,7 +343,7 @@ Quiet == ~ENABLED Engine
 Terminal == phase \in {"done", "rejected", "cancelled"}
 WaitingForPerson ==
   \E k \in Ks, s \in Steps : st[k][s] \in {"pending", "unknown"} /\ (s = "p" \/ who[k] = "person" \/ st[k][s] = "unknown")
-Settled == Terminal \/ WaitingForPerson \/ ~switchOn \/ ApproverBlocked
+Settled == Terminal \/ WaitingForPerson \/ ApproverBlocked
 
 ApprovalBoundToIteration == ~badApproval
 
@@ -376,8 +366,6 @@ CancelWinsOverRepeat == ~badAdvance
 TerminalStageNeverReopened == ~badReopen
 
 AgentResultFenced == ~badResult
-
-SwitchRespected == ~badSwitch
 
 PinnedApproverOnly == ~badApprover
 

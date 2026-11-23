@@ -74,6 +74,15 @@ _GRAPH_SIZE_TOTALS = (
 
 _GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
 
+_SEARCH_INDEX_STATEMENT_TIMEOUT_MS = 15_000
+_SEARCH_INDEX_SAMPLE_ROWS = 50_000
+_SEARCH_INDEX_MIN_SAMPLE_PERCENT = 0.01
+_PGVECTOR_INSTALLED = "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')"
+_POSTGRES_MAJOR = "SELECT current_setting('server_version_num')::int / 10000"
+_CHUNKS_TOTAL_ESTIMATE = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = 'corpus_chunks'::regclass"
+_CHUNKS_EMBEDDED_SAMPLE = "SELECT count(*) AS seen, count(embedding) AS embedded FROM corpus_chunks"
+_ARTIFACT_SECTIONS_EMBEDDED = "SELECT count(*) AS seen, count(embedding) AS embedded FROM artifact_search_sections"
+
 _STATE_COLUMNS = (
     "provisioned_at",
     "provisioned_slug",
@@ -249,6 +258,31 @@ class OpsExportPgRepository:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
             row = conn.execute(sa.text(_GRAPH_SIZE_TOTALS)).mappings().one()
         return {name: int(value) for name, value in row.items()}
+
+    def search_index_stats(self) -> dict[str, int | bool]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_SEARCH_INDEX_STATEMENT_TIMEOUT_MS}"))
+            installed = bool(conn.execute(sa.text(_PGVECTOR_INSTALLED)).scalar())
+            major = int(conn.execute(sa.text(_POSTGRES_MAJOR)).scalar())
+            total = int(conn.execute(sa.text(_CHUNKS_TOTAL_ESTIMATE)).scalar() or 0)
+            if total > _SEARCH_INDEX_SAMPLE_ROWS:
+                percent = max(_SEARCH_INDEX_MIN_SAMPLE_PERCENT, 100 * _SEARCH_INDEX_SAMPLE_ROWS / total)
+                sample = f"{_CHUNKS_EMBEDDED_SAMPLE} TABLESAMPLE SYSTEM ({percent:.6f})"
+            else:
+                sample = _CHUNKS_EMBEDDED_SAMPLE
+            chunks = conn.execute(sa.text(sample)).mappings().one()
+            sections = conn.execute(sa.text(_ARTIFACT_SECTIONS_EMBEDDED)).mappings().one()
+        if total <= _SEARCH_INDEX_SAMPLE_ROWS:
+            total = int(chunks["seen"])
+        chunks_share = chunks["embedded"] / chunks["seen"] if chunks["seen"] else 0
+        sections_share = sections["embedded"] / sections["seen"] if sections["seen"] else 0
+        return {
+            "pgvector_installed": installed,
+            "postgres_major": major,
+            "chunks_total_estimate": total,
+            "chunks_embedded_estimate": round(total * chunks_share),
+            "artifact_sections_embedded_percent": round(100 * sections_share),
+        }
 
     def graph_search_daily(self, *, since: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

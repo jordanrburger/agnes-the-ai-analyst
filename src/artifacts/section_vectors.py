@@ -45,7 +45,7 @@ def _empty_ints() -> np.ndarray:
 @dataclass(frozen=True)
 class Snapshot:
     key: tuple
-    generations: dict[str, int] = field(default_factory=dict)
+    generations: dict[str, Any] = field(default_factory=dict)
     ids: np.ndarray = field(default_factory=_empty_ids)
     pages: np.ndarray = field(default_factory=_empty_ids)
     ordinals: np.ndarray = field(default_factory=_empty_ints)
@@ -54,6 +54,12 @@ class Snapshot:
     names: np.ndarray = field(default_factory=_empty_ids)
     codes: np.ndarray = field(default_factory=_empty_ints)
     matrix: np.ndarray = field(default_factory=lambda: np.empty((0, 0), dtype=np.float32))
+    templates: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=bool))
+
+    def template_mask(self) -> np.ndarray:
+        if len(self.templates) == len(self.ids):
+            return self.templates
+        return np.zeros(len(self.ids), dtype=bool)
 
     def scorer(self, query: Sequence[float]) -> Scorer:
         return Scorer(self, query)
@@ -124,6 +130,78 @@ class Scorer:
         out["v_sim"] = self.sims[chosen].astype(float).tolist()
         out["v_near"] = np.isin(snap.codes[chosen], top).tolist()
         return out
+
+
+SCORE_CHUNK = 8
+
+
+def _queries(snapshot: Snapshot, queries: Sequence[Sequence[float]]) -> np.ndarray | None:
+    if not len(snapshot.ids) or not len(queries):
+        return None
+    block = np.asarray(queries, dtype=np.float32)
+    if block.ndim != 2 or block.shape[1] != snapshot.matrix.shape[1]:
+        return None
+    return _normalise(block)
+
+
+def nearest_rows(
+    snapshot: Snapshot,
+    queries: Sequence[Sequence[float]],
+    k: int,
+    allowed: np.ndarray,
+    check: Callable[[], None] | None = None,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    block = _queries(snapshot, queries)
+    if block is None:
+        return [(_empty_ints(), np.empty(0, dtype=np.float32)) for _ in queries]
+    take = max(0, min(int(k), int(np.count_nonzero(allowed))))
+    out: list[tuple[np.ndarray, np.ndarray]] = []
+    for start in range(0, len(block), SCORE_CHUNK):
+        if check is not None:
+            check()
+        sims = snapshot.matrix @ block[start : start + SCORE_CHUNK].T
+        sims[~allowed] = -np.inf
+        for column in sims.T:
+            if take == 0:
+                out.append((_empty_ints(), np.empty(0, dtype=np.float32)))
+                continue
+            top = np.argpartition(-column, take - 1)[:take] if take < len(column) else np.arange(len(column))
+            top = top[np.lexsort((top, -column[top]))]
+            out.append((top, column[top]))
+    if check is not None:
+        check()
+    return out
+
+
+def template_flags(snapshot: Snapshot, minimum: int, similarity: float, chunk: int = 512) -> np.ndarray:
+    count = len(snapshot.ids)
+    flags = np.zeros(count, dtype=bool)
+    for start in range(0, count, chunk):
+        sims = snapshot.matrix @ snapshot.matrix[start : start + chunk].T
+        for column in range(sims.shape[1]):
+            own = snapshot.codes[start + column]
+            copies = snapshot.codes[sims[:, column] >= similarity]
+            flags[start + column] = len(np.unique(copies[copies != own])) >= int(minimum)
+    return flags
+
+
+def row_scores(
+    snapshot: Snapshot,
+    queries: Sequence[Sequence[float]],
+    rows: np.ndarray,
+    check: Callable[[], None] | None = None,
+) -> np.ndarray:
+    block = _queries(snapshot, queries)
+    if block is None or not len(rows):
+        return np.zeros((len(rows), len(queries)), dtype=np.float32)
+    parts = []
+    for start in range(0, len(block), SCORE_CHUNK):
+        if check is not None:
+            check()
+        parts.append(snapshot.matrix[rows] @ block[start : start + SCORE_CHUNK].T)
+    if check is not None:
+        check()
+    return np.concatenate(parts, axis=1)
 
 
 def _normalise(matrix: np.ndarray) -> np.ndarray:
@@ -300,6 +378,7 @@ def _build(
     new_ordinals: list[int] = []
     new_versions: list[int] = []
     new_generations: list[int] = []
+    new_templates: list[bool] = []
     filled = kept
     for start in range(0, len(changed), LOAD_CHUNK):
         for batch in sections.vectors(
@@ -314,6 +393,7 @@ def _build(
             new_ordinals.extend(r[2] for r in batch)
             new_versions.extend(r[3] for r in batch)
             new_generations.extend(r[4] for r in batch)
+            new_templates.extend(bool(r[6]) if len(r) > 6 else False for r in batch)
             filled += len(batch)
     if filled > memory_max_sections():
         _too_large(memory_max_sections())
@@ -333,6 +413,7 @@ def _build(
         names=names,
         codes=codes.astype(np.int64),
         matrix=matrix,
+        templates=np.concatenate([old.template_mask()[keep], np.array(new_templates, dtype=bool)]),
     )
     _publish(snapshot, epoch)
     _warned = False

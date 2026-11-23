@@ -38,7 +38,7 @@ export const ORDERINGS: IndexOrdering<WorkflowListItem>[] = [
   },
 ]
 
-export function workflowColumns(viewer: Viewer): Column<WorkflowListItem>[] {
+export function workflowColumns(viewer: Viewer, service = false): Column<WorkflowListItem>[] {
   return [
     {
       id: 'workflow',
@@ -47,7 +47,9 @@ export function workflowColumns(viewer: Viewer): Column<WorkflowListItem>[] {
         <TitleCell href={`/workflows/${row.artifact_id}`} title={workflowTitle(row)} />
       ),
     },
-    { id: 'owner', header: 'Owner', cell: (row) => ownerOf(row, viewer) },
+    ...(service
+      ? []
+      : [{ id: 'owner', header: 'Owner', cell: (row: WorkflowListItem) => ownerOf(row, viewer) }]),
     { id: 'state', header: 'State', cell: (row) => <StatusMark {...workflowState(row)} quiet /> },
     { id: 'version', header: 'Version', cell: (row) => versionText(row) },
     { id: 'updated', header: 'Last changed', cell: (row) => <Timestamp value={row.updated_at} /> },

@@ -13,7 +13,6 @@ import pytest
 
 from src.data_apps.tables import (
     COLUMN_NAME_RE,
-    SYSTEM_COLUMNS,
     TABLE_NAME_RE,
     SchemaConflict,
     SchemaError,
@@ -54,14 +53,6 @@ def test_column_name_regex_accepts(name):
 @pytest.mark.parametrize("name", ["", "_q1", "Q1", "1q", "a" * 64, "q 1"])
 def test_column_name_regex_rejects(name):
     assert not COLUMN_NAME_RE.match(name)
-
-
-def test_system_columns_shape():
-    assert SYSTEM_COLUMNS == (
-        ("_submission_id", "UUID"),
-        ("_submitted_at", "TIMESTAMPTZ"),
-        ("_submitted_by", "VARCHAR"),
-    )
 
 
 # --------------------------------------------------------------------------

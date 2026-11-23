@@ -5,6 +5,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from src.workflows import instance_watch
 from src.workflows import service as workflows
@@ -439,7 +440,7 @@ def _send(person: str, key: str, title: str, body: str, artifact_id: str, url: s
             "title": title,
             "body": body,
             "event_key": key,
-            "url": url or f"/artifacts/{artifact_id}",
+            "url": url or f"/workflows/{quote(artifact_id, safe='')}",
             "target_type": "artifact",
             "target_id": artifact_id,
         },

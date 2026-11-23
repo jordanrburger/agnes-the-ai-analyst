@@ -42,6 +42,7 @@ from src.agent_runs import (
     ATTENTION_TRIGGER_KINDS,
     STUCK_AFTER,
     SUPERSEDED_BY,
+    TASK_YIELD,
     TERMINAL_STATUSES,
     WAIT_YIELD,
     WAIT_YIELD_KEY,
@@ -52,7 +53,7 @@ from src.repositories.jobs_pg import decode_job_row
 
 logger = logging.getLogger(__name__)
 
-_COLS = (
+_BASE_COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
     "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, attention_tool, "
     "acknowledged_at, acknowledged_by, stuck_dismissed_at, stuck_dismissed_by, error_code, error_message, "
@@ -61,6 +62,14 @@ _COLS = (
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
     "completion_verified_at, compactions, end_detail, report_kind, headline"
 )
+
+_TASK_YIELD_COL = (
+    "(SELECT tr.yield_kind FROM agent_task_runs tr WHERE tr.run_id = agent_runs.id AND tr.yielded_at IS NOT NULL "
+    "AND (tr.yield_kind = 'ask' OR (tr.yield_kind = 'deliver' AND tr.yield_receipt IS NOT NULL))) AS "
+    f"{TASK_YIELD}"
+)
+
+_COLS = f"{_BASE_COLS}, {_TASK_YIELD_COL}"
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
 CANCELLED_BY_USER = "cancelled_by_user"
@@ -1635,7 +1644,7 @@ class AgentRunsPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT DISTINCT ON (session_id) id, session_id, trigger_kind, status, error_code, outcome_json, "
-                    "compactions, end_detail, finished_at FROM agent_runs WHERE session_id IN :ids "
+                    f"compactions, end_detail, finished_at, {_TASK_YIELD_COL} FROM agent_runs WHERE session_id IN :ids "
                     "ORDER BY session_id, started_at DESC NULLS LAST, id DESC"
                 ).bindparams(sa.bindparam("ids", expanding=True)),
                 {"ids": wanted},
@@ -1727,7 +1736,7 @@ class AgentRunsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLS} FROM ("
+                        f"SELECT {_BASE_COLS}, {TASK_YIELD} FROM ("
                         f"SELECT {_COLS}, ROW_NUMBER() OVER ("
                         "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
                         "FROM agent_runs "

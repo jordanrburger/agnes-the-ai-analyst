@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0584_usage_lookup_idx",
+    "0585_claim_values"
+  ],
+  "stamp": "0586_session_analysis_snapshots"
+}

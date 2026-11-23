@@ -249,7 +249,7 @@ function ShareWithGroups({
       : []),
     ...groups
       .filter((group) => !group.is_everyone && !holding.has(group.id))
-      .map((group) => ({ id: group.id, name: groupName(group), member_count: group.member_count }))
+      .map((group) => ({ ...group, name: groupName(group) }))
       .sort((a, b) => a.name.localeCompare(b.name)),
   ]
   const picked = Object.keys(chosen).length

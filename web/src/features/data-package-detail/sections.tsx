@@ -5,6 +5,7 @@ import {
   IndexBody,
   KindGlyph,
   StatusMark,
+  TIER_LABEL,
   type Column,
   type DetailSection,
   type Fact,
@@ -20,7 +21,7 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
   const who = share.is_everyone
     ? 'the whole company — every account'
     : pluralize(share.member_count, 'member', 'members')
-  const tier = share.requirement === 'required' ? 'gets it automatically' : 'can add it themselves'
+  const tier = TIER_LABEL[share.requirement === 'required' ? 'required' : 'available']
   return (
     <div className={'apd-share-row' + (isFrom ? ' is-from' : '')} data-share-group={share.group_id}>
       <div

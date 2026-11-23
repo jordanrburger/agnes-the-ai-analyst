@@ -169,6 +169,13 @@ def _validate_auth_method(v: str | None) -> str | None:
 _validate_oauth_scope_coupling = validate_oauth_scope_coupling
 
 
+class MCPCatalogEndpointParam(BaseModel):
+    key: str
+    label: str
+    placeholder: str
+    help: str
+
+
 class MCPCatalogEntryResponse(BaseModel):
     """One catalog entry (``src/mcp_catalog_data.json``) merged with live
     connection state — the shape ``GET /mcp-catalog`` returns per entry."""
@@ -178,6 +185,7 @@ class MCPCatalogEntryResponse(BaseModel):
     description: str
     category: str
     endpoint: str
+    endpoint_params: list[MCPCatalogEndpointParam] = []
     transport: str
     auth_type: str
     docs_url: str
@@ -459,6 +467,7 @@ class UpdateToolRequest(BaseModel):
     input_schema: dict[str, Any] | None = None
     description: str | None = None
     mutating: bool | None = None
+    admin_read_only: bool | None = None
     pii_fields: list[str] | None = None
     rate_limit_pm: int | None = Field(default=None, ge=0, le=MAX_INT4)
     schedule: str | None = None
@@ -471,7 +480,7 @@ class UpdateToolRequest(BaseModel):
             raise ValueError("source_id must be a non-empty string when provided")
         return v
 
-    @field_validator("original_name", "exposed_name", "mutating", "enabled")
+    @field_validator("original_name", "exposed_name", "mutating", "admin_read_only", "enabled")
     @classmethod
     def _check_not_null(cls, v: Any) -> Any:
         if v is None:
@@ -836,6 +845,7 @@ class MCPToolDetail(BaseModel):
     input_schema: dict[str, Any] | None = None
     description: str | None = None
     mutating: bool = False
+    admin_read_only: bool = False
     pii_fields: list[str] = []
     rate_limit_pm: int | None = None
     schedule: str | None = None
@@ -859,6 +869,7 @@ def _serialize_tool(row: dict[str, Any]) -> dict[str, Any]:
         "input_schema": row.get("input_schema"),
         "description": row.get("description"),
         "mutating": bool(row.get("mutating")) if row.get("mutating") is not None else False,
+        "admin_read_only": row.get("admin_read_only") is True,
         "pii_fields": row.get("pii_fields") or [],
         "rate_limit_pm": row.get("rate_limit_pm"),
         "schedule": row.get("schedule"),
@@ -881,6 +892,7 @@ class MCPToolSummary(BaseModel):
     input_schema: dict[str, Any] | None = None
     description: str | None = None
     mutating: bool = False
+    admin_read_only: bool = False
     pii_fields: list[str] = []
     rate_limit_pm: int | None = None
     schedule: str | None = None
@@ -933,6 +945,7 @@ class MCPSourceDetail(MCPSourceSummary):
     the OAuth client registration and the source-level grants."""
 
     tools: list[MCPToolSummary] = []
+    read_only_marks_stored: bool = True
     per_user_secrets: list[PerUserSecretCoverage] = []
     oauth_client: MCPOAuthClient | None = None
     grants: list[str] = []
@@ -1431,21 +1444,15 @@ async def list_mcp_catalog(
     from src import mcp_catalog
 
     sources = mcp_sources_repo().list_all()
-    by_normalized_url: dict[str, dict[str, Any]] = {}
-    for s in sources:
-        if s.get("transport") == "stdio":
-            continue
-        norm = mcp_catalog.normalize_endpoint(s.get("url"))
-        if norm and norm not in by_normalized_url:
-            by_normalized_url[norm] = s
+    http_sources = [s for s in sources if s.get("transport") != "stdio"]
 
     entries = []
     for entry in mcp_catalog.load_catalog():
-        norm = mcp_catalog.normalize_endpoint(entry["endpoint"])
-        matched = by_normalized_url.get(norm)
+        matched = next((s for s in http_sources if mcp_catalog.endpoint_matches(entry, s.get("url"))), None)
         entries.append(
             {
                 **entry,
+                "endpoint_params": entry.get("endpoint_params") or [],
                 "has_icon": (_CATALOG_ICON_DIR / f"{entry['slug']}.svg").is_file(),
                 "connected": matched is not None,
                 "connected_source_id": matched["id"] if matched else None,
@@ -1538,6 +1545,9 @@ async def get_mcp_source(
         health=mcp_source_health.health_fields([source_id])[source_id],
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
+    from src.repositories import use_pg
+
+    out["read_only_marks_stored"] = await run_in_threadpool(use_pg)
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
     if connect_error or connected:
         from app.api.mcp_oauth_connect import admin_connect_error_message
@@ -3004,6 +3014,12 @@ async def update_mcp_tool(
     existing = repo.get(tool_id)
     if not existing:
         raise HTTPException(status_code=404, detail="mcp_tool_not_found")
+    sets_mark = "admin_read_only" in payload.model_fields_set
+    if sets_mark:
+        from src.repositories import RequiresPostgresBackend, use_pg
+
+        if not use_pg():
+            raise RequiresPostgresBackend("mcp_tool.admin_read_only")
 
     # If source_id is being changed, validate the new source exists.
     if payload.source_id and payload.source_id != existing.get("source_id"):
@@ -3014,6 +3030,16 @@ async def update_mcp_tool(
             raise HTTPException(status_code=404, detail="mcp_source_not_found")
 
     merged = _merge_tool_patch(existing, payload)
+    if sets_mark:
+        if payload.admin_read_only and merged["mutating"]:
+            raise HTTPException(
+                status_code=409,
+                detail="A mutating tool cannot be marked read-only. Set mutating to false first, "
+                "or in the same request.",
+            )
+        merged["admin_read_only"] = payload.admin_read_only
+    elif "mutating" in payload.model_fields_set:
+        merged["admin_read_only"] = not merged["mutating"]
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
     if (
@@ -3022,7 +3048,7 @@ async def update_mcp_tool(
         or (merged.get("enabled", True) and not existing.get("enabled", True))
     ):
         _refuse_materialize_on_oauth_source(mcp_sources_repo().get(merged["source_id"]) or {}, merged["mode"])
-    audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating")
+    audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating", "admin_read_only")
     before = {k: existing.get(k) for k in audited}
     changed_fields = sorted(k for k in payload.model_fields_set if k in merged and merged[k] != existing.get(k))
     try:

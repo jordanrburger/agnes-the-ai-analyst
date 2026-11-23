@@ -6,7 +6,6 @@ from decimal import Decimal
 from typing import Any
 
 from src.repositories.workflow_engine_pg import digest_of as payload_digest
-from src.workflows import contracts as contract_registry
 from src.workflows.actions import disclosure
 from src.workflows.actions.common import (
     BINDING_REF,
@@ -38,11 +37,9 @@ OBSERVE_POLL_S = 30
 KNOWN_INPUTS = {"to", "agent", "questions", "brief", "language"}
 
 
-def require_phone_switch() -> None:
+def require_voice_calls() -> None:
     from app.switches import switch_value
 
-    if not switch_value(contract_registry.PHONE_SWITCH):
-        raise ActionBlocked("phone calls from workflows are switched off", code="feature_disabled")
     if not switch_value("voice_calls"):
         raise ActionBlocked("voice calls are switched off", code="feature_disabled")
 
@@ -167,7 +164,7 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
     from src.voice.outbound_prompt import clean_name
 
     require_switch()
-    require_phone_switch()
+    require_voice_calls()
     contract = contract_for(ctx)
     rendered = rendered_input(ctx)
     unknown = sorted(set(rendered) - KNOWN_INPUTS)
@@ -217,7 +214,10 @@ def fresh_plan(ctx: StepContext) -> EffectPlan:
         "limits": values["limits"],
     }
     content.update(voice_content(values, str(language), agent_name, owner_name))
-    return build_plan(ctx, contract, content=content, destination={"to": number})
+    destination: dict[str, Any] = {"to": number}
+    if destinations[0].source_step:
+        destination["from_data"] = destinations[0].source_step
+    return build_plan(ctx, contract, content=content, destination=destination)
 
 
 def stored_plan(row: Mapping[str, Any]) -> EffectPlan:
@@ -272,7 +272,9 @@ class PhoneCall:
             if not rights.user_is_active(ctx.owner_user_id):
                 return AuthorityVerdict(False, "the workflow's owner is not an active account")
             return AuthorityVerdict(True, credential_subject_user_id=ctx.owner_user_id)
-        return authorize_resources(plan, ctx, connection=None, resources=(str(plan.destination["to"]),))
+        step = plan.destination.get("from_data")
+        resource = f"data:{step}" if step else str(plan.destination["to"])
+        return authorize_resources(plan, ctx, connection=None, resources=(resource,))
 
     def simulate(self, ctx: StepContext, plan: EffectPlan) -> Mapping[str, Any]:
         return {

@@ -95,7 +95,7 @@ def _raise_for_status(r: httpx.Response, request: httpx.Request | None = None) -
         raise V2ClientError(status_code=r.status_code, body=_parse_error_body(r))
 
 
-def api_get_json(path: str, *, headers: dict | None = None, timeout: float = 30, **params) -> dict:
+def api_get_json(path: str, /, *, headers: dict | None = None, timeout: float = 30, **params) -> dict:
     """GET `path`, raising `V2ClientError` on a non-2xx response.
 
     `timeout` defaults to 30s for the general case but is a real parameter

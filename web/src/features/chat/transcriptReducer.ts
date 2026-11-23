@@ -84,6 +84,9 @@ type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
+const SENDER_LIMIT_NACK =
+  /^(message_(too_long|empty)|daily_budget_exhausted|max_session_tokens_exhausted|rate_limit_exceeded)$/
+
 const INTERRUPTED_TOOL_RESULT =
   'Tool interrupted before a completion result was received; effects may have occurred.'
 
@@ -620,9 +623,10 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   requestId: frame.request_id,
   tool: frame.tool === 'tool' ? '' : frame.tool,
   command: frame.command,
+  commandCut: frame.command_cut === true,
   plan: frame.plan ?? '',
   preview: frame.preview ?? undefined,
-  toolUseId: frame.tool_use_id ?? undefined,
+  toolUseId: frame.tool_use_id ?? frame.request_id,
   decision: null,
   sending: false,
   sessionAllowed: frame.allow_session !== false && !frame.plan,
@@ -978,6 +982,28 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
       : it,
   )
 
+const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
+  'runner_ready',
+  'computer_fallback',
+  'token',
+  'activity',
+  'tool_call',
+  'assistant_message',
+  'done',
+  'cancelled',
+  'error',
+])
+
+const withComputerStart = (state: TranscriptState, frame: ServerFrame): TranscriptState => {
+  const starting =
+    frame.type === 'ready'
+      ? frame.computer_starting === true && typeof frame.steering_supported !== 'boolean'
+      : state.computerStarting === true && !ENDS_COMPUTER_START.has(frame.type)
+  return starting === (state.computerStarting === true)
+    ? state
+    : { ...state, computerStarting: starting }
+}
+
 const onFrame = (
   state: TranscriptState,
   frame: ServerFrame,
@@ -1183,6 +1209,15 @@ const onFrame = (
       return onError(state, frame, now, brand)
     case 'context_cleared':
       return onContextCleared(state, frame)
+    case 'computer_fallback':
+      return {
+        ...state,
+        items: notice(state, {
+          id: `computer-fallback-${frame.id ?? frame.seq ?? now}`,
+          tone: 'warn',
+          text: frame.message,
+        }),
+      }
     case 'steer_result': {
       const clientMsgId = `steer:${frame.client_msg_id}`
       const items = setDelivery(state.items, clientMsgId, undefined, frame.message_id)
@@ -1321,14 +1356,35 @@ const onFrame = (
     }
     case 'user_message_nack': {
       if (frame.reason === 'context_clear_refused') return state
-      const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const explained = SENDER_LIMIT_NACK.test(frame.reason)
+      const nacked = explained
+        ? mapMessages(
+            state.items,
+            (m) =>
+              m.role === 'user' && !!frame.client_msg_id && m.clientMsgId === frame.client_msg_id,
+            () => null,
+          )
+        : setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
           ? notice(
               { ...state, items: nacked },
               { id: `nack-${frame.client_msg_id ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
             )
-          : nacked
+          : explained
+            ? notice(
+                { ...state, items: nacked },
+                {
+                  id: `nack-${frame.client_msg_id ?? now}`,
+                  tone: 'warn',
+                  text:
+                    frame.reason === 'message_empty'
+                      ? chatErrorCopy(brand, frame.message ?? '', frame.reason)
+                      : `${chatErrorCopy(brand, frame.message ?? '', frame.reason)} Your message is back in the box.`,
+                  retry: false,
+                },
+              )
+            : nacked
       const answering = openAssistantIndex(items) !== -1
       return answering || hasSending({ ...state, items })
         ? { ...state, items }
@@ -1386,12 +1442,16 @@ const keepUnsent = (
   const known = new Set(
     [...loaded, ...cleared].flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])),
   )
+  const answered = new Set(
+    loaded.flatMap((m) => (m.role === 'assistant' && m.turnId ? [m.turnId] : [])),
+  )
   return items.filter(
     (i) =>
       i.kind === 'message' &&
       (i.message.status !== undefined ||
         (!i.message.persistedId && i.message.steering?.status === 'unconfirmed')) &&
-      !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
+      !(i.message.clientMsgId && known.has(i.message.clientMsgId)) &&
+      !(i.message.role === 'assistant' && i.message.turnId && answered.has(i.message.turnId)),
   )
 }
 
@@ -1826,7 +1886,10 @@ export const transcriptReducer = (
       )
     }
     case 'frame': {
-      const next = onFrame(state, action.frame, action.now, action.brand)
+      const next = withComputerStart(
+        onFrame(state, action.frame, action.now, action.brand),
+        action.frame,
+      )
       if (action.frame.type === 'turn_state')
         return projectConfirmedStops(rememberStopProof(next, action.frame.turn_id, action.frame))
       return action.frame.type === 'assistant_message' ? projectConfirmedStops(next) : next

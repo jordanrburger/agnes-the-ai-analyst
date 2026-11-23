@@ -141,3 +141,27 @@ def test_the_probe_reports_a_leak_when_the_reader_ignores_an_attached_policy(org
     _attach_policy()
     monkeypatch.setitem(source_anchors._READERS, "organisation", lambda _principal: None)
     assert [f.severity for f in _sweep(om, [subject])] == [LEAK]
+
+
+def test_the_parity_config_picks_closed_then_open_sources_and_its_redacted_report_names_nothing(org_matrix):
+    from leak_matrix import Redactor, render, sweep_persona
+    from leak_matrix_source_parity import pick_subjects
+
+    om = org_matrix
+    analyst = _persona("analyst", om["analyst_token"])
+
+    picked, report = pick_subjects(om["client"], om["admin_token"], analyst, per_kind=1, list_table=LIST)
+    assert (report["organisation"]["open"], report["organisation"]["closed"]) == (0, 1)
+    assert report["artifact"]["not_testable"]
+
+    _grant_list_to_analyst()
+    picked, report = pick_subjects(om["client"], om["admin_token"], analyst, per_kind=1, list_table=LIST)
+    assert (report["organisation"]["open"], report["organisation"]["closed"]) == (1, 0)
+
+    findings: list = []
+    sweep_persona(om["client"], analyst, [], findings, fact_subjects=picked)
+    assert [f for f in findings if "source parity" in f.surface] == []
+    text = render([analyst], findings, Redactor(picked))
+    assert "organisation-open-1" in text
+    for secret in [entry["id"] for entry in picked] + [LIST, "Acme"]:
+        assert secret not in text

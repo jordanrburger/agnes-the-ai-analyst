@@ -152,7 +152,14 @@ def _ai_provider_options(options: list[str]) -> list[str]:
     return [*options, *sorted(RUNTIME_ONLY_PROVIDERS - set(options))]
 
 
-_GROUP_LIST_SETTINGS = frozenset({"session_telemetry.required_for_groups", "corporate_memory_v2.knowledge_groups"})
+_GROUP_LIST_SETTINGS = frozenset(
+    {
+        "session_telemetry.required_for_groups",
+        "corporate_memory_v2.knowledge_groups",
+        "people.hidden_groups",
+        "people.unlisted_groups",
+    }
+)
 
 
 def _group_option_labels() -> dict[str, list[str]]:
@@ -165,6 +172,27 @@ def _group_option_labels() -> dict[str, list[str]]:
         key=lambda g: group_labels.group_label(g).casefold(),
     )
     return {str(g["name"]): [group_labels.group_label(g), group_labels.directory_name(g) or ""] for g in rows}
+
+
+_PEOPLE_GROUP_SETTINGS = frozenset({"people.hidden_groups", "people.unlisted_groups"})
+
+
+def _with_stored_group_ids(labels: dict[str, list[str]], stored: object) -> dict[str, list[str]]:
+    from app.auth.group_sources import group_labels
+    from app.auth.super_admin import is_super_admin_group
+    from src.repositories import user_groups_repo
+
+    if not isinstance(stored, list):
+        return labels
+    out = dict(labels)
+    repo = user_groups_repo()
+    for entry in stored:
+        if not isinstance(entry, str) or entry in out:
+            continue
+        group = repo.get(entry)
+        if group and not is_super_admin_group(group):
+            out[entry] = [group_labels.group_label(group), group_labels.directory_name(group) or ""]
+    return out
 
 
 _TOOL_LIST_SETTINGS = frozenset({"mcp_edge_identity.tool_allowlist"})
@@ -427,6 +455,8 @@ def build_settings_response() -> ServerConfigSettingsResponse:
         if key in _GROUP_LIST_SETTINGS:
             group_option_labels = group_option_labels or _group_option_labels()
             option_labels = group_option_labels
+            if key in _PEOPLE_GROUP_SETTINGS:
+                option_labels = _with_stored_group_ids(option_labels, value)
         if key in _TOOL_LIST_SETTINGS:
             tool_option_labels = tool_option_labels if tool_option_labels is not None else _tool_option_labels()
             option_labels = tool_option_labels or None

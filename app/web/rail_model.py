@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from app.instance_config import (
     get_artifacts_apps_merged_enabled,
+    get_connect_page_enabled,
     get_home_dashboard_enabled,
     get_instance_copyright,
     get_instance_logo_mark_svg,
@@ -34,6 +35,7 @@ CAPABILITIES: tuple[str, ...] = (
     "can_chat",
     "can_notifications",
     "can_agent_profiles",
+    "can_people",
     "can_computers",
     "can_artifacts",
     "can_company_decisions",
@@ -182,6 +184,7 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             **{key: bool(ctx.get(key)) for key in CAPABILITIES},
             "data_apps": data_apps_nav_enabled(),
             "onboarding": onboarding_enabled(),
+            "connect_page": get_connect_page_enabled(),
             "home_dashboard": get_home_dashboard_enabled(ctx.get("request")),
             "plugins_destination": bool(get_plugins_destination_enabled()),
             "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled()),

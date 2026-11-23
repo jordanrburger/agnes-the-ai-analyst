@@ -19,12 +19,6 @@ NON_REPEATING_CODES = frozenset({CODE_UNAVAILABLE, CODE_NO_PERSON})
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
-def rework_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("workflow_rework_loops"))
-
-
 def is_repeatable(contract_name: str) -> bool:
     contract = contract_registry.get_contract(contract_name)
     return contract is not None and contract.retry == "keyed" and contract_name in REPEATABLE_CONTRACTS
@@ -49,9 +43,9 @@ def escape_markup(text: str) -> str:
 
 def feedback_variable(feedback: dict[str, Any] | None, iteration: int, max_repeats: int) -> dict[str, Any]:
     if not feedback:
-        return {"iteration": iteration, "max_repeats": max_repeats, "feedback": None}
+        return {"iteration": iteration + 1, "max_repeats": max_repeats, "feedback": None}
     return {
-        "iteration": iteration,
+        "iteration": iteration + 1,
         "max_repeats": max_repeats,
         "feedback": {
             "step": feedback.get("step"),

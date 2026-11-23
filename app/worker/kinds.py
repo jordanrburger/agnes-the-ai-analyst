@@ -314,6 +314,7 @@ _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # follow-up.
 _DEFAULT_JIRA_ORG_REFRESH_LEASE_S = 1800
 _DEFAULT_LIGHT_LEASE_S = 300
+_DIRECTORY_SWEEP_LEASE_S = 1800
 _PRIVATE_BATCH_PURGE_LEASE_S = 1800
 _WALLET_CATALOG_SYNC_LEASE_S = 1200
 # merge_adjacent_files/expire_snapshots/cleanup_old_files/VACUUM can each
@@ -519,15 +520,44 @@ def _run_collections_purge(payload: dict) -> None:
             f"{corpus_id} carries an access policy; an admin must clear it before the file "
             "can be re-ingested"
         )
+    content = payload.get("purge_content")
     if file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
-    else:
+    elif not content:
         _purge_derived_tabular_rows(corpus_id)
+
+    if content:
+        _purge_released_content(payload, content)
 
     if payload.get("reingest_after_purge") and file_id:
         from src.ingest.runner import ingest_file
 
         ingest_file(file_id)
+
+
+def _purge_released_content(payload: dict[str, Any], content: str) -> None:
+    from connectors.sharepoint.site_registration import _drop_drive_state, purge_collection_files
+    from src.repositories import file_corpora_repo
+    from src.sharepoint_access.connection_removal import collection_routed
+
+    corpus_id = payload["corpus_id"]
+    sharepoint_only = content == "sharepoint"
+
+    def wanted() -> bool:
+        if file_corpora_repo().get(corpus_id) is not None and not sharepoint_only:
+            return False
+        return not (
+            sharepoint_only
+            and collection_routed(corpus_id, excluding_connection_id=payload.get("exclude_connection_id"))
+        )
+
+    if not wanted():
+        return
+    purged = purge_collection_files(
+        corpus_id, trigger="collection_purge", sharepoint_only=sharepoint_only, proceed=wanted
+    )
+    if purged and payload.get("connection_id") and payload.get("state_keys"):
+        _drop_drive_state(payload["connection_id"], payload["state_keys"])
 
 
 def _maybe_enqueue_distribution_mirror() -> None:
@@ -1697,6 +1727,12 @@ def _run_artifact_follow_maintenance(payload: dict) -> dict:
     return run_maintenance_job(payload)
 
 
+def _run_artifact_thumbs_fill(payload: dict) -> dict:
+    from src.artifacts.thumbs import run_fill_job
+
+    return run_fill_job(payload)
+
+
 def _run_artifact_visits_close(payload: dict) -> dict:
     """``artifact-visits-close`` — see ``src.artifacts.engagement.run_close_tick``."""
     from app.artifacts.access import artifacts_enabled
@@ -1799,6 +1835,28 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
     except Exception:
         logger.warning("artifacts-reserved-expire: asset cleanup failed; retrying on the next run", exc_info=True)
         result["assets_error"] = True
+    try:
+        from src.artifacts.reader_drafts import prune as prune_reader_drafts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_reader_drafts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: kept form answer cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["reader_drafts_error"] = True
+    try:
+        from src.artifacts.response_receipts import prune as prune_response_receipts
+        from src.repositories import use_pg
+
+        if use_pg():
+            result.update(prune_response_receipts())
+    except Exception:
+        logger.warning(
+            "artifacts-reserved-expire: form answer receipt cleanup failed; retrying on the next run", exc_info=True
+        )
+        result["response_receipts_error"] = True
     try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
@@ -2485,6 +2543,12 @@ def _run_route_compare(payload: dict) -> dict:
     return run_route_compare(payload)
 
 
+def _run_memory_use_judge(payload: dict) -> dict:
+    from app.worker.kinds_memory_use_judge import run_memory_use_judge
+
+    return run_memory_use_judge(payload)
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -2600,6 +2664,18 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_capability_evidence(payload: dict) -> dict:
+    from app.worker.kinds_capability_evidence import run_capability_evidence
+
+    return run_capability_evidence(payload)
+
+
+def _run_directory_sweep(payload: dict) -> dict:
+    from app.worker.kinds_directory_sweep import run_directory_sweep
+
+    return run_directory_sweep(payload)
+
+
 def _run_computers_idle_sweep(payload: dict) -> dict:
     from app.worker.kinds_computers_sweep import run_computers_idle_sweep
 
@@ -2607,9 +2683,10 @@ def _run_computers_idle_sweep(payload: dict) -> dict:
 
 
 def _run_render_sweep(payload: dict) -> dict:
+    from app.render import previews
     from app.render.service import sweep
 
-    return sweep()
+    return {**sweep(), "previews": previews.sweep()}
 
 
 def _run_sharepoint_origin_classify(payload: dict):
@@ -2709,15 +2786,22 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
 
 
 def _run_memory_question_asks(payload: dict) -> dict:
+    from src.corporate_memory.owner_digest import run_owner_digest
     from src.corporate_memory.question_inbox import run_asks
 
-    return run_asks()
+    return {**run_asks(), "digest": run_owner_digest()}
 
 
 def _run_sharepoint_crawl_watch(payload: dict) -> dict:
     from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
 
     return run_sharepoint_crawl_watch(payload)
+
+
+def _run_telemetry_identity_watch(payload: dict) -> dict:
+    from app.services.telemetry_identity_watch import run_telemetry_identity_watch
+
+    return run_telemetry_identity_watch(payload)
 
 
 def _run_artifacts_access_ends(payload: dict) -> dict:
@@ -2742,6 +2826,12 @@ def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
     return run_agent_job_deliveries(payload)
+
+
+def _run_service_problem_posts(payload: dict) -> dict:
+    from app.worker.kinds_service_problem_posts import run_service_problem_posts
+
+    return run_service_problem_posts(payload)
 
 
 def _run_agent_schedule_result_post(payload: dict) -> Any:
@@ -2826,6 +2916,12 @@ def _run_jobs_prune(payload: dict) -> dict:
     return run_jobs_prune(payload)
 
 
+def _run_session_sensitivity(payload: dict) -> Any:
+    from app.worker.kinds_session_sensitivity import run_session_sensitivity
+
+    return run_session_sensitivity(payload)
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
@@ -2866,7 +2962,7 @@ def _run_product_events_backfill(payload: dict) -> dict:
                 pass
 
 
-def _run_support_sync(payload: dict) -> dict | None:
+def _run_support_sync(payload: dict) -> dict | Deferred | None:
     """Retry half of the outbound support mirror.
 
     No-ops when no tracker is configured; the scheduler omits the row
@@ -3292,6 +3388,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifact-thumbs-fill",
+            handler=_run_artifact_thumbs_fill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-visits-close",
             handler=_run_artifact_visits_close,
             lane=LIGHT_LANE,
@@ -3423,6 +3528,24 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="capability-evidence",
+            handler=_run_capability_evidence,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="directory-sweep",
+            handler=_run_directory_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DIRECTORY_SWEEP_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(
@@ -3620,6 +3743,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="telemetry-identity-watch",
+            handler=_run_telemetry_identity_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="service-account-token-expiry",
             handler=_run_service_account_token_expiry,
             lane=LIGHT_LANE,
@@ -3640,6 +3772,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="service-problem-posts",
+            handler=_run_service_problem_posts,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -3746,6 +3887,17 @@ def register_all_kinds() -> None:
             handler=_run_jobs_prune,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    from app.worker.kinds_session_sensitivity import LEASE_SECONDS as SESSION_SENSITIVITY_LEASE_S
+
+    register_kind(
+        JobKind(
+            name="session-sensitivity-rate",
+            handler=_run_session_sensitivity,
+            lane=LIGHT_LANE,
+            lease_seconds=SESSION_SENSITIVITY_LEASE_S,
             retry_in_seconds=None,
         )
     )
@@ -4137,6 +4289,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="route-compare",
             handler=_run_route_compare,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="memory-use-judge",
+            handler=_run_memory_use_judge,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,

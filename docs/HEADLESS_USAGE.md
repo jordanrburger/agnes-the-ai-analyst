@@ -65,6 +65,10 @@ agnes auth token list
 agnes auth token revoke <id|prefix|name>
 ```
 
+A name or prefix matches only tokens that are not revoked yet. When it
+matches more than one, as repeated `agnes auth login` runs on one host do, the
+command revokes nothing and lists the candidates; pass the id instead.
+
 Or from `/settings/api` → Revoke.
 
 ## Renewal (interactive analysts)

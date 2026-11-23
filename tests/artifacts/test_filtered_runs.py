@@ -394,20 +394,11 @@ PARAM_ENTRY = {
 RANGE = {"from": "2026-03-01", "to": "2026-03-31"}
 
 
-@pytest.fixture
-def params_on(monkeypatch):
-    from src.artifacts import reader_params
-
-    monkeypatch.setattr(reader_params, "enabled", lambda: True)
-
-
 def _param_artifact(svc, repos, *, mode):
     return _artifact(svc, repos, mode=mode, queries=[dict(PARAM_ENTRY)])
 
 
-def test_a_parameter_entry_publishes_its_defaults_and_re_runs_as_the_reader_for_their_range(
-    svc, repos, runs, runner, params_on
-):
+def test_a_parameter_entry_publishes_its_defaults_and_re_runs_as_the_reader_for_their_range(svc, repos, runs, runner):
     pub = _param_artifact(svc, repos, mode="viewer")
     query = runs.live.manifest(pub).get("orders_in_range")
     assert "DATE '2026-09-01' AND DATE '2026-09-30'" in runs.live._executable_sql(query)
@@ -437,9 +428,7 @@ def test_a_parameter_entry_publishes_its_defaults_and_re_runs_as_the_reader_for_
         ({"from": "2026-04-01", "to": "2026-03-01"}, "parameter_out_of_range"),
     ],
 )
-def test_reader_parameters_refuse_malformed_out_of_range_and_injected_values(
-    svc, repos, runs, runner, params_on, raw, code
-):
+def test_reader_parameters_refuse_malformed_out_of_range_and_injected_values(svc, repos, runs, runner, raw, code):
     pub = _param_artifact(svc, repos, mode="viewer")
     with pytest.raises(ArtifactError) as raised:
         runs.admit(pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=raw)
@@ -447,9 +436,7 @@ def test_reader_parameters_refuse_malformed_out_of_range_and_injected_values(
     assert runner.calls == [] and _hour_used(repos, pub["id"]) == 0
 
 
-def test_a_shared_parameter_run_serves_every_reader_of_the_same_range_from_one_charged_run(
-    svc, repos, runs, jobs, params_on
-):
+def test_a_shared_parameter_run_serves_every_reader_of_the_same_range_from_one_charged_run(svc, repos, runs, jobs):
     pub = _param_artifact(svc, repos, mode="shared")
     status, _body, _plan = runs.admit(
         pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE
@@ -469,26 +456,8 @@ def test_a_shared_parameter_run_serves_every_reader_of_the_same_range_from_one_c
     assert mixed.value.code == "filters_not_allowed"
 
 
-def test_reader_parameters_are_off_with_the_switch_but_the_published_defaults_still_render(
-    svc, repos, runs, params_on, monkeypatch
-):
-    from src.artifacts import reader_params
-
-    pub = _param_artifact(svc, repos, mode="viewer")
-    monkeypatch.setattr(reader_params, "enabled", lambda: False)
-    query = runs.live.manifest(pub).get("orders_in_range")
-    assert "DATE '2026-09-01'" in runs.live._executable_sql(query)
-    assert runs.live._reader_capability(query) == {}
-    with pytest.raises(ArtifactError) as raised:
-        runs.admit(pub, "orders_in_range", None, None, viewer=VIEWER, requested_by="u2", raw_params=RANGE)
-    assert (raised.value.code, raised.value.status) == ("feature_disabled", 404)
-    with pytest.raises(ArtifactError) as publish:
-        _param_artifact(svc, repos, mode="viewer")
-    assert (publish.value.code, publish.value.status) == ("feature_disabled", 422)
-
-
 def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
-    svc, repos, runs, jobs, params_on, monkeypatch
+    svc, repos, runs, jobs, monkeypatch
 ):
     from app.coordination.memory import MemoryCoordinationBackend
     from app.worker.kinds import _artifacts_refresh_lease_ttl_s

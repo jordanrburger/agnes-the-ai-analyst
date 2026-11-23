@@ -45,7 +45,8 @@ uses everything you can reach, and it cannot be deleted. It is not listed on
 [Agents](/agents), which shows only the agents you build and the ones shared
 with you, unless your administrator has switched on the simple agents list
 (see [The simple agents list](#the-simple-agents-list)). In the chat's agent
-picker it comes first, above **Your agents**.
+picker it comes first, above **Your agents**; with agent conversations on, a
+new chat has no picker and is always with it.
 
 With no agents yet, [Agents](/agents) explains what they are. Describe a job
 in a sentence and **Build it** opens the builder with your sentence ready
@@ -231,14 +232,42 @@ person asks for detail or the task needs a table, code or a list of records.
 Each earlier version of the instructions is kept, and you can restore one. See
 [Instruction history](/documentation/instruction-history).
 
-Instructions can also come from an artifact, so the people who edit that
-document shape how the agent behaves; on instances with voice calls, people
-can also call an agent. See [Calling an agent](/documentation/voice-calls).
+On instances with voice calls, people can also call an agent. See
+[Calling an agent](/documentation/voice-calls).
+
+### Instructions from an artifact
+
+An agent's owner can make the agent follow an artifact instead of the
+instructions typed into the agent: in the agent's settings, choose **From an
+artifact** under **Instructions from artifact**. The agent then follows the
+artifact's latest version in chat, in team channels, in workflow steps and in
+voice calls, and each call keeps the version it started with. The agent's
+settings list the artifact's Editors, because they are the people who can
+change how the agent behaves. The owner
+must be able to read the artifact; it does not need to be added to the
+agent's data, and the agent cannot browse it through its tools.
+
+To use such an agent, in a call or in chat, you need to be able to read that
+artifact yourself. If you cannot, you are told you do not have access to the
+agent's instructions, without the artifact being named. If the artifact is
+deleted or the agent's owner can no longer read it, the agent stops taking calls and
+new chats with it are refused with a message that its instructions are
+unavailable, until the owner fixes it.
+
+From the {{ brand }} CLI:
+
+```bash
+agnes agent instruction-artifact <slug>                  # where the instructions come from
+agnes agent instruction-artifact <slug> --set <artifact-id>
+agnes agent instruction-artifact <slug> --clear          # back to the typed instructions
+```
 
 ## Using an agent
 
 - **In chat:** choose the agent in the agent picker when you start a new
-  chat, or use **Chat** on its card at [Agents](/agents).
+  chat, or use **Chat** on its card at [Agents](/agents). With agent
+  conversations on, open the agent on [Agents](/agents) and write in its
+  conversation instead; a new chat is always with {{ brand }}.
 - **On a schedule:** in **Schedules**, add a run with a name, a cadence and
   a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
   times comma-separated) or `cron 0 7 * * 1-5`. Daily and cron times are in
@@ -543,19 +572,33 @@ chat, the agent's card and the connection rows on [Agents](/agents),
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. In the chat it appears as one quiet line above the conversation (for
-example "2 connections not connected - some tools are unavailable", with a
-link to connect them); hover it for the details, or dismiss it with the x and
-it stays away for that conversation. A tool or connection your groups may not see at all
-is counted, not named. If the check itself fails, every one of those places says so; that is
+tools. A tool or connection your groups may not see at all is counted, not
+named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
+
+In the chat, the general chat and any agent that uses every connection never
+show a warning when a conversation starts: when you ask for something that
+needs a service you have not connected, the reply shows a **Connect** card for
+it; once you have connected it, send your message again. Where your instance
+lets you set up connections from the chat, a conversation with the general
+chat also has **Connections** in the chat box's **+** menu, listing which
+services it can use for you. An agent that works with connections its owner picked shows
+one quiet line above the conversation when one of them does not work for you,
+for example "Slack isn't connected yet" with **Connect**, which signs you in and
+brings you back to the conversation, or "Some of this agent's tools aren't
+available to you" with a link to the agent. Hover the line for the details.
+Dismiss it with the x and it stays away for that agent until something else
+stops working; connecting one of the services it named does not bring it back. Tools that change data your groups
+may not change, or that need approval in advance, are not part of that line:
+the agent says so when a request needs one and offers a draft instead.
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
 tool that needs approval, so such a tool shows as **limited** until the agent's
 owner has approved it in advance. Which tools need approval depends on the
 engine the instance runs agents on: on the default engine, a tool that changes
 data; on the Docker engine, every connected-service tool, including read-only
-ones. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
+ones, unless your admin marked the tool read-only and turned on read-only
+connected tools running without asking. On the Docker engine an agent can reach an Agnes tool in two ways; a tool
 approved in advance counts for both, so a scheduled agent does not stop on a
 card for it. On a chat, whether someone can approve it depends on who is connected
 when the tool is called, so no approval state is shown. The Docker engine gets
@@ -988,8 +1031,10 @@ recorded as failed with the code `start_deadline_passed` and the message says ho
 it waited. Run it again if you still need it.
 
 **Why a run ended.** `agnes agent run show <slug> <run-id>` has an `ended:` line and a
-`compactions:` line. `completed` means the engine finished its turn normally; it says
-nothing about whether the task succeeded, which the run's status and summary tell you.
+`compactions:` line. `completed` means the engine finished its turn normally, or the run
+handed back its task's result; it says nothing about whether the task succeeded, which
+the run's status and summary tell you. A task run that asked a question reads
+`waiting_for_input`, and keeps that after the question is answered.
 `background_wait` means the agent ended its turn while work it started in the background
 was still running, so the answer may be early. `context_exhausted` means the
 conversation outgrew the model's context: split the task into smaller runs.

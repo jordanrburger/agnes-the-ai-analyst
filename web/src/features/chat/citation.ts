@@ -40,10 +40,13 @@ export const withReturn = (href: string | null | undefined, chatId: string | nul
   return `${safe}${safe.includes('?') ? '&' : '?'}from_chat=${encodeURIComponent(chatId)}`
 }
 
+export const USED_BUT_UNLISTED =
+  "Agnes read this, but it isn't in your catalog, so there's no description to show."
+
 export const missingTitle = (kind: string): string => {
-  if (kind === 'metric') return 'No metric with this id'
+  if (kind === 'metric') return "This metric isn't defined here"
   if (kind === 'glossary') return 'Not in the glossary'
-  if (kind === 'table') return 'No table with this id'
+  if (kind === 'table') return "This table isn't available here"
   return 'No file matches this citation'
 }
 
@@ -57,9 +60,9 @@ export const refsLabel = (citation: Citation): string => {
 }
 
 export const verdictCopy = (verified: boolean | null): string | null => {
-  if (verified === true) return 'A tool call in this answer used this.'
+  if (verified === true) return 'Agnes looked at this to answer.'
   if (verified === false) {
-    return 'No tool call in this answer touched this — it was named, nothing ran on it.'
+    return 'The answer mentions this, but Agnes did not look at it.'
   }
   return null
 }

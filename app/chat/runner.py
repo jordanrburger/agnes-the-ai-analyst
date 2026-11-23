@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import fcntl
 import glob
 import hashlib
 import importlib.util
@@ -80,6 +82,7 @@ _SANDBOX_WHEEL_DIR = f"{_BOOT_DIR}/agnes-cli"
 # dir and skip the install. Bounded; on timeout we proceed best-effort.
 # Module-level so tests can zero the wait.
 _WHEEL_WAIT_SECONDS = 60
+_CLI_INSTALL_STATE_DIR = Path(sys.prefix)
 
 # Bounded wait for the manager's workspace-upload sentinel (path arrives via
 # AGNES_WORKSPACE_SYNC_SENTINEL; empty/unset → no wait, e.g. providers that
@@ -264,6 +267,9 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "collections_search",
         "data_app_alerts",
         "data_app_alerts_deliveries",
+        "data_app_code_diff",
+        "data_app_code_read",
+        "data_app_code_tree",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -271,6 +277,9 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_query_cost",
+        "data_app_view_read",
+        "data_app_agent_info",
+        "data_app_views_list",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -302,6 +311,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_attention",
         "connection_offer",
         "connections_list",
+        "workflow_run_offer",
         "agent_settings_get",
         "agent_secret_offer",
         "agent_builder_propose",
@@ -309,6 +319,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_exchanges_list",
         "agent_handoff_chain_get",
         "agent_handoff_chains_list",
+        "agent_handoff_permissions_list",
         "approval_level_get",
         "agent_handoffs_list",
         "agent_job_file_download",
@@ -366,6 +377,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_nearby",
         "artifact_page_get",
         "artifact_page_links",
         "artifact_page_list",
@@ -389,6 +401,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "catalog",
         "certified_queries_list",
         "certified_query_get",
+        "certified_query_run",
         "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
@@ -401,6 +414,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "content_system_list",
         "data_app_alerts",
         "data_app_alerts_deliveries",
+        "data_app_code_diff",
+        "data_app_code_read",
+        "data_app_code_tree",
         "data_app_collaborators",
         "data_app_deployment_get",
         "data_app_deployments_list",
@@ -408,6 +424,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_get",
         "data_app_logs",
         "data_app_query_cost",
+        "data_app_view_read",
+        "data_app_agent_info",
+        "data_app_views_list",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -469,6 +488,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "semantic_model_get",
         "semantic_model_search",
         "server_info",
+        "session_ratings",
         "skill_read",
         "skills",
         "source_credentials_status",
@@ -507,20 +527,38 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_top_spend",
         "whoami",
         "workflow_dsl",
+        "workflow_templates",
+        "workflow_template_get",
+        "workflow_recipients_preview",
         "workflow_form",
         "workflow_form_runs",
+        "workflow_run_offer",
         "workflow_list",
         "workflow_run_show",
         "workflow_runs",
         "workflow_runs_summary",
         "workflow_consents",
+        "workflow_consent_request",
         "workflow_deputies",
         "workflow_import_bpmn",
         "workflow_readiness",
         "workflow_show",
         "workflow_validate",
+        "workflow_edit_preview",
         "my_schedules_list",
         "my_settings_get",
+        "capabilities_list",
+        "directory_job_description",
+        "directory_search",
+        "directory_units",
+        "directory_reporting_lines",
+        "directory_groups",
+        "directory_group",
+        "directory_route",
+        "directory_resolve",
+        "directory_changes",
+        "find_capability",
+        "help_records_list",
     }
 )
 
@@ -629,6 +667,60 @@ _READ_ONLY_BROWSER_MCP_TOOLS = frozenset(
         "browser_close",
     }
 )
+
+
+_SITES_LINK_ENV = "AGNES_COMPUTER_SITES_LINK"
+_BLOCKED_SITE_ERROR = "ERR_BLOCKED_BY_CLIENT"
+_BLOCKED_SITE_URL = re.compile(r"ERR_BLOCKED_BY_CLIENT at (\S+)")
+
+
+def _text_of(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return "\n".join(_text_of(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return "\n".join(_text_of(item) for item in value)
+    return ""
+
+
+def _blocked_origin(tool_input: Any, text: str) -> str:
+    from urllib.parse import urlsplit
+
+    found = _BLOCKED_SITE_URL.search(text)
+    candidates = [found.group(1)] if found else []
+    if isinstance(tool_input, dict) and isinstance(tool_input.get("url"), str):
+        candidates.append(tool_input["url"])
+    for raw in candidates:
+        try:
+            parts = urlsplit(raw.strip())
+            port = parts.port
+        except ValueError:
+            continue
+        if parts.scheme in ("http", "https") and parts.hostname:
+            host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+            return f"{parts.scheme}://{host}{f':{port}' if port else ''}"
+    return ""
+
+
+def blocked_site_note(tool_name: str, tool_input: Any, outcome: Any) -> str:
+    link = os.environ.get(_SITES_LINK_ENV, "").strip()
+    if not link or not tool_name.startswith(f"mcp__{_BROWSER_MCP_SERVER_NAME}__"):
+        return ""
+    text = _text_of(outcome)
+    if _BLOCKED_SITE_ERROR not in text:
+        return ""
+    origin = _blocked_origin(tool_input, text)
+    if not origin:
+        return ""
+    from urllib.parse import quote
+
+    return (
+        f"The browser refused {origin}: it is not among this computer's allowed sites, and an agent cannot "
+        "change them. Tell the person and give them this link; it opens the computer's allowed sites with the "
+        "site filled in, and they add it with one click. A site added there applies to conversations that "
+        f"start afterwards, not to this one. Link: {link}&add_site={quote(origin, safe='')}"
+    )
 
 
 _BROWSER_HELD_MESSAGE = (
@@ -871,6 +963,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     if len(parts) != 3 or parts[0] != "mcp":
         return False
     server, tool = parts[1], parts[2]
+    if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
+        return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -940,8 +1034,11 @@ _POSTING_TOOLS = frozenset(
         "agent_settings_update",
         "agent_settings_undo",
         "agent_settings_get",
+        "agent_responsibilities_propose",
+        "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 
@@ -1259,6 +1356,9 @@ def plan_too_long_message(length: int) -> str:
     )
 
 
+APPROVAL_COMMAND_MAX_CHARS = 2000
+
+
 def _plan_summary(plan: str) -> str:
     """The one-line preview of a plan, for the card's ``command`` field.
 
@@ -1306,7 +1406,7 @@ def turn_stopped_no_answer_message() -> str:
 
     brand = get_instance_brand_short()
     return (
-        f"No answer provided, so {brand} stopped here. "
+        f"You didn't answer in time, so {brand} stopped here. "
         'Reply with your answer — or type "continue" — and it will pick up from this point.'
     )
 
@@ -1458,6 +1558,10 @@ def timeout_message(copy: _ApprovalCopy, reply: str) -> str:
         return copy.timeout
     ending = _TIMEOUT_REPLY_ENDINGS.get(reply, _TIMEOUT_REPLY_ENDINGS[TIMEOUT_REPLY_SENTENCE])
     return f"{copy.timeout_retry} {ending}"
+
+
+def mcp_timeout_message(reply: str, seconds: int) -> str:
+    return timeout_message(_MCP_COPY, reply).format(prefix="", seconds=seconds)
 
 
 def _timeout_hook_output(message: str, reply: str) -> dict:
@@ -2087,7 +2191,8 @@ class ApprovalGate:
             "type": "approval_request",
             "request_id": request_id,
             "tool": req.tool_name,
-            "command": req.command[:2000],
+            "command": req.command[:APPROVAL_COMMAND_MAX_CHARS],
+            "command_cut": len(req.command) > APPROVAL_COMMAND_MAX_CHARS,
             "reason": req.reason,
             "timeout_seconds": int(self.timeout_seconds),
             # Present only for a plan — clients branch on the FIELD, not on
@@ -2113,7 +2218,7 @@ class ApprovalGate:
             if self._policy_shadowed is not None
             else bool(_AUTO_APPROVAL_SHADOWED_BY),
         }
-        for optional in ("plan", "tool_use_id", "arguments", "shadowed"):
+        for optional in ("command_cut", "plan", "tool_use_id", "arguments", "shadowed"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
@@ -2300,6 +2405,25 @@ def question_timeout_message(seconds: float) -> str:
     )
 
 
+QUESTION_SKIPPED_ANSWER = "(skipped: the user chose not to answer this question)"
+
+
+def answers_with_skipped(questions, answers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in questions if isinstance(questions, list) else []:
+        text = item.get("question") if isinstance(item, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            continue
+        out[text] = answers.get(text[:_MAX_QUESTION_KEY_CHARS], QUESTION_SKIPPED_ANSWER)
+    asked = {key[:_MAX_QUESTION_KEY_CHARS] for key in out}
+    for key, value in answers.items():
+        if len(out) >= _MAX_QUESTION_ANSWERS:
+            break
+        if key not in asked:
+            out[key] = value
+    return out
+
+
 def clean_question_answers(raw) -> dict[str, str]:
     """Coerce an inbound answers payload to a bounded str→str dict.
 
@@ -2470,7 +2594,7 @@ class QuestionGate:
                     "answers": outcome,
                 }
             )
-            return ("answered", outcome)
+            return ("answered", answers_with_skipped(questions, outcome))
         decision = "timeout" if outcome == "__timeout__" else (UNATTENDED if outcome == UNATTENDED else "dismissed")
         if self.stop_signal is not None:
             # A dismissal is a click, so it clears the count like an answer;
@@ -2553,6 +2677,34 @@ def _activate_preinstalled_cli() -> None:
         os.execv(binary, [binary, *original[1:]])
 
 
+@contextlib.contextmanager
+def _cli_install_lock():
+    try:
+        lock = open(_CLI_INSTALL_STATE_DIR / ".agnes-cli-install.lock", "a")
+    except OSError:
+        yield
+        return
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _installed_cli_sha256() -> str | None:
+    try:
+        return (_CLI_INSTALL_STATE_DIR / ".agnes-cli-wheel.sha256").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _record_installed_cli(sha256: str | None) -> None:
+    marker = _CLI_INSTALL_STATE_DIR / ".agnes-cli-wheel.sha256"
+    with contextlib.suppress(OSError):
+        if sha256 is None:
+            marker.unlink(missing_ok=True)
+        else:
+            marker.write_text(sha256, encoding="utf-8")
+
+
 def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256: str | None = None) -> None:
     if expected_wheel_sha256 and _preinstalled_cli_matches(expected_wheel_sha256):
         _activate_preinstalled_cli()
@@ -2600,31 +2752,12 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
         selected = matches[0]
     installing_ns = time.monotonic_ns()
     try:
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "install",
-                "--no-index",
-                "--disable-pip-version-check",
-                "--no-deps",
-                "--force-reinstall",
-                "--break-system-packages",
-                "--no-compile",
-                selected,
-            ],
-            # stdin MUST be isolated from the parent's fd 0: the runner's
-            # asyncio stdin reader has connect_read_pipe'd fd 0 into
-            # non-blocking mode, and a child inheriting that same fd corrupts
-            # the reader (user_msg frames then never arrive — the agent hangs
-            # with no response). DEVNULL gives pip its own stdin.
-            stdin=subprocess.DEVNULL,
-            stdout=sys.stderr.fileno(),
-            stderr=sys.stderr.fileno(),
-            check=True,
-            timeout=120,
-        )
+        with _cli_install_lock():
+            if expected_wheel_sha256 and _installed_cli_sha256() == expected_wheel_sha256:
+                return
+            _record_installed_cli(None)
+            _run_cli_install(selected)
+            _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
         if expected_wheel_sha256:
@@ -2632,6 +2765,29 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
     finally:
         if diagnostics is not None:
             diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
+
+
+def _run_cli_install(selected: str) -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--no-index",
+            "--disable-pip-version-check",
+            "--no-deps",
+            "--force-reinstall",
+            "--break-system-packages",
+            "--no-compile",
+            selected,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=sys.stderr.fileno(),
+        stderr=sys.stderr.fileno(),
+        check=True,
+        timeout=120,
+    )
 
 
 async def _wait_workspace_ready() -> bool:
@@ -2665,6 +2821,9 @@ async def _wait_workspace_ready() -> bool:
 
 
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+_STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
+_STEP_WEB_TOOL = "web_fetch"
+_STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
     "Bash",
@@ -2769,6 +2928,10 @@ def _agnes_mcp_servers() -> dict:
     }
     if _action_mode_active():
         env[_ACTION_MODE_ENV] = "1"
+        if os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip():
+            for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
+                if value := os.environ.get(key, "").strip():
+                    env[key] = value
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -4264,6 +4427,9 @@ def _max_turns_from_env() -> int | None:
 
 _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 _PROMPT_TOO_LONG_MARKER = "prompt is too long"
+CONTEXT_EXHAUSTED_MESSAGE = (
+    "This conversation no longer fits in the model's context window. Start a new chat, or attach less."
+)
 
 
 def _str_or_none(value) -> str | None:
@@ -4274,12 +4440,23 @@ def _int_or_none(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _context_exhausted(stop_reason: str | None, errors) -> bool:
+def _context_exhausted(stop_reason: str | None, errors, result=None, is_error=None) -> bool:
     if stop_reason == "model_context_window_exceeded":
+        return True
+    if is_error is True and isinstance(result, str) and _PROMPT_TOO_LONG_MARKER in result.lower():
         return True
     if isinstance(errors, list | tuple):
         return any(isinstance(e, str) and _PROMPT_TOO_LONG_MARKER in e.lower() for e in errors)
     return False
+
+
+def _result_context_exhausted(msg) -> bool:
+    return _context_exhausted(
+        _str_or_none(getattr(msg, "stop_reason", None)),
+        getattr(msg, "errors", None),
+        getattr(msg, "result", None),
+        getattr(msg, "is_error", None),
+    )
 
 
 class RunFacts:
@@ -4359,7 +4536,7 @@ class RunFacts:
             "num_turns": _int_or_none(getattr(msg, "num_turns", None)),
             "is_error": getattr(msg, "is_error", None) if isinstance(getattr(msg, "is_error", None), bool) else None,
             "api_error_status": _int_or_none(getattr(msg, "api_error_status", None)),
-            "context_exhausted": _context_exhausted(stop_reason, getattr(msg, "errors", None)),
+            "context_exhausted": _result_context_exhausted(msg),
         }
 
     def emit_end(self, *, crashed: bool = False, stream_broken: bool = False) -> None:
@@ -4385,6 +4562,30 @@ class RunFacts:
                 "facts": facts,
             }
         )
+
+
+RUNNER_MODEL_ENV = "AGNES_RUNNER_MODEL"
+_MODEL_UNKNOWN = object()
+MODEL_UNCONFIRMED_ERROR = "Couldn't confirm model"
+MODEL_UNAVAILABLE_MESSAGE = (
+    "The model for this chat could not be confirmed, so this message was not run. Send it again."
+)
+
+
+async def _switch_model(
+    client: Any, model: str | None, transport_errors: tuple[type[BaseException], ...] = ()
+) -> str | None:
+    for attempt in range(2):
+        try:
+            await client.set_model(model)
+            return None
+        except Exception as exc:  # noqa: BLE001
+            if type(exc) is not Exception or isinstance(exc, transport_errors):
+                raise
+            if attempt == 0 and MODEL_UNCONFIRMED_ERROR in str(exc):
+                continue
+            return str(exc) or type(exc).__name__
+    return None
 
 
 async def _real_agent_loop(
@@ -4429,6 +4630,12 @@ async def _real_agent_loop(
         HookMatcher,
     )
 
+    try:
+        from claude_agent_sdk import ClaudeSDKError  # type: ignore[attr-defined]
+
+        sdk_transport_errors: tuple[type[BaseException], ...] = (ClaudeSDKError,)
+    except ImportError:
+        sdk_transport_errors = ()
     try:  # StreamEvent ships in newer claude-agent-sdk releases only
         from claude_agent_sdk import StreamEvent  # type: ignore[attr-defined]
     except ImportError:
@@ -4496,6 +4703,9 @@ async def _real_agent_loop(
     }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
+    spawn_model = os.environ.get(RUNNER_MODEL_ENV, "").strip() or None
+    if spawn_model is not None:
+        options_kwargs["model"] = spawn_model
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
     # ClaudeAgentOptions.hooks field must both exist — an older sandbox
     # image (its :latest tag is mutable, outside the wheel's pin) could
@@ -4673,6 +4883,21 @@ async def _real_agent_loop(
         HookMatcher(matcher="Bash", hooks=[_stop_expired_bash], timeout=10)
     ]
 
+    async def _note_blocked_site(input_data, tool_use_id, context):
+        event = str(input_data.get("hook_event_name") or "PostToolUse")
+        outcome = input_data.get("error") if event == "PostToolUseFailure" else input_data.get("tool_response")
+        note = blocked_site_note(str(input_data.get("tool_name", "")), input_data.get("tool_input"), outcome)
+        if not note:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": note}}
+
+    if os.environ.get(_SITES_LINK_ENV, "").strip() and _browser_active():
+        browser_tools = f"mcp__{_BROWSER_MCP_SERVER_NAME}__.*"
+        for event in ("PostToolUse", "PostToolUseFailure"):
+            options_kwargs["hooks"].setdefault(event, []).append(
+                HookMatcher(matcher=browser_tools, hooks=[_note_blocked_site], timeout=10)
+            )
+
     async def _interrupt(client) -> bool:
         # interrupt() is a coroutine — an un-awaited call never reaches the
         # CLI and the turn keeps running (the historical cancel-does-nothing
@@ -4707,7 +4932,7 @@ async def _real_agent_loop(
         dropped_turn_ids: set[str] = set()
         facts = RunFacts()
         merge = TurnMerge()
-        current_model: str | None = None
+        current_model: object = spawn_model
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -4798,6 +5023,17 @@ async def _real_agent_loop(
                 _emit({"type": "done"})
                 continue
 
+            requested_model = str(frame.get("model") or "").strip() or None
+            if requested_model != current_model:
+                model_error = await _switch_model(client, requested_model, sdk_transport_errors)
+                if model_error is not None:
+                    print("set_model failed", file=sys.stderr, flush=True)
+                    current_model = _MODEL_UNKNOWN
+                    _emit({"type": "error", "kind": "model_unavailable", "message": MODEL_UNAVAILABLE_MESSAGE})
+                    _emit({"type": "done", "completion": "not_submitted"})
+                    continue
+                current_model = requested_model
+
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             mergeable = bool(frame.get("mergeable"))
@@ -4813,10 +5049,6 @@ async def _real_agent_loop(
             turn_active = True
             facts.begin_turn(running_turn_id)
 
-            requested_model = str(frame.get("model") or "").strip() or None
-            if requested_model != current_model:
-                await client.set_model(requested_model)
-                current_model = requested_model
             await client.query(text)
 
             # Consume the turn as a concurrent task while this loop keeps
@@ -5383,6 +5615,10 @@ async def _consume_turn(
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
                 if isinstance(block, TextBlock):
+                    if getattr(msg, "error", None) is not None and block.text.strip().lower().startswith(
+                        _PROMPT_TOO_LONG_MARKER
+                    ):
+                        continue
                     if not streamed_pieces:
                         _emit({"type": "token", "text": block.text})
                     collected_text.append(block.text)
@@ -5479,6 +5715,8 @@ async def _consume_turn(
             # boundaries into mid-word runs ("…znovu:Z MCP pull…" in the
             # persisted history). Deltas keep "" — they are sub-block
             # fragments of one segment.
+            if _result_context_exhausted(msg):
+                _emit({"type": "error", "kind": "context_exhausted", "message": CONTEXT_EXHAUSTED_MESSAGE})
             _settle_answer()
             answered = True
     if budget_hit and not stream_abandoned:
@@ -5510,6 +5748,7 @@ async def _start_relay() -> int:
     # has pip-installed the uploaded wheel, so this MUST run after that step
     # (see amain()). Importing at module scope crashed the runner at startup.
     from app.chat.relay import Relay
+    from src.data_apps.code_store import AGENT_GIT_EMAIL, AGENT_GIT_NAME
 
     real_server = os.environ.get("AGNES_SERVER", "").strip()
     _relay = Relay(server_url=real_server)
@@ -5534,6 +5773,9 @@ async def _start_relay() -> int:
     # Set here rather than derived in the skill so there is one definition of
     # where the relay lives. (Devin Review on #1252.)
     os.environ["AGNES_SERVER_BASE"] = f"http://127.0.0.1:{port}"
+    for role in ("AUTHOR", "COMMITTER"):
+        os.environ[f"GIT_{role}_NAME"] = AGENT_GIT_NAME
+        os.environ[f"GIT_{role}_EMAIL"] = AGENT_GIT_EMAIL
     os.environ["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{port}/anthropic"
     os.environ["ANTHROPIC_API_KEY"] = "sk-dummy-broker"
     # Vertex mode (AGNES_LLM_PROVIDER=vertex, set by the manager from

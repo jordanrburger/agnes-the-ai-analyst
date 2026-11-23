@@ -18,20 +18,17 @@ once in your browser, and you're done.
 
 ## Where the setup guides live
 
-Open [Home](/home#connect) and go to **Set up your tools**.
-The **Connect your AI tool** tab has everything you need:
-
-1. **Copy your connector URL.** It looks like
-   `{{ server_url }}/api/mcp/http`.
-2. **Configure your AI tool.** Pick your tool's tab for step-by-step
-   instructions. Guides are available for Claude Code, Cursor,
-   VS Code (Copilot), Claude Desktop, Claude.ai and ChatGPT.
+Open [Use {{ brand }} in your AI tool](/connect).
+Pick your tool at the top (Claude, Claude Code, other tools or Terminal) and
+follow its three steps. The connector URL is
+`{{ server_url }}/api/mcp/http`, and every guide shows it ready to copy.
 
 Every guide ends the same way. Ask your assistant:
 
-> What tables are available in {{ brand }}?
+> Using {{ brand }}, what can you see for me?
 
-If you get a list back, the connection works.
+If {{ brand }} answers with the data and documents you can reach, the
+connection works.
 
 ### What the setup looks like, per tool
 
@@ -39,14 +36,18 @@ If you get a list back, the connection works.
 |---|---|---|
 | Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
 | Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
-| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
+| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Start a new Claude Code session, run `/mcp`, choose your workspace's short name → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
 | ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
 
 These steps happen inside the other tool, so its menus may move between
-versions. The guide on [Home](/home#connect) always has the
+versions. The guide on [Use {{ brand }} in your AI tool](/connect) always has the
 current wording.
+
+**Gemini Enterprise** connects too, but not from Home: whoever manages it for
+your company registers it with {{ brand }} once, then everyone signs in. See
+[Gemini Enterprise](#gemini-enterprise) below.
 
 **Claude.ai and Claude Desktop on Team or Enterprise plans:** only a workspace
 admin can add a custom connector, so the button is greyed out for everyone
@@ -54,6 +55,75 @@ else. That is expected. Check your Connectors list first, because an admin may
 already have added {{ brand }} for the whole workspace. If it isn't there, the
 Claude.ai and Claude Desktop guides have a **Copy request for your admin**
 button with a ready-made message you can send.
+
+## Gemini Enterprise
+
+Gemini Enterprise can use {{ brand }} as a custom MCP server. Unlike Claude or
+ChatGPT, it does not register itself when it connects. Its setup form asks for a
+**Client ID** and a **Client Secret** instead. Someone registers Gemini Enterprise
+with {{ brand }} once, gets the two values, and enters them in that form. After
+that, each person signs in with their own {{ brand }} account and sees only what
+they can see in {{ brand }}.
+
+The setup is done by whoever manages Gemini Enterprise for your company in Google
+Cloud. Everyone else only signs in.
+
+### Step 1: get a Client ID and Client Secret
+
+Run this once, from any computer:
+
+```bash
+curl -s -X POST {{ server_url }}/api/mcp/http/register \
+  -H 'Content-Type: application/json' \
+  -d '{"client_name":"Gemini Enterprise","redirect_uris":["https://vertexaisearch.cloud.google.com/oauth-redirect"],"grant_types":["authorization_code","refresh_token"],"token_endpoint_auth_method":"client_secret_basic","scope":"read"}'
+```
+
+The answer contains `client_id` and `client_secret`. The secret does not expire.
+Keep it as private as a password, and don't paste it into a chat or a ticket.
+
+### Step 2: add {{ brand }} in Gemini Enterprise
+
+In Gemini Enterprise, add a custom MCP server data store, following
+[Google's guide](https://docs.cloud.google.com/gemini/enterprise/docs/connectors/custom-mcp-server/set-up-custom-mcp-server).
+Fill in the form like this:
+
+| Field | Value |
+|---|---|
+| MCP server URL | `{{ server_url }}/api/mcp/http` |
+| Authorization URL | `{{ server_url }}/api/mcp/http/authorize` |
+| Token URL | `{{ server_url }}/api/mcp/http/token` |
+| Client ID, Client Secret | the values from step 1 |
+| Scopes | `read` |
+| Use HTTP Basic Authentication | on (Google's default) |
+| Enable PKCE Support | on |
+
+Click **Verify Auth** and sign in to {{ brand }}. The {{ brand }} page that opens
+says you will be sent to `vertexaisearch.cloud.google.com`. That is Gemini
+Enterprise, so click **Allow**.
+
+Then enable only the actions your people need. {{ brand }} offers more tools than
+the 100 actions Google recommends enabling for one data store.
+
+### Step 3: each person signs in
+
+The first time Gemini Enterprise uses {{ brand }} for someone, it asks them to
+sign in to {{ brand }} and click **Allow**. From then on it works as that person,
+with their permissions.
+
+### If the Gemini Enterprise setup fails
+
+| What you see | What to do |
+|---|---|
+| Step 1 answers `Redirect URI not allowed` | Your admin has replaced the built-in callback list. Ask them to add `https://vertexaisearch.cloud.google.com/oauth-redirect` to `mcp.oauth_redirect_uri_allowlist` in [Instance settings](/admin/server-config). |
+| **Verify Auth** fails after you click **Allow** | Check that **Use HTTP Basic Authentication** is on and that the Client ID and Secret are copied whole. Step 1 registered the client for HTTP Basic, so turning it off makes the sign-in fail. |
+| Sign-in fails before the {{ brand }} page opens | Check that **Enable PKCE Support** is on. {{ brand }} requires it. |
+
+### The Gemini app is different
+
+The Gemini app at gemini.google.com is not Gemini Enterprise. Google offers custom
+connectors in the Gemini app only to personal Google accounts in the US (see
+[Google's help](https://support.google.com/gemini/answer/17209137)). A work
+account cannot add {{ brand }} there.
 
 ## Tools that can't do the browser sign-in
 
@@ -71,7 +141,7 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
   the old one stops working until you paste the new config.
 
 You can also reach this page from the **Client can't complete the browser
-sign-in?** link under the tool guides on [Home](/home#connect).
+sign-in?** link under the tool guides on [Use {{ brand }} in your AI tool](/connect).
 
 ## What your assistant can do once connected
 
@@ -133,6 +203,8 @@ Google account, connect yours once. See
   (it's also in the account menu) and look under **Personal access
   tokens**. You can see every token you've created, when each was last used
   and when it expires. You can also revoke any token you no longer need.
+  A token's name is plain text of at most 200 characters: line breaks, tabs
+  and invisible formatting characters are refused.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
 - **A Cowork setup bundle** is exchanged for a token named
@@ -166,6 +238,12 @@ Google account, connect yours once. See
   tool signed in through Agnes and revokes its sign-in as it disconnects,
   every credential Agnes gave that tool for your account stops working at
   once. To stop a token-based connection completely, also revoke its token.
+- **Signing out signs out your connectors.** When you sign out of {{ brand }},
+  change or reset your password, or an admin ends your sessions, every tool
+  that signed in through {{ brand }} stops working and asks you to sign in
+  again; a personal access token keeps working until you revoke it. Ending
+  sessions works only on an instance that keeps its application state in
+  Postgres.
 
 ## Troubleshooting
 
@@ -183,7 +261,8 @@ Google account, connect yours once. See
   Code. Servers you add only appear in new sessions.
 - **"MCP endpoint not found."** Your instance may be running an older release.
   Remove the connector and add it again using the SSE address:
-  `claude mcp add --transport sse agnes {{ server_url }}/api/mcp/sse`.
+  `claude mcp add --transport sse <short-name> {{ server_url }}/api/mcp/sse`,
+  where `<short-name>` is your workspace's short name.
 - **VS Code sign-in gets stuck.** Run **MCP: Clear Saved Authorizations**
   from the Command Palette, remove the server, add it again and restart
   VS Code.

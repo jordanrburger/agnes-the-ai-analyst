@@ -81,6 +81,9 @@ def test_artifact_tools_registered():
         "admin_artifacts_audience",
         "artifact_code_review",
         "admin_artifacts_code_review",
+        "admin_artifacts_overview",
+        "admin_artifacts_public_link_off",
+        "admin_artifacts_previews_retry",
     ):
         assert name in FOUNDATION_TOOL_NAMES
     for gone in (
@@ -732,6 +735,22 @@ _ROUTE_CASES = [
         {"decision": "approve", "reason": "false positive", "version": 3},
     ),
     (
+        "admin_artifacts_public_link_off",
+        (REF, "leaked link"),
+        {},
+        "post",
+        "/api/admin/artifacts/P1/public-link/off",
+        {"reason": "leaked link"},
+    ),
+    (
+        "admin_artifacts_previews_retry",
+        ("stuck",),
+        {},
+        "post",
+        "/api/admin/artifacts/previews/retry-failed",
+        {"reason": "stuck"},
+    ),
+    (
         "artifact_settings",
         (REF,),
         {"status": "final", "reader_menu": False},
@@ -1018,6 +1037,19 @@ def test_artifact_read_omits_version_param_when_not_given():
 
     params = mock_get.call_args[1]["params"]
     assert "version" not in params
+
+
+def test_artifact_list_leaves_the_search_stats_to_the_ui():
+    mod = _import_mod()
+    data = {"data": [], "search_mode": "semantic", "search_stats": {"vectors_compared": 17000}}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(data))
+        listed = _run(mod.artifact_list(q="capybara"))
+
+    assert listed["search_mode"] == "semantic"
+    assert "search_stats" not in listed
 
 
 def test_artifact_read_and_query_pass_a_reader_link_through_as_the_share_id():

@@ -616,6 +616,51 @@ def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app
 
 
 @pytest.mark.pg_only
+def test_two_support_sync_runs_never_overlap(state_backend, seeded_app_both, configured, monkeypatch):
+    from app.worker.kinds_support_sync import run_support_sync
+    from app.worker.registry import Deferred
+
+    monkeypatch.setattr("app.worker.kinds_support_sync._drain", lambda repo: {"drained": True})
+
+    with _repo().exclusive_sync_run() as held:
+        assert held
+        assert run_support_sync({}) == {"skipped": "another_run"}
+        deferred = run_support_sync({"retry": True})
+    assert isinstance(deferred, Deferred) and deferred.run_after > datetime.now(UTC), "the early retry waits its turn"
+    assert run_support_sync({"retry": True}) == {"drained": True}
+
+
+@pytest.mark.pg_only
+def test_a_run_whose_sends_fail_again_retries_once_more(state_backend, seeded_app_both, configured, monkeypatch):
+    import sqlalchemy as sa
+
+    import app.services.support_sender as sender
+    from app.worker.kinds_support_sync import run_support_sync
+    from app.worker.registry import Deferred
+    from src.db_pg import get_engine
+    from src.repositories import jobs_repo
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM jobs WHERE idempotency_key = :k"), {"k": sender.RETRY_SOON_KEY})
+
+    def _two_failures(repo):
+        sender._retry_soon(2, sender.SendResult())
+        sender._retry_soon(1, sender.SendResult())
+        return {"drained": True}
+
+    monkeypatch.setattr("app.worker.kinds_support_sync._drain", _two_failures)
+    before = datetime.now(UTC)
+
+    again = run_support_sync({"retry": True})
+    assert isinstance(again, Deferred), "the early run re-queues itself rather than dedup into itself"
+    assert before + timedelta(seconds=60) <= again.run_after < before + timedelta(seconds=65), "at the earliest one"
+
+    assert run_support_sync({}) == {"drained": True}
+    [job] = jobs_repo().list_by_idempotency_prefix(sender.RETRY_SOON_KEY, statuses=["queued"])
+    assert before + timedelta(seconds=60) <= job["run_after"] < before + timedelta(seconds=65)
+
+
+@pytest.mark.pg_only
 def test_a_tick_leaves_a_new_report_to_the_immediate_send(state_backend, seeded_app_both, monkeypatch, request):
     import httpx
 

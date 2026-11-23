@@ -17,8 +17,10 @@ import {
   type Column,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { hasParams } from '../job-params/jobParams'
 import { dataAppDetailApi } from './api'
 import { durationWords } from './deploymentFormat'
+import { JobRunDialog } from './JobRunDialog'
 import { JOB_RUN_QUERY_KEY, JOB_RUNS_QUERY_KEY, JOBS_QUERY_KEY } from './keys'
 import { jobRunMark } from './present'
 import type { DataAppDetail, DataAppJob, DataAppJobRun, DataAppJobRunDetail } from './types'
@@ -80,6 +82,18 @@ function RunDetailBody({ detail, timeout }: { detail: DataAppJobRunDetail; timeo
           { label: 'Finished', value: <Timestamp value={detail.finished_at} /> },
           { label: 'Took', value: durationWords(detail.started_at, detail.finished_at) },
           { label: 'Started by', value: startedBy(detail) },
+          ...(detail.params && Object.keys(detail.params).length > 0
+            ? [
+                {
+                  label: 'Params',
+                  value: (
+                    <code className="tw:text-xs tw:wrap-anywhere">
+                      {JSON.stringify(detail.params)}
+                    </code>
+                  ),
+                },
+              ]
+            : []),
           { label: 'Time limit', value: timeoutWords(timeout) },
           { label: 'Last line', value: detail.summary || '—' },
         ]}
@@ -231,6 +245,7 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)
+  const [asking, setAsking] = useState<DataAppJob | null>(null)
   const list = useQuery({
     queryKey: JOBS_QUERY_KEY(app.slug),
     queryFn: () => client.jobs(app.slug),
@@ -238,15 +253,19 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
       query.state.data?.data.some((job) => job.last_run?.status === 'running') ? POLL_MS : false,
   })
   const start = useMutation({
-    mutationFn: (job: DataAppJob) => client.runJob(app.slug, job.name),
-    onSuccess: (_run, job) => {
+    mutationFn: ({ job, params }: { job: DataAppJob; params?: Record<string, unknown> }) =>
+      client.runJob(app.slug, job.name, params),
+    onSuccess: (_run, { job }) => {
       toast(`Started ${job.name}`, 'success')
+      setAsking(null)
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: JOBS_QUERY_KEY(app.slug) }),
         queryClient.invalidateQueries({ queryKey: JOB_RUNS_QUERY_KEY(app.slug, job.name) }),
       ])
     },
-    onError: (e: unknown) => toast.error(humanError(e)),
+    onError: (e: unknown) => {
+      if (!asking) toast.error(humanError(e))
+    },
   })
   const enabled = list.data?.enabled ?? false
   const now = new Date()
@@ -312,15 +331,29 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
                 variant="secondary"
                 size="small"
                 disabled={start.isPending}
-                onClick={() => start.mutate(job)}
+                onClick={() => (hasParams(job.params) ? setAsking(job) : start.mutate({ job }))}
               >
-                {start.isPending && start.variables?.name === job.name ? 'Starting…' : 'Run now'}
+                {start.isPending && start.variables?.job.name === job.name
+                  ? 'Starting…'
+                  : 'Run now'}
               </Button>
             ) : null,
           menu: (job) => [{ label: 'Show runs', onSelect: () => setRunsOf(job) }],
         }}
       />
       {runsOf && <RunsDialog api={api} app={app} job={runsOf} onClose={() => setRunsOf(null)} />}
+      {asking && (
+        <JobRunDialog
+          job={asking}
+          busy={start.isPending}
+          error={start.isError ? humanError(start.error) : undefined}
+          onRun={(params) => start.mutate({ job: asking, params })}
+          onClose={() => {
+            start.reset()
+            setAsking(null)
+          }}
+        />
+      )}
     </div>
   )
 }

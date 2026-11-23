@@ -128,7 +128,7 @@ def list_chat_connections(
     is_admin = offers.is_admin(context.user)
     return {
         "connections": offers.connection_offers(context),
-        "agent_name": (context.agent or {}).get("name"),
+        "agent_name": offers.agent_display_name(context.agent),
         "can_register": is_admin,
         "register_href": offers.REGISTER_HREF,
     }

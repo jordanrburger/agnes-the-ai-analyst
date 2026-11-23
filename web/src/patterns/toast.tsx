@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
 import { CircleCheck, Info } from '@keboola/design/icons'
 
@@ -35,8 +35,12 @@ function dismissShownErrors(): void {
   shownErrors.clear()
 }
 
+const clearances = new Set<() => void>()
+const BOTTOM_SLACK = 48
+
 function show(text: string, kind: ToastKind = '', options: ToastOptions = {}): Dismiss {
   const { action, timeout, id, description, onClose } = options
+  clearances.forEach((place) => place())
   if (kind === 'success' || kind === 'error') dismissShownErrors()
   const calm =
     (kind === 'success' || kind === 'info') &&
@@ -96,10 +100,62 @@ function takeFlash(): { text: string; kind: ToastKind } | null {
   }
 }
 
+let raised = false
+const raisedListeners = new Set<() => void>()
+
+function setRaised(next: boolean): void {
+  if (raised === next) return
+  raised = next
+  raisedListeners.forEach((listener) => listener())
+}
+
+function subscribeRaised(listener: () => void): () => void {
+  raisedListeners.add(listener)
+  return () => {
+    raisedListeners.delete(listener)
+  }
+}
+
+export function useToastsAtTop(active: boolean): void {
+  useEffect(() => {
+    if (!active) return
+    setRaised(true)
+    return () => setRaised(false)
+  }, [active])
+}
+
 export function ToastHost() {
+  const atTop = useSyncExternalStore(subscribeRaised, () => raised)
   useEffect(() => {
     const flash = takeFlash()
     if (flash) show(flash.text, flash.kind)
   }, [])
-  return <Toaster />
+  return <Toaster position={atTop ? 'top-right' : 'bottom-right'} />
+}
+
+export function useToastClearance(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const html = document.documentElement
+    const place = () => {
+      const { top, bottom } = element.getBoundingClientRect()
+      const docked = top > 0 && bottom >= window.innerHeight - BOTTOM_SLACK
+      const clearance = docked ? Math.min(window.innerHeight - top, window.innerHeight / 2) : 0
+      html.style.setProperty('--toast-clearance', `${Math.max(0, clearance)}px`)
+    }
+    place()
+    html.setAttribute('data-toast-clearance', '')
+    clearances.add(place)
+    const observer = new ResizeObserver(place)
+    observer.observe(element)
+    window.addEventListener('resize', place)
+    return () => {
+      clearances.delete(place)
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      html.removeAttribute('data-toast-clearance')
+      html.style.removeProperty('--toast-clearance')
+    }
+  }, [ref])
 }

@@ -282,6 +282,40 @@ def _withheld_names(names: list[str]) -> set[str]:
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
+def _visible_bytes(data: bytes, actor: dict, owner_id: str, name: str) -> tuple[str, bytes, str | None, str]:
+    import json
+
+    from app.auth.session_sensitivity import sensitivity_on, visible_turns
+    from services.session_pipeline.lib import parse_jsonl_text
+
+    if not sensitivity_on():
+        return "full", data, None, "ok"
+    vis, turns = visible_turns(
+        actor,
+        parse_jsonl_text(data.decode("utf-8", "replace")),
+        owner_id=owner_id,
+        via="admin_user_sessions",
+        name=name,
+    )
+    if vis.kind == "none":
+        return "none", b"", None, vis.reason
+    if vis.kind == "full" and vis.raw:
+        return "full", data, None, vis.reason
+    payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in turns).encode("utf-8")
+    return "partial", payload, vis.through_key if vis.kind == "partial" else None, vis.reason
+
+
+_PENDING_DETAIL = {
+    "code": "transcript_pending",
+    "message": "Session analysis has not checked this session for sensitive content yet, so its messages are not "
+    "shown.",
+}
+_RESTRICTED_DETAIL = {
+    "code": "transcript_restricted",
+    "message": "Session analysis marked this session as sensitive, so only a super admin can read its messages.",
+}
+
+
 @router.get("/users/{user_id}/sessions/download-all")
 def download_all_sessions(
     user_id: str,
@@ -333,7 +367,9 @@ def download_all_sessions(
                         p.resolve(),
                     )
                     continue
-                data = p.read_bytes()
+                kind, data, _, _ = _visible_bytes(p.read_bytes(), user, user_id, p.name)
+                if kind == "none":
+                    continue
                 zf.writestr(p.name, data)
                 seen_names.add(p.name)
                 total_bytes += len(data)
@@ -423,6 +459,30 @@ def download_session(
         resolved.relative_to(base_resolved)
     except ValueError:
         raise HTTPException(status_code=400, detail="Resolved path escapes session directory")
+
+    kind, payload, hidden_after, reason = _visible_bytes(path.read_bytes(), user, user_id, safe_name)
+    if kind == "none":
+        raise HTTPException(
+            status_code=403,
+            detail=_PENDING_DETAIL if reason in ("pending", "unchecked_tail") else _RESTRICTED_DETAIL,
+        )
+
+    if kind == "partial":
+        audit_repo().log(
+            user_id=user.get("id"),
+            action="session_download",
+            resource=f"users/{user_id}/sessions/{safe_name}",
+            params={"bytes": len(payload), "session_file": safe_name, "username": username},
+        )
+        return StreamingResponse(
+            iter([payload]),
+            media_type="application/x-ndjson",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                "Content-Length": str(len(payload)),
+                **({"X-Content-Hidden-After": hidden_after} if hidden_after else {}),
+            },
+        )
 
     size = path.stat().st_size
 

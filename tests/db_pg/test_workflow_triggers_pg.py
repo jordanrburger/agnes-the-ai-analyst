@@ -662,6 +662,17 @@ def test_jira_accepts_either_signature_header(svc, seeded_app_both, switch):
     modern = {"x-hub-signature-256": headers["x-hub-signature"], "content-type": "application/json"}
     assert _fire(client, aid, body, modern).json()["status"] == "accepted"
     assert _fire(client, aid, body, headers).json()["status"] == "duplicate"
+    from app.auth.jwt import create_access_token
+
+    owner = _auth(create_access_token(OWNER, f"{OWNER}@example.com"))
+    [run] = _webhook_runs(aid)
+    detail = client.get(f"/api/workflow-runs/{run['id']}", headers=owner)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["run"]["started_from"] == "jira"
+    assert "trigger_key" not in detail.json()["run"]
+    listed = client.get(f"/api/workflows/{aid}/runs", headers=owner)
+    assert listed.status_code == 200, listed.text
+    assert [row["started_from"] for row in listed.json()["data"]] == ["jira"]
 
 
 def test_a_delivery_verified_for_one_provider_starts_nothing_once_the_row_has_another(svc, switch):

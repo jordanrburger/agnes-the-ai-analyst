@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import pytest
 
 from src.corporate_memory.delivery import (
+    DEFINITIONS_COME_FIRST,
     DeliveryAudience,
     admits,
     bundle_item,
@@ -108,7 +109,7 @@ def test_the_domain_bundle_is_deterministic_and_names_each_revision():
     domain = {"id": "md_finance", "slug": "finance", "name": "Finance", "description": "Money."}
     body = render_domain_bundle(domain, [_item("mem_b"), _item("mem_a")])
     assert body == render_domain_bundle(domain, [_item("mem_a"), _item("mem_b")])
-    assert body.startswith("# Finance\n\nMoney.\n\n## Approved\n")
+    assert body.startswith(f"# Finance\n\nMoney.\n\n{DEFINITIONS_COME_FIRST}\n\n## Approved\n")
     assert body.index("_Memory item mem_a, revision 1_") < body.index("_Memory item mem_b, revision 1_")
     assert body.endswith("Bench is is_bench.\n")
     assert domain_bundle_md5(body) == domain_bundle_md5(render_domain_bundle(domain, [_item("mem_a"), _item("mem_b")]))

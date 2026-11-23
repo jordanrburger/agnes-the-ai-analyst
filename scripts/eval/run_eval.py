@@ -198,6 +198,8 @@ def _cmd_sample_extraction(args: argparse.Namespace) -> int:
         command=_resume_hint(args),
         plan_only=args.plan_only,
         table_relationships=args.table_relationships,
+        table_row_edges=args.table_row_edges,
+        table_reask=args.table_reask,
     )
     try:
         result = sample_extraction(request)
@@ -393,6 +395,20 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Extract as with the extraction_facts_table_relationships switch on: a table row states relationships. "
         "Without it, the lock's extraction_table_relationships decides",
+    )
+    sample_p.add_argument(
+        "--table-row-edges",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Extract as with the extraction_facts_table_row_edges switch on or off. "
+        "Without it, the lock's extraction_table_row_edges decides",
+    )
+    sample_p.add_argument(
+        "--table-reask",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Extract as with the extraction_facts_table_reask switch on or off. "
+        "Without it, the lock's extraction_table_reask decides",
     )
     sample_p.set_defaults(func=_cmd_sample_extraction)
 

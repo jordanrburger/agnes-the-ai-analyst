@@ -53,10 +53,11 @@ Body in Markdown. No H1 — the title is rendered from front matter.
   it.
 - `requires` names a gate in `FEATURE_GATES` (`artifacts`, `data_apps`,
   `agent_profiles`, `issue_reports`, `mcp_connector_ui`, `metric_governance`, `news`,
-  `workflow_data_reads`, `workflow_web_reads`, `bigquery_passthrough`, `agent_conversations`, `agent_topics`,
+  `bigquery_passthrough`, `agent_conversations`, `agent_topics`,
   `autonomous_agent`, `standing_instructions`, `chat_channels`, `agent_panel`,
   `agent_instruction_history`, `graph_source_anchors`, `copilot_conversation_background_runs`,
-  `artifact_knowledge_spaces`, `mcp_edge_identity`, `artifact_live_cursors`, `artifact_recently_opened`, `artifact_guests`). The page is
+  `artifact_knowledge_spaces`, `better_search`, `mcp_edge_identity`, `artifact_live_cursors`, `artifact_recently_opened`, `artifact_guests`,
+  `people`, `directory`). The page is
   listed and served only while that feature is on, read live — each gate is
   the same predicate that draws the feature's own nav entry. A link to a
   hidden page from another page renders as plain text, never a 404. To gate a

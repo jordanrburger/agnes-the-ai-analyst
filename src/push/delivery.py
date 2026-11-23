@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import regex
+
 from app.worker.registry import Deferred
 from src.push import apns, presence
 from src.push import statuses as ledger
@@ -13,9 +15,11 @@ from src.push.service import (
     CARD_KINDS,
     COALESCE_S,
     KIND_ANSWER,
+    KIND_RETRACT,
     MAX_ATTEMPTS,
     RATE_LIMIT_RETRY_S,
     SERVER_RETRY_S,
+    enqueue_retract,
 )
 
 logger = logging.getLogger(__name__)
@@ -29,6 +33,9 @@ BODIES = {
 BAD_TOKEN_REASONS = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
 RETRYABLE_AUTH_REASONS = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
 DEFAULT_TITLE = "Agnes"
+CONVERSATION_TITLE_MAX = 80
+BODY_SEPARATOR = " \u00b7 "
+UNTITLED = frozenset({"untitled chat", "new chat"})
 
 
 @dataclass(frozen=True)
@@ -77,6 +84,8 @@ def _preflight(
     expires_at = _aware(row.get("expires_at"))
     if expires_at is not None and now >= expires_at:
         return Verdict(ledger.EXPIRED, "expired"), device, user
+    if row["kind"] == KIND_RETRACT:
+        return None, device, user
     if row["kind"] in CARD_KINDS and not presence.is_card_pending(row["session_id"], row["target_id"] or ""):
         return Verdict(ledger.SUPPRESSED_RESOLVED, "not_pending"), device, user
     if presence.is_present(row["session_id"], email):
@@ -84,22 +93,70 @@ def _preflight(
     return None, device, user
 
 
-def _agent_title(user: dict[str, Any], session_id: str) -> str:
+def _clip(text: str, limit: int) -> str:
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    cut = collapsed[: limit - 1]
+    if " " in cut and collapsed[limit - 1] != " ":
+        cut = cut.rsplit(" ", 1)[0]
+    else:
+        cut = collapsed[: _grapheme_end(collapsed, limit - 1)]
+    cut = cut.rstrip()
+    return cut + "\u2026" if cut else ""
+
+
+def _grapheme_end(text: str, end: int) -> int:
+    kept = 0
+    for cluster in regex.finditer(r"\X", text):
+        if cluster.end() > end:
+            break
+        kept = cluster.end()
+    return kept
+
+
+def _conversation_title(session: Any) -> str:
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        return ""
+    title = _clip(str(getattr(session, "title", None) or ""), CONVERSATION_TITLE_MAX)
+    if not title or title.casefold() in UNTITLED:
+        return ""
+    return title
+
+
+def _alert_text(user: dict[str, Any], session_id: str, kind: str) -> tuple[str, str]:
     from app.chat.agent_display import resolve_agent_display
     from src.repositories import chat_session_repo
 
+    title, body = DEFAULT_TITLE, BODIES[kind]
     try:
         session = chat_session_repo().get_session(session_id)
+    except Exception:
+        logger.warning("push session lookup failed for session %s", session_id, exc_info=True)
+        return title, body
+    conversation = _conversation_title(session)
+    if conversation:
+        body = f"{body}{BODY_SEPARATOR}{conversation}"
+    try:
         agent_id = getattr(session, "agent_id", None)
-        if not agent_id:
-            return DEFAULT_TITLE
-        display = resolve_agent_display(str(user["id"]), [agent_id]).get(agent_id)
-        if display is None or display.is_default or not display.name:
-            return DEFAULT_TITLE
-        return display.name
+        if agent_id:
+            display = resolve_agent_display(str(user["id"]), [agent_id]).get(agent_id)
+            if display is not None and not display.is_default and display.name:
+                title = display.name
     except Exception:
         logger.warning("push title lookup failed for session %s", session_id, exc_info=True)
-        return DEFAULT_TITLE
+    return title, body
+
+
+def _badge(user_id: str) -> tuple[int, int] | None:
+    from app.notifications import inbox_counts
+
+    try:
+        counts = inbox_counts(user_id)
+        return max(0, int(counts["needs_you_new"])), int(counts["needs_you_new_as_of"])
+    except Exception:
+        logger.warning("push badge count failed for user %s", user_id, exc_info=True)
+        return None
 
 
 def _credentials(config: ApnsConfig, environment: str) -> apns.ApnsCredentials:
@@ -188,37 +245,78 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    title = _agent_title(user, row["session_id"])
+    title, body = ("", "") if row["kind"] == KIND_RETRACT else _alert_text(user or {}, row["session_id"], row["kind"])
+    badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
         try:
-            return _send_claimed(scope, config, title)
+            result = _send_claimed(scope, config, title, body, badge)
         except Exception:
             logger.exception(
                 "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
             )
             scope.settle(ledger.FAILED, last_reason="internal_error")
             return {"status": ledger.FAILED}
+    if (
+        isinstance(result, dict)
+        and result.get("status") == ledger.SENT
+        and row["kind"] in CARD_KINDS
+        and not presence.is_card_pending(row["session_id"], row["target_id"] or "")
+    ):
+        enqueue_retract(row["session_id"], row["target_id"] or "")
+    return result
 
 
-def _send_claimed(scope: Any, config: ApnsConfig, title: str) -> Deferred | dict:
+def _send_claimed(
+    scope: Any, config: ApnsConfig, title: str, body: str, badge: tuple[int, int] | None
+) -> Deferred | dict:
     claimed, device = scope.row, scope.device
+    count, as_of = badge if badge is not None else (None, None)
     kind = claimed["kind"]
+    expiration = int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0
+    if kind == KIND_RETRACT:
+        request = apns.ApnsRequest(
+            device_token=device["device_token"],
+            topic=device["topic"],
+            payload=apns.build_retract_payload(
+                thread_id=apns.card_thread_id(claimed["session_id"], claimed["target_id"] or ""),
+                session_id=claimed["session_id"],
+                request_id=claimed["target_id"] or "",
+                registration_id=device["id"],
+                registration_generation=device["binding_generation"],
+            ),
+            collapse_id="",
+            expiration=expiration,
+            push_type="background",
+            priority=5,
+        )
+        response = apns.gateway().send(_credentials(config, device["environment"]), request)
+        _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
+        return _handle_response(scope, response, datetime.now(UTC))
+    card = kind in CARD_KINDS
+    thread_id = (
+        apns.card_thread_id(claimed["session_id"], claimed["target_id"] or "") if card else claimed["session_id"]
+    )
     request = apns.ApnsRequest(
         device_token=device["device_token"],
         topic=device["topic"],
         payload=apns.build_payload(
             title=title,
-            body=BODIES[kind],
-            thread_id=claimed["session_id"],
+            body=body or BODIES[kind],
+            thread_id=thread_id,
             session_id=claimed["session_id"],
             kind=kind,
             registration_id=device["id"],
             registration_generation=device["binding_generation"],
+            request_id=claimed["target_id"] if card else None,
+            badge=count,
+            badge_as_of=as_of,
         ),
-        collapse_id=apns.collapse_id_for("ans" if kind == KIND_ANSWER else "card", claimed["session_id"]),
-        expiration=int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0,
+        collapse_id=apns.collapse_id_for("card", thread_id)
+        if card
+        else apns.collapse_id_for("ans" if kind == KIND_ANSWER else "card", claimed["session_id"]),
+        expiration=expiration,
     )
     response = apns.gateway().send(_credentials(config, device["environment"]), request)
     _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)

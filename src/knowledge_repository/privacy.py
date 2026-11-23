@@ -14,11 +14,13 @@ POLICY_PATH = ".scout-state/privacy-policy.json"
 HEAD_BYTES = 64 * 1024
 FENCE = "---"
 POLICY_UNREADABLE = "privacy-policy-unreadable"
-CLASSIFIER_VERSION = 3
+CLASSIFIER_VERSION = 4
 CEILING_LEVELS = ("none", "people", "org")
+FROM_AGENTS = "knowledge-base/from-agents/"
 
 _PERSON_RE = re.compile(r"^person:[^\s@,\[\]]+@[^\s@,\[\]]+$", re.IGNORECASE)
 _GROUP_RE = re.compile(r"^group:[A-Za-z0-9_-]{1,64}$")
+_DELEGATE_REF_RE = re.compile(r"^delegate:([a-z0-9][a-z0-9-]{0,39})\Z")
 _SNAPSHOT = Path(__file__).with_name("privacy_snapshot.json")
 
 
@@ -442,6 +444,9 @@ def classify(rel: str, text: str | None, policy: Policy) -> Label:
     declared: str | tuple[str, ...] = "none"
     declared_present = False
     kind: str | None = None
+    shared_source = False
+    delegate_source = False
+    promoted = False
     if fm:
         if "visibility" in fm:
             declared_visibility = _parse_visibility(fm["visibility"])
@@ -457,6 +462,14 @@ def classify(rel: str, text: str | None, policy: Policy) -> Label:
                 declared = scope
         raw_kind = fm.get("kind")
         kind = (raw_kind.strip().lower() or None) if isinstance(raw_kind, str) else None
+        source_value = fm.get("source")
+        sources = (
+            [source_value] if isinstance(source_value, str) else source_value if isinstance(source_value, list) else []
+        )
+        shared_source = any(isinstance(v, str) and v.strip().casefold().startswith("shared:") for v in sources)
+        delegate_source = any(isinstance(v, str) and v.strip().casefold().startswith("delegate:") for v in sources)
+        promoted_from = fm.get("promoted_from")
+        promoted = isinstance(promoted_from, str) and _DELEGATE_REF_RE.match(promoted_from) is not None
     if declared_visibility is not None:
         visibility, source = declared_visibility, "frontmatter"
     else:
@@ -468,7 +481,8 @@ def classify(rel: str, text: str | None, policy: Policy) -> Label:
     if visibility == "private" and declared != "none":
         warnings.append("privacy-contradiction")
     by_folder = folder_ceiling(policy, rel, kind)
-    forced_none = visibility == "private" or local_only
+    by_delegate = delegate_source or (rel.startswith(FROM_AGENTS) and not promoted)
+    forced_none = visibility == "private" or local_only or by_delegate or shared_source
     ceiling = "none" if forced_none else by_folder
     if not forced_none and cap_scope(declared, by_folder) != declared:
         warnings.append("federation-ceiling")

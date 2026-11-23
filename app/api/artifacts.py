@@ -67,6 +67,7 @@ from app.api.artifacts_models import (
     ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
+    ArtifactNearbyResponse,
     ArtifactOut,
     ArtifactPageContext,
     ArtifactPeopleSearchResponse,
@@ -94,7 +95,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET
 from app import instance_config
-from src.artifacts import covers, page_tree, semantic_search
+from src.artifacts import covers, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.embeds import publish_notices
@@ -543,7 +544,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title", "relevance"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance", "spaces_first"]
 ORIGIN_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 
 
@@ -678,6 +679,7 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 
 
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
+@read_once_per_request
 def list_artifacts(
     background: BackgroundTasks,
     response: Response,
@@ -718,7 +720,10 @@ def list_artifacts(
     meaning (each row may then carry ``best_section``
     ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
     paging covers at most 200 results and ``reranked`` says whether the
-    re-ranking model reordered them), ``degraded`` when it fell back to
+    re-ranking model reordered them and ``search_stats`` what the search did:
+    ``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,
+    ``vectors_compared`` rounded down to two significant digits and
+    ``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or
     skipped a stage (re-ranking, snippets, or the meaning ranking itself),
     and an admin's response carries a ``Server-Timing`` header with the time
@@ -752,7 +757,9 @@ def list_artifacts(
     ``is_space``, ``space_member_count`` (every member that isn't trashed,
     including the ones the caller can't open), ``space_locked_count`` (how many
     of those the caller can't open), ``space_preview`` (the titles of a space's
-    first three members the caller can read, in the space's order) and
+    first three members the caller can read, in the space's order),
+    ``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``
+    set under the same rules as a row's own) and
     ``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).
     """
     route_wall = time.perf_counter()
@@ -761,6 +768,8 @@ def list_artifacts(
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
+    if sort == "spaces_first" and not _spaces_on():
+        sort = "updated"
     semantic = semantic_search.applies(q, sort)
     if searching and not semantic and svc.repo.has_stale_index():
         enqueue_index()
@@ -800,11 +809,12 @@ def list_artifacts(
     is_admin = pub_access.admin_sees_every_artifact(user)
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
+    _prefetch_audience(rows)
     for row in rows:
         signed_in_label = row.pop("signed_in_access_label", None)
         if not public_links and row.get("access_label") == "public" and signed_in_label:
             row["access_label"] = signed_in_label
-        row.update(covers.cover_fields(row))
+        row.update(covers.cover_fields(previews.apply_rendered(dict(row), audience=previews.MEMBER)))
         row["verifiable_numbers"] = int(row.get("verifiable_numbers") or 0) if governed else 0
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
@@ -825,6 +835,9 @@ def list_artifacts(
             _drop_manager_only(row)
     if _spaces_on():
         _add_space_fields(user, rows, svc)
+    _add_thumbs(user, rows, svc)
+    for row in rows:
+        previews.drop_fields(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     body = {
@@ -839,6 +852,7 @@ def list_artifacts(
         body["partial"] = outcome.partial
         if outcome.mode == semantic_search.SEMANTIC:
             body["reranked"] = outcome.reranked
+            body["search_stats"] = outcome.stats
         if is_admin:
             response.headers["Server-Timing"] = semantic_search.server_timing(
                 {
@@ -849,6 +863,21 @@ def list_artifacts(
                 }
             )
     return body
+
+
+def _add_thumbs(user: Any, rows: list[dict], svc: Any) -> None:
+    from app.artifacts.access import effective_levels
+    from src.artifacts import thumbs
+
+    for row in rows:
+        row["thumb"] = None
+    if not rows or not thumbs.enabled():
+        return
+    stored = [row for row in rows if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    if not stored:
+        return
+    levels = effective_levels(user, {row["id"]: row for row in stored}, repo=svc.repo)
+    thumbs.thumb_fields(user, stored, levels)
 
 
 def _spaces_on() -> bool:
@@ -889,11 +918,47 @@ def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
             if row["is_space"]
             else None
         )
+        row["space_preview_items"] = (
+            [
+                {"id": member, "title": str(live[member].get("title") or "Untitled artifact"), "thumb": None}
+                for member in opened[:SPACE_PREVIEW_SIZE]
+            ]
+            if row["is_space"]
+            else None
+        )
         row["spaces"] = [
             {"id": space, "title": str(live[space].get("title") or "Untitled space")}
             for space in summary["memberships"].get(row["id"], [])
             if readable(space)
         ]
+    _add_member_thumbs(user, [item for row in rows for item in row["space_preview_items"] or []], svc, levels)
+
+
+def _prefetch_audience(rows: list[dict]) -> None:
+    from src.artifacts.audience import prefetch_ended_targets
+
+    prefetch_ended_targets(str(row["id"]) for row in rows if row.get("data_mode") == "shared")
+
+
+def _add_member_thumbs(user: Any, items: list[dict], svc: Any, levels: dict[str, str | None]) -> None:
+    from src.artifacts import thumbs
+
+    if not items or not thumbs.enabled():
+        return
+    summaries = thumbs.summaries_for(item["id"] for item in items)
+    ids = sorted(summaries)
+    if not ids:
+        return
+    heads: dict[str, dict] = {}
+    for start in range(0, len(ids), 1000):
+        heads.update(svc.repo.get_many_with_heads(ids[start : start + 1000]))
+    _prefetch_audience(list(heads.values()))
+    covered = [thumbs.index_cover_row(row) for row in heads.values()]
+    stored = [row for row in covered if thumbs.stored_source(row) in thumbs.STORED_SOURCES]
+    thumbs.thumb_fields(user, stored, levels, summaries=summaries)
+    found = {row["id"]: row.get("thumb") for row in stored}
+    for item in items:
+        item["thumb"] = found.get(item["id"])
 
 
 def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
@@ -1224,7 +1289,7 @@ def get_artifact(
     user, pub, level = ctx
     seen = as_seen_at(pub, level)
     out = {**svc._decorated(seen), **svc.head_summary(seen)}
-    out.update(svc.cover_view(out))
+    out.update(svc.cover_view({**out, "password_hash": seen.get("password_hash")}, audience=previews.MEMBER))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     _add_ownership_transfer(out, pub, user)
@@ -1381,7 +1446,7 @@ def _viewer_sharing(pub: dict, svc: Any, manage: bool) -> dict | None:
         return {"level": "everyone"}
     if not groups and not people:
         return {"level": "private"}
-    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else 0}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
 
 
 def _viewer_systems(pub: dict, head: dict | None, user: Any) -> dict:
@@ -1431,23 +1496,37 @@ def get_cover(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
     w: int | None = Query(
-        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+        default=None,
+        description="480 serves a 480-wide rendition, a stored WebP delivery copy when one exists for that width "
+        "(the widths in render.previews.sizes); any other value serves the 1200 one.",
     ),
 ) -> Response:
-    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else the screenshot Agnes took of it (only while its data may be shown to the caller), else a generated card.
 
-    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set); the ``h`` query parameter in ``cover_url`` changes with the image.
+    1200x630 (1200x900 for the screenshot), or 480 wide with ``w=480``. Cached privately for five minutes (not at all while an access end date is set, and revalidated on every use for a screenshot); the ``h`` query parameter in ``cover_url`` changes with the image.
     """
-    _user, pub, _level = ctx
+    user, pub, level = ctx
+    from src.artifacts import thumbs
+
+    stored = thumbs.stored_copy(user, pub, w, level=level) if w is not None else None
     try:
-        data, content_type = svc.cover_bytes(pub)
+        row = svc.cover_row(pub, audience=previews.MEMBER)
+        if stored is not None:
+            data, content_type = stored, "image/webp"
+        else:
+            data, content_type = svc.cover_bytes(row, audience=previews.MEMBER)
     except ArtifactError as exc:
         raise _translate(exc) from exc
-    if w == covers.THUMBNAIL_WIDTH:
+    if stored is None and w == covers.THUMBNAIL_WIDTH:
         data = covers.thumbnail(data)
     from app.artifacts.access import access_end_rows
 
-    cache = "private, no-store" if access_end_rows(str(pub["id"])) else "private, max-age=300"
+    if access_end_rows(str(pub["id"])):
+        cache = "private, no-store"
+    elif covers.cover_source_of(row) == "rendered":
+        cache = "private, no-cache"
+    else:
+        cache = "private, max-age=300"
     return Response(
         content=data,
         media_type=content_type,
@@ -1505,7 +1584,15 @@ def update_artifact_settings(
         resource=pub["id"],
         params={**fields, **({"end_changes": end_changes} if end_changes else {})},
     )
+    if "instance_audience" in fields:
+        _reconcile_access_requests(pub["id"])
     return updated
+
+
+def _reconcile_access_requests(artifact_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(artifact_id=artifact_id)
 
 
 @router.put("/{artifact_id}/visibility", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -1539,6 +1626,7 @@ def set_visibility(
             **({"end_changes": end_changes} if end_changes else {}),
         },
     )
+    _reconcile_access_requests(pub["id"])
     return updated
 
 
@@ -1750,6 +1838,50 @@ def get_version(number: int, ctx: Any = Depends(_require_read), svc: Any = Depen
     return _hide_properties_when_off(version)
 
 
+@router.get(
+    "/{artifact_id}/markdown",
+    response_class=Response,
+    responses={200: {"content": {"text/markdown": {}}}},
+)
+def export_markdown(
+    version: int | None = Query(default=None, ge=1, le=MAX_INT4),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> Response:
+    """Download one live version as Markdown from the app, without a reader-host sign-in.
+
+    The author's own Markdown when it was kept, else a conversion; the head version when
+    ``version`` is omitted. Same body, filename and hourly export counter as the reader
+    host's ``/p/{share_id}/export/markdown``, charged to the caller. A version still held by the security
+    check is refused to readers, as everywhere else.
+    """
+    from fastapi.responses import PlainTextResponse
+
+    from src.artifacts import page_links
+    from src.artifacts.code_review import as_seen_at
+    from src.artifacts.errors import NotFound
+
+    user, pub, level = ctx
+    seen = as_seen_at(pub, level)
+    held = seen.get("head_version") != pub.get("head_version")
+    if version is None:
+        version = seen.get("head_version")
+    if version is None or (held and version > int(seen["head_version"])):
+        raise _translate(NotFound("no such version"))
+    if (svc.repo.get_version(pub["id"], version) or {}).get("state") != "live":
+        raise _translate(NotFound(f"no such version: v{version}"))
+    try:
+        filename, content_type, body, kind = svc.export_markdown(pub["id"], version, client_key=human_id(user))
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if kind == "original":
+        body = page_links.rewrite_for_reader(body, seen, svc)
+    response = PlainTextResponse(body, media_type=content_type)
+    response.headers["content-disposition"] = f'attachment; filename="{filename}"'
+    response.headers["x-artifact-markdown-source"] = kind
+    return response
+
+
 @router.patch(
     "/{artifact_id}/versions/{number}/summary", response_model=ArtifactVersion, response_model_exclude_unset=True
 )
@@ -1873,6 +2005,79 @@ def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -
     """
     user, pub, _level = ctx
     return links_view.public_links(links_view.visible_links(svc.repo, user, pub["id"]))
+
+
+def _require_better_search() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("better_search"):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "better_search_disabled", "message": "Nearby artifacts are off on this instance"},
+        )
+
+
+@router.get(
+    "/{artifact_id}/nearby",
+    response_model=ArtifactNearbyResponse,
+    response_model_exclude_unset=True,
+)
+def get_nearby(
+    background: BackgroundTasks,
+    page_id: str | None = Query(default=None, max_length=200),
+    heading: str | None = Query(default=None, max_length=2000),
+    limit: int = Query(default=10, ge=1, le=25),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.
+
+    Computed from the stored section index, never by calling a model; a ``pending`` or
+    ``model_changed`` answer queues the normal index job, which does call the embedding model. Without
+    ``page_id`` or ``heading`` it compares the whole artifact (home document
+    first, then its Pages); ``page_id`` compares one Page; ``heading`` (a
+    heading path such as ``Plan > Risks``, ``""`` for text without a heading;
+    the last part of a path such as ``Risks`` is enough when only one section
+    path ends with it) compares one section, of that Page with ``page_id`` or
+    of the home document without it. Only artifacts the caller may read are compared, and
+    the source artifact itself is never a result. Each result names up to three
+    matched section pairs with a snippet and the read tool that opens the
+    place. ``index.status`` is ``ok``, ``not_configured``, ``pending``,
+    ``model_changed``, ``not_indexable``, ``deadline`` or ``unavailable``; any
+    status but ``ok`` comes with empty ``data`` and a one-sentence ``reason``.
+    Answers ``404 better_search_disabled`` while the ``better_search`` switch is
+    off, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages
+    are off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown
+    Page or heading, ``409 ambiguous_heading`` with ``candidates`` (the full
+    paths) when several section paths end with the heading, and
+    ``422 invalid_page_id`` for an empty ``page_id``.
+    """
+    from app.artifacts.knowledge import enabled as pages_enabled
+    from src.artifacts import nearby
+    from src.repositories import artifact_search_sections_repo
+
+    _require_better_search()
+    user, pub, _level = ctx
+    filters = _list_filters(user, view="all", tag=None, keyword=None, watching=False, made_by_agents=False)
+    try:
+        body = nearby.find(
+            svc.repo,
+            artifact_search_sections_repo(),
+            uid=human_id(user),
+            scope=filters,
+            artifact=pub,
+            page_id=page_id,
+            heading=heading,
+            limit=limit,
+            pages_on=pages_enabled(),
+        )
+        if body["index"]["status"] in ("pending", "model_changed"):
+            from src.artifacts import links
+
+            background.add_task(links.enqueue_index, str(pub["id"]))
+        return body
+    except nearby.NearbyError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
 
 @router.get("/{artifact_id}/context", response_model=ArtifactContextResponse, response_model_exclude_unset=True)

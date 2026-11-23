@@ -254,6 +254,7 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_nearby` | `agnes artifact nearby ID` | `GET /api/artifacts/{id}/nearby` | readers |
 | `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
@@ -303,6 +304,7 @@ How to use them: the `artifact-live-data` skill.
 | `artifact_watch_channel_remove` | `agnes artifact channel remove ...` | `DELETE /api/me/artifact-watch-channels/{cid}` |
 | `artifact_watch_add` | `agnes artifact watch add ID --channel NAME [--events version,comment]` | `POST /api/artifacts/{id}/watches` |
 | `artifact_watch_list` | `agnes artifact watch list [ID]` | `GET /api/me/artifact-watches`, `GET /api/artifacts/{id}/watches` |
+| `artifact_watch_update` | `agnes artifact watch update ID WATCH_ID --events comment` | `PATCH /api/artifacts/{id}/watches/{wid}` |
 | `artifact_watch_remove` | `agnes artifact watch remove ID WATCH_ID` | `DELETE /api/artifacts/{id}/watches/{wid}` |
 | `artifact_follow_list` | `agnes artifact follow list` | `GET /api/me/artifact-follows` |
 | `artifact_follow_add` | `agnes artifact follow add ID` | `POST /api/me/artifact-follows` |
@@ -342,6 +344,9 @@ The bundle, starter and CSS are reader-host routes: `design-systems.md`.
 | MCP tool | CLI | REST |
 |---|---|---|
 | `admin_artifacts_usage` | `agnes admin artifacts usage` | `GET /api/admin/artifacts/usage` |
+| `admin_artifacts_overview` | `agnes admin artifacts overview [--section S] [--window N]` | `GET /api/admin/artifacts/overview` |
+| `admin_artifacts_public_link_off` | `agnes admin artifacts public-link-off ARTIFACT_ID --reason TEXT` | `POST /api/admin/artifacts/{id}/public-link/off` |
+| `admin_artifacts_previews_retry` | `agnes admin artifacts previews-retry --reason TEXT` | `POST /api/admin/artifacts/previews/retry-failed` |
 | `admin_artifacts_transfer` | `agnes admin artifacts transfer ARTIFACT_ID --to USER_ID` | `POST /api/admin/artifacts/{id}/transfer-ownership` |
 | `admin_artifacts_deactivated_owners` | `agnes admin artifacts deactivated-owners` | `GET /api/admin/artifacts/deactivated-owners` |
 | `admin_artifacts_owned_by` | `agnes admin artifacts owned-by USER` | `GET /api/admin/artifacts/owned-by/{user_id}` |

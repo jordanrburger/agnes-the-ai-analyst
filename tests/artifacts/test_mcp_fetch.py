@@ -519,6 +519,139 @@ def test_a_missing_required_column_is_a_shape_change():
     assert "id" in result.message
 
 
+REGIONS_COLUMNS = (("region", "VARCHAR"), ("orders", "BIGINT"), ("is_open", "BOOLEAN"))
+
+
+def _keyed(**overrides) -> dict:
+    fetch = {
+        "name": "regions",
+        "source": "crm",
+        "tool": "breakdown",
+        "arguments": {},
+        "rows_path": "data.by_region",
+        "key_column": "region",
+        "columns": [
+            {"name": "orders", "path": "orders", "type": "BIGINT", "required": True},
+            {"name": "is_open", "path": "status.open", "type": "BOOLEAN"},
+        ],
+    }
+    fetch.update(overrides)
+    return fetch
+
+
+def _regions(entries) -> PassthroughOutcome:
+    return _ok({"data": {"by_region": entries}})
+
+
+def test_a_keyed_object_is_one_row_per_entry_with_the_key_column_first():
+    upstream = Upstream(_regions({"emea": {"orders": 12, "status": {"open": True}}, "amer": {"orders": 7}}))
+    result = _run([_keyed()], upstream).fetches["regions"]
+    assert (result.kind, result.complete) == ("ok", True)
+    assert result.columns == REGIONS_COLUMNS
+    assert result.rows == (("emea", 12, True), ("amer", 7, None))
+
+
+def test_a_keyed_column_path_reads_through_a_key_with_an_inner_space():
+    fetch = _keyed(
+        rows_path="series.total",
+        key_column="month",
+        columns=[{"name": "new_accounts", "path": "movements.Net New.accounts", "type": "BIGINT"}],
+    )
+    answer = {
+        "series": {
+            "total": {
+                "2026-09": {"movements": {"Net New": {"accounts": 0}}},
+                "2026-10": {"movements": {"Net New": {"accounts": 3}}},
+            }
+        }
+    }
+    result = _run([fetch], Upstream(_ok(answer))).fetches["regions"]
+    assert result.columns == (("month", "VARCHAR"), ("new_accounts", "BIGINT"))
+    assert result.rows == (("2026-09", 0), ("2026-10", 3))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"data": {"by_region": [{"orders": 1}]}}, {"data": {"by_region": 3}}, {"data": {}}, {"data": {"by_region": None}}],
+)
+def test_a_keyed_fetch_without_an_object_at_rows_path_is_not_tabular(answer):
+    result = _run([_keyed()], Upstream(_ok(answer))).fetches["regions"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_not_tabular")
+    assert result.columns == REGIONS_COLUMNS
+
+
+def test_a_keyed_entry_that_is_not_an_object_is_a_shape_change_naming_its_row():
+    result = _run([_keyed()], Upstream(_regions({"emea": {"orders": 1}, "amer": 7}))).fetches["regions"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_shape_changed")
+    assert "row 1" in result.message
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"key_column": "Region"},
+        {"key_column": ""},
+        {"key_column": 7},
+        {"key_column": "orders"},
+        {"columns": [{"name": f"c{n}", "path": f"c{n}", "type": "BIGINT"} for n in range(64)]},
+    ],
+)
+def test_a_bad_key_column_refuses_the_spec_before_any_call(overrides):
+    upstream = Upstream()
+    result = _run([_keyed(**overrides)], upstream).fetches["regions"]
+    assert (result.kind, result.reason) == ("invalid", "fetch_spec_invalid")
+    assert upstream.calls == []
+
+
+def test_a_keyed_fetch_refused_before_running_still_lists_the_key_column():
+    result = _run([_keyed(max_pages=0)], Upstream()).fetches["regions"]
+    assert result.kind == "invalid" and result.columns == REGIONS_COLUMNS
+
+
+def test_keyed_pages_append_in_order_dedupe_on_the_key_and_end_on_a_short_page():
+    fetch = _keyed(
+        arguments={"size": 2}, paging={"page_arg": "page", "per_page_arg": "size"}, max_pages=5, dedupe_on="region"
+    )
+    upstream = Upstream(
+        _regions({"emea": {"orders": 1}, "amer": {"orders": 2}}),
+        _regions({"amer": {"orders": 9}, "apac": {"orders": 3}}),
+        _regions({"latam": {"orders": 4}}),
+    )
+    result = _run([fetch], upstream).fetches["regions"]
+    assert (result.kind, result.complete, result.pages) == ("ok", True, 3)
+    assert result.rows == (("emea", 1, None), ("amer", 2, None), ("apac", 3, None), ("latam", 4, None))
+    assert [call[1]["page"] for call in upstream.calls] == [1, 2, 3]
+
+
+def test_keyed_entries_count_against_the_row_limit_and_row_indexes_span_pages():
+    fetch = _keyed(arguments={"size": 2}, paging={"page_arg": "page", "per_page_arg": "size"}, max_pages=5)
+    first = _regions({"emea": {"orders": 1}, "amer": {"orders": 2}})
+    capped = _run([fetch], Upstream(first, _regions({"apac": {"orders": 3}})), limits=FetchLimits(max_rows=2)).fetches[
+        "regions"
+    ]
+    assert (capped.kind, capped.reason) == ("too_large", "fetch_too_large")
+    broken = _run([fetch], Upstream(first, _regions({"apac": {"orders": 3}, "latam": 4}))).fetches["regions"]
+    assert broken.reason == "fetch_shape_changed" and "row 3" in broken.message
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        ({"data": {}}, "ok"),
+        ({"data": {"by_region": None}}, "ok"),
+        ({"data": {"by_region": {}}}, "ok"),
+        ({"other": {}}, "fetch_not_tabular"),
+        ({"data": {"by_region": []}}, "fetch_not_tabular"),
+    ],
+)
+def test_missing_keyed_rows_are_zero_rows_with_the_key_column_when_allowed(answer, outcome):
+    result = _run([_keyed(missing_rows_are_empty=True)], Upstream(_ok(answer))).fetches["regions"]
+    if outcome == "ok":
+        assert (result.kind, result.rows, result.columns) == ("ok", (), REGIONS_COLUMNS)
+    else:
+        assert (result.kind, result.reason) == ("invalid", outcome)
+
+
 def test_a_value_that_does_not_cast_is_a_type_error():
     result = _run([_fetch()], Upstream(_ok({"items": [{"id": "twelve"}]}))).fetches["issues"]
     assert (result.kind, result.reason) == ("invalid", "fetch_type_error")
@@ -655,6 +788,25 @@ def test_the_digest_covers_the_resolved_arguments_and_the_extraction():
     assert fetch_digest(base, RUN_DATE) != fetch_digest({**base, "columns": COLUMNS[:1]}, RUN_DATE)
     assert fetch_digest(base, RUN_DATE) == fetch_digest({**base, "missing_rows_are_empty": False}, RUN_DATE)
     assert fetch_digest(base, RUN_DATE) != fetch_digest({**base, "missing_rows_are_empty": True}, RUN_DATE)
+
+
+def test_key_column_changes_the_digest_and_leaves_every_digest_without_it_as_before():
+    paged = _fetch(
+        arguments={"q": "repo:x", "perPage": 2},
+        paging={"page_arg": "page", "per_page_arg": "perPage", "start": 1, "total_path": "total_count"},
+        max_pages=5,
+        dedupe_on="id",
+        incomplete_path="incomplete_results",
+    )
+    assert fetch_digest(_fetch(), RUN_DATE) == "81ea572765960a714cbbe8ab83bc3c4e940452b12ecc40e30c640083e17c01c0"
+    assert (
+        fetch_digest(_cursor_fetch(missing_rows_are_empty=True), RUN_DATE)
+        == "ae19270d90b66f3c960593332857a9094188bc998af54195153d6f325e6cd41e"
+    )
+    assert fetch_digest(paged, RUN_DATE) == "cbc318af0fd8735b743dc4e7e013f22b70c3b425458dd5af636a58b5184a634b"
+    keyed = fetch_digest(_fetch(key_column="month"), RUN_DATE)
+    assert keyed != fetch_digest(_fetch(), RUN_DATE)
+    assert keyed != fetch_digest(_fetch(key_column="region"), RUN_DATE)
 
 
 def test_the_daily_budget_counter_is_atomic_and_per_artifact(pg_engine):

@@ -8,7 +8,6 @@ import {
   telemetryApi,
   type FilterKey,
   type LlmWindow,
-  type TelemetryKpis,
   type TelemetryWindow,
 } from '../../features/admin-telemetry/api'
 import { telemetrySections, type TelemetrySearch } from '../../features/admin-telemetry/sections'
@@ -41,6 +40,8 @@ export const Route = createFileRoute('/admin/telemetry')({
   component: AdminTelemetryRoute,
 })
 
+const READY = { data: true, isPending: false, isError: false } as const
+
 function hrefFor(search: TelemetrySearch, patch: Partial<TelemetrySearch>): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries({ ...search, ...patch, page: undefined })) {
@@ -65,14 +66,11 @@ function AdminTelemetryRoute() {
     event_type: search.event_type,
     only_errors: search.only_errors === '1',
   }
-  const query = useQuery({
-    queryKey: ['admin-telemetry', 'kpis', window, ''],
-    queryFn: () => telemetryApi(api).kpis({ window, q: '' }),
-  })
+  const quietOn = bootstrap.quiet_telemetry === true
   const quiet = useQuery({
     queryKey: ['admin-telemetry', 'quiet'],
     queryFn: () => telemetryApi(api).quiet(),
-    enabled: bootstrap.quiet_telemetry === true,
+    enabled: quietOn,
     retry: false,
   })
 
@@ -84,8 +82,8 @@ function AdminTelemetryRoute() {
     navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...patch, page: undefined }) })
 
   return (
-    <DetailPage<TelemetryKpis>
-      query={query}
+    <DetailPage<true>
+      query={READY}
       header={() => ({
         eyebrow: 'Activity center',
         title: 'Telemetry',
@@ -98,8 +96,8 @@ function AdminTelemetryRoute() {
             : []),
         ],
       })}
-      sections={(kpis) =>
-        telemetrySections(kpis, {
+      sections={() =>
+        telemetrySections({
           api,
           filters,
           group: search.group,
@@ -116,12 +114,11 @@ function AdminTelemetryRoute() {
             }),
           llmWindow,
           onLlmWindowChange: setLlmWindow,
-          quiet: quiet.data,
+          quiet: quietOn ? quiet : undefined,
         })
       }
       wide
       loading="Loading telemetry…"
-      failed={<StateView state="failed" message="Failed to load telemetry." />}
       notFound={<StateView state="not_found" message="Telemetry is not available." />}
     />
   )

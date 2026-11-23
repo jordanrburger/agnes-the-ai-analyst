@@ -25,10 +25,7 @@ export const CARD_LINK =
 
 export function iconTile(Icon: FeatureIcon) {
   return (
-    <span
-      className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:bg-primary/10 tw:text-primary"
-      style={{ borderRadius: 'var(--ds-radius-md)' }}
-    >
+    <span className="tw:flex tw:size-10 tw:shrink-0 tw:items-center tw:justify-center tw:bg-primary/10 tw:text-primary tw:rounded-md">
       <Icon aria-hidden className="tw:size-5" />
     </span>
   )

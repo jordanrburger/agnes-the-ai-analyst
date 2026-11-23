@@ -45,14 +45,21 @@ from src.corporate_memory.checks import check_waits
 from src.corporate_memory.conflict_owner import RESOLVE_CONFLICT, is_conflict
 from src.corporate_memory.curation import (
     curated_domain_ids,
-    curator_tools_on,
     explicit_curated_domain_ids,
     metric_owner_domains,
     metric_owner_scope,
     sees_domains,
     sees_proposal,
 )
-from src.corporate_memory.decision_effects import decision_effects, decision_effects_on
+from src.corporate_memory.decision_effects import decision_effects
+from src.corporate_memory.owner_handoff import (
+    HandoffError,
+    decision_domains,
+    decision_owner_may_decide,
+    pass_to_owners,
+    passed,
+)
+from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 from src.corporate_memory.delivery import delivery_enabled, mark_disputed
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
 from src.corporate_memory.knowledge_scope import TEAM_HINT_CHOICES_KEY, TEAM_HINT_GROUP_KEY, team_hint_scope_on
@@ -348,6 +355,18 @@ class TeamHintGroupOut(BaseModel):
     name: str
 
 
+class MemoryPassedToOwnersOut(BaseModel):
+    by: str = Field(..., description="The curator who passed it on.")
+    at: str | None = None
+    reason: str = Field(..., description="Why the Decision Owners should decide it.")
+
+
+class MemoryPassedToOwnersIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(..., min_length=1, max_length=280, description="Why the Decision Owners should decide it.")
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -388,7 +407,7 @@ class MemoryProposalSummaryOut(BaseModel):
         default_factory=list,
         description="For a `resolve_conflict` proposal, the items involved: its target first, then the items it "
         "retires, each with its current title, or `null` for an item the reviewer may not see. Empty for any other "
-        "action, and while the `improvement_five_tabs` switch is off.",
+        "action.",
     )
     support_distinct_users: int
     evidence_count: int = 0
@@ -483,6 +502,12 @@ class MemoryProposalSummaryOut(BaseModel):
         description='Curators who co-signed this proposal for one of its domains ("Looks right for Sales"), one '
         "per domain, while curator review tools are on. Only co-signs of the current statement and domains are "
         "listed. A co-sign is a note for the admin who decides: it neither approves nor rejects anything.",
+    )
+    passed_to_owners: MemoryPassedToOwnersOut | None = Field(
+        None,
+        description="Set once a curator asked the Decision Owners of the proposal's domains to decide it, with their "
+        "reason. A Decision Owner of every one of its domains may then approve or reject it, and it is never "
+        "approved automatically. Only while business-owner routing (`memory_business_owner_routing`) is on.",
     )
     can_merge: bool = Field(
         False,
@@ -947,11 +972,13 @@ class _Reviewer:
         curated: set[str] | None,
         owned: frozenset[str] = frozenset(),
         owned_domains: frozenset[str] = frozenset(),
+        decided: frozenset[str] = frozenset(),
     ) -> None:
         self.user = user
         self.curated = curated
         self.owned = owned
         self.owned_domains = owned_domains
+        self.decided = decided
 
     def owner_sees(self, row: dict[str, Any], models: dict[str, Any] | None = None) -> bool:
         return owner_may_see(self.owned, row, models, self.owned_domains)
@@ -964,10 +991,25 @@ class _Reviewer:
         return sees_domains(self.curated, domain_ids)
 
     def sees_proposal(self, row: dict[str, Any]) -> bool:
-        return sees_proposal(self.curated, row) or self.owner_sees(row)
+        return sees_proposal(self.curated, row) or self.owner_sees(row) or self.decides_passed(row)
 
     def owns_only(self, row: dict[str, Any]) -> bool:
         return not sees_proposal(self.curated, row) and self.owner_sees(row)
+
+    def decides_passed(self, row: dict[str, Any]) -> bool:
+        domains = set((row.get("payload") or {}).get("domain_ids") or [])
+        return bool(self.decided) and passed(row) and bool(domains) and domains <= self.decided
+
+    def decides_as_owner(self, row: dict[str, Any]) -> bool:
+        return self.curated is not None and decision_owner_may_decide(row, self.decided)
+
+    def deciding_scope(self, row: dict[str, Any]) -> set[str] | None:
+        if self.curated is None or not self.decides_as_owner(row):
+            return self.curated
+        return set(self.curated) | set(self.decided)
+
+    def decides_only(self, row: dict[str, Any]) -> bool:
+        return not sees_proposal(self.curated, row) and not self.owner_sees(row) and self.decides_passed(row)
 
     @cached_property
     def _quote_domains(self) -> set[str] | None:
@@ -980,12 +1022,16 @@ class _Reviewer:
         return explicit is not None and not set(domain_ids) & explicit
 
     def withholds_proposal_quotes(self, row: dict[str, Any]) -> bool:
-        return self.owns_only(row) or self.withholds_quotes((row.get("payload") or {}).get("domain_ids") or [])
+        return (
+            self.owns_only(row)
+            or self.decides_only(row)
+            or self.withholds_quotes((row.get("payload") or {}).get("domain_ids") or [])
+        )
 
     def may_decide(self, row: dict[str, Any]) -> bool:
         if row["status"] not in OPEN_STATUSES:
             return False
-        if self.curated is None or self.owner_sees(row):
+        if self.curated is None or self.owner_sees(row) or self.decides_as_owner(row):
             return True
         payload = row.get("payload") or {}
         domains = set(payload.get("domain_ids") or [])
@@ -1008,11 +1054,12 @@ def _reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
 def _proposal_reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
     curated = curated_domain_ids(user)
     owned = frozenset() if curated is None else metric_owner_scope(user)
-    if curated is not None and not curated and not owned:
+    decided = frozenset() if curated is None else decision_domains(user)
+    if curated is not None and not curated and not owned and not decided:
         if elevation_paused(user["id"]) and is_user_admin(user["id"]):
             raise HTTPException(status_code=403, detail={"error": "admin_elevation_paused"})
         raise _forbidden()
-    return _Reviewer(user, curated, owned, metric_owner_domains(user, owned))
+    return _Reviewer(user, curated, owned, metric_owner_domains(user, owned), decided)
 
 
 def _iso(value: Any) -> str | None:
@@ -1208,7 +1255,17 @@ def _summary(
         "who_decides": who_decides(row, curator_sets),
         "cosigns": _cosigns(payload, names or {}),
         "skill": _skill(row) if row["target_kind"] == TARGET_KIND_SKILL else None,
+        "passed_to_owners": _passed_to_owners(payload),
     }
+
+
+def _passed_to_owners(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    from src.corporate_memory.question_routing import owners_on
+
+    marker = payload.get(PASSED_TO_OWNERS_KEY)
+    if not isinstance(marker, Mapping) or not owners_on():
+        return None
+    return {"by": str(marker.get("by") or ""), "at": marker.get("at"), "reason": str(marker.get("reason") or "")}
 
 
 def _skill(row: dict[str, Any]) -> dict[str, Any]:
@@ -1245,8 +1302,6 @@ def _skill_applied(applied: Any) -> dict[str, Any] | None:
 
 
 def _cosigns(payload: Mapping[str, Any], names: Mapping[str, str | None]) -> list[dict[str, Any]]:
-    if not curator_tools_on():
-        return []
     entries = payload.get("cosigns") or {}
     named = {str(d) for d in payload.get("domain_ids") or []}
     current = statement_fingerprint(payload.get("statement"))
@@ -1272,8 +1327,6 @@ def _cosigner_ids(rows: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _effects(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, dict[str, Any]]:
-    if not decision_effects_on():
-        return {}
     return decision_effects(rows, sees=reviewer.sees, may_follow_move=reviewer.curated is None)
 
 
@@ -1682,7 +1735,7 @@ def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) 
 def _retirement(
     row: dict[str, Any], reviewer: _Reviewer, names: Mapping[str, str | None]
 ) -> MemoryRetirementOut | None:
-    if row.get("status") == "active" or not decision_effects_on():
+    if row.get("status") == "active":
         return None
     return MemoryRetirementOut(
         retired_by_name=names.get(row.get("retired_by") or ""),
@@ -1754,11 +1807,7 @@ def _conflict_ids(row: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(i) for i in named if i))
 
 
-def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str] | None:
-    from app.switches import switch_value
-
-    if not switch_value("improvement_five_tabs"):
-        return None
+def _conflict_titles(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str]:
     wanted = [i for r in rows for i in _conflict_ids(r)]
     items = memory_items_repo()
     titles = items.current_titles(wanted, reader=MemoryReader.organisation())
@@ -1830,10 +1879,6 @@ def _in_status(row_status: str, status: str | None) -> bool:
 
 
 def _requested_facets(action: list[str] | None, domain_id: list[str] | None, check: list[str] | None) -> ProposalFacets:
-    from app.services.improvement_waiting import one_count_on
-
-    if not one_count_on():
-        return ProposalFacets(actions=tuple(action or ())[-1:])
     return ProposalFacets(
         actions=tuple(action or ()), domain_ids=tuple(domain_id or ()), check_kinds=tuple(check or ())
     )
@@ -1870,9 +1915,7 @@ def _owner_page(
     marker = _decode_cursor(cursor)
     wanted = [r for r in in_status if _after(r, marker)]
     page = wanted[:limit]
-    from app.services.improvement_waiting import one_count_on
-
-    counted = in_status if one_count_on() else []
+    counted = in_status
     facets = ProposalFacetCounts(
         action=_tally([r["action"] for r in counted]),
         domain={"none": len(counted)} if counted else {},
@@ -1895,11 +1938,9 @@ def _proposal_page(
     repo = improvement_proposals_repo()
     rows = repo.list(status=status, limit=limit + 1, after=_decode_cursor(cursor), **scope)
     page = rows[:limit]
-    from app.services.improvement_waiting import one_count_on
-
     counts = repo.count_by_status(**scope)
     facet_scope = {key: value for key, value in scope.items() if key != "action"}
-    facets = repo.facet_counts(status=status, **facet_scope) if one_count_on() else ProposalFacetCounts({}, {}, {})
+    facets = repo.facet_counts(status=status, **facet_scope)
     return _ProposalPage(
         page,
         counts,
@@ -1943,6 +1984,7 @@ def list_memory_proposals(
     owner_list = target_kind == SEMANTIC_TARGET_KIND and reviewer.curated is not None and bool(reviewer.owned)
     if target_kind != "memory" and reviewer.curated is not None and not owner_list:
         raise _forbidden()
+    passed_list = target_kind == "memory" and reviewer.curated is not None and not reviewer.curated
     if target_kind == TARGET_KIND_SKILL and not _skill_proposals_on():
         raise HTTPException(status_code=404, detail={"error": "skill_proposals_disabled"})
     scope = {
@@ -1955,7 +1997,10 @@ def list_memory_proposals(
         "reader": MemoryReader.organisation(),
         "query": q.strip() if q and q.strip() else None,
         "facets": _requested_facets(action, domain_id, check),
+        "passed_within": sorted(reviewer.decided) if passed_list else None,
     }
+    if passed_list:
+        scope["domain_ids"] = None
     listed = _proposal_page(reviewer, owner_list, scope, status, limit, cursor)
     rows, status_counts, next_cursor = listed.rows, listed.status_counts, listed.next_cursor
     ids = [r["id"] for r in rows]
@@ -2072,6 +2117,7 @@ def decide_memory_proposal(
         raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
     guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
     edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
+    as_decision_owner = reviewer.decides_as_owner(row)
     try:
         result = decide(
             proposal_id,
@@ -2079,7 +2125,7 @@ def decide_memory_proposal(
             actor_id=reviewer.id,
             note=body.note,
             edits=edits,
-            curated=reviewer.curated,
+            curated=reviewer.deciding_scope(row),
             owned_metric_ids=reviewer.owned,
             owner_domain_ids=reviewer.owned_domains,
             expected_statement=body.expected_statement,
@@ -2124,6 +2170,7 @@ def decide_memory_proposal(
             "edited": sorted(edits),
             "note": body.note,
             "widened_from": result.get("widened_from"),
+            "as": "decision_owner" if as_decision_owner else None,
         },
         result="success",
     )
@@ -2205,15 +2252,13 @@ def cosign_memory_proposal(
     For a proposal that names several domains when no one curates all of them, so an admin decides it. A curator
     of one of those domains records that it looks right for that domain; the proposal lists it in `cosigns`
     (one per domain, a later co-sign for the same domain replaces the earlier one) and the admin still approves
-    or rejects. Needs curator review tools on (`404 not_found`). `403 not_a_curator` for a domain the caller
+    or rejects. `403 not_a_curator` for a domain the caller
     does not curate or the proposal does not name, `409 proposal_not_open` once it is decided, and
     `409 curator_decides` when the caller may decide it themselves, and `409 proposal_changed` when its statement or
     domains changed meanwhile; an admin decides instead of co-signing (`409 admin_decides`). A co-sign is tied to
     the statement it approved: once the statement is edited or merged, or the domain is dropped, it is no longer
     listed.
     """
-    if not curator_tools_on():
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
     if reviewer.curated is None:
         raise HTTPException(status_code=409, detail={"error": "admin_decides"})
     row = _proposal_or_404(proposal_id)
@@ -2491,17 +2536,18 @@ def get_memory_item_usage(
 def preview_memory_reach(
     scope: str = Query("all", max_length=200),
     domain_id: list[str] | None = Query(None, max_length=50),
-    reviewer: _Reviewer = Depends(_reviewer),
+    reviewer: _Reviewer = Depends(_proposal_reviewer),
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
-    Admins, or a curator of every domain asked about (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision while memory decision effects are on;
-    `404` while they are off. `reaches_almost_no_one` is true when the scope names a group that cannot read the
+    Admins, or a curator of every domain asked about, or, while business-owner routing is on, a Decision Owner of
+    every one (`403 not_a_curator` otherwise). Used by the Approve dialog before a decision.
+    `reaches_almost_no_one` is true when the scope names a group that cannot read the
     domains.
     """
-    if not decision_effects_on():
-        raise HTTPException(status_code=404, detail={"error": "memory_decision_effects_disabled"})
-    if reviewer.curated is not None and not set(domain_id or []) <= reviewer.curated:
+    if reviewer.curated is not None and (
+        not (reviewer.curated or reviewer.decided) or not set(domain_id or []) <= reviewer.curated | reviewer.decided
+    ):
         raise _forbidden()
     shared = DomainSharing.load().describe(scope, domain_id or [])
     return MemoryReachPreviewOut(
@@ -2696,3 +2742,34 @@ def promote_source_gap(
         result="success",
     )
     return _proposal(promoted, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(promoted))
+
+
+@router.post("/proposals/{proposal_id}/decision-owners", response_model=MemoryProposalOut)
+@refreshes_admin_queue
+def pass_memory_proposal_to_owners(
+    proposal_id: str, body: MemoryPassedToOwnersIn, reviewer: _Reviewer = Depends(_proposal_reviewer)
+) -> MemoryProposalOut:
+    """Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who
+    may decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it
+    on the Review list, where those owners see it, and it is never approved automatically while it waits; its
+    evidence quotes stay withheld from a Decision Owner who does not curate it. `409 already_passed` once passed
+    on, `409 proposal_decided` once decided. `404 not_found` while business-owner routing
+    (`memory_business_owner_routing`) is off.
+    """
+    try:
+        row = pass_to_owners(proposal_id, actor_id=reviewer.id, curated=reviewer.curated, reason=body.reason)
+    except HandoffError as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code}) from exc
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposal_passed_to_owners",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "domain_ids": sorted((row.get("payload") or {}).get("domain_ids") or []),
+            "reason": ((row.get("payload") or {}).get(PASSED_TO_OWNERS_KEY) or {}).get("reason"),
+        },
+        result="success",
+    )
+    return _proposal(
+        row, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(row), can_decide=reviewer.may_decide(row)
+    )

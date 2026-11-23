@@ -26,6 +26,13 @@ class ChatTurnOutputsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def delete_for_session(self, session_id: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM chat_turn_outputs WHERE session_id = :session_id"), {"session_id": session_id}
+            )
+        return result.rowcount or 0
+
     def record(self, session_id: str, turn_id: str, files: list[dict[str, Any]]) -> None:
         if not files:
             return

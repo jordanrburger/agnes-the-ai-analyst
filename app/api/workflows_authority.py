@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.workflows import people_info, require_workflows_surface
-from app.artifacts.access import effective_level, human_id
+from app.artifacts.access import effective_level, human_id, require_artifact_level
 from app.auth.access import is_admin_session, require_admin_all_surface
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
@@ -20,6 +20,7 @@ from src.workflows import operators
 from src.workflows.operators import Operator
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
+_require_manage = require_artifact_level("manage")
 safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
@@ -47,6 +48,12 @@ class WorkflowCheckOut(BaseModel):
     )
     fix_actor: str | None = Field(
         default=None, description="Who has to act: owner, admin, operator, person:<name> or none."
+    )
+    fix_in_definition: bool = Field(
+        default_factory=bool,
+        description="True when the fix is a change to the workflow's definition: the designer in the web app, "
+        "`agnes workflow edit-preview` and `update` in a terminal, `workflow_edit_preview` and `workflow_update` "
+        "over MCP.",
     )
     steps: list[WorkflowStepRefOut] = Field(default_factory=list, description="The workflow steps this check affects.")
 
@@ -92,6 +99,22 @@ class WorkflowReadinessOut(BaseModel):
             "live: at least one connection was asked in this check; recent: connections were judged from recent "
             "answers only; local: connections were not checked."
         )
+    )
+
+
+class WorkflowAskLendersBody(BaseModel):
+    version: int | None = Field(
+        default=None,
+        ge=1,
+        description="The version whose missing consents to ask for; the active one, else the latest.",
+    )
+
+
+class WorkflowAskLendersOut(BaseModel):
+    version_number: int | None = None
+    asked: int = Field(
+        description="How many people the version still waits for were asked to lend; someone already asked in this "
+        "authority epoch is not notified twice."
     )
 
 
@@ -199,6 +222,32 @@ class WorkflowConsentListOut(BaseModel):
     data: list[WorkflowConsentOut]
 
 
+class WorkflowConsentAskOut(BaseModel):
+    kind: Literal["agent", "connection"] = Field(description="agent: one of your agents; connection: one of yours.")
+    connection: str = Field(description="Send this as connection when you lend it, e.g. agent:reviewer or linear.")
+    name: str = Field(description="The agent's slug or the connection's name.")
+    operations: list[str] = Field(description="What the workflow asks for; send these as operations to lend it.")
+    steps: list[WorkflowStepRefOut] = Field(description="The steps of the workflow that would use it.")
+    expires_at: datetime | None = Field(default=None, description="The latest end the workflow allows, if any.")
+    disclosure: str = Field(description="What lending it means, to be shown before you lend it.")
+    consent: WorkflowConsentOut | None = Field(
+        default=None, description="Your consent that lends it now; withdraw it with its id."
+    )
+
+
+class WorkflowConsentRequestOut(BaseModel):
+    artifact_id: str
+    workflow_title: str | None = None
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    owner_email: str | None = None
+    asks: list[WorkflowConsentAskOut] = Field(description="What this workflow asks you to lend.")
+    other_consents: list[WorkflowConsentOut] = Field(
+        default_factory=list,
+        description="Your live consents on this workflow that its current definition no longer asks for.",
+    )
+
+
 class WorkflowDeputyBody(BaseModel):
     ends_at: datetime = Field(description="When the deputy grant ends. Required; at most 366 days ahead.")
 
@@ -255,6 +304,7 @@ _STATUS: dict[type[Exception], int] = {
     operators.InvalidDeputy: 422,
     activation_rules.FeatureOff: 404,
     activation_rules.ActiveChanged: 409,
+    activation_rules.VersionNotFound: 404,
     job_grants.GrantRefused: 409,
 }
 
@@ -343,14 +393,16 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
 
     artifact = artifacts_repo().get(artifact_id)
     if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     try:
         return operators.resolve_operator(human_id(user), artifact_id, operation, principal=user)
     except E.NotEligible as exc:
         if artifact is None or effective_level(user, artifact) is None:
-            raise HTTPException(status_code=404, detail={"error": "not_found"}) from exc
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"}) from exc
         raise _http(exc) from exc
     except E.WorkflowError as exc:
+        if artifact is None or effective_level(user, artifact) is None:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"}) from exc
         raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
 
 
@@ -391,6 +443,7 @@ def _reduced_readiness(report: dict) -> dict:
                 "fix_link": None,
                 "fix_url": "",
                 "fix_actor": None,
+                "fix_in_definition": False,
                 "steps": [],
             }
             for c in report["checks"]
@@ -420,12 +473,13 @@ def get_readiness(
     A deputy who cannot open the workflow as an Artifact gets only the verdict and the check codes."""
     operator = _operator(user, artifact_id, "view")
     reduced = operator.acting_as_deputy and not _can_read(user, artifact_id)
-    report = activation_rules.check_readiness(
+    checked = activation_rules.check_readiness(
         artifact_id=artifact_id,
         version_number=version,
         acknowledged=acknowledged or (),
         probe=probe and not reduced and _is_person_credential(request, user),
-    ).public(**_viewer(user, artifact_id))
+    )
+    report = checked.public(**_viewer(user, artifact_id))
     return _reduced_readiness(report) if reduced else _with_artifact_titles(report, user)
 
 
@@ -463,6 +517,27 @@ def activate(artifact_id: str, body: WorkflowActivateBody, user: Any = Depends(r
         },
     )
     return activation
+
+
+@router.post(
+    "/{artifact_id}/consent-asks", response_model=WorkflowAskLendersOut, dependencies=[Depends(_require_manage)]
+)
+def ask_lenders(artifact_id: str, body: WorkflowAskLendersBody, user: Any = Depends(require_person_credential)) -> dict:
+    """Ask each person whose consent or lent agent the version still misses to lend it (owner only, a person). Each gets one notification per missing consent and authority epoch; reading readiness asks nobody."""
+    owner = human_id(user)
+    try:
+        result = activation_rules.ask_lenders(
+            user_id=owner, artifact_id=artifact_id, version_number=body.version, principal=user
+        )
+    except E.WorkflowError as exc:
+        raise _fail(user, artifact_id, exc) from exc
+    log_safe(
+        user_id=owner,
+        action="workflow.consent.ask",
+        resource=artifact_id,
+        params={"version": result["version_number"], "asked": result["asked"]},
+    )
+    return result
 
 
 @safety_router.delete("/{artifact_id}/activation", status_code=204, response_class=Response)
@@ -506,12 +581,14 @@ def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
 
 
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
-    if isinstance(exc, E.NotEligible):
+    if isinstance(exc, E.NotEligible) or exc.message == "no such workflow":
         from src.repositories import artifacts_repo
+        from src.workflows.engine.runs import deputy_of
 
         artifact = artifacts_repo().get(artifact_id)
-        if artifact is None or effective_level(user, artifact) is None:
-            return HTTPException(status_code=404, detail={"error": "not_found"})
+        hidden = artifact is None or effective_level(user, artifact) is None
+        if hidden and not (artifact is not None and deputy_of(artifact_id, human_id(user))):
+            return HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 
 
@@ -525,7 +602,7 @@ def list_consents(artifact_id: str, user: Any = Depends(get_current_user)) -> di
             raise
         operator = None
     if operator is not None and operator.acting_as_deputy and not _can_read(user, artifact_id):
-        raise HTTPException(status_code=404, detail={"error": "not_found"})
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     rows = consent_rules.list_consents(artifact_id)
     if operator is None:
         me = human_id(user)
@@ -596,6 +673,47 @@ def revoke_consent(artifact_id: str, consent_id: str, user: Any = Depends(requir
     return Response(status_code=204)
 
 
+def _may_read_live_workflow(user: Any, artifact_id: str) -> bool:
+    from app.artifacts.access import at_least, effective_level
+    from src.repositories import artifacts_repo, workflows_repo
+
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or artifact.get("status") == "trashed" or workflows_repo().get(artifact_id) is None:
+        return False
+    level = effective_level(user, artifact)
+    return level is not None and at_least(level, "read")
+
+
+@router.get("/{artifact_id}/consent-request", response_model=WorkflowConsentRequestOut)
+def consent_request(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
+    """What this workflow asks you to lend (your agent or your connection), for which steps, and your consents on it. It needs no access to the workflow itself; anyone it asks nothing of gets 404."""
+    from app.artifacts.access import require_person
+
+    shown = consent_rules.consent_request(artifact_id, require_person(user))
+    if shown is None:
+        if _may_read_live_workflow(user, artifact_id):
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "nothing_asked",
+                    "message": "This workflow asks you to lend nothing: it names none of your agents or connections.",
+                },
+            )
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    rows = [ask["consent"] for ask in shown["asks"] if ask["consent"]] + shown["other_consents"]
+    people = people_info([shown["owner_user_id"], *[row["person_user_id"] for row in rows]])
+
+    def named(row: dict) -> dict:
+        info = people.get(row["person_user_id"]) or {}
+        return {**row, "person_name": info.get("name"), "person_email": info.get("email")}
+
+    return {
+        **shown,
+        "asks": [{**ask, "consent": named(ask["consent"]) if ask["consent"] else None} for ask in shown["asks"]],
+        "other_consents": [named(row) for row in shown["other_consents"]],
+    }
+
+
 @router.get("/{artifact_id}/deputies", response_model=WorkflowDeputiesOut)
 def list_deputies(artifact_id: str, user: Any = Depends(get_current_user)) -> dict:
     """The active deputies and everything they did (owner and deputies)."""
@@ -620,7 +738,10 @@ def set_deputy(
     artifact_id: str, deputy_user_id: str, body: WorkflowDeputyBody, user: Any = Depends(require_person_credential)
 ) -> dict:
     """Name a deputy until an end date (owner only). A deputy can pause, resume, rerun failures, settle an unknown outcome and answer approvals routed to the owner; nothing else."""
+    from src.workflows.rights import person_id
+
     owner = human_id(user)
+    deputy_user_id = person_id(deputy_user_id)
     try:
         row = operators.set_deputy(
             owner_user_id=owner, artifact_id=artifact_id, deputy_user_id=deputy_user_id, ends_at=body.ends_at
@@ -633,13 +754,17 @@ def set_deputy(
         resource=artifact_id,
         params={"deputy_user_id": deputy_user_id, "ends_at": body.ends_at.isoformat()},
     )
-    return row
+    person = people_info([row["deputy_user_id"]]).get(row["deputy_user_id"]) or {}
+    return {**row, "deputy_name": person.get("name"), "deputy_email": person.get("email")}
 
 
 @router.delete("/{artifact_id}/deputies/{deputy_user_id}", status_code=204, response_class=Response)
 def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(require_person_credential)) -> Response:
     """End a deputy grant (owner only)."""
+    from src.workflows.rights import person_id
+
     owner = human_id(user)
+    deputy_user_id = person_id(deputy_user_id)
     try:
         removed = operators.remove_deputy(owner_user_id=owner, artifact_id=artifact_id, deputy_user_id=deputy_user_id)
     except E.WorkflowError as exc:
@@ -656,18 +781,16 @@ def remove_deputy(artifact_id: str, deputy_user_id: str, user: Any = Depends(req
 @router.post("/{artifact_id}/handover", response_model=WorkflowHandoverOut)
 def handover(artifact_id: str, body: WorkflowHandoverBody, user: Any = Depends(require_person_credential)) -> dict:
     """Hand the workflow to another person (owner only). It is paused, authority moves on, pending approvals are void and consents that do not allow succession lapse."""
+    from src.workflows.rights import person_id
+
     owner = human_id(user)
+    new_owner = person_id(body.new_owner_user_id)
     try:
-        result = handover_rules.hand_over(
-            user_id=owner, artifact_id=artifact_id, new_owner_user_id=body.new_owner_user_id
-        )
+        result = handover_rules.hand_over(user_id=owner, artifact_id=artifact_id, new_owner_user_id=new_owner)
     except E.WorkflowError as exc:
         raise _fail(user, artifact_id, exc) from exc
-    log_safe(
-        user_id=owner,
-        action="workflow.handover",
-        resource=artifact_id,
-        params={"new_owner_user_id": body.new_owner_user_id},
+    handover_rules.audit(
+        actor_user_id=owner, artifact_id=artifact_id, new_owner_user_id=new_owner, outcome=result, by="owner"
     )
     return result
 
@@ -691,7 +814,7 @@ class WorkflowJobGrantOut(BaseModel):
     "/{artifact_id}/job-grant", response_model=WorkflowJobGrantOut, dependencies=[Depends(require_admin_all_surface)]
 )
 def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(require_person_credential)) -> dict:
-    """Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant."""
+    """Grant a service workflow the one service app job it may start (admins). Replaces an earlier grant."""
     admin = human_id(user)
     try:
         grant = job_grants.grant_job(
@@ -715,7 +838,7 @@ def grant_job(artifact_id: str, body: WorkflowJobGrantBody, user: Any = Depends(
     dependencies=[Depends(require_admin_all_surface)],
 )
 def revoke_job(artifact_id: str, user: Any = Depends(require_person_credential)) -> Response:
-    """Revoke the instance workflow's job grant (admins). New runs can no longer start the job."""
+    """Revoke the service workflow's job grant (admins). New runs can no longer start the job."""
     admin = human_id(user)
     try:
         revoked = job_grants.revoke_job(actor=user, artifact_id=artifact_id)

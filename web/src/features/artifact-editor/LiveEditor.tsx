@@ -1374,7 +1374,7 @@ export function LiveEditor({
           label: 'Pages',
           title: 'Pages',
           body: (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="tw:flex tw:flex-col tw:gap-2">
               <Note tone="warn">
                 Pages are turned off, so these draft pages cannot be published. You can still open
                 them or discard them with the document.

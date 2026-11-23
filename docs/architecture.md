@@ -26,7 +26,11 @@ The shipped configurations add Redis in two opt-in shapes only:
 Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
 / `AGNES_GATEWAY_UPSTREAM` at separate services, `UVICORN_WORKERS > 1`, Redis
 on one process — pass the startup guards when their prerequisites hold, but
-nothing in this repository ships them.
+nothing in this repository ships them. A hand-built split that needs several
+api processes runs them as single-process replicas listed in
+`AGNES_API_UPSTREAM`, which Caddy balances per request by requests in flight
+([`DEPLOYMENT.md`](DEPLOYMENT.md#several-single-process-api-replicas)), rather
+than as one container with `UVICORN_WORKERS > 1`.
 
 Text in this document about replicas, takeover or "across processes" applies
 to those opt-in shapes, and cross-gateway forwarding applies only when more
@@ -801,7 +805,7 @@ Docker Compose service.
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
 | `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
-| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot, behind the `teams_bot` switch: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
+| `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
 
 **Desktop/browser notifications** (formerly the standalone `ws_gateway` service, TCP 8765 + a Unix-socket HTTP dispatch): absorbed into the main app (wave-2F task 6). The WS endpoint (`/api/notifications/ws`, same JWT auth, per-user connection limit, heartbeat ping/pong) lives in `app/api/notifications_ws.py` and serves only on `Role.GATEWAY` processes; producers (e.g. the Telegram bot, and `app/services/agent_attention_notify.py`, which tells a schedule's owner — payload `kind: "agent_schedule_attention"` with `title`, `message` and `url` — the first time that schedule's unattended run fails, asks a question or has a tool call refused, never on a repeat or for a run someone watched; live delivery only, it adds no Inbox item because run alerts are shown on the Agents page) call `app/notifications.py::publish_notification(user, payload)`, which publishes on the coordination pub/sub channel `notify:{user}` — replacing the old in-memory `connections` dict + Unix socket, and making delivery work across replicas when `coordination.backend=redis` (opt-in shapes only; in the default one-process shape publish and subscribe meet in the same process for producers inside `app`, while the Telegram bot, a separate container, reaches the WebSocket only with `redis` — see [Runtime shape](#runtime-shape)).
@@ -870,6 +874,193 @@ not watching: what state each of them is in.
   proxies from reaping an idle socket). Delivery is bounced onto the
   socket's own event loop, because the redis backend's listener runs on
   its own thread.
+
+### iPhone push and human decisions
+
+A chat turn that needs a person (an approval card or a question card) can be
+answered from the web chat, from the Agnes iPhone app or from any other surface
+that answers chat cards. The server takes the first answer per card, tells the
+phone when such a card waits, and asks the phone to remove the notification
+once the card is closed. The `push_notifications` switch (`push.apns.enabled`,
+off by default) gates only the push part, which needs Postgres app state;
+answering cards and the first-answer rule work with the switch off.
+
+**Flow.**
+
+1. *Card pending.* When the runner raises an approval or question card,
+   `ChatManager` calls `ChatPushNotifier.card_pending`
+   (`app/chat/push_notify.py`). Nothing is queued for a channel seat, for a
+   session whose surface is not `web`, or while the person who drives the turn
+   has the chat open on a screen that can answer it. Cards still open when that
+   person leaves are queued then (`cards_if_recipient_absent`).
+2. *Push.* `src/push/service.py::enqueue` writes a pending-card marker to the
+   coordination KV and one `push_deliveries` ledger row per registered device
+   whose environment has credentials, unique per event and device, and queues a
+   `push-deliver` job after a 5-second grace. The delivery's expiry, and the
+   marker's lifetime, are computed when it is queued: the card frame's
+   `timeout_seconds` from that moment, or 30 minutes when the frame has none.
+   It is not the runner's own deadline, and a card queued again when the person
+   leaves gets a fresh expiry. The worker (`src/push/delivery.py`) re-checks the
+   device binding, the registering PAT, the user, the person's access to the
+   session, the delivery's expiry, the pending-card marker and the person's
+   presence before it sends an alert through Apple's push service
+   (`src/push/apns.py`). The alert carries the agent's name, a fixed line and
+   the conversation title, never the agent's answers, questions or commands:
+   the body is the fixed line, then ` · ` and the session's current title
+   with whitespace collapsed and clipped to 80 characters at a word boundary
+   (a grapheme boundary when there is none) with an ellipsis, or the fixed
+   line alone when the session has no title, still has the untitled default,
+   clips to nothing, cannot be read, or carries the repository mark
+   (`knowledge_repository_touched_at`, withheld as agent posting withholds it
+   from Slack). When no title was generated the
+   stored title is the start of the person's first message
+   (`app/chat/auto_title.py`), so the alert can show part of what they asked.
+   A failed agent-name lookup only turns the alert title into `Agnes`; the
+   body keeps the conversation title. Answer alerts (`answer`) and the Computer take-over
+   alert (`hand`) use the same path. Every alert sets `aps.badge` to the
+   recipient's `needs_you_new`, read at send time through the same count as
+   `GET /api/notifications/unread-count`; when that read fails the alert goes
+   out without a badge. Every alert also sets `aps.mutable-content: 1` and
+   carries the same count at the top level as `agnes_badge`, with
+   `agnes_badge_as_of`, the database statement time in epoch milliseconds of
+   the query that counted it (`statement_timestamp()` in the same `SELECT`), so
+   an app signed in to several servers can keep the newest count per server and
+   show their sum; when the count read fails, both fields are left out.
+   `GET /api/notifications/unread-count` returns the same value as
+   `needs_you_new_as_of`. The retract carries no badge fields:
+   its send is queued independently of the Inbox resolution and could read the
+   count before that resolution is written, so the app reconciles the count
+   when it becomes active.
+3. *Answer from any surface.* A person's answer reaches
+   `ChatManager.deliver_approval_decision` or `deliver_question_answer`, from
+   the chat WebSocket or from `POST /api/v1/sessions/{session_id}/approvals/{request_id}`
+   and `/questions/{request_id}` (`app/api/agent_sessions.py`).
+4. *First answer wins.* On the gateway that runs the chat, `CardAnswers`
+   (`app/chat/card_answers.py`) lets one answer per card through to the runner.
+   A later answer while the card is open is not sent and reports
+   `reason: "already_answered"`. With an `Idempotency-Key` header, a resend of
+   the same answer by the same person returns the first result, and the same key
+   with a different answer is `409 idempotency_key_reused`, as long as that
+   gateway still remembers the first answer. An answer whose write started but
+   was not confirmed keeps the card taken until the card or the session closes.
+   *Across gateways:* an answer that lands on a gateway that does not run the
+   chat is forwarded over the inbound control stream with its key and
+   fingerprint, and that gateway answers `published` at once. The owning
+   gateway applies the same first-answer and same-key rules
+   (`_answer_forwarded`) and suppresses a duplicate or a changed answer, but
+   its verdict is not sent back, so a forwarded caller never sees
+   `already_answered`, a replayed result or a `409`.
+5. *Retract.* When the runner's `approval_resolved` or `question_resolved` frame
+   arrives, or the session is killed with cards still open,
+   `src/push/service.py::card_resolved` writes a resolved tombstone (24 hours)
+   and queues a `retract` delivery for every device that was sent that card's
+   alert. The retract is a background push (`apns-push-type: background`,
+   priority 5) whose payload carries `agnes_kind: "retract"`, `request_id` and
+   `chat_id`; the app removes the matching notification. A card alert that is
+   sent after its card closed is followed by a retract as well.
+
+6. *Needs you.* Independently of push (no switch, no device, no presence
+   check), `ChatCardInbox` (`app/chat/card_inbox.py`) mirrors each open card
+   into the Inbox of the person who drives the turn, resolved the same way as
+   push (`_turn_actor_email`, an active human user) and frozen when the card
+   arrives. Channel seats and `api`-surface sessions get none. The row is kind
+   `chat_approval` or `chat_question`, `target_type` `chat_card`,
+   `target_id` `{chat_id}:{approval|question}:{request_id}`, event key
+   `chatcard:` plus the target id, and links to `/chat?session={chat_id}`. It
+   is written at once with an absolute `visible_after` (card arrival + 5 s) and
+   `expires_at` (card arrival + `timeout_seconds`, or 30 minutes), and closed by
+   `resolve_target_notifications` on the same resolved frames and kill retirement
+   that retract push, and on the teardown after this gateway lost the chat to a
+   takeover (`Conversation ended`). The hooks only schedule work: insert and
+   close of one card run in order on one task chain, off the event loop. A
+   closure is recorded in memory at once, with the time it was seen, which is
+   the `resolved_at` the row gets however late the write lands; an insert that
+   has not reached its write is skipped, and a closed card is never written
+   again while its tombstone lasts: until the card's own `expires_at`, at least
+   30 minutes, after which it could not be shown anyway. Tombstones past that
+   time are dropped in expiry order; a hard cap of 65536 is only a safety valve
+   and drops the soonest-expiring first. The inbox list and every count leave
+   out a row before `visible_after` and after `expires_at`, judged at the time it
+   was resolved for a handled row, so a card answered in the grace never shows
+   and an expired one never becomes an unread update; a handled card stays in
+   Updates.
+   After a gateway crash an open row stays until `expires_at`; nothing reconciles
+   it sooner. A background push cannot change the app's badge, so a retract
+   leaves the badge as it was until the app refreshes.
+
+**Where state lives.**
+
+| State | Where | Lifetime |
+|---|---|---|
+| Device bindings, the delivery ledger (`push_devices`, `push_deliveries`) | Postgres | ledger rows pruned after 30 days by `push-maintenance` |
+| APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
+| Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
+| First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
+| An open chat card in Needs you (`notifications` rows of kind `chat_approval` / `chat_question`, columns `visible_after`, `expires_at` from migration `0629_notification_visibility`) | Postgres; the per-card order and closure tombstones in the memory of the gateway that runs the chat (each kept until its card's expiry, at least 30 minutes; safety cap 65536) | the inbox retention; hidden after `expires_at` |
+| Idempotency of a workflow approval or human task decision | `idempotency_key` and `idempotency_fingerprint` on the `workflow_approvals` / `workflow_human_tasks` row (migration `0628_decision_idempotency`) | the row's |
+
+Workflow approvals and human tasks are decided on their row in one transaction,
+so the row is the decider. `POST /api/workflow-approvals/{approval_id}/decision`
+and `POST /api/workflow-tasks/{task_id}/answer` take the same `Idempotency-Key`
+header: a resend by the same person with the same answer returns the recorded
+decision, a different answer under the same key is refused
+(`src/workflows/approvals.py::replayed_decision`). Workflow approvals send no
+push notification.
+
+**Best effort.** Push delivery and retract are best effort: Apple may delay or
+drop a push, a phone that is offline or runs an older app keeps the
+notification, and an answer from it is then refused because the card is
+closed. `CardAnswers` lives in one process, so a gateway restart, or the
+eviction of an old settled answer, forgets which answer won and which key it
+carried; the runner's approval gate still takes only one decision per card.
+During a coordination outage the pending-card marker cannot be written, so no
+card push is queued, and presence reads as absent; both are logged.
+
+**Keys and instances.** An APNs auth key (`.p8`) is created in the Apple
+Developer account of the team that signs the app. Two shapes work, because
+`production_key_id` and `sandbox_key_id` and their vault rows are independent:
+
+- one key enabled for both Sandbox & Production, with the same key ID in both
+  settings and the same `.p8` in both vault rows (what Keboola uses;
+  Apple still supports such keys);
+- a separate key per environment, Apple's default for a new key.
+
+The same key serves every Agnes instance that pushes to the same app bundle ID;
+each instance holds its own copy in its vault and its own `push.apns` settings
+(`team_id`, `topic`, the key IDs) and switch. The environment follows the build
+configuration in `clients/ios/project.yml`: Debug builds register as
+`sandbox`, Release builds (including TestFlight and the App Store) as
+`production`. A registration needs only its own environment to be configured.
+Setup steps: [`clients/ios/README.md`](../clients/ios/README.md) and
+`app/user_docs/push-notifications.md`.
+
+**Open decision: push to the published app from a self-hosted instance.**
+Nothing in the code ties push to where an instance runs; an instance pushes to
+an app when it holds a key of the Apple team that signs that app. Whether
+Keboola gives its key to instances it does not operate is a policy question,
+and the proposed answer is that it does not, so a customer instance on its own
+infrastructure would not push to the published app. The app itself still works
+against such an instance, without notifications. Not decided; the two options:
+
+- *The customer builds and signs its own app* with its own Apple team, bundle ID
+  and APNs key, and sets `push.apns.topic` to that bundle ID. Nothing new on the
+  server and no dependency on Keboola, so it keeps on-prem parity
+  ([`CONTRIBUTING.md`](../CONTRIBUTING.md#cloud-agnostic-by-default--on-prem-parity)),
+  but every customer needs an Apple developer account, its own build pipeline
+  and its own distribution, and its people get push only in that app, not in
+  the published one.
+- *Keboola operates a push relay* that customer instances call, holding the key
+  on Keboola's side. Customers keep the published app, but each instance gains
+  an outside dependency on a Keboola service (its availability, an
+  authentication scheme between instance and relay, and the relay seeing which
+  devices receive pushes and when), which on-prem parity requires to be
+  approved and described.
+
+The protocol is modelled in TLA+ in [`formal/human_decisions/`](../formal/human_decisions/)
+(first answer wins, idempotent resend, retract on resolve; see
+[`formal/README.md`](../formal/README.md)). Components and relationships:
+[`docs/c4/MODEL.md`](c4/MODEL.md) (`gwChatManager`, `apiPushDevices`, `wkPush`,
+`apns`).
 
 ### Corporate-memory access
 
@@ -1180,6 +1371,18 @@ waits on a container: the minute tick is the poll, so no worker slot is held for
 a job's lifetime and a restarted worker loses nothing. The run row is written
 before the container exists, under a partial unique index that admits one
 `running` run per job (`409 data_app_job_running`).
+A job may declare `params` (Alembic `0626_data_app_job_params`): `parse_job` compiles
+them with `src/workflows/param_schema.py`, the one parameter schema (the workflow
+shorthand, `compile_shorthand`, compiled to a JSON Schema subset: text, numbers,
+yes/no, choice, `date`, list, object, required, help as `description`), and stores the
+result in `data_app_jobs.params`; a job with its own schedule may not require one
+(`job_params_required_on_schedule`). A start checks the values against it
+(`check_values`: an undeclared name, a missing required param or a wrong type is
+refused) and keeps them in `data_app_job_runs.params`; the audit row names them
+(`param_names`) without the values. The runner writes them as `params.json` next to
+`config.json`, so the job reads `/data/params.json` (`AGNES_JOB_PARAMS_FILE`), and
+`build_job_spec` adds `AGNES_JOB_PARAM_<NAME>` per value given. Params are not secret;
+credentials stay in `config.json`.
 A run's container (`POST /apps/{slug}/jobs/{run_id}/up` on the apps-runner, with
 `status`, `logs`, `stop` and `rm`) is `agnes-dataapp-<slug>_job-<run_id>`,
 labelled with the app, the job and the run, so `GET /apps` reports it as
@@ -1187,7 +1390,7 @@ labelled with the app, the job and the run, so `GET /apps` reports it as
 internal app network (created internal, refused when it exists and is not), every
 capability dropped, no new privileges, a bounded pids limit, memory under the same
 host memory admission as the web container, no ports, no restart policy, no
-health check, an init process, `config.json` mounted read-only at `/data` from
+health check, an init process, `config.json` and `params.json` mounted read-only at `/data` from
 `apps/.jobs/<run_id>`, and the app's cache volume. Its entrypoint
 (`src/data_apps/spec.py::build_job_spec`) is `timeout --kill-after=30 <timeout_s>`
 around the runtime image's own steps (`export_secrets`, `hooks/bootstrap-app.sh`,
@@ -1219,7 +1422,16 @@ started it, the deployment id, the deployed sha, the data identity and, for a
 bound app, the service account id. For an app bound to a service account, a
 `failed`, `timed_out` or `lost` last finished run of a job is a service problem
 (source `job:<slug>`, one problem per job) in every admin's inbox; the job's next
-good run, removing the job, unbinding the app or deleting it closes it. An
+good run, removing the job, unbinding the app or deleting it closes it. It is
+announced once, when the run ends. If that report fails, each `data-app-jobs-due`
+tick retries it for an hour: for a run no workflow started, of an app outside the
+trash that has not changed since the run ended (`data_apps.updated_at`). The
+retry announces it to each current admin who has neither an open notification
+for the problem nor one created since the run ended, and posts it to the alert
+webhook only if the problem was not already open before the run ended and no
+post for it was queued since (`service_problem_posts`). So each admin is told
+once, the post goes out once, and the retry announces only what the report at
+the run's end would have announced. An
 unbound app's jobs report nothing to admins. The service-account detail
 (`GET /api/admin/service-accounts/{id}`) lists the apps bound to the account
 with each job's last run. Egress goes through the data-apps egress proxy
@@ -1608,6 +1820,34 @@ own namespace, so nothing else is affected). Deleting the app itself does
 an orphaned declaration (the app row already gone) once there is no owner
 left to authorize against.
 
+### Agent access to data apps
+
+Behind the `agent_data_app_access` rollout switch, an agent reads what a hosted app shows and
+may write through it, without opening its web page. The app's owner (or an Admin who reaches
+it) turns agent access on per app, chooses every agent or a list of agents, and syncs the app's
+description: `agnes-config/views.json` read at the app's deployed version (`deployed_sha`), with
+`about`, `metrics`, `charts`, `tabs`, read-only `views` and `actions`. The state lives in
+`data_app_agent_access`.
+
+- **Reads** run a declared view through the catalog query path
+  (`POST /api/data-apps/{slug}/views/{view}/read`) as the principal the caller acts as: the
+  person who asked, or the agent's owner for a schedule; the app's data identity picks whose
+  reach applies (`owner`, `viewer`, `service_account`), always intersected with the agent's own
+  scope (`resolve_acting_identity`; the rule is in [`agents.md`](agents.md)).
+- **Writes** call a declared action (`POST /api/data-apps/{slug}/actions/{action}/call`): Agnes
+  calls the app's container itself with a signed `X-Agnes-Viewer` assertion for the person and
+  the identity headers the app declares in `identity_headers`, filled from the verified identity
+  and repeated in the assertion's `hdr` claim so the app can verify them. An agent can set none
+  of them. Only an app that runs in a container Agnes runs is reachable this way; an app behind
+  another platform's proxy needs that proxy to accept a verified person from Agnes first.
+- Surfaces: REST, `agnes app agent-info | agent-access | views | actions`, and the MCP tools
+  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
+  Every read and call is audited without rows, parameters or answers.
+
+An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
+Ask bar answers a question from a chat that reads the app through these views, and a person
+can pin an app or a tab to the left menu.
+
 ### App-owned files
 
 A hosted app can also store files - the images of a content app, an attached
@@ -1858,6 +2098,99 @@ network. Without them a render fails with a clear `error` and nothing else is
 affected. Not available for the external (kai) chat engine's sandboxes. Logs
 never contain the target URL, grant tokens or page content.
 
+### Preview service
+
+A system service that photographs artifact versions with no picture of their
+own, so cards in the list and in Spaces and a public link's `og:image` show the
+page instead of the generated text card (cover source `rendered`, see
+[`artifacts.md` → Cover images](artifacts.md#cover-images-and-link-previews)).
+It is not the render service above: nobody can call it, it returns nothing to
+anyone, it takes no artifact id from outside, and its renders do not count in
+`render.max_*`. It runs while the switch `artifact_static_previews` and the
+setting `render.previews.enabled` are on, independent of
+`artifact_content_and_design_separation`.
+
+**Queue.** Postgres only (`artifact_previews`, one row per artifact version,
+repository `artifact_previews_repo()`): statuses `queued`, `running`, `done`,
+`skipped`, `failed`, `superseded`, `cancelled`, `deleted`; `reason` is
+`new_version` or `backfill`, `outcome` why a row closed. A live publish (and a
+head pin) adds a row right after the publish commits, never inside it, so a
+failed write never fails the publish; a newer version supersedes a pending row
+of an older one. The `render-sweep` job (every 5 minutes) adds head versions
+that have no author or version picture and no row: versions finalised within
+the last hour as `new_version`, older ones as `backfill`, at most
+`render.previews.backfill_per_hour` an hour; new versions are always claimed
+first. It also fails rows whose lease ran out three times.
+
+**Worker.** One thread per Agnes process (`app/render/previews.py`) claims one
+row at a time under an advisory lock and an expiring lease, and only while no
+other row is running anywhere. Before rendering it re-checks the row: still the
+head, no author or version picture, data mode `none` or `shared`, no MCP
+fetches in the manifest, no active password, not trashed; otherwise the row
+closes `skipped_*`. A result is used only when the page loaded (status below
+400, ready, not timed out, no `401`/`403` sub-request) and the screenshot is not
+near-uniform; any other result recycles the container and retries up to twice
+more (30 s, then 2 min), then `failed`. A usable picture is scaled to 1200 px
+wide and cut or padded at the bottom to a 1200x900 (4:3) JPEG and stored at `artifacts/{id}/v{n}/rendered-{lease}.jpg`, then one
+transaction locks the artifact row and the lease, re-checks every condition and
+records it; on any change the file is deleted and the row closes
+`discarded_changed`. The row, the grant and the stored picture are bound to the
+data authority read before the render (`data_generation`, `data_mode`,
+`data_identity_user_id`, `public_snapshot_allowed`), and the row stores the
+version's `queries_hash` and the tables its manifest reads, each with a hash of
+its access rule (`access_policy_sql`, its update time, `enforcement_mode` and
+`where_filters`); completion discards the picture when any of them moved. A `shared` artifact whose manifest reads a
+table with a time-dependent access rule (one that compares with
+`current_timestamp`), or a table that cannot be resolved, is never photographed
+(`skipped_time_bound_data`), checked again in the completion transaction; such a
+row is not queued again until a new version is published. Pictures of rows that
+are `done` count as referenced for the object-store reconcile and the deletion
+outbox. A completed picture retires the artifact's older rendered
+pictures. When apps-runner is unreachable, rows go back to the queue without
+spending a try and the worker waits a minute.
+
+**Preview grant.** The page opens at `/p/{share_id}/v/{n}/embed?g=pv....` with
+an identity-less grant (`app/render/grants.py`): single use, bound to the
+artifact, share id, version number, the version's `html_sha256` and the row's
+lease, alive for `render.previews.timeout_seconds` plus 30 s, and carrying no
+user. For `shared` data the page gets a read-only data token with a `preview`
+binding that reads the stored snapshot only (no refresh, no write, no other
+artifact) and holds only while the lease does; `viewer` data is never opened.
+Page assets carry the same binding.
+
+**Container.** `services/apps_runner/preview_api.py` keeps one long-lived
+preview container per apps-runner (`POST /previews/shot`, `POST
+/previews/recycle`, `GET /previews/status`, all behind the runner token): its
+own `internal: true` network, a long-lived egress proxy allowing only the reader
+host and port, and a browser container with the render containers' limits
+(`render.browser_*`, read-only root, capabilities dropped, `no-new-privileges`,
+tmpfs, `init` so killed browsers are reaped) whose main process only sleeps.
+Each shot runs the render driver as a new process (`docker exec`, under
+`timeout -s KILL`), so every render gets a new browser at 1024x768, the 4:3 shape of a card, in the
+light scheme. The runner throws the container, proxy and network away after any
+problem (error, timeout, crash, a status of 400 or more, no screenshot), after
+`render.previews.recycle_after_renders` shots or
+`render.previews.recycle_after_minutes`, or when the reader host or limits
+change; Agnes asks for a recycle after a problem only it sees (blank, auth
+error). A new one starts on the next shot. A reconcile pass at start and every
+minute removes preview containers and networks that are not the current one.
+
+**Deletion.** Setting a password (or making a link with a stored password
+public), any change of the data mode, backing account, `remote_allowed` or
+public snapshot, deleting the version, or purging the artifact cancels its pending
+rows and marks every rendered picture `deleted` in the transaction that saves
+the change; the files go through the deletion outbox and are deleted right
+after the commit. Trash and narrowed sharing only hide the picture through the
+per-view check.
+
+**Observability.** One `artifact_preview` log line per row (artifact, version,
+reason, try, queue wait, render time, outcome or skip reason, bytes, container
+generation), and the metrics `agnes_artifact_preview_queue_depth`,
+`agnes_artifact_preview_oldest_queued_age_seconds`,
+`agnes_artifact_preview_render_seconds`,
+`agnes_artifact_preview_outcomes_total` and
+`agnes_artifact_preview_recycles_total` (no artifact ids as labels).
+
 ---
 
 ## Background Jobs
@@ -2040,6 +2373,8 @@ same guard module then requires it (alongside `DATABASE_URL` and explicit
 secrets) for any topology that is role-split or runs
 `UVICORN_WORKERS > 1`.
 
+The People search keeps its account, directory and job-description loads for up to 30 seconds per process (`src/people/snapshot.py`). Every committed write to those tables bumps the counter `people:snapshot:gen` through `incr`, and each search reads it once and drops a snapshot built under another value, so with `redis` an edit made in one process is visible to the next search in every other process; the 30 seconds cover writers outside the app processes. The read waits at most 0.25 seconds; when the backend does not answer, searches skip it for 30 seconds and serve the snapshot by its 30-second lifetime instead of blocking.
+
 Consumers riding this abstraction: chat WS auth tickets, leader leases,
 shared rate limits/chat quotas, cache-invalidation pub/sub, operational
 auth codes, and `.env_overlay` token reload — enumerated with their key
@@ -2173,6 +2508,7 @@ load-bearing.
 | Concern | Where | Contract |
 |---|---|---|
 | Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
+| Document to text and vectors | `src/ingest/document.py` | `SourceDocument` (text or a file, plus its type) → `extract_document` → `ExtractResult`, and `embed_chunks` → one vector per chunk, in slices with a hook run before each; knows no source and no collection, so an adapter that has a document from anywhere (a Markdown or HTML page, an Office file) calls these and stores the result itself. `src/ingest/runner.py` calls the same pieces for a collection file |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |

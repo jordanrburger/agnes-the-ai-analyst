@@ -206,6 +206,9 @@ class Artifact(Base):
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
+    link_words: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifact_link_words.words", name="fk_artifacts_link_words"), nullable=True
+    )
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -216,6 +219,7 @@ class Artifact(Base):
             initially="DEFERRED",
             use_alter=True,
         ),
+        UniqueConstraint("link_words", name="uq_artifacts_link_words"),
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         Index("ix_artifacts_effective_created", text("COALESCE(original_created_at, created_at)")),
@@ -525,6 +529,16 @@ class ArtifactCounter(Base):
     value: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
+class ArtifactLinkWords(Base):
+    __tablename__ = "artifact_link_words"
+    __table_args__ = (Index("ix_artifact_link_words_artifact", "artifact_id"),)
+
+    words: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ArtifactBlobDeletion(Base):
     """Durable deletion outbox.
 
@@ -802,7 +816,9 @@ class ArtifactWatchChannel(Base):
             "AND instruction IS NOT NULL)",
             name="ck_artifact_watch_channels_target",
         ),
-        CheckConstraint("deliver_to IN ('agnes', 'telegram', 'slack')", name="ck_artifact_watch_channels_deliver_to"),
+        CheckConstraint(
+            "deliver_to IN ('agnes', 'telegram', 'slack', 'google_chat')", name="ck_artifact_watch_channels_deliver_to"
+        ),
         CheckConstraint("digest_minutes >= 0 AND digest_minutes <= 1440", name="ck_artifact_watch_channels_digest"),
         CheckConstraint(
             "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
@@ -1044,6 +1060,7 @@ class ArtifactSearchSection(Base):
     model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

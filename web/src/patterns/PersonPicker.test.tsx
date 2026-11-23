@@ -35,6 +35,24 @@ describe('PersonPicker', () => {
     expect(onChange).toHaveBeenCalledWith(ADA)
   })
 
+  it('lists everyone on open when it browses, and narrows as you type', async () => {
+    const user = userEvent.setup()
+    const { box } = picker({ browse: true })
+    await user.click(box)
+    expect(await screen.findByRole('option', { name: /Ada Lovelace/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /Grace Hopper/ })).toBeTruthy()
+    await user.type(box, 'gr')
+    await screen.findByRole('option', { name: /Grace Hopper/ })
+    expect(screen.queryByRole('option', { name: /Ada Lovelace/ })).toBeNull()
+  })
+
+  it('asks for two letters when it does not browse', async () => {
+    const user = userEvent.setup()
+    const { box } = picker()
+    await user.click(box)
+    expect(await screen.findByText('Type at least 2 letters of a name or email.')).toBeTruthy()
+  })
+
   it('shows a taken person with the reason and does not let them be picked', async () => {
     const user = userEvent.setup()
     const { onChange, box } = picker({ taken: (p) => (p.id === 'u2' ? 'Already a member' : null) })

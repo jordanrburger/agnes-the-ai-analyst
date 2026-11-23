@@ -9,7 +9,15 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from src.workflows.expressions import REFERENCE_PATTERN, ExpressionError, Reference, _tokens, parse_reference
+from src.workflows.dsl import MAX_EXPRESSION_DEPTH
+from src.workflows.expressions import (
+    REFERENCE_PATTERN,
+    TOO_DEEP,
+    ExpressionError,
+    Reference,
+    _tokens,
+    parse_reference,
+)
 from src.workflows.shorthand import ShorthandError, compile_shorthand
 
 
@@ -165,6 +173,7 @@ class _Evaluator:
         self.tokens = tokens
         self.scope = scope
         self.index = 0
+        self.depth = 0
 
     def peek(self) -> tuple[str, Any] | None:
         return self.tokens[self.index] if self.index < len(self.tokens) else None
@@ -203,10 +212,14 @@ class _Evaluator:
         return value
 
     def negation(self) -> Any:
-        if self.at_op("!"):
+        flips = 0
+        while self.at_op("!"):
             self.take()
-            return not bool(self.negation())
-        return self.comparison()
+            flips += 1
+        value = self.comparison()
+        if flips == 0:
+            return value
+        return not bool(value) if flips % 2 else bool(value)
 
     def comparison(self) -> Any:
         left = self.operand()
@@ -223,9 +236,13 @@ class _Evaluator:
         if kind == "lit":
             return value
         if kind == "op" and value == "(":
+            self.depth += 1
+            if self.depth > MAX_EXPRESSION_DEPTH:
+                raise EvaluationError(TOO_DEEP)
             inner = self.disjunction()
             if self.take() != ("op", ")"):
                 raise EvaluationError("a parenthesis is not closed")
+            self.depth -= 1
             return inner
         raise EvaluationError(f"unexpected {value!r}")
 

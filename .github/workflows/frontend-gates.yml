@@ -151,7 +151,7 @@ jobs:
 
       - name: Install Chromium
         working-directory: web
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install ${{ vars.AGNES_CI_SELF_HOSTED != 'true' && '--with-deps' || '' }} chromium
 
       - name: Page manifest is in step with the web router
         run: python scripts/list_web_routes.py

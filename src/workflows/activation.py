@@ -32,6 +32,10 @@ class InvalidNote(WorkflowError):
     code = "invalid_note"
 
 
+class VersionNotFound(WorkflowError):
+    code = "version_not_found"
+
+
 NO_PRECONDITION: Any = object()
 NOTE_MAX_CHARS = 500
 
@@ -152,6 +156,9 @@ def activate(
     ):
         raise ActiveChanged("the active version changed since you reviewed it; review the changes again")
     if not report.ready or report.digest is None or report.authority_epoch is None:
+        from src.workflows.consents import ask_lenders
+
+        ask_lenders(report)
         raise NotReady(report)
     if not get_agent_workflows_works():
         raise FeatureOff("workflows were turned off while the check ran")
@@ -239,21 +246,46 @@ def _materialize_borrowed(
 
 
 def _tell_lenders(pins: dict[str, Any], activation_id: str, artifact_id: str) -> None:
-    from src.workflows.notify import deliver
+    from src.workflows.consents import lender_page
+    from src.workflows.notify import deliver, workflow_title
+    from src.workflows.readiness import person_name
 
+    from src.repositories import agents_repo
+
+    title = workflow_title(artifact_id)
+    where = f"the workflow {title}" if title else "a workflow"
     for binding, pin in pins.items():
+        owner = person_name(str(pin["borrower_user_id"]))
+        agent = agents_repo().get_by_id(str(pin["source_agent_id"])) or {}
+        name = agent.get("name") or agent.get("slug")
+        what = f"your agent {name}" if name else "your agent"
         deliver(
             pin["lender_user_id"],
             {
                 "kind": "workflow_agent_borrowed",
-                "title": "Your agent was copied into a workflow",
-                "body": "A workflow you lent an agent to was activated; its runs use a copy of the agent's instructions.",
+                "title": f"Your agent was copied into {title}" if title else "Your agent was copied into a workflow",
+                "body": (
+                    f"{owner} activated {where}, which you lent {what} to. Its runs use a copy of the agent's "
+                    "instructions; you can withdraw the loan at any time."
+                ),
                 "event_key": f"workflow-agent-borrowed:{activation_id}:{binding}",
-                "url": f"/artifacts/{artifact_id}",
+                "url": lender_page(artifact_id),
                 "target_type": "artifact",
                 "target_id": artifact_id,
             },
         )
+
+
+def ask_lenders(
+    *, user_id: str, artifact_id: str, version_number: int | None = None, principal: Any = None
+) -> dict[str, Any]:
+    from src.workflows.consents import ask_lenders as send_asks
+
+    _operator(user_id, artifact_id, "ask_lenders", principal)
+    report = readiness(artifact_id, version_number, probe=False)
+    if report.digest is None:
+        raise VersionNotFound("that version does not exist")
+    return {"version_number": report.version_number, "asked": send_asks(report)}
 
 
 def deactivate(*, user_id: str, artifact_id: str, principal: Any = None) -> dict[str, Any]:

@@ -208,6 +208,21 @@ def test_a_failed_setup_change_restores_only_rows_that_still_hold_what_it_wrote(
     repo.restore_schedule_if_unchanged("ag-cas", "deleted", None, before)
     assert schedules.get_by_name("ag-cas", "deleted")["prompt"] == "before"
 
+    zoned = {"schedule": "daily 09:00", "prompt": "before", "enabled": True, "timezone": "America/New_York"}
+    converted = {"schedule": "daily 13:00", "prompt": "before", "enabled": True, "timezone": None}
+    schedules.create(id="s-zoned", agent_id="ag-cas", name="zoned", **converted)
+    repo.restore_schedule_if_unchanged("ag-cas", "zoned", converted, zoned)
+    repo.restore_schedule_if_unchanged("ag-cas", "zoned-deleted", None, zoned)
+    for name in ("zoned", "zoned-deleted"):
+        row = schedules.get_by_name("ag-cas", name)
+        assert (row["schedule"], row["timezone"]) == ("daily 09:00", "America/New_York")
+
+    legacy = {"schedule": "daily 09:00", "prompt": "legacy", "enabled": True}
+    schedules.create(id="s-legacy", agent_id="ag-cas", name="legacy", timezone="Europe/Paris", **legacy)
+    repo.restore_schedule_if_unchanged("ag-cas", "legacy", legacy, zoned)
+    row = schedules.get_by_name("ag-cas", "legacy")
+    assert (row["prompt"], row["timezone"]) == ("before", "Europe/Paris")
+
     repo.set_priorities("ag-cas", "mine")
     repo.restore_priorities_if_unchanged("ag-cas", "mine", "before")
     assert repo.get_priorities("ag-cas") == "before"

@@ -87,8 +87,8 @@ function WaitingRow({
     if (showCost) onGrow()
   }, [showCost, onGrow])
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
         <ThinkingIndicator label="Agnes is working on it" />
         <span aria-hidden="true" style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
           · {seconds} s
@@ -115,7 +115,7 @@ function WaitingRow({
 
 function SentComment({ comment }: { comment: { body: string; truncated: boolean } }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1">
       <Label>
         Comment sent to Agnes{comment.truncated ? ' (shortened to 2,000 characters)' : ''}
       </Label>
@@ -299,7 +299,7 @@ function ProposalActions({
   onReject: () => void
 }) {
   return (
-    <div style={{ display: 'flex', gap: 8 }}>
+    <div className="tw:flex tw:gap-2">
       {live ? (
         <Button type="button" variant="primary" size="small" onClick={onAccept}>
           Accept
@@ -388,7 +388,7 @@ function RowDetail({ row, editor }: { row: EditRow; editor: Editor }) {
       </span>
     )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+    <div className="tw:flex tw:flex-col tw:gap-2">
       {row.kind === 'replace' && <DiffText before={row.before ?? ''} after={row.added ?? ''} />}
       {row.kind === 'delete' && (
         <del
@@ -453,10 +453,7 @@ function Turn({
 }) {
   const settled = entry.proposal !== null && entry.outcome ? OUTCOME_TEXT[entry.outcome] : undefined
   return (
-    <div
-      data-testid="assistant-turn"
-      style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}
-    >
+    <div data-testid="assistant-turn" className="tw:flex tw:flex-col tw:gap-2">
       {entry.instruction && <MessageBubble variant="user">{entry.instruction}</MessageBubble>}
       {entry.comment && <SentComment comment={entry.comment} />}
       {entry.reply && <MessageBubble variant="assistant">{entry.reply}</MessageBubble>}
@@ -476,7 +473,7 @@ function Turn({
       )}
       {settled && <Note tone="neutral">{settled}</Note>}
       {entry.stored === true && entry.proposal !== null && entry.outcome === 'open' && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
           <Note tone="neutral">
             Not applied. The proposal cannot be accepted after the editor was closed.
           </Note>
@@ -701,15 +698,10 @@ export function AssistantPanel({
       >
         <div
           data-testid="assistant-conversation-content"
-          style={{
-            marginTop: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 'var(--space-3)',
-          }}
+          className="tw:mt-auto tw:flex tw:flex-col tw:gap-3"
         >
           {(state.transcript.length > 0 || pending) && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div className="tw:flex tw:justify-end">
               <Button
                 type="button"
                 variant="invisible"
@@ -724,7 +716,7 @@ export function AssistantPanel({
             <ThinkingIndicator label="Loading the conversation" />
           )}
           {state.chatStatus === 'failed' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
               <Note tone="warn">Could not load the conversation.</Note>
               <Button
                 type="button"
@@ -856,7 +848,7 @@ export function AssistantPanel({
                   ))}
                 </div>
               )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="tw:flex tw:gap-2 tw:flex-wrap">
                 {rewriteState === 'edited' ? (
                   <Button
                     type="button"
@@ -977,7 +969,7 @@ export function AssistantPanel({
                 <Note tone="warn">The document changed, so these changes no longer fit.</Note>
               )}
               {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="tw:flex tw:gap-2 tw:flex-wrap">
                 {state.canApply && editOpen ? (
                   <Button
                     type="button"
@@ -1110,7 +1102,7 @@ export function AssistantPanel({
           background: 'var(--ds-surface)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+        <div className="tw:flex tw:items-center tw:gap-1 tw:min-w-0">
           <span
             data-testid="assistant-context"
             title={contextLine}

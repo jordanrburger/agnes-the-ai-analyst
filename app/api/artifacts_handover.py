@@ -15,6 +15,7 @@ from app.auth.super_admin import guard_ownership_transfer
 from src.artifacts.handover_warnings import Lookups, safe_handover_warnings, warning_context
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+from src.workflows.handover import audit as audit_workflow_handover
 
 log = logging.getLogger(__name__)
 
@@ -486,6 +487,13 @@ def reassign(
                     "bulk": True,
                     "actor_is_admin": True,
                 },
+            )
+            audit_workflow_handover(
+                actor_user_id=human_id(user),
+                artifact_id=artifact_id,
+                new_owner_user_id=new_owner,
+                outcome=handover or {},
+                by="admin_bulk",
             )
             continue
         add(

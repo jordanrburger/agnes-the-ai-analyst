@@ -125,6 +125,36 @@ Do not model a relationship that a foreign key on the entity already
 expresses, unless the relationship itself carries evidence or attributes —
 which, in a fact graph, it usually does.
 
+## Attribute types, allowed values and descriptions
+
+Give each attribute a `type`, a `description` when its name alone does not
+say what goes in it, and its allowed values when there is a fixed list. Two
+attributes that differ only in their lists are told apart by their lists:
+
+```yaml
+controlled_vocabularies:
+  ticket_priority: [low, medium, high, urgent]
+  ticket_channel:
+    values: [email, phone, chat, portal]
+node_types:
+  ticket:
+    attrs:
+      priority: {type: string, vocab: ticket_priority, description: Priority set by the support desk}
+      channel: {type: string, vocab: ticket_channel}
+      resolution: {type: string, enum: [fixed, duplicate, wont_fix]}
+```
+
+`enum:` lists the values on the attribute; `vocab: <name>` takes them from
+the top-level `controlled_vocabularies` block, which is either a list or a
+mapping with a `values` list. A `vocab:` name with no such list is named in
+the import report and the attribute gets no allowed values. With the
+`extraction_facts_attribute_detail` switch on, the extraction prompt and the
+builder's dry run show every attribute as
+`priority (string; one of: low | medium | high | urgent): Priority set by the support desk`,
+and a value outside the list is kept and counted per attribute as
+`facts_off_vocabulary` in the run report. A high count means either the
+list is missing values the documents use or the model is not reading it.
+
 ## Marking the attributes that identify an entity
 
 The same company, product or person reaches the graph under several names.

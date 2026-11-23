@@ -19,12 +19,6 @@ from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import AttemptRef, EffectPlan, SendResult, StepContext
 
 
-def require_data_reads() -> None:
-    require_switch()
-    if not data_sources.enabled():
-        raise ActionBlocked("data reads are switched off", code="feature_disabled")
-
-
 def activation_pins(ctx: StepContext) -> Mapping[str, Any]:
     from src.repositories import workflow_activations_repo
 
@@ -43,7 +37,7 @@ def _unchanged(fresh: EffectPlan, plan: EffectPlan) -> None:
 
 class AgnesQuery:
     def plan(self, ctx: StepContext) -> EffectPlan:
-        require_data_reads()
+        require_switch()
         contract = contract_for(ctx)
         content = validate_input(contract, rendered_input(ctx), limits={"sql": data_sources.MAX_SQL_CHARS})
         declared = (ctx.body.get("input") or {}).get("sql")
@@ -96,7 +90,7 @@ class AgnesQuery:
 
 class AgnesSearchCollection:
     def plan(self, ctx: StepContext) -> EffectPlan:
-        require_data_reads()
+        require_switch()
         contract = contract_for(ctx)
         content = validate_input(
             contract,

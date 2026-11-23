@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0627_directory_absences"
+  ],
+  "stamp": "0628_decision_idempotency"
+}

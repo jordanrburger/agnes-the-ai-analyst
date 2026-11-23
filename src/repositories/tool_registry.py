@@ -52,6 +52,7 @@ class ToolRegistryRepository:
         enabled: bool = True,
         projection_map: Optional[Dict[str, str]] = None,
         read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
@@ -278,3 +279,14 @@ class ToolRegistryRepository:
             [tool_id, *group_ids],
         ).fetchone()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        placeholders = ",".join("?" * len(group_ids))
+        rows = self.conn.execute(
+            f"SELECT DISTINCT tool_id FROM tool_grants WHERE group_id IN ({placeholders}) "
+            "AND COALESCE(allow_mutating, FALSE) = TRUE",
+            list(group_ids),
+        ).fetchall()
+        return {r[0] for r in rows}

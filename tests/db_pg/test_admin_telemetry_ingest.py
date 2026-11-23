@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -358,6 +359,74 @@ def test_claims_decode_the_identitys_latest_stored_batches(admin_client, hints_o
         assert set(audited) == {f"telemetry_identity:{identity['id']}"}
 
 
+_READS_BATCHES = re.compile(r"\bfrom\s+telemetry_batches\b", re.IGNORECASE)
+_BY_RECEIVED_ON = re.compile(r"\breceived_on\s*(>?=)\s*%\(day\)s", re.IGNORECASE)
+
+
+def test_claims_read_day_partitions_newest_first_and_stop_at_the_limit(admin_client, hints_on):
+    now = datetime.now(UTC)
+    _shared_prompt("s1", account="acct-1", email="oldest@personal.example", received_at=now - timedelta(days=5))
+    _shared_prompt("s2", account="acct-1", email="older@personal.example", received_at=now - timedelta(days=2))
+    _shared_prompt("s3", account="acct-1", email="newest@personal.example", received_at=now)
+    url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
+    emails = [b["user_emails"] for b in admin_client.get(url).json()["batches"]]
+    assert emails == [["newest@personal.example"], ["older@personal.example"], ["oldest@personal.example"]]
+    days_read: list = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if _READS_BATCHES.search(statement):
+            pruned = _BY_RECEIVED_ON.search(statement)
+            days_read.append(
+                (pruned.group(1), parameters.get("day")) if pruned and isinstance(parameters, dict) else None
+            )
+
+    engine = client_sessions_repo().engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        before = datetime.now(UTC).date()
+        two = admin_client.get(url, params={"limit": 2}).json()["batches"]
+        after = datetime.now(UTC).date()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert [b["user_emails"] for b in two] == [["newest@personal.example"], ["older@personal.example"]]
+    assert None not in days_read
+    operators, days = [op for op, _ in days_read], [day for _, day in days_read]
+    assert operators == [">="] + ["="] * (len(days) - 1)
+    assert before <= days[0] <= after
+    assert days == [days[0] - timedelta(days=back) for back in range(len(days))]
+    assert days[-1] == (now - timedelta(days=2)).date()
+
+
+def test_a_claims_read_past_its_statement_limit_answers_503(admin_client, hints_on):
+    _shared_prompt("s1", account="acct-1", email="someone@personal.example")
+    url = f"/api/admin/telemetry/identities/{_identities(admin_client)['acct-1']['id']}/claims"
+    limits = {"claims_statement_timeout_s": 1, "claims_read_timeout_s": 25}
+    saved = admin_client.post("/api/admin/server-config", json={"sections": {"session_telemetry": limits}})
+    assert saved.status_code == 200, saved.text
+    budgets: list = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if _READS_BATCHES.search(statement):
+            with cursor.connection.cursor() as probe:
+                probe.execute("select current_setting('statement_timeout'), current_setting('lock_timeout')")
+                timeouts = probe.fetchone()
+            budgets.append(timeouts)
+            assert timeouts == ("1s", "1s"), timeouts
+
+    engine = client_sessions_repo().engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        with engine.connect() as holder:
+            holder.execute(sa.text("lock table telemetry_batches in access exclusive mode"))
+            r = admin_client.get(url)
+            holder.rollback()
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "identity_claims_timeout"
+    assert budgets and all(timeouts == ("1s", "1s") for timeouts in budgets)
+
+
 @pytest.fixture
 def paging_on(monkeypatch):
     from app import switches
@@ -461,3 +530,89 @@ def test_identities_page_as_before_while_paging_is_off(admin_client):
     for params in ({"cursor": "junk"}, {"with_unassigned_sessions": True}):
         r = admin_client.get("/api/admin/telemetry/identities", params=params)
         assert r.status_code == 404 and r.json()["detail"]["code"] == "identity_paging_disabled"
+
+
+@pytest.fixture
+def assign_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    on = {"telemetry_identity_hints", "telemetry_identity_assign", "telemetry_health"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+    return on
+
+
+def _without_account(client):
+    body = client.get("/api/admin/telemetry/health").json()["coverage"]["sessions_without_account"]
+    return body["assign"], {row["value"]: row["suggestion"] for row in body["identities"]}
+
+
+def test_health_suggests_one_account_per_identity_from_its_hint(admin_client, assign_on):
+    hints = {
+        "exact": "late@test.com",
+        "contractor": "c_jdoe@test.com",
+        "name": "jane.roe77@personal.example",
+        "two-names": "sam.lee@personal.example",
+        "folded-twins": "mai.tran@personal.example",
+        "inactive": "gone@test.com",
+        "nobody": "nobody@personal.example",
+    }
+    for account, email in hints.items():
+        _shared_prompt(f"s-{account}", account=account, email=email)
+    users = users_repo()
+    for user_id, email, name in (
+        ("u-late", "late@test.com", "Late Comer"),
+        ("u-jdoe", "jdoe@test.com", "John Doe"),
+        ("u-jane", "jr@test.com", "Jane Roé"),
+        ("u-sam1", "sam1@test.com", "Sam Lee"),
+        ("u-sam2", "sam2@test.com", "Lee Sam"),
+        ("u-mai1", "mai1@test.com", "Mai Tran"),
+        ("u-mai2", "mai2@test.com", "Mai Trần"),
+        ("u-gone", "gone@test.com", "Gone Person"),
+    ):
+        users.create(id=user_id, email=email, name=name)
+    users.update("u-gone", active=False)
+    assign, suggestions = _without_account(admin_client)
+    assert assign == "allowed"
+    picked = {k: (v["user_id"], v["reason"], v["confidence"]) if v else None for k, v in suggestions.items()}
+    assert picked == {
+        "exact": ("u-late", "email", "high"),
+        "contractor": ("u-jdoe", "contractor", "high"),
+        "name": ("u-jane", "name", "low"),
+        "two-names": None,
+        "folded-twins": None,
+        "inactive": None,
+        "nobody": None,
+    }
+    assign_on.discard("telemetry_identity_hints")
+    assert set(_without_account(admin_client)[1].values()) == {None}
+    assign_on.add("telemetry_identity_hints")
+    assign_on.discard("telemetry_identity_assign")
+    assert _without_account(admin_client) == (None, dict.fromkeys(hints))
+
+
+def test_admins_hear_once_about_identities_that_need_an_account(admin_client, assign_on):
+    from app.services.telemetry_identity_watch import OWNERLESS_SESSIONS, run_telemetry_identity_watch
+
+    _shared_prompt("s-hint", account="acct-hint", email="someone@personal.example")
+    for n in range(OWNERLESS_SESSIONS - 1):
+        _shared_prompt(f"s-busy-{n}", account="acct-busy")
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 1}
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 0}
+    _shared_prompt("s-busy-last", account="acct-busy")
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 1}
+    assert run_telemetry_identity_watch() == {"status": "ok", "announced": 0}
+
+    def inbox():
+        with client_sessions_repo().engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "select url, resolved_at is not null from notifications where kind = 'telemetry_identities_unowned'"
+                )
+            ).all()
+
+    assert inbox() == [("/admin/telemetry/health", False)]
+    assign_on.discard("telemetry_identity_assign")
+    _shared_prompt("s-new", account="acct-new", email="new@personal.example")
+    assert run_telemetry_identity_watch() == {"status": "skipped", "reason": "switch_off"}
+    assert [resolved for _, resolved in inbox()] == [True]
