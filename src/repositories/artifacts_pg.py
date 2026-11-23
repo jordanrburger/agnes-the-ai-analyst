@@ -1730,7 +1730,7 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT p.title, "
-                        "(CAST(:page AS varchar) IS NULL OR EXISTS (SELECT 1 FROM artifact_pages ap "
+                        "(CAST(:page AS varchar) IS NULL OR CAST(:page AS varchar) = '' OR EXISTS (SELECT 1 FROM artifact_pages ap "
                         "WHERE ap.id = :page AND ap.artifact_id = p.id AND ap.kind = 'page' "
                         "AND ap.trashed_at IS NULL)) AS page_known, "
                         "EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = p.id "

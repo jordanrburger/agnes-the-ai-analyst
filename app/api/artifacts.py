@@ -2023,6 +2023,7 @@ def _require_better_search() -> None:
     response_model_exclude_unset=True,
 )
 def get_nearby(
+    background: BackgroundTasks,
     page_id: str | None = Query(default=None, max_length=200),
     heading: str | None = Query(default=None, max_length=2000),
     limit: int = Query(default=10, ge=1, le=25),
@@ -2058,7 +2059,7 @@ def get_nearby(
     user, pub, _level = ctx
     filters = _list_filters(user, view="all", tag=None, keyword=None, watching=False, made_by_agents=False)
     try:
-        return nearby.find(
+        body = nearby.find(
             svc.repo,
             artifact_search_sections_repo(),
             uid=human_id(user),
@@ -2069,6 +2070,11 @@ def get_nearby(
             limit=limit,
             pages_on=pages_enabled(),
         )
+        if body["index"]["status"] in ("pending", "model_changed"):
+            from src.artifacts import links
+
+            background.add_task(links.enqueue_index, str(pub["id"]))
+        return body
     except nearby.NearbyError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 

@@ -22,6 +22,7 @@ SECRET_NAME = "search/api_key"
 PROMPT_TEMPLATES = ("none", "qwen3")
 NEARBY_MIN_SCORE_DEFAULT = 0.65
 TEMPLATE_MIN_ARTIFACTS_DEFAULT = 10
+TEMPLATE_MIN_ARTIFACTS_MAX = 2000
 TEMPLATE_SIMILARITY_DEFAULT = 0.9
 TEMPLATE_SIMILARITY_RANGE = (0.8, 0.99)
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
@@ -340,7 +341,7 @@ def nearby_template_min_artifacts() -> int:
         value = int(_value("nearby_template_min_artifacts"))
     except (TypeError, ValueError):
         return TEMPLATE_MIN_ARTIFACTS_DEFAULT
-    return value if value >= 2 else TEMPLATE_MIN_ARTIFACTS_DEFAULT
+    return value if 2 <= value <= TEMPLATE_MIN_ARTIFACTS_MAX else TEMPLATE_MIN_ARTIFACTS_DEFAULT
 
 
 def nearby_template_similarity() -> float:

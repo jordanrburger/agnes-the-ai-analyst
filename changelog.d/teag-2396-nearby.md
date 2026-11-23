@@ -6,7 +6,8 @@
   (`--heading`), with a coverage score, the matched section pairs and the call that opens
   each place. It reuses the search's section index and never calls a model; only artifacts
   the caller may read are compared, and the source itself is never a result. Pages need
-  `artifact_knowledge_spaces`. See [Find nearby artifacts](/documentation/artifact-nearby).
+  `artifact_knowledge_spaces`. Titles, snippets and explanation text written by artifact authors reach agents
+  between untrusted-content markers. See [Find nearby artifacts](/documentation/artifact-nearby).
 - **Nearby artifacts say why each result is close.** Every result of
   `GET /api/artifacts/{id}/nearby`, the `artifact_nearby` MCP tool and
   `agnes artifact nearby` carries an `explanation`: the coverage as a

@@ -2773,6 +2773,10 @@ def connections(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(F
             typer.echo(f"  {item.get('id', ''):<24} {item.get('status', ''):<9}{item.get('title', '')}")
 
 
+def _printable(value: object) -> str:
+    return "".join(ch if ch.isprintable() else " " for ch in str(value or ""))
+
+
 @artifact_app.command("nearby", rich_help_panel=_SECTION_FIND)
 def nearby(
     artifact_id: str = _ARTIFACT_REF,
@@ -2806,9 +2810,11 @@ def nearby(
     resp = api_get(f"{_BASE}/{artifact_id}/nearby", params=params)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
+    from src.artifacts.agent_access import NEARBY_UNTRUSTED_NOTICE, fence_nearby
+
     body = resp.json()
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps(fence_nearby(body), indent=2, default=str))
         return
     index = body.get("index") or {}
     if index.get("status") != "ok":
@@ -2822,21 +2828,23 @@ def nearby(
     items = body.get("data") or []
     if not items:
         typer.echo("Nothing nearby. Search by words with: agnes artifact list QUERY")
+    else:
+        typer.echo(NEARBY_UNTRUSTED_NOTICE)
     for item in items:
-        where = f" / {item.get('page_title') or item.get('page_id')}" if item.get("page_id") else ""
+        where = f" / {_printable(item.get('page_title') or item.get('page_id'))}" if item.get("page_id") else ""
         linked = " (linked)" if item.get("already_linked") else ""
         typer.echo(
-            f"{item.get('score', 0):.2f}  {item.get('artifact_id', ''):<24} {item.get('title', '')}{where}{linked}"
+            f"{item.get('score', 0):.2f}  {item.get('artifact_id', ''):<24} {_printable(item.get('title'))}{where}{linked}"
         )
         sentence = (item.get("explanation") or {}).get("sentence")
         if sentence:
-            typer.echo(f"      {sentence}")
+            typer.echo(f"      {_printable(sentence)}")
         for pair in item.get("pairs") or []:
-            source = pair.get("source_heading") or "(no heading)"
-            target = pair.get("heading") or "(no heading)"
+            source = _printable(pair.get("source_heading")) or "(no heading)"
+            target = _printable(pair.get("heading")) or "(no heading)"
             typer.echo(f"      {source}  ->  {target}")
             if pair.get("snippet"):
-                typer.echo(f"      {pair['snippet'][:120]}")
+                typer.echo(f"      {_printable(pair['snippet'])[:120]}")
     typer.echo("source: server")
 
 

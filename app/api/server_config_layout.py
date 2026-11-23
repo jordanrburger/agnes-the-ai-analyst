@@ -6873,7 +6873,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact search",
         "tier": "advanced",
         "help": "A section with a near-identical copy in at least this many other artifacts counts as template "
-        "text, which Nearby artifacts ignores. At least 2.",
+        "text, which Nearby artifacts ignores. From 2 to 2000.",
         "unit": "artifacts",
         "control": "number",
     },

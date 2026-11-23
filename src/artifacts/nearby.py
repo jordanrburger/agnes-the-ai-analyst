@@ -769,7 +769,7 @@ def _run(req: _Request) -> list[dict[str, Any]]:
     matches, totals = _ann(req, sources) if in_database else _memory(req, sources)
     req.check()
     floor = req.tuning.min_score if req.tuning.min_score is not None else nearby_min_score()
-    ranked = [item for item in _ranked(req, sources, matches, totals) if item[2].score >= floor]
+    ranked = [item for item in _ranked(req, sources, matches, totals) if round(float(item[2].score), 4) >= floor]
     data = _hydrated(req, sources, ranked)
     req.check()
     return data
@@ -793,13 +793,16 @@ def find(
     if page_id is not None and not pages_on:
         raise NearbyError("artifact_knowledge_spaces_disabled", 404, "Artifact Pages are off on this instance")
     level = SECTION if heading is not None else PAGE if page_id is not None else ARTIFACT
+    from src.artifacts.pages import HOME_ALIAS, home_page_id
+
+    is_home = page_id in (HOME_ALIAS, home_page_id(str(artifact["id"])))
     req = _Request(
         repo=repo,
         sections=sections,
         uid=uid,
         scope=scope,
         artifact=artifact,
-        page_id=page_id,
+        page_id="" if is_home else page_id,
         heading=heading,
         limit=max(1, int(limit)),
         pages_on=pages_on,

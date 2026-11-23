@@ -2276,6 +2276,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
         return
+    from src.artifacts.search_models import TEMPLATE_MIN_ARTIFACTS_MAX
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
     for part in ("embeddings", "reranker"):
@@ -2315,9 +2316,15 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
             )
     if "nearby_template_min_artifacts" in section and section["nearby_template_min_artifacts"] is not None:
         raw = section["nearby_template_min_artifacts"]
-        if isinstance(raw, bool) or not isinstance(raw, int | str) or not str(raw).strip().isdigit() or int(raw) < 2:
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, int | str)
+            or not str(raw).strip().isdigit()
+            or not 2 <= int(raw) <= TEMPLATE_MIN_ARTIFACTS_MAX
+        ):
             raise HTTPException(
-                status_code=422, detail="search.nearby_template_min_artifacts must be a whole number of at least 2"
+                status_code=422,
+                detail=f"search.nearby_template_min_artifacts must be a whole number from 2 to {TEMPLATE_MIN_ARTIFACTS_MAX}",
             )
     reranker = section.get("reranker")
     template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
@@ -7494,7 +7501,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 10,
             "hint": (
                 "In how many other artifacts a section needs a near-identical copy to count as template text, "
-                "which Nearby artifacts then ignores. At least 2. Read on every indexing run."
+                "which Nearby artifacts then ignores. From 2 to 2000. Read on every indexing run."
             ),
         },
     },

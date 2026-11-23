@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from src.artifacts.search_models import (
+    TEMPLATE_MIN_ARTIFACTS_MAX,
     EmbeddingsConfig,
     nearby_template_min_artifacts,
     nearby_template_similarity,
@@ -14,7 +15,7 @@ log = logging.getLogger(__name__)
 BATCH_ARTIFACTS = 50
 WRITE_BATCH = 5000
 STATEMENT_TIMEOUT_MS = 60000
-LISTED_CAP = 2000
+LISTED_CAP = TEMPLATE_MIN_ARTIFACTS_MAX
 
 FLAGGED = "flagged"
 CLEAR = "clear"
