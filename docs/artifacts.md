@@ -801,10 +801,9 @@ decider picks the role instead (`level`: Reader, Commenter or Editor, stored as
 There is no withdraw in this version.
 
 **Sharing from the email** (`artifact_quick_share`). The owner's request email
-carries **Share as Reader** and **Decline** links to
-`/artifacts/access-requests/{id}?role=reader` or `?decision=decline` on the main
-origin, plus a link to the artifact's sharing settings (`#pd-access`) for
-Commenter or Editor access; the Inbox item and chat message link to
+carries **Share as Reader** and **Decline** buttons plus **Commenter** and
+**Editor** links, to `/artifacts/access-requests/{id}?role=…` or
+`?decision=decline` on the main origin; the Inbox item and chat message link to
 the same page. The page reads the request (`GET
 /api/artifacts/access-requests/{id}`, owner or Admin only, any status, `404`
 otherwise) and only a click on it decides, through the usual decision

@@ -66,14 +66,16 @@ def _owner_email(
     if message:
         blocks.append(Quote(name, message[:EXCERPT_MAX]))
     if quick_share:
-        settings = f"{review.rsplit('#', 1)[0]}#pd-access"
+        commenter = _decision_url(request_id, "role=commenter")
+        editor = _decision_url(request_id, "role=editor")
         plain = (
-            "Nothing changes until you confirm on the request page. "
-            f"To give Commenter or Editor access, open its sharing settings: {settings}"
+            f"Or share as Commenter: {commenter}\nOr share as Editor: {editor}\n"
+            "Nothing changes until you confirm on the request page."
         )
         rich = (
-            "Nothing changes until you confirm on the request page. To give Commenter or Editor access, "
-            f'<a class="x-link" href="{html.escape(settings)}" style="color:#4338ca;">open its sharing settings</a>.'
+            f'Or share as <a class="x-link" href="{html.escape(commenter)}" style="color:#4338ca;">Commenter</a>'
+            f' · <a class="x-link" href="{html.escape(editor)}" style="color:#4338ca;">Editor</a>. '
+            "Nothing changes until you confirm on the request page."
         )
         blocks.append(Text(plain, rich))
         cta = ("Share as Reader", _decision_url(request_id, "role=reader"))
