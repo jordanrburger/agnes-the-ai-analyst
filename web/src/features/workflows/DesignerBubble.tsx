@@ -34,6 +34,7 @@ const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
 const DOCK =
   'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-start tw:pb-4 tw:pointer-events-none'
 const DOCK_SIZE = 'tw:w-full tw:h-96'
+const DOCK_MAX_HEIGHT = 'calc(100dvh - 1rem)'
 export const DESIGNER_DOCK_ROOM = {
   open: 'tw:h-96 tw:shrink-0',
   closed: 'tw:h-16 tw:shrink-0',
@@ -142,15 +143,18 @@ export function DesignerBubble({
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = box.current
+    const surface = panel.current
     if (!element) return
     if (dockLeft === null || dockRight === null) {
       element.style.removeProperty('left')
       element.style.removeProperty('right')
+      surface?.style.removeProperty('max-height')
       return
     }
     element.style.left = `${dockLeft}px`
     element.style.right = `${dockRight}px`
-  }, [dockLeft, dockRight])
+    surface?.style.setProperty('max-height', DOCK_MAX_HEIGHT)
+  }, [dockLeft, dockRight, mounted])
   useToastsAtTop(open)
   return (
     <div

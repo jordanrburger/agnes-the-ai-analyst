@@ -196,7 +196,7 @@ export function useDiagramEditor({
     artifactId: id,
     editor,
     headYaml,
-    selectedStep: target?.kind === 'step' ? target.name : null,
+    selectedStep: editing && target?.kind === 'step' ? target.name : null,
     onProposed: onDesignerProposed,
     onSaved: onDesignerSaved,
   })
