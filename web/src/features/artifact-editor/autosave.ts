@@ -53,6 +53,25 @@ export interface AutosaverOptions {
 
 const OUTAGE_WARNING_MS = 120_000
 
+export function newestFitting<T, R>(
+  trail: readonly T[],
+  fits: (item: T) => R | null,
+  limit = 20,
+): { index: number; value: R } | null {
+  const tried = (index: number) => {
+    const item = trail[index]
+    if (item === undefined) return null
+    const value = fits(item)
+    return value === null ? null : { index, value }
+  }
+  const last = Math.max(0, trail.length - limit)
+  for (let index = trail.length - 1; index >= last; index -= 1) {
+    const found = tried(index)
+    if (found) return found
+  }
+  return last > 0 ? tried(0) : null
+}
+
 export class Autosaver {
   private revisionNow: number
   private ackKey: string

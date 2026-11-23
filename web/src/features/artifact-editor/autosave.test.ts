@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import type { Draft } from './api'
-import { Autosaver, digest } from './autosave'
+import { Autosaver, digest, newestFitting } from './autosave'
 
 const draft = { markdown: 'text', title: 'Title', mode: 'document' as const }
 
@@ -166,5 +166,31 @@ describe('autosave when the newest change cannot be written', () => {
     expect(statuses.at(-1)).toEqual({ state: 'failed', message: 'cannot write it' })
     expect(await saver.flush()).toBe('failed')
     expect(save).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('finding the newest text that can be saved', () => {
+  const fits = (item: string) => (item.startsWith('ok') ? item.toUpperCase() : null)
+
+  it('keeps a newer saveable step after an earlier unsaveable one', () => {
+    expect(newestFitting(['ok-1', 'bad-2', 'ok-3', 'bad-4'], fits)).toEqual({
+      index: 2,
+      value: 'OK-3',
+    })
+  })
+
+  it('checks a bounded number of recent steps, then the last saved one', () => {
+    const trail = ['ok-0', ...Array.from({ length: 30 }, (_, i) => `bad-${i}`)]
+    const checked: string[] = []
+    const found = newestFitting(trail, (item) => {
+      checked.push(item)
+      return fits(item)
+    })
+    expect(found).toEqual({ index: 0, value: 'OK-0' })
+    expect(checked).toHaveLength(21)
+  })
+
+  it('finds nothing when no step can be saved', () => {
+    expect(newestFitting(['bad-1', 'bad-2'], fits)).toBeNull()
   })
 })

@@ -278,6 +278,8 @@ def test_undoing_an_earlier_change_keeps_a_later_one_unless_it_edits_the_same_te
     assert "EMEA total: 4.1M" in copy["content"]["html"] and "Q3 results" in copy["content"]["html"]
     newest = max(copy["revisions"], key=lambda r: r["revision"])
     assert newest["undid"] == 1 and newest["restored_from"] is None
+    assert undone.json()["receipt"]["undid_from"] == 0
+    assert undone.json()["receipt"]["summary"] == "Undid one change. Later changes are kept."
 
     _edit(aid, key="c", ops=[{"op": "replace_text", "old": "Q3 results", "new": "Q3 numbers"}])
     overlap = c.post(url, json={"revision": 1, "expected_revision": 4, "only": 2}, headers=tok)
@@ -321,6 +323,8 @@ def test_my_unpublished_changes_list_html_changes_until_they_are_discarded(env):
 
     _edit(aid)
     listed = c.get("/api/artifacts/working-copies", headers=tok)
+    small = c.get("/api/artifacts/working-copies", params={"limit": 2}, headers=tok)
+    assert len(small.json()["data"]) <= 2
     c.post(f"{url}/working-copy/restore", json={"revision": 0, "expected_revision": 1}, headers=tok)
     back = c.get("/api/artifacts/working-copies", headers=tok)
     _edit(aid, key="again", base=1)

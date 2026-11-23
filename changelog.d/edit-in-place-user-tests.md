@@ -4,7 +4,7 @@
 - In the Markdown editor, Agnes changes stay marked while you type, the change count matches the reading view, a change that cannot be written as Markdown keeps the earlier text, warns before leaving and keeps Discard and Publish.
 - The Artifacts list's unpublished-changes banner includes HTML artifacts (`GET /api/artifacts/working-copies` rows carry `kind`), linking to the artifact.
 - Readers asking Agnes to change a page are told only editors can, and pointed to comments.
-- These apply with the switch off too: the "published" banner names who published, a reader's comment composer says who can see the comment, a side panel with one tab hides its tab strip, comment passages snap to whole words, the selection chip opens below the selection, and Markdown editor publishes get a plain version note.
+- These apply with the switch off too: the "published" banner names who published, a reader's comment composer says who can see the comment, a side panel with one tab hides its tab strip, comment passages snap to whole words, the selection chip opens below the selection, the Artifacts list says "N with unpublished changes" instead of "N in the editor", and Markdown editor publishes get a plain version note.
 
 ### Fixed
 - The automatic version note can no longer fail a publish, and the reader comment list no longer fails when the head version cannot be rendered.

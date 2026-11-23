@@ -275,6 +275,8 @@ class WorkingCopies:
         from app.artifacts.access import effective_level
 
         after = decode_cursor(cursor)
+        html = self._html_changes(user, user_id, limit - 1) if after is None else []
+        limit -= len(html)
         page = limit + 1
 
         def rows() -> Iterator[dict]:
@@ -322,15 +324,18 @@ class WorkingCopies:
                 row = {**row, "artifact_title": None}
             data.append(row)
         next_cursor = encode_cursor(data[-1]) if has_more and data else None
-        if after is None:
-            data = self._html_changes(user, user_id) + data
-        return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
+        return {"data": html + data, "has_more": has_more, "next_cursor": next_cursor}
 
-    def _html_changes(self, user: Any, user_id: str) -> list[dict]:
+    def _html_changes(self, user: Any, user_id: str, limit: int) -> list[dict]:
         from src.artifacts.html_working_copies import HtmlWorkingCopies
+        from src.repositories import RequiresPostgresBackend
 
+        if limit < 1:
+            return []
         try:
-            return HtmlWorkingCopies(self.artifacts).changed_for(user, user_id)
+            return HtmlWorkingCopies(self.artifacts).changed_for(user, user_id, limit)
+        except RequiresPostgresBackend:
+            return []
         except Exception:
             log.warning("listing HTML unpublished changes for %s failed", user_id, exc_info=True)
             return []

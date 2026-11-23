@@ -22,7 +22,7 @@ import {
   type EditorApi,
   type WorkingCopy,
 } from './api'
-import { Autosaver, digest, type SaveStatus } from './autosave'
+import { Autosaver, digest, newestFitting, type SaveStatus } from './autosave'
 import { bundleChanged, loadedBundle, servedBundle } from './bundle'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
@@ -43,6 +43,7 @@ import {
   pendingChanges,
   showChanges,
   stepAgnesChange,
+  textChanges,
 } from './agnesMarks'
 import { ChangePill } from '../artifact-viewer/agnesExtras'
 import { useEditorAgnes } from './agnesTab'
@@ -51,7 +52,7 @@ import { workingCopyKey } from '../agnes-panel/workingCopy'
 import { InsertButton, TableToolbar } from './BlockTools'
 import { BubbleToolbar } from './BubbleToolbar'
 import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
-import { caretAt, commentMarksKey, locateQuote } from './highlight'
+import { caretAt, commentMarksKey, flatten, locateQuote } from './highlight'
 import type { EditorCaret, EditorHandle, EditorHost } from './host'
 import { SlotView, slotStore } from './hostSlots'
 import { EditorComments, threadPage, useEditorComments } from './CommentsPanel'
@@ -169,6 +170,7 @@ function withoutStay(prev: Record<string, unknown>): Record<string, unknown> {
 
 const BUNDLE_CHECK_WINDOW_MS = 600_000
 const UNSAVEABLE = 'The last change can’t be saved'
+const UNDO_FIRST = 'Your last change can’t be saved. Undo it first.'
 const TRAIL_LIMIT = 200
 
 export function LiveEditor({
@@ -207,6 +209,11 @@ export function LiveEditor({
   const [mode, setModeState] = useState<EditorMode>(copy.mode)
   const [status, setStatus] = useState<SaveStatus>({ state: 'saved' })
   const [dialog, setDialog] = useState<DialogName>(null)
+  const [unsavedAsk, setUnsavedAsk] = useState<{
+    kind: 'publish' | 'switch'
+    quote: string | null
+    go: () => void
+  } | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [recovery, setRecovery] = useState<LocalRecord | null>(null)
@@ -281,6 +288,7 @@ export function LiveEditor({
   )
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const trailRef = useRef<PmNode[]>([])
+  const keptDocRef = useRef<PmNode | null>(null)
   const changesRef = useRef<(focus: PmNode | null) => void>(() => undefined)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
@@ -409,12 +417,18 @@ export function LiveEditor({
     }
     baselineRef.current = contentKey(editor)
     trailRef.current = [editor.state.doc]
+    keptDocRef.current = editor.state.doc
+    const fitted = new WeakMap<PmNode, string | null>()
     const fits = (doc: PmNode) => {
+      const known = fitted.get(doc)
+      if (known !== undefined) return known
       const json = doc.toJSON() as Parameters<typeof serializeContent>[1]
       const markdown = frontMatterRef.current + serializeContent(editor, json)
-      return contentWritesBack(json, prepare(markdown).body, () => editorExtensions())
+      const fit = contentWritesBack(json, prepare(markdown).body, () => editorExtensions())
         ? markdown
         : null
+      fitted.set(doc, fit)
+      return fit
     }
     const saver = new Autosaver({
       read,
@@ -445,26 +459,16 @@ export function LiveEditor({
         if (!editedRef.current) return null
         if (writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())) {
           trailRef.current = [editor.state.doc]
+          keptDocRef.current = editor.state.doc
           return null
         }
         return UNSAVEABLE
       },
       salvage: (draft) => {
-        const trail = trailRef.current
-        let good = -1
-        let bad = trail.length - 1
-        let markdown: string | null = null
-        while (bad - good > 1) {
-          const mid = Math.floor((good + bad) / 2)
-          const doc = trail[mid]
-          const fit = doc ? fits(doc) : null
-          if (fit === null) bad = mid
-          else {
-            good = mid
-            markdown = fit
-          }
-        }
-        return markdown === null ? null : { ...draft, markdown }
+        const found = newestFitting(trailRef.current, fits)
+        if (!found) return null
+        keptDocRef.current = trailRef.current[found.index] ?? keptDocRef.current
+        return { ...draft, markdown: found.value }
       },
       onStatus: showStatus,
       suspended: () => lockedRef.current,
@@ -671,6 +675,7 @@ export function LiveEditor({
       clearAgnesChanges(editor)
       editor.commands.setContent(source.body, { contentType: 'markdown', emitUpdate: false })
       trailRef.current = [editor.state.doc]
+      keptDocRef.current = editor.state.doc
       titleRef.current = draft.title
       modeRef.current = draft.mode
       setTitle(draft.title)
@@ -761,16 +766,33 @@ export function LiveEditor({
     }
   }
 
-  const settle = async (): Promise<boolean> => {
+  const settleTo = async (): Promise<'saved' | 'unsaveable' | 'no'> => {
     const saver = saverRef.current
-    if (!saver) return false
+    if (!saver) return 'no'
     const result = await saver.flush()
-    if (result === 'saved') return true
-    if (result === 'failed' && statusRef.current.message === UNSAVEABLE) return true
+    if (result === 'saved') return 'saved'
+    if (result === 'failed' && statusRef.current.message === UNSAVEABLE) return 'unsaveable'
     if (result !== 'conflict') {
       toast.error('Your latest changes are not saved yet. Try again in a moment.')
     }
-    return false
+    return 'no'
+  }
+
+  const settle = async (): Promise<boolean> => {
+    const result = await settleTo()
+    if (result === 'unsaveable') toast.error(UNDO_FIRST)
+    return result === 'saved'
+  }
+
+  const unsavedQuote = (): string | null => {
+    const kept = keptDocRef.current
+    if (!editor || !kept) return null
+    const after = flatten(editor.state.doc).text
+    const change = textChanges(flatten(kept).text, after)[0]
+    if (!change) return null
+    const words = after.slice(change.from, change.to).trim() || change.removed
+    if (!words) return null
+    return words.length > 80 ? `${words.slice(0, 79)}…` : words
   }
 
   const pagesQuery = useQuery({
@@ -973,12 +995,26 @@ export function LiveEditor({
     }
   }
 
-  const openCopy = async (id: string): Promise<boolean> => {
+  const openCopy = async (id: string, dropping = false): Promise<boolean> => {
     if (switchingRef.current) return false
     switchingRef.current = true
     setSwitchBusy(true)
     try {
-      if (!(await settle())) return false
+      if (dropping) {
+        if (persistTimer.current) clearTimeout(persistTimer.current)
+        persistTimer.current = null
+        await clearLocal(key).catch(() => undefined)
+        leavingRef.current = true
+      } else {
+        const result = await settleTo()
+        if (result === 'unsaveable')
+          setUnsavedAsk({
+            kind: 'switch',
+            quote: unsavedQuote(),
+            go: () => void openCopy(id, true),
+          })
+        if (result !== 'saved') return false
+      }
       void queryClient.invalidateQueries({ queryKey: KEYS.mine })
       await navigate({
         to: '/artifacts/edit/$working_copy_id',
@@ -1127,7 +1163,11 @@ export function LiveEditor({
   const withSettled = async (next: DialogName) => {
     setBusy(true)
     try {
-      if (await settle()) setDialog(next)
+      const result = await settleTo()
+      if (result === 'saved') setDialog(next)
+      else if (result === 'unsaveable' && next === 'publish')
+        setUnsavedAsk({ kind: 'publish', quote: unsavedQuote(), go: () => setDialog('publish') })
+      else if (result === 'unsaveable') toast.error(UNDO_FIRST)
     } finally {
       setBusy(false)
     }
@@ -2562,6 +2602,47 @@ export function LiveEditor({
         onCancel={() => setDialog(null)}
         onConfirm={() => discard.mutate()}
       />
+      {unsavedAsk && (
+        <DialogShell
+          open
+          title={
+            unsavedAsk.kind === 'publish'
+              ? 'Publish without your last change?'
+              : 'Switch without your last change?'
+          }
+          body={`Your last change can’t be saved, so it ${unsavedAsk.kind === 'publish' ? 'won’t be published' : 'will be lost if you switch'}${unsavedAsk.quote ? `: “${unsavedAsk.quote}”` : '.'}`}
+          onDismiss={() => setUnsavedAsk(null)}
+          actions={
+            <>
+              <Button type="button" variant="invisible" onClick={() => setUnsavedAsk(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setUnsavedAsk(null)
+                  editor?.chain().focus().undo().run()
+                  saverRef.current?.touch()
+                }}
+              >
+                Undo last change
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => {
+                  const go = unsavedAsk.go
+                  setUnsavedAsk(null)
+                  go()
+                }}
+              >
+                {unsavedAsk.kind === 'publish' ? 'Publish without it' : 'Switch without it'}
+              </Button>
+            </>
+          }
+        />
+      )}
       {recovery && (
         <DialogShell
           open

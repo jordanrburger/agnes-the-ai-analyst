@@ -43,18 +43,24 @@ def change_phrase(old: str, new: str) -> str:
         return f"added “{_quote(new)}”"
     if old:
         return f"removed “{_quote(old)}”"
-    return "1 change"
+    return ""
+
+
+def _counted(total: int, noun: str = "change") -> str:
+    return f"{total} {noun}{'' if total == 1 else 's'}"
 
 
 def edit_note(changes: list[dict[str, str]], formatting: int, *, agnes: bool) -> str:
     prefix = "Edited with Agnes" if agnes else "Edited"
     if not changes:
-        return f"{prefix}: {formatting} formatting change{'' if formatting == 1 else 's'}" if formatting else prefix
-    phrases = [change_phrase(c.get("old") or "", c.get("new") or "") for c in changes[:LISTED]]
-    phrases = [phrase for phrase in phrases if phrase != "1 change"] or ["1 change"]
-    more = len(changes) - min(len(changes), LISTED) + formatting
-    tail = f"; and {more} more" if more else ""
-    return f"{prefix}: {'; '.join(phrases)}{tail}"
+        return f"{prefix}: {_counted(formatting, 'formatting change')}" if formatting else prefix
+    total = len(changes) + formatting
+    said = (change_phrase(c.get("old") or "", c.get("new") or "") for c in changes)
+    phrases = [phrase for phrase in said if phrase][:LISTED]
+    if not phrases:
+        return f"{prefix}: {_counted(total)}"
+    more = total - len(phrases)
+    return f"{prefix}: {'; '.join(phrases)}{f'; and {more} more' if more else ''}"
 
 
 def authored_by_agnes(revisions: list[dict[str, Any]]) -> bool:

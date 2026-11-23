@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import functools
 import hashlib
 import re
 from typing import Any
@@ -62,8 +63,34 @@ class UndoOverlaps(ArtifactError):
 
 
 _TOKENS = re.compile(r"\w+|\s+|[^\w\s]", re.UNICODE)
-UNDO_MAX_CHARS = 400_000
+UNDO_WINDOW_CHARS = 20_000
+UNDO_MARGIN_CHARS = 64
+UNDO_CONTEXTS = (16, 64, 256)
 HTML_LISTED = 50
+
+
+def _prefix(a: str, b: str) -> int:
+    limit = min(len(a), len(b))
+    low, high = 0, limit
+    while low < high:
+        mid = (low + high + 1) // 2
+        if a[:mid] == b[:mid]:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def _suffix(a: str, b: str, floor: int) -> int:
+    limit = min(len(a), len(b)) - floor
+    low, high = 0, max(limit, 0)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if a[len(a) - mid :] == b[len(b) - mid :]:
+            low = mid
+        else:
+            high = mid - 1
+    return low
 
 
 def _covering(blocks: list[Any], start: int, end: int) -> int | None:
@@ -73,11 +100,7 @@ def _covering(blocks: list[Any], start: int, end: int) -> int | None:
     return None
 
 
-def revert_step(before: str, after: str, current: str) -> str | None:
-    if current == after:
-        return before
-    if max(len(before), len(after), len(current)) > UNDO_MAX_CHARS:
-        return None
+def _tokens_revert(before: str, after: str, current: str) -> str | None:
     old = _TOKENS.findall(before)
     new = _TOKENS.findall(after)
     now = _TOKENS.findall(current)
@@ -91,6 +114,53 @@ def revert_step(before: str, after: str, current: str) -> str | None:
         start = at + (a1 - max(a1 - 1, 0))
         result[start : start + (a2 - a1)] = old[b1:b2]
     return "".join(result)
+
+
+def revert_step(before: str, after: str, current: str) -> str | None:
+    if current == after:
+        return before
+    if before == after:
+        return current
+    head = _prefix(before, after)
+    tail = _suffix(before, after, head)
+    end = len(after) - tail
+    middle = before[head : len(before) - tail]
+    same_head = _prefix(after, current)
+    if same_head > end:
+        return current[:head] + middle + current[end:]
+    same_tail = _suffix(after, current, same_head)
+    if same_tail > len(after) - head:
+        shift = len(current) - len(after)
+        return current[: head + shift] + middle + current[end + shift :]
+    for context in UNDO_CONTEXTS:
+        left = max(0, head - context)
+        piece = after[left : end + context]
+        found = current.find(piece)
+        if found < 0:
+            break
+        if current.find(piece, found + 1) < 0:
+            at = found + (head - left)
+            return current[:at] + middle + current[at + (end - head) :]
+    cut = max(0, min(head, same_head) - UNDO_MARGIN_CHARS)
+    keep = max(0, min(tail, same_tail) - UNDO_MARGIN_CHARS)
+    window = (before[cut : len(before) - keep], after[cut : len(after) - keep], current[cut : len(current) - keep])
+    if max(len(part) for part in window) > UNDO_WINDOW_CHARS:
+        return None
+    reverted = _tokens_revert(*window)
+    if reverted is None:
+        return None
+    return current[:cut] + reverted + current[len(current) - keep :]
+
+
+@functools.lru_cache(maxsize=1024)
+def _step_undoable(copy_id: str, before_revision: int, after_revision: int, current_revision: int) -> bool:
+    repo = _repo()
+    before = repo.revision(copy_id, before_revision)
+    after = repo.revision(copy_id, after_revision)
+    current = repo.revision(copy_id, current_revision)
+    if before is None or after is None or current is None:
+        return False
+    return revert_step(before["html"], after["html"], current["html"]) is not None
 
 
 def enabled() -> bool:
@@ -237,19 +307,13 @@ class HtmlWorkingCopies:
         current_revision = int(copy["revision"])
         if copy["kind"] != "html":
             return turns
-        repo = _repo()
-        current = None
         for turn in turns:
             after_revision = int(turn["after_revision"])
             if not turn["clean"] or after_revision == current_revision:
                 continue
-            current = current or repo.revision(copy["id"], current_revision)
-            before = repo.revision(copy["id"], int(turn["before_revision"]))
-            after = repo.revision(copy["id"], after_revision)
-            if current is None or before is None or after is None:
-                turn["undoable"] = False
-                continue
-            turn["undoable"] = revert_step(before["html"], after["html"], current["html"]) is not None
+            turn["undoable"] = _step_undoable(
+                str(copy["id"]), int(turn["before_revision"]), after_revision, current_revision
+            )
         return turns
 
     @staticmethod
@@ -514,11 +578,15 @@ class HtmlWorkingCopies:
         }
         if partial:
             source = self._without_step(copy, source, int(only or 0), expected_revision)
+            single = int(only or 0) - revision == 1
             receipt = {
                 "working_copy_revision": expected_revision + 1,
                 "undid": only,
+                "undid_from": revision,
                 "base_version": copy["base_version"],
-                "summary": "Undid one change. Later changes are kept.",
+                "summary": "Undid one change. Later changes are kept."
+                if single
+                else "Undid those changes. Later changes are kept.",
             }
         try:
             updated = _repo().append(
@@ -573,7 +641,7 @@ class HtmlWorkingCopies:
         if not enabled():
             return []
         rows = []
-        for copy in _repo().list_changed(user_id, limit):
+        for copy in _repo().list_changed(user_id, min(limit, HTML_LISTED)):
             artifact = self.artifacts.repo.get(copy["artifact_id"])
             if artifact is None or artifact.get("status") == "trashed":
                 continue
