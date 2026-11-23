@@ -197,13 +197,13 @@ def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | Non
         return None
 
 
-def _turn_days(user_id: str | None, start: date) -> dict[date, dict[str, int]] | None:
+def _turn_days(user_id: str | None, start: date) -> dict[date, dict] | None:
     try:
-        days = usage_stats.prompts_and_tokens_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
+        days = usage_repo().summary_activity_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
     except Exception:
         logger.exception("turn read failed; the adoption trend falls back to session-start prompts and tokens")
         return None
-    return {date.fromisoformat(day): totals for day, totals in days.items()}
+    return {date.fromisoformat(row["day"]): row for row in days}
 
 
 def _connector_calls(since: datetime) -> list[dict]:
@@ -346,12 +346,18 @@ def _trend_start() -> date:
     return datetime.now(UTC).date() - timedelta(days=_TREND_DAYS - 1)
 
 
+def _turn_total(session_day: dict, turn_day: dict | None, key: str) -> int:
+    if turn_day is None:
+        return session_day.get(key, 0)
+    return turn_day.get(key, 0) + session_day.get(f"unattributed_{key}", 0)
+
+
 def _build_series(
     sessions_map: dict,
     events_map: dict,
     start: date,
     connector_map: dict[date, int],
-    turn_days: dict[date, dict[str, int]] | None,
+    turn_days: dict[date, dict] | None,
     *,
     per_user: bool = False,
 ) -> list[dict]:
@@ -362,17 +368,14 @@ def _build_series(
         d = start + timedelta(days=i)
         s = sessions_map.get(d, {})
         e = events_map.get(d, {})
+        t = None if turn_days is None else turn_days.get(d, {})
         row = {
             "day": d.isoformat(),
             "active_hours": _hours(s.get("active_seconds", 0)),
             "wall_hours": _hours(s.get("wall_seconds", 0)),
             "sessions": s.get("sessions", 0),
-            "prompts": s.get("prompts", 0)
-            if turn_days is None
-            else turn_days.get(d, {}).get("prompts", 0) + s.get("unattributed_prompts", 0),
-            "tokens": s.get("tokens", 0)
-            if turn_days is None
-            else turn_days.get(d, {}).get("tokens", 0) + s.get("unattributed_tokens", 0),
+            "prompts": _turn_total(s, t, "prompts"),
+            "tokens": _turn_total(s, t, "tokens"),
             "skill_invocations": e.get("skill_events", 0),
             "connector_calls": connector_map.get(d, 0),
         }

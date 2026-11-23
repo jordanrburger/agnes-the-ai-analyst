@@ -42,6 +42,7 @@ from src.repositories.usage import (
     _merge_frequency,
     _merge_top_tables,
     _registry_identity_keys,
+    _sessions_series,
     _slow_actions_from_raw,
     _token_group_rows,
     _top_skill_row,
@@ -1003,44 +1004,41 @@ class UsagePgRepository:
 
     def home_stats(self, user_id: str, username: str, since: datetime) -> dict:
         ctes, params = self._active_session_days(since, user_id)
-        with self._engine.begin() as conn:
-            conn.execute(sa.text("SET LOCAL jit = off"))
-            rows = conn.execute(
-                sa.text(
-                    f"""
-                    WITH {ctes},
-                    home_rows AS (
-                        SELECT
-                            session, basis, prompts, input_tokens, output_tokens, cache_read_tokens,
-                            cache_creation_tokens
-                        FROM token_groups
-                        WHERE basis <> 'turn' OR day > CAST(:since_day AS DATE)
-                        UNION ALL
-                        SELECT
-                            s.session,
-                            'turn',
-                            CASE WHEN s.prompts_known THEN u.prompts ELSE 0 END,
-                            u.input_tokens,
-                            u.output_tokens,
-                            u.cache_read_tokens,
-                            u.cache_creation_tokens
-                        FROM summaries s
-                        JOIN usage_turns u
-                            ON u.session_file = s.turn_key AND (u.user_id IS NULL OR u.user_id = s.user_id)
-                        WHERE s.has_turns
-                            AND u.occurred_at >= :since
-                            AND CAST((u.occurred_at AT TIME ZONE 'UTC') AS DATE) = CAST(:since_day AS DATE)
-                    ),
-                    {_HOME_SESSIONS}
-                    SELECT
-                        h.session, cs.folder, h.counted, h.prompts, h.input_tokens, h.output_tokens,
-                        h.cache_read_tokens, h.cache_creation_tokens
-                    FROM home_sessions h
-                    LEFT JOIN client_sessions cs ON cs.legacy_key = h.session
-                    """
-                ),
-                params,
-            ).fetchall()
+        rows = self._activity_read(
+            f"""
+            WITH {ctes},
+            home_rows AS (
+                SELECT
+                    session, basis, prompts, input_tokens, output_tokens, cache_read_tokens,
+                    cache_creation_tokens
+                FROM token_groups
+                WHERE basis <> 'turn' OR day > CAST(:since_day AS DATE)
+                UNION ALL
+                SELECT
+                    s.session,
+                    'turn',
+                    CASE WHEN s.prompts_known THEN u.prompts ELSE 0 END,
+                    u.input_tokens,
+                    u.output_tokens,
+                    u.cache_read_tokens,
+                    u.cache_creation_tokens
+                FROM summaries s
+                JOIN usage_turns u
+                    ON u.session_file = s.turn_key AND (u.user_id IS NULL OR u.user_id = s.user_id)
+                WHERE s.has_turns
+                    AND u.occurred_at >= :since
+                    AND CAST((u.occurred_at AT TIME ZONE 'UTC') AS DATE) = CAST(:since_day AS DATE)
+            ),
+            {_HOME_SESSIONS}
+            SELECT
+                h.session, cs.folder, h.counted, h.prompts, h.input_tokens, h.output_tokens,
+                h.cache_read_tokens, h.cache_creation_tokens
+            FROM home_sessions h
+            LEFT JOIN client_sessions cs ON cs.legacy_key = h.session
+            """,
+            params,
+        )
+        with self._engine.connect() as conn:
             cwds = conn.execute(
                 sa.text(
                     """
@@ -1900,19 +1898,7 @@ class UsagePgRepository:
                 ),
                 {"sd": start_date},
             ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-                "unattributed_tokens": int(r[8] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_events_series(self, start_date: date) -> dict[date, dict]:
         with self._engine.connect() as conn:
@@ -2083,19 +2069,7 @@ class UsagePgRepository:
                 ),
                 {"sd": start_date, "uid": user_id, "uname": username},
             ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-                "unattributed_tokens": int(r[8] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         with self._engine.connect() as conn:

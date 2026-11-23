@@ -91,7 +91,7 @@ _ACTIVITY_ROLLUP = """
 """
 
 _ACTIVITY_BY_DAY = """
-    SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0)
+    SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0), COALESCE(SUM(tokens), 0)
     FROM active
     GROUP BY day
     ORDER BY 1
@@ -114,7 +114,7 @@ def _activity_rows(rows: Sequence) -> list[dict]:
 
 
 def _activity_days(rows: Sequence) -> list[dict]:
-    return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p)} for d, n, p in rows]
+    return [{"day": d.isoformat(), "sessions": int(n), "prompts": int(p), "tokens": int(t)} for d, n, p, t in rows]
 
 
 _ACTIVE_FROM_TOKEN_GROUPS = """active AS (
@@ -167,19 +167,33 @@ _HOME_SESSIONS = """
 """
 
 
+_HOME_TOTALS = ("prompts", "input_tokens", "output_tokens", "cache_read", "cache_creation")
+
+
 def _home_stats(rows: Sequence, cwds: Sequence) -> dict:
-    active = [r for r in rows if r[2]]
-    projects, covered = folder_counts(((r[0], r[1], True) for r in active), cwds)
-    totals = [sum(int(r[i] or 0) for r in rows) for i in range(3, 8)]
+    active = [(session, folder, True) for session, folder, counted, *_ in rows if counted]
+    projects, covered = folder_counts(active, cwds)
     return {
         "sessions": len(active),
-        "prompts": totals[0],
-        "input_tokens": totals[1],
-        "output_tokens": totals[2],
-        "cache_read": totals[3],
-        "cache_creation": totals[4],
+        **{key: sum(int(r[i] or 0) for r in rows) for i, key in enumerate(_HOME_TOTALS, start=3)},
         "projects": projects,
         "projects_covered": covered,
+    }
+
+
+def _sessions_series(rows: Sequence) -> dict[date, dict]:
+    return {
+        r[0]: {
+            "active_seconds": int(r[1] or 0),
+            "wall_seconds": int(r[2] or 0),
+            "sessions": int(r[3] or 0),
+            "prompts": int(r[4] or 0),
+            "tokens": int(r[5] or 0),
+            "tool_calls": int(r[6] or 0),
+            "unattributed_prompts": int(r[7] or 0),
+            "unattributed_tokens": int(r[8] or 0),
+        }
+        for r in rows
     }
 
 
@@ -1611,19 +1625,7 @@ class UsageRepository:
                   GROUP BY day ORDER BY day""",
             [start_date],
         ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-                "unattributed_tokens": int(r[8] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_events_series(self, start_date: date) -> dict[date, dict]:
         rows = self.conn.execute(
@@ -1769,19 +1771,7 @@ class UsageRepository:
                   GROUP BY day ORDER BY day""",
             [start_date, user_id, username],
         ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-                "unattributed_tokens": int(r[8] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         rows = self.conn.execute(
