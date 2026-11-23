@@ -1428,7 +1428,11 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
 - With no details at all, create it at once; the new agent asks the person what to do in its own chat.
-- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+- Finish the person's whole request in the same turn. Pass the data, plugins and connections they asked for to `create_agent_from_conversation`. Right after it, set everything else they asked for (a schedule, where it answers, its tone, its approval level…) on the new agent with one `agent_settings_update` call that passes the `agent_id` from its result. Never send the person to the new agent's chat to finish setup, and never use `agent_schedule_propose` or `agent_schedule_list` for it: they cover only the agent of this chat.
+- A schedule goes in `schedules` as `[{"name", "schedule_local", "prompt", "enabled": true}]`. A cadence without a time gets a default, never a question: weekly `cron 0 9 * * 1` (Monday 09:00), daily `daily 09:00`, monthly `cron 0 9 1 * *` (the 1st at 09:00). Leave `timezone` empty unless the person named a place, so the time is theirs. The `prompt` is the agent's job written as a complete instruction, because nobody answers questions during a scheduled run.
+- Go by the `status` of each setting: `applied` is done, `pending` waits for the person's OK on the card below; never say a pending one is set.
+- When creation is refused with `scope_item_not_accessible`, create the agent again without the refused item, then ask for it with `agent_settings_update` on the new agent. When a setting on the new agent is refused, the agent still exists: say in one line what was not set and why.
+- Answer in one short sentence that names the agent through the tool's `link`, plus one line for what was set, what waits for the person's OK (with the time you chose for a schedule) and what was refused. Never show its id, slug or a bare URL.
 
 ## Configuring agents
 
