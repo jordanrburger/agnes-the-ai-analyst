@@ -28,6 +28,7 @@ _DARK_CSS = (
     ".x-canvas{background:#0b0c10!important}"
     ".x-card{background:#15171c!important}"
     ".x-tint{background:#1d2027!important}"
+    ".x-page{background:#2b2e38!important}"
     ".x-ink{color:#f2f3f6!important}"
     ".x-text{color:#c2c5cf!important}"
     ".x-muted,.x-muted a{color:#8f94a3!important}"
@@ -46,6 +47,7 @@ _DARK_CSS = (
     "[data-ogsc] .x-muted{color:#8f94a3!important}"
     "[data-ogsb] .x-canvas{background:#0b0c10!important}"
     "[data-ogsb] .x-card{background:#15171c!important}"
+    "[data-ogsb] .x-page{background:#2b2e38!important}"
     "[data-ogsb] .x-tint,[data-ogsb] .x-btn2{background:#1d2027!important}"
 )
 
@@ -608,7 +610,7 @@ def _render(
             f'<tr><td class="x-fall x-rule" style="padding:18px 40px 24px;border-top:1px solid {_LINE};">'
             f'<p class="x-muted" style="margin:0;font-size:12px;line-height:1.55;color:{_MUTED};word-break:break-all;">'
             f"Button not working? Open "
-            f'<a href="{url}" target="_blank" style="color:{_MUTED};text-decoration:underline;">{url}</a></p>'
+            f'<a class="x-muted" href="{url}" target="_blank" style="color:{_MUTED};text-decoration:underline;">{url}</a></p>'
             f"</td></tr>"
         )
     if validity_line:
@@ -824,9 +826,9 @@ def reset_email(email: str, link: str, ttl: timedelta, *, reset_by: str | None =
         heading = "Choose a new password"
         preheader = f"{who} sent you a link to choose a new password."
         intro = Text(
-            f"{who} sent a link to choose a new password for {email}. Your current password keeps working until you do.",
+            f"{who} sent a link to choose a new password for {email}. Nothing about how you sign in changes until you do.",
             f"{_strong(who)} sent a link to choose a new password for {_strong(email)}. "
-            "Your current password keeps working until you do.",
+            "Nothing about how you sign in changes until you do.",
         )
         why = f"An admin at {name} asked you to choose a new password. Questions? Ask {who}."
     else:

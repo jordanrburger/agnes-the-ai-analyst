@@ -9,6 +9,7 @@ from urllib.parse import quote
 import duckdb
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
@@ -584,7 +585,7 @@ async def reset_request(
             reset_token=hash_token(token),
             reset_token_created=datetime.now(UTC),
         )
-        sent = send_reset_email(request, user["email"], token)
+        sent = await run_in_threadpool(send_reset_email, request, user["email"], token)
         if _has_email_transport() and not sent:
             # A configured transport that failed must not render the
             # success page — the person would wait for a mail that was
@@ -837,7 +838,7 @@ async def setup_request(
                 setup_token=hash_token(token),
                 setup_token_created=datetime.now(UTC),
             )
-            sent = send_setup_email(request, user["email"], token, self_requested=True)
+            sent = await run_in_threadpool(send_setup_email, request, user["email"], token, self_requested=True)
             # The response below is identical whether or not the address
             # matched, by design. This row is the only place an admin can see
             # that a link was actually minted for a real account.
