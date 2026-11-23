@@ -24,7 +24,7 @@ shown as a card for your OK, following how much you let it do without asking.
 A schedule without a time gets one: weekly runs on Monday at 09:00, daily at
 09:00 and monthly on the 1st at 09:00, in your time zone, and the card says so.
 Where 09:00 on the 1st is still the previous month in UTC (time zones more than
-nine hours ahead of UTC), the monthly run is on the 2nd at 09:00 instead.
+nine hours ahead of UTC), the monthly run is on the 2nd at 09:00 instead, and the answer names that day.
 When something you asked for cannot be given to it, such as data you cannot
 use yourself, the agent is still created and the answer says in one line what
 was left out.
