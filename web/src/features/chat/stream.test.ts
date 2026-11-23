@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
 import { ApiError } from '../../api/errors'
+import { localTimeZone } from '../../patterns/moment'
 import type { TurnCancel, TurnStatus } from './api'
 import { QUIESCE_COPY, readOnlyCopy, RECONNECT_FAILED_COPY, START_FAILED_COPY } from './errorCopy'
 import { STOP_COPY } from './turnStatus'
@@ -103,21 +104,14 @@ const connected = async (overrides: Partial<StreamDeps> = {}) => {
   return t
 }
 
-const BROWSER_ZONE = 'Europe/Prague'
+const BROWSER_ZONE = localTimeZone()
 
 beforeEach(() => {
   vi.useFakeTimers()
-  const real = Intl.DateTimeFormat.prototype.resolvedOptions
-  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
-    this: Intl.DateTimeFormat,
-  ) {
-    return { ...real.call(this), timeZone: BROWSER_ZONE }
-  })
 })
 
 afterEach(() => {
   vi.useRealTimers()
-  vi.restoreAllMocks()
 })
 
 describe('chat stream: connect and send', () => {
