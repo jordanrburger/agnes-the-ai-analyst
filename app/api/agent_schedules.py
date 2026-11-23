@@ -846,6 +846,14 @@ def shown_local(row: dict[str, Any], zone: Any, now: datetime) -> str:
     return schedule_between(row["schedule"], zone_of(row.get("timezone")), zone, now)
 
 
+def cadence_moved(schedule: str, zone: str | None, held: dict[str, Any]) -> bool:
+    from src.scheduler import INTERVAL_PATTERN
+
+    if schedule != held["schedule"]:
+        return True
+    return not INTERVAL_PATTERN.match(" ".join(schedule.split())) and (zone or "UTC") != (held.get("timezone") or "UTC")
+
+
 def view_zone(row: dict[str, Any], zone_name: str, zone: Any) -> tuple[str, Any]:
     from src.agent_tasks.when import zone_of
 
@@ -868,7 +876,7 @@ def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime
 
 @own_router.get("", response_model=OwnScheduleListOut)
 def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
+    """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, None)
     now = datetime.now(UTC)
@@ -918,7 +926,7 @@ def set_own_schedule(
         )
     else:
         schedule_id = existing["id"]
-        moved = (schedule, stored_zone or "UTC") != (existing["schedule"], existing.get("timezone") or "UTC")
+        moved = cadence_moved(schedule, stored_zone, existing)
         try:
             repo.update(
                 schedule_id,

@@ -5735,7 +5735,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def my_schedules_list() -> dict:
-        """List the schedules of the agent you are running as: the routines it runs on its own (name, cadence in the person's time zone and in UTC, prompt, enabled, last run). Free and read-only. Works only inside a live session of the agent's owner.
+        """List the schedules of the agent you are running as: the routines it runs on its own (name, cadence in the person's time zone, or in the schedule's own time zone when it keeps one, named by `timezone`, and the stored cadence, prompt, enabled, last run). Free and read-only. Works only inside a live session of the agent's owner.
 
         Mirrors ``GET /api/v1/own-schedules``.
         """

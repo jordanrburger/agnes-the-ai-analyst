@@ -18,6 +18,7 @@ from app.api.agent_schedules import (
     _validate_name,
     _validate_prompt,
     _validate_schedule,
+    cadence_moved,
     require_live_chat,
     shown_local,
     view_zone,
@@ -216,8 +217,7 @@ def _replace_schedules(agent: dict[str, Any], items: list[dict[str, Any]], now: 
 
 
 def _moved(item: dict[str, Any], held: dict[str, Any]) -> bool:
-    zone = item.get("timezone", held.get("timezone")) or "UTC"
-    return (item["schedule"], zone) != (held["schedule"], held.get("timezone") or "UTC")
+    return cadence_moved(item["schedule"], item.get("timezone", held.get("timezone")), held)
 
 
 CLEARABLE_FIELDS = ("instructions", "tone", "priorities")
