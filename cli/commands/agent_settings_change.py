@@ -10,9 +10,7 @@ import typer
 from cli.client import api_get, api_post
 from cli.error_render import render_error
 
-settings_change_app = typer.Typer(
-    help="Review, confirm, decline, undo or withdraw settings changes your agents made from chat."
-)
+settings_change_app = typer.Typer(help="Review and decide settings changes your agents made from chat.")
 
 BASE = "/api/v1/agent-settings-changes"
 
