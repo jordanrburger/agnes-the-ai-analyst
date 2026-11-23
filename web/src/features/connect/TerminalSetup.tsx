@@ -115,11 +115,7 @@ function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> 
         <StateView
           state="failed"
           message={error}
-          action={
-            <Button onClick={() => void mark()}>
-              Try again
-            </Button>
-          }
+          action={<Button onClick={() => void mark()}>Try again</Button>}
         />
       ) : null}
       <ConfirmAction
