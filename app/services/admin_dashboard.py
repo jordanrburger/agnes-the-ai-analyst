@@ -29,7 +29,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -185,13 +185,24 @@ def nav_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
     ]
 
 
-def tab_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
-    counts, hints = _attention(resolved)
+def tab_counts(signals: Iterable[NavSignal]) -> list[dict[str, Any]]:
+    from app.web.admin_nav import resolve_section_tabs
+
+    counts: dict[str, int] = {}
+    phrases: dict[str, list[str]] = {}
+    for item in signals:
+        href = next((tab["href"] for tab in resolve_section_tabs(item.path) if tab["active"]), None)
+        if href is None:
+            continue
+        counts[href] = counts.get(href, 0) + item.count
+        phrases.setdefault(href, []).append(item.phrase)
     return [
-        {"href": key, "count": count, "label": hints.get(key, f"{count} waiting")}
-        for key, count in counts.items()
-        if key.startswith("/")
+        {"href": href, "count": count, "label": ", ".join(phrases[href]) + " waiting"} for href, count in counts.items()
     ]
+
+
+def tab_waiting(resolved: list[ResolvedSignal]) -> list[dict[str, Any]]:
+    return tab_counts(nav_signals(resolved))
 
 
 # --- Zone 2 cache -----------------------------------------------------------

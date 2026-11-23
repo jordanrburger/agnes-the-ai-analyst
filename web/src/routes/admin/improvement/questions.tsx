@@ -44,7 +44,7 @@ import type {
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
-import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
@@ -128,7 +128,11 @@ function QuestionsRoute() {
     queryKey: ['improvement', 'domains'],
     queryFn: () => client.domains(),
   })
-  const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: WAITING_TABS_KEY }),
+    ])
   const openQuestion = (id: string | undefined) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, open: id }) })
 

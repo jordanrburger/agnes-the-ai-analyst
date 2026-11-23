@@ -18,7 +18,7 @@ import { DataRequestResolveDialog } from '../../../features/improvement/DataRequ
 import { listSearch, openHref, type ListSearch } from '../../../patterns/listState'
 import { DATA_REQUESTS_PATH, REVIEW_GUIDE_MENU } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
-import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
 
 const SUBTITLE =
   'Data that is not in Agnes, reported by agents when they could not answer without it. One request per missing thing.'
@@ -91,6 +91,7 @@ function DataRequestsRoute() {
       setResolving(null)
       toast(RESOLVED_WORDS[body.resolution], 'success')
       void queryClient.invalidateQueries({ queryKey: ['improvement', 'data-requests'] })
+      void queryClient.invalidateQueries({ queryKey: WAITING_TABS_KEY })
     },
     onError: (error: Error) => toast(`Could not resolve it: ${failureMessage(error)}`, 'error'),
   })
