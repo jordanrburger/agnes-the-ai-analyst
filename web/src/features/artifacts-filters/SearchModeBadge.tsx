@@ -9,7 +9,8 @@ type SearchStats = components['schemas']['ArtifactSearchStats']
 
 function compared(stats: SearchStats) {
   if (stats.vectors_compared == null || stats.compare_ms == null) return null
-  const time = stats.compare_ms < 1 ? 'under 1 ms' : `${formatNumber(Math.round(stats.compare_ms))} ms`
+  const time =
+    stats.compare_ms < 1 ? 'under 1 ms' : `${formatNumber(Math.round(stats.compare_ms))} ms`
   return `${pluralize(stats.vectors_compared, 'vector')} compared in ${time}`
 }
 
