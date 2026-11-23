@@ -365,6 +365,44 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["agnes_badge"] == needs_you_new and isinstance(as_of, int) and before <= as_of <= after
 
 
+def test_the_alert_body_names_the_conversation_and_the_payload_names_the_instance(
+    pg_only, store_key, apns_calls, monkeypatch
+):
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+    from src.repositories import chat_session_repo
+
+    path = _state_dir() / "instance.yaml"
+    overlay = yaml.safe_load(path.read_text())
+    overlay["instance"] = {"name": "Example Analytics"}
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    titled = _session_for("analyst@test.com")
+    long_title = "  Q3   revenue\nreport " + " ".join(["quarterly"] * 12)
+    chat_session_repo().set_title(titled, long_title)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, titled, "turn-1")) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    prefix = "Answered \u00b7 "
+    text = body["aps"]["alert"]["body"]
+    assert text.startswith(prefix + "Q3 revenue report quarterly") and text.endswith("quarterly\u2026")
+    assert len(text) - len(prefix) <= 80
+    assert body["agnes_instance_name"] == "Example Analytics"
+
+    monkeypatch.setattr("app.instance_config.get_instance_name", lambda: "")
+    untitled = _session_for("analyst@test.com")
+    chat_session_repo().set_title(untitled, "Untitled chat")
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, untitled, "appr-1", 120)) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == untitled]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[1].content)
+    assert body["aps"]["alert"]["body"] == "Needs your approval"
+    assert "agnes_instance_name" not in body
+
+
 def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")

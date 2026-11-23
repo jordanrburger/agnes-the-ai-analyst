@@ -31,6 +31,9 @@ BODIES = {
 BAD_TOKEN_REASONS = frozenset({"BadDeviceToken", "DeviceTokenNotForTopic"})
 RETRYABLE_AUTH_REASONS = frozenset({"ExpiredProviderToken", "InvalidProviderToken"})
 DEFAULT_TITLE = "Agnes"
+CONVERSATION_TITLE_MAX = 80
+BODY_SEPARATOR = " \u00b7 "
+UNTITLED = frozenset({"untitled chat", "new chat"})
 
 
 @dataclass(frozen=True)
@@ -88,22 +91,55 @@ def _preflight(
     return None, device, user
 
 
-def _agent_title(user: dict[str, Any], session_id: str) -> str:
+def _clip(text: str, limit: int) -> str:
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    cut = collapsed[: limit - 1]
+    if " " in cut and collapsed[limit - 1] != " ":
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip() + "\u2026"
+
+
+def _conversation_title(session: Any) -> str:
+    title = _clip(str(getattr(session, "title", None) or ""), CONVERSATION_TITLE_MAX)
+    if not title or title.casefold() in UNTITLED:
+        return ""
+    return title
+
+
+def _alert_text(user: dict[str, Any], session_id: str, kind: str) -> tuple[str, str]:
     from app.chat.agent_display import resolve_agent_display
     from src.repositories import chat_session_repo
 
+    title, body = DEFAULT_TITLE, BODIES[kind]
     try:
         session = chat_session_repo().get_session(session_id)
+    except Exception:
+        logger.warning("push session lookup failed for session %s", session_id, exc_info=True)
+        return title, body
+    conversation = _conversation_title(session)
+    if conversation:
+        body = f"{body}{BODY_SEPARATOR}{conversation}"
+    try:
         agent_id = getattr(session, "agent_id", None)
-        if not agent_id:
-            return DEFAULT_TITLE
-        display = resolve_agent_display(str(user["id"]), [agent_id]).get(agent_id)
-        if display is None or display.is_default or not display.name:
-            return DEFAULT_TITLE
-        return display.name
+        if agent_id:
+            display = resolve_agent_display(str(user["id"]), [agent_id]).get(agent_id)
+            if display is not None and not display.is_default and display.name:
+                title = display.name
     except Exception:
         logger.warning("push title lookup failed for session %s", session_id, exc_info=True)
-        return DEFAULT_TITLE
+    return title, body
+
+
+def _instance_name() -> str:
+    from app.instance_config import get_instance_name
+
+    try:
+        return " ".join((get_instance_name() or "").split())
+    except Exception:
+        logger.warning("push instance name lookup failed", exc_info=True)
+        return ""
 
 
 def _badge(user_id: str) -> tuple[int, int] | None:
@@ -203,13 +239,14 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    title = "" if row["kind"] == KIND_RETRACT else _agent_title(user, row["session_id"])
+    title, body = ("", "") if row["kind"] == KIND_RETRACT else _alert_text(user or {}, row["session_id"], row["kind"])
+    instance_name = "" if row["kind"] == KIND_RETRACT else _instance_name()
     badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
         try:
-            result = _send_claimed(scope, config, title, badge)
+            result = _send_claimed(scope, config, title, body, instance_name, badge)
         except Exception:
             logger.exception(
                 "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
@@ -226,7 +263,9 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     return result
 
 
-def _send_claimed(scope: Any, config: ApnsConfig, title: str, badge: tuple[int, int] | None) -> Deferred | dict:
+def _send_claimed(
+    scope: Any, config: ApnsConfig, title: str, body: str, instance_name: str, badge: tuple[int, int] | None
+) -> Deferred | dict:
     claimed, device = scope.row, scope.device
     count, as_of = badge if badge is not None else (None, None)
     kind = claimed["kind"]
@@ -259,7 +298,7 @@ def _send_claimed(scope: Any, config: ApnsConfig, title: str, badge: tuple[int, 
         topic=device["topic"],
         payload=apns.build_payload(
             title=title,
-            body=BODIES[kind],
+            body=body or BODIES[kind],
             thread_id=thread_id,
             session_id=claimed["session_id"],
             kind=kind,
@@ -268,6 +307,7 @@ def _send_claimed(scope: Any, config: ApnsConfig, title: str, badge: tuple[int, 
             request_id=claimed["target_id"] if card else None,
             badge=count,
             badge_as_of=as_of,
+            instance_name=instance_name,
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card

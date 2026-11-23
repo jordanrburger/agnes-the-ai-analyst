@@ -904,8 +904,14 @@ answering cards and the first-answer rule work with the switch off.
    device binding, the registering PAT, the user, the person's access to the
    session, the delivery's expiry, the pending-card marker and the person's
    presence before it sends an alert through Apple's push service
-   (`src/push/apns.py`). The alert carries the agent's name and a fixed line,
-   never message content. Answer alerts (`answer`) and the Computer take-over
+   (`src/push/apns.py`). The alert carries the agent's name, a fixed line and
+   the conversation title, never message content: the body is the fixed line,
+   then ` · ` and the session's current title with whitespace collapsed and
+   clipped to 80 characters at a word boundary with an ellipsis, or the fixed
+   line alone when the session has no title or still has the untitled
+   default. The payload also carries `agnes_instance_name`, the instance's
+   display name as the web shows it (`get_instance_name()`), and omits it
+   when that is empty. Answer alerts (`answer`) and the Computer take-over
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
    recipient's `needs_you_new`, read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes
