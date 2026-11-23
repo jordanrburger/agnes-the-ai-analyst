@@ -84,4 +84,4 @@ def test_a_corpus_whose_sharepoint_chunks_exceed_the_cap_still_packages_its_othe
 
     assert summary["errors"] == [] and summary["built"] == [cid]
     assert load_state()[cid]["chunks"] == 2
-    assert statements and all("file_id = ANY" in s for s in statements)
+    assert statements and all("sp_origin <> 'sharepoint'" in s for s in statements)

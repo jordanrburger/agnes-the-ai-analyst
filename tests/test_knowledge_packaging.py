@@ -200,7 +200,7 @@ def test_pass_skips_a_corpus_over_the_chunk_cap_and_withdraws_its_artifact():
     assert not (artifacts_dir() / "col_a.duckdb").exists()
     entry = load_state()["col_a"]
     assert entry["skipped_reason"] == "too_large"
-    assert entry["chunks"] == len(CHUNKS)
+    assert entry["chunks_at_least"] == len(CHUNKS)
     assert "md5" not in entry
     assert calls == []
 

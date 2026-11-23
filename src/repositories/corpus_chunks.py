@@ -228,7 +228,7 @@ class CorpusChunksRepository:
         *,
         after_id: str | None = None,
         limit: int,
-        file_ids: list[str] | None = None,
+        outside_sharepoint_only: bool = False,
     ) -> list[dict[str, Any]]:
         """One bounded, keyset-paginated page of a corpus's chunks, ordered
         by ``id`` ascending (TCRD-296 synthesis C.15 — knowledge-packaging
@@ -254,9 +254,9 @@ class CorpusChunksRepository:
         """
         where = "corpus_id = ?"
         params: list[Any] = [corpus_id]
-        if file_ids is not None:
-            where += " AND list_contains(?::VARCHAR[], file_id)"
-            params.append(list(file_ids))
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = ?)"
+            params.append(corpus_id)
         if after_id is not None:
             where += " AND id > ?"
             params.append(after_id)
@@ -325,13 +325,15 @@ class CorpusChunksRepository:
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_chunks WHERE {collection_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
-    def count_for_corpus(self, corpus_id: str, *, limit: int | None = None, file_ids: list[str] | None = None) -> int:
+    def count_for_corpus(
+        self, corpus_id: str, *, limit: int | None = None, outside_sharepoint_only: bool = False
+    ) -> int:
         """Unscoped chunk count of one corpus, for the packaging job."""
         where = "corpus_id = ?"
         params: list[Any] = [corpus_id]
-        if file_ids is not None:
-            where += " AND list_contains(?::VARCHAR[], file_id)"
-            params.append(list(file_ids))
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = ?)"
+            params.append(corpus_id)
         query = f"SELECT COUNT(*) FROM corpus_chunks WHERE {where}"
         if limit is not None:
             query = f"SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks WHERE {where} LIMIT ?) AS bounded"

@@ -264,7 +264,7 @@ class CorpusChunksPgRepository:
         *,
         after_id: str | None = None,
         limit: int,
-        file_ids: list[str] | None = None,
+        outside_sharepoint_only: bool = False,
     ) -> list[dict[str, Any]]:
         """One bounded, keyset-paginated page of a corpus's chunks, ordered
         by ``id`` ascending — the PG twin of
@@ -274,9 +274,8 @@ class CorpusChunksPgRepository:
         """
         where = "corpus_id = :corpus_id"
         params: dict[str, Any] = {"corpus_id": corpus_id, "limit": limit}
-        if file_ids is not None:
-            where += " AND file_id = ANY(CAST(:file_ids AS text[]))"
-            params["file_ids"] = list(file_ids)
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint')"
         if after_id is not None:
             where += " AND id > :after_id"
             params["after_id"] = after_id
@@ -353,13 +352,14 @@ class CorpusChunksPgRepository:
             row = conn.execute(sa.text(f"SELECT COUNT(*) FROM {readable.text}"), readable.params).first()
         return int(row[0]) if row else 0
 
-    def count_for_corpus(self, corpus_id: str, *, limit: int | None = None, file_ids: list[str] | None = None) -> int:
+    def count_for_corpus(
+        self, corpus_id: str, *, limit: int | None = None, outside_sharepoint_only: bool = False
+    ) -> int:
         """Unscoped chunk count of one corpus, for the packaging job."""
         where = "corpus_id = :corpus_id"
         params: dict[str, Any] = {"corpus_id": corpus_id}
-        if file_ids is not None:
-            where += " AND file_id = ANY(CAST(:file_ids AS text[]))"
-            params["file_ids"] = list(file_ids)
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint')"
         query = f"SELECT COUNT(*) FROM corpus_chunks WHERE {where}"
         if limit is not None:
             query = f"SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks WHERE {where} LIMIT :limit) AS bounded"
