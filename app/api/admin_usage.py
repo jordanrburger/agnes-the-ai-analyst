@@ -245,17 +245,41 @@ def _merged_type(left, right):
     raise TypeError(f"usage_events export: incompatible column types {left} and {right}")
 
 
-def _inferred_tables(records):
+def _inferred_table(records):
     import pyarrow as pa
 
     try:
-        yield pa.Table.from_pylist(records)
+        return pa.Table.from_pylist(records)
     except (pa.ArrowInvalid, pa.ArrowTypeError):
-        if len(records) == 1:
-            raise
-        middle = len(records) // 2
-        yield from _inferred_tables(records[:middle])
-        yield from _inferred_tables(records[middle:])
+        names = list(records[0])
+        types = {name: pa.null() for name in names}
+        for record in records:
+            for name in names:
+                types[name] = _merged_type(types[name], _value_type(record[name]))
+        return pa.Table.from_pylist(records, schema=pa.schema(list(types.items())))
+
+
+def _value_type(value):
+    import pyarrow as pa
+
+    if value is None:
+        return pa.null()
+    if isinstance(value, bool):
+        return pa.bool_()
+    if isinstance(value, int):
+        return pa.int64()
+    if isinstance(value, float):
+        return pa.float64()
+    if isinstance(value, str):
+        return pa.string()
+    if isinstance(value, dict):
+        return pa.struct([(str(key), _value_type(value[key])) for key in sorted(value)])
+    if isinstance(value, list):
+        element = pa.null()
+        for item in value:
+            element = _merged_type(element, _value_type(item))
+        return pa.list_(element)
+    return pa.infer_type([value])
 
 
 def _conformed(table, schema):
@@ -279,13 +303,10 @@ def _row_groups(segments):
         yield group
 
 
-def _merged_schema(schemas):
+def _merged_schema(merged, schema):
     import pyarrow as pa
 
-    merged = schemas[0]
-    for schema in schemas[1:]:
-        merged = pa.schema([pa.field(f.name, _merged_type(f.type, schema.field(f.name).type)) for f in merged])
-    return merged
+    return pa.schema([pa.field(f.name, _merged_type(f.type, schema.field(f.name).type)) for f in merged])
 
 
 def _spool_parquet(cols, rows, sink) -> int:
@@ -296,22 +317,21 @@ def _spool_parquet(cols, rows, sink) -> int:
     try:
         staging_sink = SpoolSink(staging)
         segments: list[tuple[int, int, int]] = []
-        schemas: list[pa.Schema] = []
+        schema = None
         row_count = 0
         for chunk in _chunks(rows, _PARQUET_CONVERT_ROWS):
-            for table in _inferred_tables([dict(zip(cols, row)) for row in chunk]):
-                start = staging_sink.tell()
-                with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
-                    writer.write_table(table)
-                segments.append((start, staging_sink.tell() - start, table.num_rows))
-                schemas.append(table.schema)
-                row_count += table.num_rows
-        if not segments:
+            table = _inferred_table([dict(zip(cols, row)) for row in chunk])
+            start = staging_sink.tell()
+            with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
+                writer.write_table(table)
+            segments.append((start, staging_sink.tell() - start, table.num_rows))
+            schema = table.schema if schema is None else _merged_schema(schema, table.schema)
+            row_count += table.num_rows
+        if schema is None:
             empty = pa.table({c: pa.array([], type=pa.string()) for c in cols})
             with finalized(pq.ParquetWriter(SpoolSink(sink), empty.schema)) as parquet:
                 parquet.write_table(empty)
             return 0
-        schema = _merged_schema(schemas)
         with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
             for group in _row_groups(segments):
                 parquet.write_table(

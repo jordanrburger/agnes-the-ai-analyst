@@ -202,6 +202,8 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         (3, "x", ["t"], {"a": 2, "flag": 1.5}),
         (4.5, "y", ["u", "v"], None),
         (5, None, None, {"z": 3, "a": 4}),
+        (6, None, None, {"flag": True, "mix": [True, 1]}),
+        (7, None, None, {"mix": [2.5]}),
     ]
     response, row_count = admin_usage._spooled_response("parquet", cols, rows)
 
@@ -220,8 +222,8 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
 
     parquet = pq.ParquetFile(io.BytesIO(asyncio.run(_collect())))
     whole = pa.Table.from_pylist([dict(zip(cols, row)) for row in rows[1:]] + [dict(zip(cols, rows[0]))])
-    assert row_count == 5
-    assert parquet.metadata.num_row_groups == 3
+    assert row_count == 7
+    assert parquet.metadata.num_row_groups == 4
     schema = parquet.schema_arrow
     assert (schema.field("a").type, schema.field("b").type, schema.field("tags").type.value_type) == (
         pa.float64(),
