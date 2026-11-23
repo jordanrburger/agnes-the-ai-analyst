@@ -288,7 +288,7 @@ def test_a_model_change_re_embeds_vectors_of_the_old_length(pg_repo, monkeypatch
     pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "old", "embedding": old}])
     assert pg_repo.list_missing_embeddings(after_id=None, limit=10) == []
 
-    monkeypatch.setattr("src.ingest.embeddings.DEFAULT_BUILTIN", "bge-m3")
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-m3")
     with pytest.raises(ValueError, match="1024"):
         pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "x", "embedding": old}])
     stale = pg_repo.list_missing_embeddings(after_id=None, limit=10)

@@ -809,6 +809,18 @@ def test_rank_chunks_exact_token_beats_narrow_cosine_band():
     assert top[0][1]["id"] == "target"
 
 
+@pytest.mark.parametrize(("model", "kept"), [("bge-m3", True), ("bge-small", False)])
+def test_the_default_cosine_floor_follows_the_embedding_model(monkeypatch, model, kept):
+    from src.ingest import retrieval
+
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: model)
+    chunks = [{"id": "c", "file_id": "f", "text": "unrelated words only", "embedding": [0.54, 0.8417]}]
+
+    top, _ = retrieval.rank_chunks(chunks, "sourdough starter", q_vec=[1.0, 0.0], relevance_floor=True)
+
+    assert bool(top) is kept
+
+
 def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatch):
     from src.ingest import retrieval
 
