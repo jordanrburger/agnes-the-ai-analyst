@@ -85,3 +85,16 @@ def test_a_corpus_whose_sharepoint_chunks_exceed_the_cap_still_packages_its_othe
     assert summary["errors"] == [] and summary["built"] == [cid]
     assert load_state()[cid]["chunks"] == 2
     assert statements and all("sp_origin <> 'sharepoint'" in s for s in statements)
+
+
+def test_a_corpus_over_the_cap_is_withdrawn_after_counting_only_cap_plus_one_chunks(pg_state, monkeypatch):
+    from src.knowledge_packaging import load_state, run_packaging_pass
+
+    monkeypatch.setattr("src.knowledge_packaging.max_chunks", lambda: 3)
+    cid = _seed([("sharepoint", 2), ("non_sharepoint", 6)])
+
+    summary = run_packaging_pass()
+
+    assert summary["errors"] == [] and summary["skipped_too_large"] == [cid]
+    entry = load_state()[cid]
+    assert entry["chunks_at_least"] == 4 and "chunks" not in entry
