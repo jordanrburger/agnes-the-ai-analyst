@@ -119,6 +119,7 @@ import {
   unavailableToolCount,
   type PickerAgent,
   type SessionFile,
+  type SessionRow,
 } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { addSubject, runAddCommand } from './addCommand'
@@ -890,6 +891,9 @@ export const ChatPage = ({
   const discuss = useDiscussSubject({
     chatId,
     row,
+    createdSubject: chatId
+      ? queryClient.getQueryData<SessionRow['subject']>(['chat', 'created-subject', chatId])
+      : undefined,
     readerOrigin,
     dock,
     sidePane,
