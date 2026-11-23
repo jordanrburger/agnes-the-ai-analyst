@@ -16,6 +16,10 @@ struct ConversationView: View {
   @State private var viewportHeight: CGFloat = 0
   @State private var place = TranscriptPlace()
   @State private var restoring: TranscriptPlace.Target?
+  @State private var restoreTask: Task<Void, Never>?
+  @State private var rewinding = false
+  @State private var readingInset: CGFloat = 0
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     VStack(spacing: 0) {
@@ -55,9 +59,11 @@ struct ConversationView: View {
               .font(.footnote)
               .padding(.vertical, 6)
               .onAppear {
-                guard restoring == nil else { return }
+                place.loaderShown = true
+                guard !rewinding else { return }
                 Task { await loadEarlier(proxy: proxy) }
               }
+              .onDisappear { place.loaderShown = false }
             }
             ForEach(ToolSteps.blocks(from: model.items)) { block in
               TranscriptBlockView(block: block, model: model)
@@ -108,7 +114,7 @@ struct ConversationView: View {
                 updateAtBottom()
               }
               .onChange(of: geometry.size.width) { old, _ in
-                if old > 0 { Task { await keepPlace(proxy: proxy) } }
+                if old > 0 { widthChanged(proxy: proxy) }
               }
           })
         .onPreferenceChange(BottomEdgeKey.self) { value in
@@ -116,6 +122,11 @@ struct ConversationView: View {
           updateAtBottom()
         }
         .defaultScrollAnchor(restoring == nil ? .bottom : nil)
+        .opacity(rewinding ? 0 : 1)
+        .onUserScroll { active in
+          place.userScroll(active)
+          if active, !place.blank { cancelRestore() }
+        }
         .scrollDismissesKeyboard(.interactively)
         .overlay {
           if !model.loaded, model.loadError == nil { ProgressView() }
@@ -125,12 +136,12 @@ struct ConversationView: View {
           withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
         }
         .onChange(of: model.sendCount) { _, _ in
-          withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+          scrollToBottom(proxy: proxy, duration: 0.15)
         }
         .overlay(alignment: .bottom) {
           if !atBottom, model.loaded {
             JumpToLatestButton(working: model.turnRunning) {
-              withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+              scrollToBottom(proxy: proxy, duration: 0.2)
             }
             .padding(.bottom, 8)
             .transition(.opacity)
@@ -145,6 +156,10 @@ struct ConversationView: View {
       ComposerView(model: model, focused: $composerFocused)
     }
     .background(Paper.canvas)
+    .environment(\.readingInset, readingInset)
+    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+      readingInset = ReadingColumn.inset(width: width - 32, regular: sizeClass == .regular)
+    }
     .sensoryFeedback(.impact(weight: .light), trigger: model.sendCount)
     .sensoryFeedback(.success, trigger: model.finishCount)
     .onAppear {
@@ -152,6 +167,7 @@ struct ConversationView: View {
       model.setVisible(scenePhase == .active)
     }
     .onDisappear {
+      cancelRestore()
       model.setVisible(false)
       model.suspend()
     }
@@ -177,34 +193,84 @@ struct ConversationView: View {
     model.setNewestVisible(value)
   }
 
-  private func keepPlace(proxy: ScrollViewProxy) async {
+  private func widthChanged(proxy: ScrollViewProxy) {
+    guard #available(iOS 18.0, *) else { return }
     guard let target = place.hold() else { return }
-    restoring = target
-    if target == .bottom { atBottom = true }
-    for pass in 0..<10 {
-      try? await Task.sleep(for: .milliseconds(100))
-      if pass == 0, let first = ToolSteps.blocks(from: model.items).first?.id {
-        proxy.scrollTo(first, anchor: .top)
-        continue
-      }
-      switch target {
-      case .bottom:
-        if pass < 6, let last = ToolSteps.blocks(from: model.items).last?.id {
-          proxy.scrollTo(last, anchor: .bottom)
-        } else {
-          proxy.scrollTo(Self.bottomID, anchor: .bottom)
-        }
-      case .block(let id, let fraction):
-        proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: fraction))
-      }
+    beginRestore(target, proxy: proxy)
+  }
+
+  private func scrollToBottom(proxy: ScrollViewProxy, duration: Double) {
+    guard restoring != nil else {
+      withAnimation(.easeOut(duration: duration)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+      return
     }
-    restoring = nil
+    beginRestore(place.hold(.bottom), proxy: proxy)
+  }
+
+  private func beginRestore(_ target: TranscriptPlace.Target, proxy: ScrollViewProxy) {
+    restoreTask?.cancel()
+    restoring = target
+    rewinding = false
+    model.setNewestVisible(false)
+    if target == .bottom { atBottom = true }
+    restoreTask = Task { await restore(target, proxy: proxy) }
+  }
+
+  private func restore(_ target: TranscriptPlace.Target, proxy: ScrollViewProxy) async {
+    for _ in 0..<10 {
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+      await restoreOnce(target, proxy: proxy)
+      guard !Task.isCancelled else { return }
+    }
     if target == .bottom {
       proxy.scrollTo(Self.bottomID, anchor: .bottom)
-      place.record(atBottom: true, height: viewportHeight)
-    } else {
-      updateAtBottom()
+      try? await Task.sleep(for: .milliseconds(150))
+      guard !Task.isCancelled else { return }
+      if place.blank { await restoreOnce(target, proxy: proxy) }
+      guard !Task.isCancelled else { return }
     }
+    endRestore()
+    updateAtBottom()
+    if target == .bottom {
+      atBottom = true
+      place.record(atBottom: true, height: viewportHeight)
+    }
+    if place.loaderShown { await loadEarlier(proxy: proxy) }
+  }
+
+  private func restoreOnce(_ target: TranscriptPlace.Target, proxy: ScrollViewProxy) async {
+    let blocks = ToolSteps.blocks(from: model.items)
+    if place.blank, let first = blocks.first?.id {
+      rewinding = true
+      proxy.scrollTo(first, anchor: .top)
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+    }
+    switch target {
+    case .bottom:
+      if let last = blocks.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+    case .block(let id, let fraction):
+      proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: fraction))
+    }
+    if rewinding {
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+      rewinding = false
+    }
+  }
+
+  private func cancelRestore() {
+    guard restoring != nil else { return }
+    restoreTask?.cancel()
+    endRestore()
+    updateAtBottom()
+  }
+
+  private func endRestore() {
+    restoreTask = nil
+    restoring = nil
+    rewinding = false
     place.release()
   }
 
@@ -228,13 +294,22 @@ final class TranscriptPlace {
     case block(String, fraction: CGFloat)
   }
 
+  static let grace: TimeInterval = 1
+
   private var frames: [String: CGRect] = [:]
   private var lastAtBottom = Date()
   private var atBottom = true
   private var height: CGFloat = 0
-  private var settled: Target? = .bottom
-  private var held = false
+  private(set) var settled: Target? = .bottom
+  private var held: Target?
   private var settling: Task<Void, Never>?
+  private var interacting = false
+  private var leftByUser = false
+  var loaderShown = false
+
+  var blank: Bool {
+    height > 0 && !frames.values.contains { $0.maxY > 0 && $0.minY < height }
+  }
 
   func record(_ id: String, _ frame: CGRect?) {
     frames[id] = frame
@@ -242,22 +317,40 @@ final class TranscriptPlace {
   }
 
   func record(atBottom: Bool, height: CGFloat) {
+    if interacting {
+      leftByUser = !atBottom
+    } else if atBottom {
+      leftByUser = false
+    }
     if atBottom || self.atBottom { lastAtBottom = Date() }
     self.atBottom = atBottom
     self.height = height
     settleSoon()
   }
 
-  func hold() -> Target? {
-    guard !held, let settled else { return nil }
-    held = true
+  func userScroll(_ active: Bool) {
+    interacting = active
     settling?.cancel()
     settling = nil
-    return settled
+    settleSoon()
+  }
+
+  func hold() -> Target? {
+    if let held { return held }
+    settling?.cancel()
+    settling = nil
+    held = settled
+    return held
+  }
+
+  func hold(_ target: Target) -> Target {
+    _ = hold()
+    held = target
+    return target
   }
 
   func release() {
-    held = false
+    held = nil
     settleSoon()
   }
 
@@ -276,15 +369,44 @@ final class TranscriptPlace {
     min(frame.maxY, height) - max(frame.minY, 0)
   }
 
-  private func settleSoon() {
-    guard !held, settling == nil else { return }
+  func settle(now: Date = Date()) {
+    let left = leftByUser ? 0 : Self.grace - now.timeIntervalSince(lastAtBottom)
+    settled = Self.target(frames: frames, atBottom: atBottom || left > 0, height: height)
+    if !atBottom, left > 0 { settleSoon(after: left) }
+  }
+
+  private func settleSoon(after delay: TimeInterval = 0.25) {
+    guard held == nil, settling == nil else { return }
     settling = Task {
-      try? await Task.sleep(for: .milliseconds(250))
+      try? await Task.sleep(for: .seconds(delay))
       guard !Task.isCancelled else { return }
       settling = nil
-      let following = atBottom || Date().timeIntervalSince(lastAtBottom) < 1
-      settled = Self.target(frames: frames, atBottom: following, height: height)
+      settle()
     }
+  }
+}
+
+private struct UserScroll: ViewModifier {
+  let action: (Bool) -> Void
+
+  func body(content: Content) -> some View {
+    if #available(iOS 18.0, *) {
+      content.onScrollPhaseChange { _, phase in
+        switch phase {
+        case .interacting: action(true)
+        case .idle: action(false)
+        default: break
+        }
+      }
+    } else {
+      content
+    }
+  }
+}
+
+extension View {
+  fileprivate func onUserScroll(_ action: @escaping (Bool) -> Void) -> some View {
+    modifier(UserScroll(action: action))
   }
 }
 

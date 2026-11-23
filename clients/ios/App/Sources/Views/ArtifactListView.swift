@@ -105,7 +105,7 @@ struct ArtifactListView: View {
 
   var body: some View {
     ListDetailView(
-      path: $path, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
+      path: $path, firstRow: model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
     ) {
       List {
         Section {
@@ -132,7 +132,6 @@ struct ArtifactListView: View {
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     } detail: { route in
       if let api = app.api, case .artifact(let artifact) = route {
         ArtifactScreen(route: artifact, api: api)
@@ -140,6 +139,7 @@ struct ArtifactListView: View {
     }
     .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
   }
 
   @ViewBuilder
@@ -171,10 +171,13 @@ struct ArtifactListView: View {
         }
       } else {
         ForEach(model.rows) { row in
-          ListDetailRow(selected: path.first?.artifactID == row.id) {
+          ListDetailRow(
+            route: .artifact(ArtifactRoute(id: row.id, title: row.title)),
+            selected: path.first?.artifactID == row.id
+          ) {
             path = [.artifact(ArtifactRoute(id: row.id, title: row.title))]
           } label: {
-            ArtifactRowView(row: row, loader: loader, searching: model.searched)
+            ArtifactRowView(row: row, loader: loader, searching: model.searched).keepsListPlace(row.id)
           }
           .opacity(model.refreshing ? 0.5 : 1)
           .onAppear {

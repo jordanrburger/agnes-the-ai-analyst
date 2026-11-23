@@ -57,6 +57,7 @@ final class AppModel {
   private(set) var needsYouListShowing = false
   var sceneActive = false
   var path: [ScreenRoute] = []
+  @ObservationIgnored private(set) var drafts = DraftStore()
   var tab: MainTab = .needsYou
   var typedInstance: String
   var addingServer = false
@@ -288,6 +289,7 @@ final class AppModel {
     visibleSessionID = nil
     needsYouListShowing = false
     path = []
+    drafts = DraftStore()
     tab = .needsYou
     needsYou = NeedsYouModel()
   }

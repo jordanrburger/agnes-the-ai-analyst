@@ -15,7 +15,7 @@ struct NeedsYouView: View {
   var body: some View {
     let model = app.needsYou
     ListDetailView(
-      path: $path, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
+      path: $path, firstRow: model.items.first?.id, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
     ) {
       List {
         content(model)
@@ -29,7 +29,6 @@ struct NeedsYouView: View {
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
       .overlay(alignment: .top) {
         if opener.resolving { ResolvingBadge() }
       }
@@ -40,10 +39,14 @@ struct NeedsYouView: View {
     }
     .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     .onAppear { app.setNeedsYouListShowing(listShowing, revision: revision) }
     .onChange(of: listShowing) { _, showing in
       app.setNeedsYouListShowing(showing, revision: revision)
       if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: path.first) { _, _ in
+      if sizeClass == .regular { Task { await app.refreshNeedsYou() } }
     }
     .onChange(of: app.push.explainerVisible) { _, visible in
       if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
@@ -80,7 +83,7 @@ struct NeedsYouView: View {
           Button {
             act(on: item)
           } label: {
-            NeedsYouRowView(item: item, external: opensInSafari(item))
+            NeedsYouRowView(item: item, external: opensInSafari(item)).keepsListPlace(item.id)
           }
           .listRowBackground(Paper.surface)
           .onAppear {

@@ -197,12 +197,14 @@ struct ConversationScreen: View {
           }
         }
       },
-      onVisibilityChange: { session, visible in setVisible(session, visible) })
+      onVisibilityChange: { session, visible in setVisible(session, visible) },
+      drafts: app.drafts)
   }
 
   private func createTopic() async {
     let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     let carried = carriedDraft
+    let source = model?.sessionID
     newTitle = ""
     carriedDraft = nil
     guard !title.isEmpty else { return }
@@ -211,7 +213,10 @@ struct ConversationScreen: View {
       await refreshTopics()
       if !topics.contains(where: { $0.sessionID == topic.sessionID }) { topics.insert(topic, at: 0) }
       select(sessionID: topic.sessionID)
-      if model?.sessionID == topic.sessionID { model?.adoptDraft(carried) }
+      if model?.sessionID == topic.sessionID {
+        model?.adoptDraft(carried)
+        if carried != nil, let source { app.drafts.clear(source) }
+      }
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
     } catch APIError.topicsDisabled {

@@ -1,23 +1,23 @@
+import AgnesCore
 import SwiftUI
 import XCTest
 
 @testable import AgnesPhone
 
 final class ListDetailTests: XCTestCase {
-  func testRoutesSelectTheirRow() {
-    let agent = ScreenRoute.agent(AgentRoute(slug: "analyst", name: "Analyst", threadID: "t1", nonce: 2))
-    let artifact = ScreenRoute.artifact(ArtifactRoute(id: "a1", title: "Plan"))
-    XCTAssertEqual(agent.agentSlug, "analyst")
-    XCTAssertNil(agent.artifactID)
-    XCTAssertEqual(artifact.artifactID, "a1")
-    XCTAssertNil(artifact.agentSlug)
-  }
-
-  func testColumnsDivideAtTheHingeOnlyWhenItCrossesTheMiddle() {
-    XCTAssertEqual(ColumnSplit.make(width: 951, division: nil), ColumnSplit(listWidth: 320, gap: 1))
-    XCTAssertEqual(ColumnSplit.make(width: 600, division: nil), ColumnSplit(listWidth: 240, gap: 1))
-    XCTAssertEqual(ColumnSplit.make(width: 951, division: 456...496), ColumnSplit(listWidth: 456, gap: 40))
-    XCTAssertEqual(ColumnSplit.make(width: 951, division: 100...140), ColumnSplit(listWidth: 320, gap: 1))
+  func testColumnsDivideAtTheHinge() {
+    let open = CGSize(width: 951, height: 669)
+    let plain = ColumnSplit(listLength: 320, gap: 1)
+    XCTAssertEqual(ColumnSplit.make(size: open, divisions: []), plain)
+    XCTAssertEqual(
+      ColumnSplit.make(size: open, divisions: [CGRect(x: 456, y: 0, width: 40, height: 669)]),
+      ColumnSplit(listLength: 456, gap: 40))
+    XCTAssertEqual(
+      ColumnSplit.make(size: open, divisions: [CGRect(x: 100, y: 0, width: 40, height: 669)]), plain)
+    XCTAssertEqual(
+      ColumnSplit.make(
+        size: CGSize(width: 669, height: 951), divisions: [CGRect(x: 0, y: 456, width: 669, height: 40)]),
+      ColumnSplit(vertical: true, listLength: 456, gap: 40))
   }
 
   @MainActor
@@ -31,6 +31,57 @@ final class ListDetailTests: XCTestCase {
       TranscriptPlace.target(frames: frames, atBottom: false, height: 400), .block("reading", fraction: 0.1))
     XCTAssertEqual(TranscriptPlace.target(frames: frames, atBottom: true, height: 400), .bottom)
     XCTAssertNil(TranscriptPlace.target(frames: [:], atBottom: false, height: 400))
+  }
+
+  @MainActor
+  func testAScrollAwayIsNeverKeptAsTheBottom() {
+    let frame = CGRect(x: 0, y: -50, width: 300, height: 900)
+    let place = TranscriptPlace()
+    place.record(atBottom: true, height: 400)
+    place.record("reading", frame)
+    place.record(atBottom: false, height: 400)
+    place.settle()
+    XCTAssertEqual(place.settled, .bottom)
+    place.settle(now: Date().addingTimeInterval(TranscriptPlace.grace + 0.1))
+    XCTAssertEqual(place.settled, .block("reading", fraction: 0.1))
+
+    let dragged = TranscriptPlace()
+    dragged.record(atBottom: true, height: 400)
+    dragged.record("reading", frame)
+    dragged.userScroll(true)
+    dragged.record(atBottom: false, height: 400)
+    dragged.settle()
+    XCTAssertEqual(dragged.settled, .block("reading", fraction: 0.1))
+  }
+
+  @MainActor
+  func testASecondFoldKeepsTheFirstTarget() {
+    let place = TranscriptPlace()
+    XCTAssertEqual(place.hold(), .bottom)
+    place.record("reading", CGRect(x: 0, y: -50, width: 300, height: 900))
+    place.record(atBottom: false, height: 400)
+    place.settle(now: Date().addingTimeInterval(5))
+    XCTAssertEqual(place.hold(), .bottom)
+    place.release()
+    XCTAssertEqual(place.hold(), .block("reading", fraction: 0.1))
+  }
+
+  @MainActor
+  func testAnOlderAgentListNeverOverwritesANewerOneOrALocalRead() async {
+    let backend = SlowAgentList()
+    let model = AgentListModel()
+    let older = Task { await model.load(api: backend, onUnauthorized: {}) }
+    while await backend.waitingCount() < 1 { await Task.yield() }
+    let newer = Task { await model.load(api: backend, onUnauthorized: {}) }
+    while await backend.waitingCount() < 2 { await Task.yield() }
+    model.markRead(sessionID: "s1", seq: 5)
+    await backend.answer(1, name: "Newer")
+    await newer.value
+    await backend.answer(0, name: "Older")
+    await older.value
+    XCTAssertEqual(model.rows.map(\.agent.name), ["Newer"])
+    XCTAssertEqual(model.rows.first?.hasUnread, false)
+    XCTAssertNil(model.error)
   }
 
   @MainActor
@@ -58,7 +109,7 @@ private struct FoldProbe: View {
   @State private var path: [ScreenRoute] = [.agent(AgentRoute(slug: "analyst", name: "Analyst"))]
 
   var body: some View {
-    ListDetailView(path: $path, emptyText: "", emptySymbol: "bell") {
+    ListDetailView(path: $path, firstRow: nil, emptyText: "", emptySymbol: "bell") {
       List { Text("row") }
     } detail: { _ in
       FoldProbeScreen(log: log)
@@ -76,5 +127,31 @@ private struct FoldProbeScreen: View {
       made = true
       log.created += 1
     }
+  }
+}
+
+private actor SlowAgentList: AgentListBackend {
+  private var waiting: [CheckedContinuation<[AgentSummary], Never>] = []
+
+  func agents() async throws -> [AgentSummary] {
+    await withCheckedContinuation { waiting.append($0) }
+  }
+
+  func agentConversations() async throws -> [AgentConversationRow] {
+    [
+      AgentConversationRow.decode(
+        .object([
+          "agent_id": .string("a1"), "agent_slug": .string("analyst"), "session_id": .string("s1"),
+          "agent_post_seq": .number(5), "read_seq": .number(1),
+        ]))!
+    ]
+  }
+
+  func waitingCount() -> Int { waiting.count }
+
+  func answer(_ index: Int, name: String) {
+    waiting[index].resume(returning: [
+      AgentSummary(id: "a1", slug: "analyst", name: name, role: nil, initials: "A", isDefault: true, mine: true)
+    ])
   }
 }

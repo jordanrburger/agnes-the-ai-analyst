@@ -28,7 +28,9 @@ On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
 **Agents** and **Artifacts** show their list beside the conversation or the
 artifact you chose. Opening or closing the iPhone Duo keeps what you were
 doing: the conversation, the message you were typing, an answer being written
-and the artifact you were reading.
+and the artifact you were reading. A message you typed but did not send also
+waits for you when you go to another conversation and back, until you close the
+app, switch servers or sign out.
 
 Everything else - your Library, editing or sharing artifacts, managing apps,
 team channels, the rest of your Inbox and settings - stays on the web. It

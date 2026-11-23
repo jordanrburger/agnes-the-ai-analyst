@@ -162,6 +162,19 @@ final class MultiServerTests: XCTestCase {
     XCTAssertNil(push.target(registrationID: "dev-unknown", generation: 1))
   }
 
+  func testSwitchingServersDropsUnsentDraftsAndAnOldConversationCannotBringThemBack() async {
+    let model = await makeHarness().model
+    let old = ConversationModel(
+      sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: FakeServer(), onUnauthorized: {},
+      onRead: { _, _ in }, drafts: model.drafts)
+    old.draft = "for server A"
+
+    model.select(originB)
+    old.draft = "still typing"
+
+    XCTAssertNil(model.drafts.open("s1").restored)
+  }
+
   func testSigningOutOneServerKeepsPushForTheOthers() async {
     let hang = HangingTeardown()
     let harness = await makeHarness(teardown: hang)

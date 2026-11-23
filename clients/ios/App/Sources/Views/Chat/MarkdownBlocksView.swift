@@ -43,7 +43,9 @@ struct MarkdownBlocksView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-        if answer, !block.usesColumnWidth {
+        if answer, block.usesColumnWidth {
+          MarkdownBlockView(block: block).columnWidth()
+        } else if answer {
           MarkdownBlockView(block: block).readableWidth()
         } else {
           MarkdownBlockView(block: block)
