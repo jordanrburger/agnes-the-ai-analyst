@@ -40,18 +40,19 @@
   var MARK = "agnes-diff-mark";
 
   var CSS =
-    ".agnes-diff-mark-new { --agnes-diff-tint: rgba(34,197,94,.18); --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
-    ".agnes-diff-mark-old { --agnes-diff-tint: rgba(239,68,68,.14); --agnes-diff-ink: var(--agnes-diff-old, #dc2626); }\n" +
+    ".agnes-diff-mark-new, .agnes-diff-mark-line { --agnes-diff-ink: var(--agnes-diff-new, #16a34a); }\n" +
+    ".agnes-diff-mark-new { --agnes-diff-tint: rgba(34,197,94,.18); }\n" +
+    ".agnes-diff-mark-old, .agnes-diff-del { --agnes-diff-tint: rgba(239,68,68,.14); }\n" +
+    ".agnes-diff-mark-old { --agnes-diff-ink: var(--agnes-diff-old, #dc2626); }\n" +
     ".agnes-diff-mark-new, .agnes-diff-mark-old { background: var(--agnes-diff-tint) !important;" +
     " box-shadow: inset 3px 0 0 var(--agnes-diff-ink) !important; }\n" +
     ".agnes-diff-worded { background: color-mix(in srgb, var(--agnes-diff-tint) 40%, transparent) !important; }\n" +
     ".agnes-diff-word { border-radius: 2px;" +
     " background: color-mix(in srgb, var(--agnes-diff-ink) 35%, transparent) !important; }\n" +
     ".agnes-diff-mark-old .agnes-diff-word { text-decoration: line-through; }\n" +
-    ".agnes-diff-mark-line { --agnes-diff-ink: var(--agnes-diff-new, #16a34a);" +
-    " box-shadow: inset 3px 0 0 var(--agnes-diff-ink) !important; }\n" +
+    ".agnes-diff-mark-line { box-shadow: inset 3px 0 0 var(--agnes-diff-ink) !important; }\n" +
     ".agnes-diff-del { text-decoration: line-through !important; margin-right: .25em; font-weight: inherit;" +
-    " color: inherit; background: rgba(239,68,68,.14) !important; border-radius: 2px; }\n" +
+    " color: inherit; background: var(--agnes-diff-tint) !important; border-radius: 2px; }\n" +
     ".agnes-diff-gap { margin-left: .25em; }\n" +
     ".agnes-diff-focus { outline: 2px solid var(--agnes-diff-focus, #2563eb) !important; outline-offset: 2px; }\n" +
     ".agnes-diff-pill { position: fixed; right: 1rem; bottom: 1rem; z-index: 2147483000;" +
