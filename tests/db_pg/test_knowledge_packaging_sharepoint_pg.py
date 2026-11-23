@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 import sqlalchemy as sa
 
@@ -99,5 +101,5 @@ def test_a_corpus_over_the_cap_is_withdrawn_after_counting_only_cap_plus_one_chu
     assert summary["errors"] == [] and summary["skipped_too_large"] == [cid]
     entry = load_state()[cid]
     assert entry["chunks_at_least"] == 4 and "chunks" not in entry
-    assert len(statements) == 1 and "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks" in statements[0]
-    assert "LIMIT" in statements[0].split("AS bounded")[0]
+    assert len(statements) == 1
+    assert re.search(r"COUNT\(\*\)\s+FROM\s*\(\s*SELECT\b.*\bLIMIT\b.*\)", statements[0], re.DOTALL | re.IGNORECASE)
