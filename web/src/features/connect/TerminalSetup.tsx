@@ -92,7 +92,7 @@ function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> 
     try {
       await onMarkOnboarded()
     } catch (err) {
-      setError(`Couldn't mark you as set up: ${errorDetail(err)}. Try again.`)
+      setError(`Couldn't mark you as set up: ${errorDetail(err)}.`)
       setMarking(false)
     }
   }
@@ -109,7 +109,17 @@ function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> 
           This page notices on its own when the setup script finishes.
         </Note>
       </div>
-      {error ? <StateView state="failed" message={error} /> : null}
+      {error ? (
+        <StateView
+          state="failed"
+          message={error}
+          action={
+            <Button disabled={marking} onClick={() => void mark()}>
+              Try again
+            </Button>
+          }
+        />
+      ) : null}
       <ConfirmAction
         open={confirm}
         title="Mark yourself as set up?"
