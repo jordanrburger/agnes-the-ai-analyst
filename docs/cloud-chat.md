@@ -1519,6 +1519,15 @@ the kai engine already skips the card for a tool with `mutating = false`.
 Only the card is skipped: grants, the agent's connection scope, per-user
 sign-in and `check_mutating` still apply where the call is forwarded.
 
+**Reporting that the agent is stuck.** `report_cant_answer` is not read-only
+(it files a report), but the runner gate lets it through without a card, like
+the posting tools in `_POSTING_TOOLS` (`app/chat/runner.py`), so an agent in a
+run without a person can still tell its people it could not answer. The kai engine answers its approval request `allow` silently through its
+own `_POSTING_TOOLS` in `app/chat/kai_engine_provider.py`. Its fields
+are short and the route has its own rate limit. `report_issue` keeps asking: it
+takes a long body and a screenshot and forwards them to people who may not see
+the conversation.
+
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
 the runner through the SDK's `can_use_tool` control channel: the tool's

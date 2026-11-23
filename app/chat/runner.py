@@ -1037,6 +1037,7 @@ _POSTING_TOOLS = frozenset(
         "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 
