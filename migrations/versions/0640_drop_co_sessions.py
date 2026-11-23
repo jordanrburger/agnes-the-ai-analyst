@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0638_drop_co_sessions"
-down_revision = "0637_search_section_origin"
+revision = "0640_drop_co_sessions"
+down_revision = "0639_artifact_wc_md_edits"
 branch_labels = None
 depends_on = None
 
