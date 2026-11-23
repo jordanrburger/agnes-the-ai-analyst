@@ -730,6 +730,23 @@ same dialog:
   closes the dialog when nothing changed. **More options** opens the full
   sharing section for passwords and access end dates.
 
+When the artifact's live data runs under a service account, the **People &
+access** dialog also says who will get the numbers:
+
+- Beside a person you pick: **Will see the data**, **Needs data approval** or
+  why they cannot be added. A person marked **Needs data approval** is someone
+  the service account may not serve. Their groups are never shown.
+- Above the list, once: what blocks the data for everyone, such as a group, the
+  public link or a person with access the account may not serve. Until that
+  changes nobody sees the data, also the people you add now.
+- **Save** adds everyone it can. People who need data approval are left out,
+  keep the access they had and stay listed with what to do: ask an admin to add
+  them to a group the account may serve. A group or Everyone the account may
+  not serve is still refused, and then nothing is saved.
+- The check covers the saved link settings, and saving checks everything again.
+  If someone else changes the sharing meanwhile, nothing is overwritten: the
+  list shows what is saved now with your changes kept, and you save again.
+
 Where focused artifact settings are enabled, **Share** takes you to the inline
 **Sharing** section. Choose who can open the document, add people or groups,
 and set their roles. **Save sharing** saves the requested changes; **Cancel**
@@ -961,11 +978,12 @@ request email: **Share as Reader**, **Decline**, and the **Commenter** and
 made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
 request closes while you are answering it, {{ brand }} refreshes its status
-and removes the decision buttons. If the live-data account cannot serve the requester, Share explains which access needs to change. If you change the artifact's sharing so the
+and removes the decision buttons. If the live-data account may not serve the requester, **Approve** is disabled with the reason and the request stays open; you can still decline it. If something blocks the live data for everyone, you can approve, and a warning says the person gets the document without the data. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
 to everyone or making it public counts too: a request email you received
 earlier then opens a page saying the person already had access. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
+To check or share from a terminal, use `agnes artifact share ARTIFACT --user EMAIL --check` (nothing is saved) and `--skip-uncovered` (save everyone the live data may serve and list the others).
 From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
 
 To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept

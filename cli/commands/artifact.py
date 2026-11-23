@@ -2404,6 +2404,14 @@ def share(
     ends: str | None = typer.Option(None, "--ends", help=access_end.ENDS_HELP),
     no_end: bool = typer.Option(False, "--no-end", help=access_end.NO_END_HELP),
     tz: str | None = typer.Option(None, "--tz", help=access_end.TZ_HELP),
+    skip_uncovered: bool = typer.Option(
+        False,
+        "--skip-uncovered",
+        help="Save everyone the live data may serve and list the people left out, instead of refusing the whole change",
+    ),
+    check: bool = typer.Option(
+        False, "--check", help="Show who would get the live data, without saving; alone it checks the current sharing"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Give people or groups a role on an artifact, or show who has one.
@@ -2415,6 +2423,12 @@ def share(
     the end of the Everyone access the artifact has (its Everyone audience or an Everyone
     share) without adding a share. A later end, or none, widens access and needs the same
     approval as adding that share.
+
+    When the artifact's live data comes from a service account, that account may not serve everyone.
+    --check says who would see the data, who needs data approval and what stops the data for everyone;
+    nothing is saved. With --skip-uncovered the people it may not serve are left out and keep the access
+    they had, the rest is saved, and the output names each of them. A group or Everyone it may not serve
+    still refuses the whole change.
     """
 
     group_op = group is not None or remove is not None
@@ -2428,6 +2442,14 @@ def share(
     if end_given and remove is not None:
         typer.echo("--ends and --no-end cannot go with --remove.", err=True)
         raise typer.Exit(2)
+
+    if skip_uncovered and not group_op and not user_op:
+        typer.echo("--skip-uncovered needs --group, --user or a removal to save.", err=True)
+        raise typer.Exit(2)
+
+    if check and not group_op and not user_op:
+        _check_share(artifact_id, {}, as_json)
+        return
 
     if not group_op and not user_op:
         resp = api_get(f"/api/sharing/artifact/{artifact_id}")
@@ -2534,7 +2556,12 @@ def share(
                 entry["ends_at"] = end_iso
             body["users"].append(entry)
 
-    if end_given and level is None and state.get("share_generation") is not None:
+    if check:
+        _check_share(artifact_id, body, as_json)
+        return
+    if skip_uncovered:
+        body["skip_uncovered"] = True
+    if ((end_given and level is None) or skip_uncovered) and state.get("share_generation") is not None:
         body["expected_share_generation"] = state["share_generation"]
     links = _share_link_fields(artifact_id)
     resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
@@ -2547,13 +2574,79 @@ def share(
     if as_json:
         typer.echo(json.dumps({**result, **_without_url(links)}, indent=2, default=str))
         return
-    typer.echo("Sharing saved.")
+    _echo_save_result(result)
     everyone_end = (result.get("group_ends") or {}).get("everyone") or {}
     _echo_share_rows(result)
     _echo_share_link(links)
     if everyone_end.get("ended") and "everyone" not in (result.get("group_ids") or []):
         ended_on = access_end.stamp_label(everyone_end.get("ends_at"), True).removeprefix("ended on ")
         typer.echo(f"The Everyone access ended on {ended_on}.")
+
+
+_DATA_WORDS = {
+    "will_see_data": "will see the data",
+    "needs_data_approval": "needs data approval",
+    "blocked": "data is blocked",
+    "not_possible": "no account with this email",
+    "no_shared_data": "no shared live data",
+}
+_BLOCKER_WORDS = {
+    "account": "the live-data service account is not available",
+    "owner": "the artifact's owner",
+    "everyone": "Everyone",
+    "public_link": "the public link",
+}
+_APPROVAL_STEP = (
+    "Ask an admin to add them to a group the live-data service account may serve, "
+    "or switch live data to per-reader (viewer) mode."
+)
+
+
+def _check_share(artifact_id: str, body: dict[str, Any], as_json: bool) -> None:
+    fields = {
+        k: v for k, v in body.items() if k in ("group_ids", "users", "levels", "group_ends_at", "remove_group_ids")
+    }
+    resp = api_post(f"/api/sharing/artifact/{artifact_id}/outcome", json=fields)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2, default=str))
+        return
+    typer.echo("Nothing was saved. If this sharing were saved:")
+    _echo_outcomes(result.get("people") or [], result.get("blockers") or [])
+    if result.get("refused") == "audience_exceeded":
+        typer.echo("The whole change would be refused: a group or Everyone is outside what the account may serve.")
+    elif result.get("refused") == "unknown_user":
+        typer.echo("The whole change would be refused: one email is not an active person's account.")
+    if any(
+        p.get("data") == "needs_data_approval" and p.get("disposition") == "skip" for p in result.get("people") or []
+    ):
+        typer.echo(f"Use --skip-uncovered to save the others. {_APPROVAL_STEP}")
+
+
+def _echo_outcomes(people: list[dict], blockers: list[dict]) -> None:
+    for person in people:
+        words = _DATA_WORDS.get(str(person.get("data")), str(person.get("data")))
+        if person.get("disposition") == "skip" and person.get("user_id"):
+            held = person.get("effective_level")
+            words += f"; keeps {_role_name(held)}" if held else "; not added"
+        typer.echo(f"  {person.get('email') or person.get('user_id')}  {words}")
+    if blockers:
+        names = [b.get("name") or _BLOCKER_WORDS.get(str(b.get("kind")), str(b.get("kind"))) for b in blockers]
+        typer.echo(f"The live data is blocked for everyone because of: {', '.join(names)}.")
+
+
+def _echo_save_result(result: dict) -> None:
+    outcomes = result.get("outcomes")
+    if outcomes is None:
+        typer.echo("Sharing saved.")
+        return
+    skipped = [p for p in outcomes if p.get("disposition") == "skip"]
+    typer.echo("Sharing saved." if not skipped else "Sharing saved in part. Not everyone was changed:")
+    _echo_outcomes(outcomes, result.get("blockers") or [])
+    if skipped:
+        typer.echo(_APPROVAL_STEP)
 
 
 def _role_name(level: str | None) -> str:

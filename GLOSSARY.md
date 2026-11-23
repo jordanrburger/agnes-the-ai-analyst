@@ -493,6 +493,10 @@ _Avoid_: bundle (a design system's file), index
 The owner's setting on a Composed artifact that refuses every new version whose design or behaviour Part differs from the locked ones, on every publish path, until the owner unlocks it. It does not freeze how the page looks: text and data can still change it.
 _Avoid_: freeze, final (a final artifact refuses every change)
 
+**Data approval**:
+What a named person still needs before they get an Artifact's live data when its Service account may not serve them; until then they are left out of the sharing that would add them. A group, Everyone or a public link the account may not serve is refused instead.
+_Avoid_: Data access, data permission
+
 **Static dataset**:
 A named JSON table stored as a Part of a Composed artifact version and embedded in its page, which charts and the page script read with `Agnes.dataset(name)`. Every reader of the artifact can read it, like its text. Not live data: it changes only with a new version.
 _Avoid_: query, live data, snapshot

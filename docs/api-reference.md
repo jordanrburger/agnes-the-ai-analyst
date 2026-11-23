@@ -9389,6 +9389,21 @@ Artifacts are never granted through `POST /api/admin/grants`
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
 - /api/sharing/{resource_type}/{resource_id}/declines/seen
+- /api/sharing/artifact/{artifact_id}/outcome — `POST` the same desired state as the PUT (at most 200 people): who would get the live data if it were saved. Nothing is written. Owner or admin; `404` for anyone else before any email is looked up; `429 rate_limited` past 30 checks a minute per person across artifacts. Returns `share_generation`, `shared_data`, `refused` (`audience_exceeded`, `unknown_user` or null: why the save would be refused as a whole), `people` (`email`, `user_id`, `disposition` `apply`/`skip`/`unchanged`, `data` `will_see_data`/`needs_data_approval`/`blocked`/`not_possible`/`no_shared_data`, `reason`, `requested_level`, `effective_level`) and `blockers` (`kind` `account`/`owner`/`group`/`everyone`/`public_link`/`person`, `id`, `name`: what stops the data for everyone). Covers the request and the saved link settings; advisory, the save checks again. Audited as `artifact.share.outcome_check` with counts only.
+
+  **`artifact` — partial save.** With `skip_uncovered: true` the PUT leaves out
+  every change that would give more access to a person the live-data account
+  may not serve (an added person, a raised role, a later or removed end, an end
+  reactivated, also combined with a lower role) and saves the rest in one
+  transaction. Such a person keeps the stored role and end. The response adds
+  `outcomes`, `not_added` (ids of people left out who hold no access),
+  `blockers` and the committed `share_generation`; send that as
+  `expected_share_generation` with the next save. When everyone named is left
+  out and nothing else changes, nothing is written and nobody is notified.
+  Groups, `everyone` and unknown emails still refuse the whole request.
+  Omitted or false: unchanged, one such person refuses everything. CLI
+  `agnes artifact share --skip-uncovered` and `--check`; MCP
+  `artifact_share(skip_uncovered=True)` and `artifact_share_check`.
 
   **`artifact` — sharing with people.** For `artifact` only, the PUT also takes
   `users: [{email, level}]`, the desired end state of the direct (per-person)
