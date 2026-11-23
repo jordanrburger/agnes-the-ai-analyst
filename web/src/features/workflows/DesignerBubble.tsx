@@ -61,11 +61,12 @@ const FRAME = 'tw:fixed tw:z-50 tw:flex tw:flex-col tw:justify-end tw:pointer-ev
 const PHONE_SIZE = 'tw:w-full tw:h-150'
 const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
 const DOCK =
-  'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-start tw:pb-4 tw:pointer-events-none'
+  'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-end tw:pb-4 tw:pointer-events-none'
 const SIDE = 'tw:shrink-0 tw:self-stretch'
 const SIDE_SURFACE = 'tw:fixed tw:z-20'
 const DEFAULT_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
 const SIDE_GAP = 16
+const PILL_CLEARANCE = 8
 
 export function dockHeight(layout: DockLayout): string {
   return layout.height === null ? DEFAULT_HEIGHT : `${layout.height}px`
@@ -236,6 +237,49 @@ export function DesignerBubble({
       for (const key of ['top', 'left', 'width', 'height']) surface.style.removeProperty(key)
     }
   }, [surfaceHeight, side, mounted, width])
+  const pillBox = useRef<HTMLDivElement>(null)
+  const pillDocked = docked && !open
+  useEffect(() => {
+    const pill = pillBox.current
+    const holder = pill?.parentElement
+    if (!pill || !holder || !pillDocked) return
+    let shift = 0
+    const place = () => {
+      const base = holder.getBoundingClientRect()
+      const left = base.left + pill.offsetLeft
+      const top = base.top + pill.offsetTop
+      const right = left + pill.offsetWidth
+      const bottom = top + pill.offsetHeight
+      let next = 0
+      for (const control of document.querySelectorAll('.react-flow__controls')) {
+        const r = control.getBoundingClientRect()
+        if (
+          r.width === 0 ||
+          r.left >= right ||
+          r.right <= left ||
+          r.top >= bottom ||
+          r.bottom <= top
+        )
+          continue
+        next = Math.max(next, Math.ceil(right - r.left) + PILL_CLEARANCE)
+      }
+      if (next === shift) return
+      shift = next
+      if (shift) pill.style.setProperty('transform', `translateX(-${shift}px)`)
+      else pill.style.removeProperty('transform')
+    }
+    place()
+    const watch = new ResizeObserver(place)
+    watch.observe(document.body)
+    window.addEventListener('scroll', place, { passive: true })
+    window.addEventListener('resize', place)
+    return () => {
+      watch.disconnect()
+      window.removeEventListener('scroll', place)
+      window.removeEventListener('resize', place)
+      pill.style.removeProperty('transform')
+    }
+  }, [pillDocked])
   const dragging = useRef(false)
   const current = () =>
     side
@@ -326,10 +370,9 @@ export function DesignerBubble({
               aria-valuenow={valueNow}
               className={
                 side
-                  ? 'tw:absolute tw:inset-y-0 tw:left-0 tw:z-10 tw:w-1.5'
-                  : 'tw:absolute tw:inset-x-0 tw:top-0 tw:z-10 tw:h-1.5'
+                  ? 'tw:absolute tw:inset-y-0 tw:left-0 tw:z-10 tw:w-1.5 tw:cursor-col-resize tw:touch-none'
+                  : 'tw:absolute tw:inset-x-0 tw:top-0 tw:z-10 tw:h-1.5 tw:cursor-ns-resize tw:touch-none'
               }
-              style={{ cursor: side ? 'col-resize' : 'row-resize', touchAction: 'none' }}
               onPointerDown={onHandleDown}
               onPointerMove={onHandleMove}
               onPointerUp={onHandleUp}
@@ -451,7 +494,10 @@ export function DesignerBubble({
         </section>
       )}
       {!open && (
-        <div className="tw:pointer-events-auto tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg">
+        <div
+          ref={pillBox}
+          className="tw:pointer-events-auto tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg tw:transition-transform tw:duration-150 tw:motion-reduce:transition-none"
+        >
           <Button
             ref={bubble}
             type="button"
