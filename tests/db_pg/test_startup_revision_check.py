@@ -926,14 +926,32 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     with pg_under_app.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision("0636_settings_change_withdrawn").module.upgrade()
-        conn.execute(sa.text("DROP INDEX ix_agent_settings_changes_session"))
         conn.execute(sa.text("UPDATE alembic_version SET version_num = '0635_settings_change_withdrawn'"))
+    withdrawal_objects_before = _settings_change_withdrawal_object_ids(pg_under_app)
 
     ensure_pg_at_head()
 
     inspector = sa.inspect(pg_under_app)
     assert {"reconcile_version", "agnes_release"} <= {c["name"] for c in inspector.get_columns("session_facets")}
-    assert "ix_agent_settings_changes_session" not in {
-        i["name"] for i in inspector.get_indexes("agent_settings_changes")
-    }
+    assert {"name": "ix_agent_settings_changes_session", "column_names": ["session_id", "created_at"]} in [
+        {"name": i["name"], "column_names": i["column_names"]} for i in inspector.get_indexes("agent_settings_changes")
+    ]
+    assert "'withdrawn'" in next(
+        c["sqltext"]
+        for c in inspector.get_check_constraints("agent_settings_changes")
+        if c["name"] == "ck_agent_settings_changes_status"
+    )
+    assert _settings_change_withdrawal_object_ids(pg_under_app) == withdrawal_objects_before
     assert _current_revision(pg_under_app) == script.get_current_head()
+
+
+def _settings_change_withdrawal_object_ids(engine):
+    import sqlalchemy as sa
+
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "SELECT (SELECT oid FROM pg_constraint WHERE conname = 'ck_agent_settings_changes_status'),"
+                " (SELECT oid FROM pg_class WHERE relname = 'ix_agent_settings_changes_session')"
+            )
+        ).one()
