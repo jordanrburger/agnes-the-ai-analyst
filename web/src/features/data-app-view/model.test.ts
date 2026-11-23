@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askFromFrame, frameOrigin, frameTarget, pinnableTabs, tabsOf } from './model'
+import { askFromFrame, currentScheme, frameOrigin, frameTarget, isReadyFromFrame, pinnableTabs, tabsOf } from './model'
 
 const pathApp = { url: '/apps/my-app/', slug: 'my-app', myRole: 'owner' }
 const subApp = { url: 'https://my-app.apps.example.test/', slug: 'my-app', myRole: 'viewer' }
@@ -77,5 +77,23 @@ describe('frameOrigin', () => {
   it('uses the app origin when isolated and the page origin otherwise', () => {
     expect(frameOrigin('https://app.example.com/x', 'https://agnes.example.com')).toBe('https://app.example.com')
     expect(frameOrigin('', 'https://agnes.example.com')).toBe('https://agnes.example.com')
+  })
+})
+
+describe('frame theme', () => {
+  it('follows the page theme and falls back to the system setting', () => {
+    const root = document.createElement('div')
+    expect(currentScheme(root, true)).toBe('dark')
+    expect(currentScheme(root, false)).toBe('light')
+    root.dataset.theme = 'light'
+    expect(currentScheme(root, true)).toBe('light')
+    root.dataset.theme = 'dark'
+    expect(currentScheme(root, false)).toBe('dark')
+  })
+
+  it('recognises the ready message', () => {
+    expect(isReadyFromFrame({ type: 'agnes:ready' })).toBe(true)
+    expect(isReadyFromFrame({ type: 'agnes:ask' })).toBe(false)
+    expect(isReadyFromFrame(null)).toBe(false)
   })
 })

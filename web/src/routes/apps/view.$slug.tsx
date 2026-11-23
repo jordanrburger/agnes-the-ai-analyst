@@ -16,10 +16,13 @@ import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { askAvailability } from '../../features/data-app-view/askModel'
 import {
   ROOT_TAB,
+  FRAME_THEME_TYPE,
   askFromFrame,
+  currentScheme,
   frameOrigin,
   frameTarget,
   isIsolatedOrigin,
+  isReadyFromFrame,
   pinnableTabs,
   tabsOf,
 } from '../../features/data-app-view/model'
@@ -118,17 +121,35 @@ function DataAppViewRoute() {
   })
   const appUrl = app?.url
   useEffect(() => {
-    if (!canAsk || !running || appUrl === undefined) return
+    if (!running || appUrl === undefined) return
     const origin = frameOrigin(appUrl, window.location.origin)
+    const sendTheme = (target: Window | null) => {
+      const scheme = currentScheme(
+        document.documentElement,
+        window.matchMedia('(prefers-color-scheme: dark)').matches,
+      )
+      target?.postMessage({ type: FRAME_THEME_TYPE, scheme }, origin)
+    }
+    const frameWindow = () =>
+      document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ?? null
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== origin) return
+      if (isReadyFromFrame(event.data)) {
+        sendTheme(event.source as Window | null)
+        return
+      }
       const question = askFromFrame(event.data)
-      if (question === null) return
+      if (question === null || !canAsk) return
       sendAsk.current(question)
       setPanel(ASK_PANEL)
     }
+    const watcher = new MutationObserver(() => sendTheme(frameWindow()))
+    watcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
+    return () => {
+      watcher.disconnect()
+      window.removeEventListener('message', onMessage)
+    }
   }, [canAsk, running, appUrl])
   const availability = askAvailability({
     accessStatus: access.data?.status,

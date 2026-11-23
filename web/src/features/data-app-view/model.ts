@@ -37,6 +37,20 @@ export function isIsolatedOrigin(url: string): boolean {
 
 export const FRAME_ASK_TYPE = 'agnes:ask'
 export const MAX_FRAME_ASK_CHARS = 4000
+export const FRAME_READY_TYPE = 'agnes:ready'
+export const FRAME_THEME_TYPE = 'agnes:theme'
+
+export type FrameScheme = 'light' | 'dark'
+
+export function currentScheme(root: HTMLElement, prefersDark: boolean): FrameScheme {
+  const set = root.dataset.theme
+  if (set === 'dark' || set === 'light') return set
+  return prefersDark ? 'dark' : 'light'
+}
+
+export function isReadyFromFrame(data: unknown): boolean {
+  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === FRAME_READY_TYPE
+}
 
 export function frameOrigin(url: string, pageOrigin: string): string {
   return isIsolatedOrigin(url) ? new URL(url).origin : pageOrigin

@@ -5,3 +5,8 @@
   bar at the bottom. The page accepts the message only from the framed app's own
   address and only when the bar is available. See
   [Ask Agnes about an app](/documentation/data-apps).
+
+### Changed
+- **A framed app follows the light or dark theme.** The page tells an app opened
+  with **Open in Agnes** which theme is on, and again when it changes, and the
+  app fills the space above the Ask bar instead of leaving a gap.
