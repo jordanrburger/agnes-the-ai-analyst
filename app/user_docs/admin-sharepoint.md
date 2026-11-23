@@ -134,6 +134,29 @@ Under *Document*, share each SharePoint collection with *Everyone* to mean
 Also note that an admin in the web chat sees only what SharePoint allows
 them, while the browser pages still show an admin everything.
 
+## What must be in place for SharePoint permissions to apply
+
+Taking over SharePoint's own permissions, so that people see in {{ brand }}
+what they can open in SharePoint, is the *Document* read model. {{ brand }}
+only reads the permissions; it never changes them in SharePoint. All of the
+following must hold, and a missing item hides documents instead of exposing
+them.
+
+| # | What | Why | Set up or check |
+|---|---|---|---|
+| 1 | **Postgres app-state database** | SharePoint permissions and memberships are stored there. On any other backend, saving the *Document* model is refused with `requires_postgres_backend`. | Ask whoever runs the instance. |
+| 2 | **Read model set to *Document*** | The default *Collection* model reads permissions but does not use them. | **How SharePoint access is decided** in [Instance settings](/admin/server-config) → Privacy. |
+| 3 | **An app with a certificate and read access** | Reading permissions and group members. Needs Microsoft Graph `Sites.Selected` and SharePoint `Sites.Selected` (site role `read`), `User.Read.All`, and `GroupMember.Read.All` for group changes within minutes. | [What to ask your IT for](#what-to-ask-your-it-for); `agnes admin sharepoint access consent-check <connection-id>`. |
+| 4 | **Microsoft sign-in, and every reader signed in once** | A person is matched to SharePoint through their linked Microsoft account. Someone who has not signed in with Microsoft, or signs in another way, reads no SharePoint document. | Set up Microsoft sign-in for the same tenant; ask each person to sign in once. |
+| 5 | **A permission walk of every connection** | It loads who may open each folder and file. A library that was never walked is hidden from everyone. Nothing is walked until you start it. | `agnes admin sharepoint access walk <connection-id>`, or *Read permissions now* on the connection's card. |
+| 6 | **Change notifications** | They make permission and group changes arrive within about a minute or two. They need a public HTTPS address for the instance, and the connection's webhook secret and subscriptions. Without them, changes still arrive, but only with a 5-minute check. | [Keeping it current](#keeping-it-current); `agnes admin sharepoint access status <connection-id>`. |
+| 7 | **The collection shared with *Everyone*** | A person must also be allowed to read the collection. *Everyone* means "SharePoint decides"; a narrower group limits it further. | **Edit sharing** on the source card. |
+
+`agnes admin sharepoint access status <connection-id>` shows for each library
+whether it is ready, how many people have no usable membership snapshot, and
+the state of change tracking. How each change travels, and what hides a document,
+is in [SharePoint document permissions](#sharepoint-document-permissions).
+
 ## Connect step by step
 
 1. **Turn it on.** In [Instance settings](/admin/server-config), turn on
