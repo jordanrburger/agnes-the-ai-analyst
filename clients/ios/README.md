@@ -24,7 +24,7 @@ instance at `/documentation/iphone-app`.
 
 ## Build
 
-Requirements: Xcode 16 or later (Xcode 27 or later to upload to TestFlight) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+Requirements: Xcode 16 to 26, or Xcode 27.1 or later (27 or later to upload to TestFlight), and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 **2.46.0** (the version CI installs, pinned by checksum in
 `.github/workflows/ios-app.yml`; `project.yml` refuses older versions).
 
@@ -163,7 +163,17 @@ is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
 no network) and its SVG goes through the same sanitizer. Flint charts are
 drawn natively with Swift Charts.
 
-The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
+The signed-in screen is `MainTabView`: one `NavigationStack` per tab. In a
+regular-width window (the open iPhone Duo, a large iPhone in landscape) Needs
+you, Agents and Artifacts show their list beside that stack:
+`ListDetailView` keeps one `NavigationStack` with the same path and the same
+pushed screens in both widths and only moves the list between the stack's root
+and its own column, so a fold never recreates an open conversation.
+`NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
+from a screen pushed inside the detail column. The column split follows the
+division the system reserves at the hinge (`reservedRegions(kind: .division)`,
+iOS 27.1). `TranscriptPlace` remembers where the transcript was and restores it
+after a width change. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
@@ -188,7 +198,8 @@ registration, badge counts, teardown, 401) carries its own account and
 credential generation instead: a `401` expires only the account whose token got
 it, and nothing of an old credential touches a new sign-in of the same server.
 The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
-path of `AgentRoute` (agent slug, name, optional topic id) with
+path of `ScreenRoute` (an `AgentRoute`, agent slug, name and optional topic
+id, or an `ArtifactRoute`) with
 `AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
 notifications hook in there: one `PushRegistrar` owns the permission and the
 device token for the whole app and keeps one registration and binding per

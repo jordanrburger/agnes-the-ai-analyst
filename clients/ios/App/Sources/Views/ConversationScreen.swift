@@ -150,14 +150,17 @@ struct ConversationScreen: View {
       let mainID = try await api.ensureConversation(agentSlug: route.slug)
       mainSessionID = mainID
       await refreshTopics()
+      guard !Task.isCancelled else { return }
       if model == nil {
         select(sessionID: route.threadID ?? mainID)
       }
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
     } catch let apiError as APIError {
+      guard !Task.isCancelled else { return }
       error = apiError.userMessage
     } catch {
+      guard !Task.isCancelled else { return }
       self.error = APIError.transport(error.localizedDescription).userMessage
     }
   }

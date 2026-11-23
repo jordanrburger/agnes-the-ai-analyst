@@ -24,6 +24,12 @@ when you are away from your computer. It does a few things well:
 - lists the artifacts you can open and shows them in the app, read only;
 - lists the apps you can open and opens them in Safari.
 
+On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
+**Agents** and **Artifacts** show their list beside the conversation or the
+artifact you chose. Opening or closing the iPhone Duo keeps what you were
+doing: the conversation, the message you were typing, an answer being written
+and the artifact you were reading.
+
 Everything else - your Library, editing or sharing artifacts, managing apps,
 team channels, the rest of your Inbox and settings - stays on the web. It
 needs iOS 17 or later.

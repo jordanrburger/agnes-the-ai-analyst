@@ -14,6 +14,8 @@ struct ConversationView: View {
   @State private var atBottom = true
   @State private var sentinelY: CGFloat = 0
   @State private var viewportHeight: CGFloat = 0
+  @State private var place = TranscriptPlace()
+  @State private var restoring: TranscriptPlace.Target?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -28,6 +30,7 @@ struct ConversationView: View {
             Button(PhoneText.retry) { model.retry() }
               .font(.footnote.weight(.semibold))
           }
+          .readableWidth()
           .padding(.horizontal, 16)
           .padding(.vertical, 8)
           .background(Paper.dangerBackground)
@@ -51,11 +54,18 @@ struct ConversationView: View {
               }
               .font(.footnote)
               .padding(.vertical, 6)
-              .onAppear { Task { await loadEarlier(proxy: proxy) } }
+              .onAppear {
+                guard restoring == nil else { return }
+                Task { await loadEarlier(proxy: proxy) }
+              }
             }
             ForEach(ToolSteps.blocks(from: model.items)) { block in
               TranscriptBlockView(block: block, model: model)
                 .id(block.id)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.scrollSpace)) } action: {
+                  place.record(block.id, $0)
+                }
+                .onDisappear { place.record(block.id, nil) }
             }
             if let turnNotice = model.turnNotice {
               Text(turnNotice)
@@ -64,6 +74,7 @@ struct ConversationView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Paper.warnBackground))
+                .readableWidth()
             }
             if model.awaitsOutput || (model.turnRunning && model.activity != nil) {
               HStack(spacing: 8) {
@@ -73,6 +84,7 @@ struct ConversationView: View {
                   .foregroundStyle(Paper.textMuted)
               }
               .accessibilityElement(children: .combine)
+              .readableWidth()
             }
             Color.clear
               .frame(height: 1)
@@ -95,12 +107,15 @@ struct ConversationView: View {
                 viewportHeight = height
                 updateAtBottom()
               }
+              .onChange(of: geometry.size.width) { old, _ in
+                if old > 0 { Task { await keepPlace(proxy: proxy) } }
+              }
           })
         .onPreferenceChange(BottomEdgeKey.self) { value in
           sentinelY = value
           updateAtBottom()
         }
-        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(restoring == nil ? .bottom : nil)
         .scrollDismissesKeyboard(.interactively)
         .overlay {
           if !model.loaded, model.loadError == nil { ProgressView() }
@@ -124,6 +139,7 @@ struct ConversationView: View {
       }
       if !model.conversationArtifacts.isEmpty {
         ConversationArtifactsStrip(artifacts: model.conversationArtifacts)
+          .readableWidth()
           .background(Paper.surfaceMuted)
       }
       ComposerView(model: model, focused: $composerFocused)
@@ -154,9 +170,42 @@ struct ConversationView: View {
   private static let bottomSlack: CGFloat = 24
 
   private func updateAtBottom() {
+    guard restoring == nil else { return }
     let value = viewportHeight > 0 && sentinelY <= viewportHeight + Self.bottomSlack
     if value != atBottom { atBottom = value }
+    place.record(atBottom: value, height: viewportHeight)
     model.setNewestVisible(value)
+  }
+
+  private func keepPlace(proxy: ScrollViewProxy) async {
+    guard let target = place.hold() else { return }
+    restoring = target
+    if target == .bottom { atBottom = true }
+    for pass in 0..<10 {
+      try? await Task.sleep(for: .milliseconds(100))
+      if pass == 0, let first = ToolSteps.blocks(from: model.items).first?.id {
+        proxy.scrollTo(first, anchor: .top)
+        continue
+      }
+      switch target {
+      case .bottom:
+        if pass < 6, let last = ToolSteps.blocks(from: model.items).last?.id {
+          proxy.scrollTo(last, anchor: .bottom)
+        } else {
+          proxy.scrollTo(Self.bottomID, anchor: .bottom)
+        }
+      case .block(let id, let fraction):
+        proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: fraction))
+      }
+    }
+    restoring = nil
+    if target == .bottom {
+      proxy.scrollTo(Self.bottomID, anchor: .bottom)
+      place.record(atBottom: true, height: viewportHeight)
+    } else {
+      updateAtBottom()
+    }
+    place.release()
   }
 
   private var tailKey: String {
@@ -169,6 +218,73 @@ struct ConversationView: View {
     guard !model.loadingEarlier, model.nextCursor != nil else { return }
     await model.loadEarlier()
     if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+  }
+}
+
+@MainActor
+final class TranscriptPlace {
+  enum Target: Equatable {
+    case bottom
+    case block(String, fraction: CGFloat)
+  }
+
+  private var frames: [String: CGRect] = [:]
+  private var lastAtBottom = Date()
+  private var atBottom = true
+  private var height: CGFloat = 0
+  private var settled: Target? = .bottom
+  private var held = false
+  private var settling: Task<Void, Never>?
+
+  func record(_ id: String, _ frame: CGRect?) {
+    frames[id] = frame
+    settleSoon()
+  }
+
+  func record(atBottom: Bool, height: CGFloat) {
+    if atBottom || self.atBottom { lastAtBottom = Date() }
+    self.atBottom = atBottom
+    self.height = height
+    settleSoon()
+  }
+
+  func hold() -> Target? {
+    guard !held, let settled else { return nil }
+    held = true
+    settling?.cancel()
+    settling = nil
+    return settled
+  }
+
+  func release() {
+    held = false
+    settleSoon()
+  }
+
+  static func target(frames: [String: CGRect], atBottom: Bool, height: CGFloat) -> Target? {
+    if atBottom { return .bottom }
+    let shown = frames.filter { $0.value.maxY > 0 && $0.value.minY < height }
+    guard
+      let top = shown.max(by: { overlap($0.value, height) < overlap($1.value, height) })
+    else { return nil }
+    let room = height - top.value.height
+    guard abs(room) > 1 else { return .block(top.key, fraction: 0) }
+    return .block(top.key, fraction: min(max(top.value.minY / room, 0), 1))
+  }
+
+  private static func overlap(_ frame: CGRect, _ height: CGFloat) -> CGFloat {
+    min(frame.maxY, height) - max(frame.minY, 0)
+  }
+
+  private func settleSoon() {
+    guard !held, settling == nil else { return }
+    settling = Task {
+      try? await Task.sleep(for: .milliseconds(250))
+      guard !Task.isCancelled else { return }
+      settling = nil
+      let following = atBottom || Date().timeIntervalSince(lastAtBottom) < 1
+      settled = Self.target(frames: frames, atBottom: following, height: height)
+    }
   }
 }
 
@@ -227,6 +343,7 @@ struct ReadOnlyNotice: View {
         EmptyView()
       }
     }
+    .readableWidth()
     .padding(.horizontal, 16)
     .padding(.vertical, 8)
     .background(Paper.warnBackground)
@@ -249,6 +366,7 @@ struct ConnectionBanner: View {
             .font(.footnote.weight(.semibold))
         }
       }
+      .readableWidth()
       .padding(.horizontal, 16)
       .padding(.vertical, 8)
       .background(content.background)
@@ -311,6 +429,7 @@ struct ComposerView: View {
         }
       }
     }
+    .readableWidth()
     .padding(.horizontal, 12)
     .padding(.vertical, 8)
     .background(Paper.surfaceMuted)

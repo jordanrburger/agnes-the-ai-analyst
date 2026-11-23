@@ -60,10 +60,14 @@ struct AgentListView: View {
   @State private var model = AgentListModel()
   @State private var confirmingSignOut = false
   @State private var signingOut = false
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     @Bindable var app = app
-    NavigationStack(path: $app.path) {
+    ListDetailView(
+      path: $app.path, emptyText: PhoneText.pickAgent,
+      emptySymbol: "bubble.left.and.bubble.right"
+    ) {
       List {
         if let error = model.error {
           Section {
@@ -77,12 +81,14 @@ struct AgentListView: View {
             .foregroundStyle(Paper.textMuted)
         }
         ForEach(model.rows) { row in
-          NavigationLink(value: AgentRoute(slug: row.agent.slug, name: row.agent.name)) {
+          ListDetailRow(selected: app.path.first?.agentSlug == row.agent.slug) {
+            open(row)
+          } label: {
             AgentRowView(row: row)
           }
-          .listRowBackground(Paper.surface)
         }
       }
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .overlay {
@@ -95,23 +101,30 @@ struct AgentListView: View {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
       .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
-      .navigationDestination(for: AgentRoute.self) { route in
-        if let api = app.api {
-          ConversationScreen(route: route, api: api) { sessionID, seq in
+    } detail: { route in
+      if let api = app.api {
+        switch route {
+        case .agent(let agent):
+          ConversationScreen(route: agent, api: api) { sessionID, seq in
             model.markRead(sessionID: sessionID, seq: seq)
           }
-        }
-      }
-      .navigationDestination(for: ArtifactRoute.self) { route in
-        if let api = app.api {
-          ArtifactScreen(route: route, api: api)
+        case .artifact(let artifact):
+          ArtifactScreen(route: artifact, api: api)
         }
       }
     }
-    .environment(\.pushArtifact) { route in app.path.append(route) }
+    .environment(\.pushArtifact) { route in app.path.append(.artifact(route)) }
     .tint(Paper.action)
-    .onChange(of: app.path) { _, path in
-      if path.isEmpty { Task { await reload() } }
+    .onChange(of: app.path.first) { _, first in
+      if first == nil || sizeClass == .regular { Task { await reload() } }
+    }
+  }
+
+  private func open(_ row: AgentRow) {
+    if case .agent(let shown) = app.path.first, shown.slug == row.agent.slug {
+      app.path = Array(app.path.prefix(1))
+    } else {
+      app.path = [.agent(AgentRoute(slug: row.agent.slug, name: row.agent.name))]
     }
   }
 
