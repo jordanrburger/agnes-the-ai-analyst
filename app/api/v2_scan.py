@@ -296,9 +296,9 @@ def _materialize_remote_select(
         )
         if written is not spool:
             raise RuntimeError("remote select returned without writing the scan spool")
-    if job_info is not None and policy_info.get("policied_table_ids"):
-        job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-    return spool
+        if job_info is not None and policy_info.get("policied_table_ids"):
+            job_info["policied_table_ids"] = policy_info["policied_table_ids"]
+        return spool
 
 
 def _estimate_remote_select(conn, user, sql: str, *, bq: BqAccess):
@@ -1064,7 +1064,7 @@ def run_scan(
             conn, user, _build_policied_remote_sql(row, req, safe_where), bq=bq, quota=quota, job_info=job_info
         )
 
-    with _owned_spool() as spool, quota.acquire(user=user_id):
+    with quota.acquire(user=user_id), _owned_spool() as spool:
         if _executes_on_databricks(row):
             from connectors.databricks.remote import DatabricksRemoteError, execute_scan_to_arrow
 
