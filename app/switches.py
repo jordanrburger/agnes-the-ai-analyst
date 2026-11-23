@@ -639,6 +639,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="chat_schedule_browser_timezone",
         purpose="rollout",
+        issue=8035,
         introduced="2026-11-23",
         config_keys=("features", "chat_schedule_browser_timezone"),
         env_var="",
