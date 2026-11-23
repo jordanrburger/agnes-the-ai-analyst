@@ -1068,7 +1068,7 @@ async def _create_agent_response_impl(
                     raise _run_record_unavailable(exc.code) from None
                 refused = exc
             except ComputerStartFailed as exc:
-                _abandon_run(run_id, exc.code, str(exc))
+                await asyncio.to_thread(_abandon_run, run_id, exc.code, str(exc))
                 raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))

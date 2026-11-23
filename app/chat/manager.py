@@ -8027,7 +8027,11 @@ class ChatManager:
         def record() -> None:
             from src.repositories import users_repo
 
-            user = users_repo().get_by_email(session.user_email)
+            try:
+                user = users_repo().get_by_email(session.user_email)
+            except Exception:
+                logger.warning("could not resolve the audit actor for computer.start_failed", exc_info=True)
+                user = None
             log_safe(
                 user_id=user["id"] if user else session.user_email,
                 action="computer.start_failed",
