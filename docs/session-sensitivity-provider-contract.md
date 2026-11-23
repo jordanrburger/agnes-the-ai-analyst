@@ -40,8 +40,9 @@ same contract inside Agnes.
 | Bearer token | the vault row `session_analysis/sensitivity/provider_token`, written with `agnes admin sensitivity-key set` (`PUT /api/admin/session-analysis/sensitivity/provider-key`) |
 | Host allowed to receive session text | the provider's host must be on the LLM egress allowlist, `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (the same list that gates `ai.base_url`); an empty list refuses every host |
 
-All of it is read when a rating run starts, so a change applies from the
-next run without a restart. The feature itself needs the `session_analysis` and
+The `session_analysis.sensitivity` settings are read when a rating run
+starts, so a change applies from the next run without a restart. The bearer
+token and the allowlist are read for each request. The feature itself needs the `session_analysis` and
 `session_sensitivity` switches on and the Postgres app-state backend.
 
 ## The request
