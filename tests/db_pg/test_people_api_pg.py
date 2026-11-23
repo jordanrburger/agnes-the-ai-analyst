@@ -2475,9 +2475,26 @@ class TestAbsences:
             {"email": "petra@test.com", "start_date": day(20), "end_date": day(22)},
             {"email": "petra@test.com", "start_date": day(23), "end_date": day(25)},
             {"email": "analyst@test.com", "start_date": day(40), "end_date": day(41)},
+            {"email": "analyst@test.com", "start_date": day(60), "end_date": day(60)},
+            {"email": "analyst@test.com", "start_date": day(61), "end_date": day(61), "start_half_day": True},
+            {"email": "analyst@test.com", "start_date": day(61), "end_date": day(62)},
+            *(
+                {"email": "admin@test.com", "start_date": day(first), "end_date": day(first + 29)}
+                for first in (100, 130, 160, 190)
+            ),
         ]
         assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
         viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        wide = client.get(
+            "/api/directory/people", params={"away_from": day(55), "away_to": day(140)}, headers=viewer
+        ).json()
+        stretches = {row["key"]: row["absences"] for row in wide["data"]}
+        assert stretches["analyst@test.com"] == [
+            {"start_date": day(60), "end_date": day(62), "start_half_day": False, "end_half_day": False}
+        ]
+        assert stretches["admin@test.com"] == [
+            {"start_date": day(100), "end_date": day(219), "start_half_day": False, "end_half_day": False}
+        ]
         week = {"away_from": day(18), "away_to": day(30)}
         everyone = client.get("/api/directory/people", params=week, headers=viewer).json()
         absences = {row["key"]: row["absences"] for row in everyone["data"]}

@@ -252,7 +252,7 @@ class PeopleSearchRow(BaseModel):
     away: AwayOut | None = Field(default=None, description=AWAY_DESCRIPTION + " Null on an agent row.")
     absences: list[AbsenceOut] | None = Field(
         default=None,
-        description="With `away_from` and `away_to`, the person's approved absences that overlap that range, overlapping and back-to-back ones joined; an empty list when they have none. Null without a range and on an agent row.",
+        description="With `away_from` and `away_to`, the person's approved absences that overlap that range, overlapping and back-to-back ones joined, earliest first and at most 50; an empty list when they have none. Null without a range and on an agent row.",
     )
 
 
@@ -265,7 +265,10 @@ class PeopleViewCounts(BaseModel):
     coverage: int | None = Field(
         default=None, description="Only counted while `view=coverage`; null in every other view."
     )
-    away: int = Field(default=0, description="People who are away today.")
+    away: int = Field(
+        default=0,
+        description="People who are away today; with `away_from` and `away_to`, people away at any time in that range.",
+    )
 
 
 class PeopleSearchResponse(BaseModel):

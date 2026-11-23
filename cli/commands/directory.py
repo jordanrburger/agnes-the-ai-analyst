@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -32,6 +32,20 @@ def _require_away_range_support() -> None:
             err=True,
         )
         raise typer.Exit(1)
+
+
+def _away_range(away_from: str | None, away_to: str | None) -> tuple[str, str]:
+    bounds = []
+    for value in (away_from, away_to):
+        try:
+            bounds.append(date.fromisoformat((value or "").strip()).isoformat())
+        except ValueError:
+            typer.echo(
+                "Error: give both --from and --to as dates, for example --from 2026-11-23 --to 2026-11-29", err=True
+            )
+            raise typer.Exit(2) from None
+    _require_away_range_support()
+    return bounds[0], bounds[1]
 
 
 def _absence_line(absence: dict) -> str:
@@ -279,13 +293,8 @@ def search(
         params["unit"] = unit_path
     if agents:
         params["include_agents"] = "true"
-    if bool(away_from) != bool(away_to):
-        typer.echo("Error: give both --from and --to, for example --from 2026-11-23 --to 2026-11-29", err=True)
-        raise typer.Exit(2)
-    if away_from and away_to:
-        _require_away_range_support()
-        params["away_from"] = away_from
-        params["away_to"] = away_to
+    if away_from is not None or away_to is not None:
+        params["away_from"], params["away_to"] = _away_range(away_from, away_to)
     resp = api_get("/api/directory/people", params=params)
     if resp.status_code != 200:
         _fail(resp)

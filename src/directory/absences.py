@@ -11,6 +11,7 @@ from src.user_identity import normalize_email
 JOIN_LOOKBACK_DAYS = 30
 UPCOMING_DAYS = 14
 RANGE_DAYS_MAX = 366
+ABSENCES_SHOWN_MAX = 50
 UNMATCHED_SHOWN = 100
 APPROVED = "approved"
 
@@ -88,7 +89,7 @@ def _adjoins(last: Period, nxt: Period) -> bool:
 
 def merged(periods: Iterable[Period]) -> list[Period]:
     out: list[Period] = []
-    for period in sorted(periods, key=lambda p: (p.start_date, p.end_date)):
+    for period in sorted(periods, key=lambda p: (p.start_date, p.start_half_day, p.end_date)):
         last = out[-1] if out else None
         if last is None or not _adjoins(last, period):
             out.append(period)
@@ -124,18 +125,49 @@ def away_view(periods: Iterable[Period], on: date) -> dict[str, Any] | None:
     return _shown(upcoming[0], now=False) if upcoming else None
 
 
+def _stretches(wanted: list[str] | None, first: date, last: date | None) -> dict[str, list[Period]]:
+    margin = timedelta(days=JOIN_LOOKBACK_DAYS)
+    lo, hi = first - margin, None if last is None else last + margin
+    repo = directory_absences_repo()
+    joined: dict[str, list[Period]] = {}
+    emails = wanted
+    while True:
+        found = repo.periods(lo, emails, until=hi)
+        earliest: date | None = None
+        latest: date | None = None
+        again: set[str] = set()
+        for email, rows in found.items():
+            joined[email] = merged(Period(*row) for row in rows)
+            for period in joined[email]:
+                if period.end_date < first or (last is not None and period.start_date > last):
+                    continue
+                if period.start_date <= lo:
+                    earliest = min(earliest or period.start_date, period.start_date)
+                    again.add(email)
+                if hi is not None and period.end_date >= hi:
+                    latest = max(latest or period.end_date, period.end_date)
+                    again.add(email)
+        if not again:
+            return joined
+        if earliest is not None:
+            lo = earliest - margin
+        if latest is not None:
+            hi = latest + margin
+        emails = sorted(again)
+
+
 def away_by_email(emails: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
     on = today()
     wanted = None if emails is None else sorted({normalize_email(e) for e in emails if e})
     if wanted == []:
         return {}
     try:
-        found = directory_absences_repo().periods(on - timedelta(days=JOIN_LOOKBACK_DAYS), wanted)
+        found = _stretches(wanted, on, None)
     except RequiresPostgresBackend:
         return {}
     shown: dict[str, dict[str, Any]] = {}
     for email, periods in found.items():
-        view = away_view([Period(*p) for p in periods], on)
+        view = away_view(periods, on)
         if view is not None:
             shown[email] = view
     return shown
@@ -149,9 +181,8 @@ def absences_between(emails: Iterable[str], start: date, end: date) -> dict[str,
     wanted = sorted({normalize_email(e) for e in emails if e})
     if not wanted:
         return {}
-    margin = timedelta(days=JOIN_LOOKBACK_DAYS)
     try:
-        found = directory_absences_repo().periods(start - margin, wanted, until=end + margin)
+        found = _stretches(wanted, start, end)
     except RequiresPostgresBackend:
         return {}
     shown: dict[str, list[dict[str, Any]]] = {}
@@ -163,9 +194,9 @@ def absences_between(emails: Iterable[str], start: date, end: date) -> dict[str,
                 "start_half_day": p.start_half_day,
                 "end_half_day": p.end_half_day,
             }
-            for p in merged(Period(*row) for row in periods)
+            for p in periods
             if p.start_date <= end and p.end_date >= start
         ]
         if overlapping:
-            shown[email] = overlapping
+            shown[email] = overlapping[:ABSENCES_SHOWN_MAX]
     return shown
