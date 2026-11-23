@@ -396,6 +396,26 @@ Two things invalidate the whole cache, not just one conversation:
   deliberate prompt change: every existing row becomes stale project-wide
   the moment you do, and reprocessing the backlog costs real LLM money.
 
+### Verdict provenance
+
+Every write that sets a verdict — a fresh extraction (both corpora and the
+admin re-run) and the late-feedback sweep — also stamps two columns, so a change in the success rate can be told apart from a
+change in the rules that produced it:
+
+- `reconcile_version` — `RECONCILE_VERSION` in
+  `src/session_analysis/reconcile.py`. Bump it in the same change whenever the
+  reconcile ladder decides differently: a rule added, removed or reordered, or a
+  threshold or mapping changed. It does not invalidate the cache; rows keep the
+  version that decided them until they are next written.
+- `agnes_release` — the running package version (`app.version.APP_VERSION`,
+  the same build-stamped version the image advertises).
+
+Both are stamped in `SessionFacetsPgRepository` on `upsert` and
+`update_reconciliation`, and travel with the verdict when `upsert` keeps a
+stored verdict. The correct-refusal pass (`mark_correct_refusal`) adds a label
+and leaves the verdict alone, so it leaves both columns as they are. Rows written before the columns existed
+(migration `0635`) hold NULL; they are not backfilled.
+
 ## Probe and test conversations
 
 Some conversations are not work: a connectivity check ("are you there"), an
@@ -1360,7 +1380,8 @@ Four details worth knowing:
   orders below every timestamp: no feedback seen, an analyst-corpus row, or a
   row predating the column.
 
-  Only the six verdict columns (and that stamp) are held back. A
+  Only the six verdict columns (and the stamps that describe them:
+  `feedback_seen_at`, `reconcile_version`, `agnes_release`) are held back. A
   stale-feedback extraction may still carry a genuinely newer transcript, and
   those facets land either way. A prompt-version bump rewrites everything.
 
