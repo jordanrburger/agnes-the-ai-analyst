@@ -1629,8 +1629,8 @@ that metric's numbers when someone opens a report (**Refresh when a reader opens
 a report** on the metric's page). The owner or an admin of a certified query
 can do the same on the certified query's page. Only numbers from approved
 metrics and from certified queries that are due are refreshed, a certified query
-only while its certification is current and its daily check is healthy, and
-never numbers from your own SQL.
+only while its certification is current and its daily check is healthy, or once
+after it was certified again, and never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -1659,11 +1659,18 @@ read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
 A query can also name a certified query by its slug, with fixed parameters.
-It needs a current certification to publish. A certified query that reads
-inputs from MCP tools cannot be used in an artifact yet: publishing it answers
-`certified_query_inputs_not_supported`, so use a certified query without
-inputs. Its number is marked
+It needs a current certification to publish. After that the report follows the
+query: when the query is changed and certified again, the report shows the new
+version at its next refresh, and nobody has to publish again. Until the new
+version has run, or while the changed query is not certified yet, its numbers
+are hidden, and so are they when the parameters stored in the report no longer
+fit (the error names the parameter). Its number is marked
 *verified* only while that certification stands and its daily check passes.
+When your admin has turned on MCP inputs for certified queries, a query that
+reads inputs from MCP tools works in a report that uses each reader's own
+access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
+who is not signed in to the source sees a link to connect instead of numbers.
+Such a query cannot be used with shared data.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 

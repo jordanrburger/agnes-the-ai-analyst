@@ -9,9 +9,11 @@ import sqlalchemy as sa
 
 from src.artifacts.errors import ArtifactError
 from src.semantic import certified_query as binder
+from src.semantic import certified_query_inputs as query_inputs
 from tests.artifacts.test_live_data import _artifact
 from tests.metric_governance_helpers import enable_metric_governance
 from tests.artifacts.test_verified_numbers import (  # noqa: F401
+    VIEWER,
     Emails,
     FakeAccess,
     FakeAudience,
@@ -87,7 +89,25 @@ def certified(pg_engine, repos, catalog, sync_states, monkeypatch):
                 {"id": certification["id"], "at": datetime.now(UTC) - age, "status": status},
             )
 
-    return {"repo": repo, "query": query, "certify": certify, "check": check}
+    def change(sql: str, parameters: list[dict] = PARAMETERS, inputs: list[dict] | None = None) -> None:
+        stored = query_inputs.stored(query_inputs.normalize_inputs(inputs))
+        specs = binder.normalize_parameters(parameters)
+        snapshot = binder.definition_snapshot(binder.parse_template(sql).canonical_sql(), specs, None, stored)
+        fields = {"sql": sql, "parameters": parameters, "inputs": stored, "definition": snapshot}
+        query.update(repo.update(query["id"], **fields, definition_hash=binder.hash_snapshot(snapshot)))
+
+    def recertify(sql: str, parameters: list[dict] = PARAMETERS, inputs: list[dict] | None = None) -> dict:
+        change(sql, parameters, inputs)
+        return certify()
+
+    return {
+        "repo": repo,
+        "query": query,
+        "certify": certify,
+        "check": check,
+        "change": change,
+        "recertify": recertify,
+    }
 
 
 def _verification(svc, repos, live):
@@ -180,9 +200,7 @@ def test_a_moved_check_time_shows_the_catch_up_sweep_as_due_now(svc, repos, cert
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.safe_dump({"certified_queries": {"check_time": "04:15"}}))
-    (state / "scheduler_last_run.json").write_text(
-        json.dumps({"certified-queries-check": "2026-10-12T02:30:00+00:00"})
-    )
+    (state / "scheduler_last_run.json").write_text(json.dumps({"certified-queries-check": "2026-10-12T02:30:00+00:00"}))
     reset_cache()
 
     now = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
@@ -229,7 +247,6 @@ def test_a_certified_entry_over_two_tables_is_due_when_only_the_second_resyncs(c
     import time
 
     from src.artifacts import certified_entries
-    from src.artifacts.queries import Query
 
     parquet = tmp_path / "extracts" / "local" / "data" / "orders.parquet"
     parquet.write_bytes(b"PAR1")
@@ -238,14 +255,7 @@ def test_a_certified_entry_over_two_tables_is_due_when_only_the_second_resyncs(c
     first = datetime.now(UTC) - timedelta(minutes=5)
     sync_states.states["subs_tbl"]["last_sync"] = first
     sync_states.states["orders_tbl"] = {"hash": "h2", "last_sync": first, "key_kind": "id"}
-    query = Query(
-        name="big",
-        sql="",
-        description=None,
-        max_rows=None,
-        certified={"slug": SLUG, "params": {}},
-        pin={"tables": ["subs_tbl", "orders_tbl"]},
-    )
+    tables = ["subs_tbl", "orders_tbl"]
     stored = {
         "evidence": {
             "kind": "certified_query",
@@ -257,8 +267,172 @@ def test_a_certified_entry_over_two_tables_is_due_when_only_the_second_resyncs(c
     }
     now = datetime.now(UTC)
 
-    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is False
+    assert certified_entries._source_is_newer_than_result(tables, now, stored, catalog.rows) is False
     sync_states.states["orders_tbl"]["last_sync"] = first + timedelta(minutes=2)
-    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is True
+    assert certified_entries._source_is_newer_than_result(tables, now, stored, catalog.rows) is True
     catalog.rows[1]["query_mode"] = "remote"
-    assert certified_entries._source_is_newer_than_result(query, now, stored, catalog.rows) is False
+    assert certified_entries._source_is_newer_than_result(tables, now, stored, catalog.rows) is False
+
+
+NEW_SQL = "SELECT SUM(amount) AS total, COUNT(*) AS orders FROM orders WHERE amount > $n"
+BOUND_NEW_SQL = NEW_SQL.replace("$n", "3")
+
+
+@pytest.fixture
+def two_tables(live, catalog):
+    catalog.rows.append({"id": "orders_tbl", "name": "orders", "query_mode": "local"})
+    live._dependency_resolver = lambda sql: ["orders_tbl"] if "FROM orders" in sql else ["subs_tbl"]
+
+
+def test_a_shared_entry_follows_a_new_certification_and_never_shows_the_old_rows_as_new(
+    svc, repos, certified, live, runner, access, two_tables, monkeypatch
+):
+    first = certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.snapshot(pub, "big")["rows"] == [[1]]
+
+    certified["change"](NEW_SQL)
+    changed = live.snapshot(pub, "big")
+    assert (changed["rows"], changed["verification"]["reason"]) == ([], "definition_changed")
+    assert live.auto_refresh_candidates(pub) == []
+
+    second = certified["certify"]()
+    stale = live.snapshot(pub, "big")
+    assert (stale["rows"], stale["row_count"]) == ([], None)
+    assert (stale["verification"]["status"], stale["verification"]["reason"]) == (
+        "lapsed",
+        "certification_superseded",
+    )
+    assert live.manifest_for(pub)["queries"][0]["row_count"] is None
+    assert live.auto_refresh_candidates(pub) == []
+    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+
+    runner.results[BOUND_NEW_SQL] = FakeResult(columns=["total", "orders"], rows=[[7, 2]])
+    live.refresh_shared(pub, actor_user_id="u1", only=["big"], auto=True)
+    fresh = live.snapshot(pub, "big")
+    assert (fresh["columns"], fresh["rows"]) == (["total", "orders"], [[7, 2]])
+    evidence = repos["data"].get(pub["id"], "big")["evidence"]
+    assert evidence["certification_id"] == second["id"] != first["id"]
+    assert evidence["definition_hash"] == second["definition_hash"] != first["definition_hash"]
+    assert [d["table_id"] for d in evidence["dependencies"]] == ["orders_tbl"]
+    access.denied.add(("svc", "orders_tbl"))
+    assert live.tables_unreadable_by("svc", live.manifest(pub)) == ["orders_tbl"]
+
+
+def test_a_failed_run_after_a_new_certification_carries_no_old_rows(svc, repos, certified, live, runner, two_tables):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    live.refresh_shared(pub, actor_user_id="u1")
+    certified["recertify"](NEW_SQL)
+    runner.results[BOUND_NEW_SQL] = RuntimeError("warehouse down")
+    live.refresh_shared(pub, actor_user_id="u1", only=["big"])
+    row = repos["data"].get(pub["id"], "big")
+    assert (row["object_key"], row["row_count"]) == ("", 0)
+    assert live.snapshot(pub, "big")["rows"] == []
+
+
+@pytest.mark.parametrize("mode", ["shared", "viewer"])
+def test_rows_computed_while_the_query_is_certified_again_are_not_kept(
+    svc, repos, certified, live, runner, two_tables, mode, monkeypatch
+):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode=mode, queries=[dict(ENTRY)])
+    run = runner.run
+
+    def recertified_meanwhile(sql, **kwargs):
+        monkeypatch.setattr(runner, "run", run)
+        certified["recertify"](NEW_SQL)
+        return run(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", recertified_meanwhile)
+    if mode == "shared":
+        live.refresh_shared(pub, actor_user_id="u1")
+        snapshot = live.snapshot(pub, "big")
+        assert (snapshot["rows"], snapshot["verification"]["reason"]) == ([], "certification_superseded")
+        assert repos["data"].get(pub["id"], "big")["object_key"] == ""
+    else:
+        result = live.refresh_viewer(pub, viewer=VIEWER)["results"]["big"]
+        assert result["rows"] == [] and "certified again" in result["error"]
+        assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+def test_a_viewer_entry_follows_and_no_route_serves_the_old_rows(svc, repos, certified, live, runner, two_tables):
+    from src.artifacts.live_data import _ViewerQueryBusy
+
+    certified["certify"]()
+    raw = {"name": "raw_orders", "sql": "SELECT 1 AS n FROM orders"}
+    pub = _artifact(svc, repos, mode="viewer", queries=[raw, dict(ENTRY)])
+    live._viewer_gate = lambda _artifact, _version: None
+    live.refresh_viewer(pub, viewer=VIEWER)
+    old = live.snapshot(pub, "big", viewer=VIEWER)
+    assert old["rows"] == [[1]]
+    assert live.get_viewer_result(pub, old["result_id"], VIEWER)["state"] == "ready"
+    manifest = live.manifest(pub)
+    cached = live._viewer_cached(pub, VIEWER)["results"]
+
+    certified["recertify"](NEW_SQL)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+    assert live.get_viewer_result(pub, old["result_id"], VIEWER)["state"] == "withheld"
+    assert live._served_results(pub, manifest, VIEWER, cached)["big"]["rows"] == []
+    busy = live._viewer_busy_entry(
+        manifest.get("big"),
+        _ViewerQueryBusy(1, 1),
+        pid=pub["id"],
+        previous=cached,
+        prior_cache={},
+        attempt=datetime.now(UTC).isoformat(),
+    )
+    assert busy["rows"] == [] and busy.get("result_id") is None
+
+    live.limits.update(max_result_bytes=6000, max_viewer_cache_bytes_per_reader=6000)
+    runner.results[BOUND_NEW_SQL] = FakeResult(columns=["total"], rows=[["x" * 5400]])
+    full = live.refresh_viewer(pub, viewer=VIEWER)["results"]["big"]
+    assert full["rows"] == [] and "over the 6000 byte limit" in full["error"]
+
+    runner.results[BOUND_NEW_SQL] = FakeResult(columns=["total", "orders"], rows=[[7, 2]])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [[7, 2]]
+
+
+def test_stored_parameters_that_no_longer_fit_run_nothing_and_name_the_parameter(
+    svc, repos, certified, live, runner, two_tables
+):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    certified["recertify"](NEW_SQL.replace("$n", "$threshold"), [{"name": "threshold", "type": "int"}])
+    live.refresh_shared(pub, actor_user_id="u1")
+    snapshot = live.snapshot(pub, "big")
+    assert runner.calls == [] and snapshot["rows"] == []
+    assert snapshot["verification"]["reason"] == "parameters_incompatible"
+    assert "unexpected parameter: n" in snapshot["last_error"]
+
+
+def test_a_followed_definition_that_reads_a_remote_table_is_refused_at_the_run(
+    svc, repos, certified, live, runner, catalog, two_tables
+):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    catalog.rows[-1]["query_mode"] = "remote"
+    certified["recertify"](NEW_SQL)
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert runner.calls == []
+    assert "remote" in live.snapshot(pub, "big")["last_error"]
+
+
+def test_a_stored_entry_keeps_its_hash_and_still_parses():
+    import hashlib
+
+    from src.artifacts.queries import parse_manifest
+
+    pin = {
+        "certified_query_id": "q1",
+        "certification_id": "c1",
+        "definition_hash": "h1",
+        "reference_owner_user_id": "svc",
+        "tables": ["subs_tbl"],
+    }
+    entry = {"name": "big", "sql": None, "description": None, "certified_query": SLUG, "params": {"n": 3}, "pin": pin}
+    stored = json.dumps({"schema": 1, "queries": [entry]}, sort_keys=True, separators=(",", ":")).encode()
+    assert parse_manifest(json.loads(stored)).hash == hashlib.sha256(stored).hexdigest()

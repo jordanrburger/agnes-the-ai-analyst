@@ -1457,29 +1457,47 @@ An entry may also carry `"reader_filters": ["country"]` and
   "params": {...}, "max_rows"}` (exactly one of `sql`, `metric`,
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
-  `422 certified_query_not_certified`; a certified query that declares MCP
-  inputs is refused with `422 certified_query_inputs_not_supported` (artifacts
-  do not run inputs yet, #7178); the stored entry pins
-  `certification_id`, `definition_hash`, the reference owner and the tables
-  read, and carries the parameters resolved against the declared ones (typed,
-  allowed values, min/max) so a refresh binds exactly those values with the
-  certified-query binder. With `metric_governance` off, publishing such an
-  entry answers `422 feature_disabled` and existing entries are served
-  `unverified` `feature_disabled` (revoked or changed ones still withhold their
-  rows). The entry runs under the artifact's data identity.
-  It is `verified` only when all of these hold, on top of the provenance,
-  freshness, `result_id` and truncation checks above: the pinned
-  certification is current (revoked → `lapsed` `certification_revoked`; the
-  query or its owner changed → `lapsed` `definition_changed`; a newer
-  certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
-  is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
-  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`). The
-  execution identity is no longer compared with the certification's reference
-  owner: a different account is not a verification failure, and a run whose
-  access narrowed it is `verified_narrowed`. The ownership integrity checks
-  (`definition_changed`, `certification_superseded`) stay. `certification_revoked`
-  and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
-  26 hours after its `data_as_of` (no certification carries its own max age, so
+  `422 certified_query_not_certified`. The stored entry carries the parameters
+  resolved against the declared ones (typed, allowed values, min/max) and a
+  pin (`certified_query_id`, `certification_id`, `definition_hash`, the
+  reference owner and the tables read). The pin identifies the query and
+  records what was certified at publish; the entry is a **reference** and
+  always runs the query's newest active certification. With
+  `metric_governance` off, publishing such an entry answers `422
+  feature_disabled` and existing entries are served `unverified`
+  `feature_disabled` (rows that are withheld below stay withheld).
+- **Following the certification.** At every run Agnes binds the stored
+  parameters into the current definition and resolves the tables from that
+  SQL, so after the query is changed and certified again the entry runs the
+  new version with no republish: in `viewer` and `shared` artifacts, public
+  links included, also when tables or columns differ. `remote_allowed`, the
+  SQL rules and table access are checked on that SQL at each run, and grants
+  and policies at each serve; a `shared` run needs the data identity to read
+  the new tables. A stored result counts only for the certification it was
+  computed with: `certification_id` and `definition_hash` in its evidence must
+  equal the newest active ones, on every serve and inside the transaction that
+  commits a shared result (it locks the query's row, as certifying, editing and
+  revoking do). The rows are withheld, and never carried over a failed or
+  skipped run, when the entry is `lapsed`:
+  - `certification_revoked`: no active certification;
+  - `definition_changed`: the query or its owner changed and is not certified
+    again yet; nothing runs;
+  - `certification_superseded`: certified again, new version not computed yet.
+    Such a `shared` entry is refreshed on open whatever the query's
+    `refresh_on_open`, within the refresh interval and the daily cap; in
+    `viewer` mode the stored result is a miss (`409 refresh_required`);
+  - `parameters_incompatible`: the stored parameters no longer fit; nothing
+    runs and the error names the parameter;
+  - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
+    `shared`; nothing runs.
+- **Verification.** The entry is `verified` only when, on top of the
+  provenance, freshness, `result_id` and truncation checks above, its daily
+  check is healthy (no check yet → `unverified` `check_missing`; mismatch,
+  error or overdue → `lapsed` `check_mismatch`, `check_error`,
+  `check_overdue`; these show the rows). The execution identity is not
+  compared with the certification's reference owner, and a run whose access
+  narrowed it is `verified_narrowed`. A result is `lapsed` `data_too_old` 26
+  hours after its `data_as_of` (no certification carries its own max age, so
   the check's overdue window is used; a table synced less often than daily will
   show it). The projection adds `certified_query_slug`,
   `certified_query_title`, `certified_by_email` (signed-in readers only),
@@ -1488,6 +1506,29 @@ An entry may also carry `"reader_filters": ["country"]` and
   certified entries of the HEAD version of every artifact outside the bin,
   rewritten in the same transaction as `artifact_metric_usage`, and the first
   publish enqueues the certification's first daily check.
+- **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
+  a certified query that declares inputs can be an entry of a `viewer`
+  artifact. Each reader's run calls the inputs with that reader's own tool
+  grants and sign-in, never the owner's, and joins the rows with the tables the
+  SQL reads. Admission is that of the certified query run, so
+  `artifacts.mcp_fetch_tools` and `artifact_mcp_live_data` do not apply; calls
+  count against the query's daily `max_fetch_calls_per_day`. View-as sessions
+  and principals that are not a person are refused, and Ask Agnes reads only
+  what the reader's own refresh cached. Publishing with, pinning or switching
+  to `shared` answers `409 input_needs_viewer_mode`; publishing while the
+  switch is off, an inherited bundle included, answers `422 feature_disabled`,
+  and existing entries are then `unverified` `feature_disabled` with no rows.
+  The result is kept for that reader only, without a `result_id`, under a
+  binding of the reader's credential, the source and tool revisions, the UTC
+  run date, the parameters and the certification. The binding is taken before
+  the call, compared after it, and compared with the reader's admission on
+  every serve, without calling the tool. Any failed, refused or incomplete
+  input leaves no rows, not even earlier ones (unlike a query over fetches),
+  with the refusal kinds of *Live data from MCP tools*; a failed entry is
+  retried after `min_refresh_interval_s` and never makes a fresh sibling fetch
+  again. `data_as_of` is the oldest of the tables and the inputs' fetch time.
+  The query engine refuses inputs together with internal tables or a remote
+  engine, whatever `remote_allowed` says; that error is shown.
 
 ### Report components
 

@@ -5887,6 +5887,12 @@ def _viewer_hold(ctx: DataContext) -> dict | None:
     return viewer_hold(ctx.artifact, (ctx.claims or {}).get("ver"))
 
 
+def _runs_with_own_sign_in(manifest: Any) -> bool:
+    from src.artifacts import certified_entries
+
+    return bool(getattr(manifest, "fetches", None)) or certified_entries.manifest_reads_inputs(manifest)
+
+
 @router.get("/p/{share_id}/data", dependencies=[Depends(_require_host_scope)])
 @read_once_per_request
 def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
@@ -6001,7 +6007,7 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
 
         raise hold_error(hold)
     if ctx.user is not None and (ctx.artifact.get("data_mode") or "none") == "viewer":
-        if getattr(live.manifest(ctx.artifact), "fetches", None):
+        if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
     snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
     if snapshot is None:
@@ -6042,7 +6048,7 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
             from src.artifacts.code_review import hold_error
 
             raise hold_error(hold)
-        if getattr(live.manifest(ctx.artifact), "fetches", None):
+        if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
         return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending

@@ -126,7 +126,7 @@ from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
 from src.artifacts.pages import DAILY_VERSION_HINT, home_page_id
 from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
-from src.artifacts.mcp_fetch_admission import FetchNeedsViewerMode
+from src.artifacts.mcp_fetch_admission import CertifiedInputsDisabled, FetchNeedsViewerMode, InputNeedsViewerMode
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
@@ -1166,10 +1166,11 @@ class ArtifactsService:
                 from src.artifacts.composed_publish import enforce_look
 
                 enforce_look(conn, artifact_id, look)
-            if queries is not None and queries.fetches and locked is not None:
-                from src.artifacts.mcp_fetch_admission import require_viewer_mode
+            if queries is not None and locked is not None:
+                from src.artifacts.mcp_fetch_admission import require_certified_inputs, require_viewer_mode
 
                 require_viewer_mode(locked.get("data_mode"), queries)
+                require_certified_inputs(locked.get("data_mode"), queries)
             if properties is not None:
                 refuse_when_off()
                 if locked is not None:
@@ -1540,6 +1541,8 @@ class ArtifactsService:
             PropertiesDisabled,
             UnknownAsset,
             FetchNeedsViewerMode,
+            InputNeedsViewerMode,
+            CertifiedInputsDisabled,
         ):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key, workbook_key)
             raise
@@ -2006,9 +2009,10 @@ class ArtifactsService:
                 from src.artifacts.mcp_fetch_admission import require_publishable
 
                 require_publishable(manifest)
-        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+        from src.artifacts.mcp_fetch_admission import require_certified_inputs, require_viewer_mode
 
         require_viewer_mode(artifact.get("data_mode"), manifest)
+        require_certified_inputs(artifact.get("data_mode"), manifest)
         if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
             self._require_identity_reads(artifact["data_identity_user_id"], manifest)
         if checked["actions"] is None:

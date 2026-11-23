@@ -427,7 +427,7 @@ def validate_manifest(
                 continue
         if query.metric is not None or query.certified is not None:
             if trusted:
-                for table in query.pinned_tables:
+                for table in query.pinned_tables if query.metric is not None else ():
                     if table in remote_ids:
                         findings.append(
                             {"index": index, "name": query.name, "error": f"{table} is a remote table; {remote_hint}"}
@@ -475,6 +475,20 @@ def validate_manifest(
     if not trusted and checked.fetches:
         fetch_gate.admit(checked)
     return checked
+
+
+def remote_refusal(sql: str, tables: list[str], catalog: Any) -> str | None:
+    remote_rows = _remote_rows(catalog)
+    found = _memoized_allowance(
+        _REMOTE_REFERENCE_CACHE,
+        (sql, _rows_fingerprint(remote_rows)),
+        lambda: _remote_reference(sql, remote_rows),
+    )
+    if found is not None:
+        return found
+    remote_ids = {str(row.get("id")) for row in remote_rows}
+    table = next((t for t in tables if t in remote_ids), None)
+    return f"{table} is a remote table" if table is not None else None
 
 
 def declares_fetches(raw: Any) -> bool:

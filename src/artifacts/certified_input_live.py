@@ -1,0 +1,458 @@
+from __future__ import annotations
+
+import contextvars
+import json
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+from src.artifacts import certified_entries, fetch_live, provenance, result_records
+from src.artifacts.errors import ArtifactError
+from src.artifacts.fetch_live import (
+    BUDGET_EXHAUSTED,
+    BUSY,
+    CHANGED,
+    FORBIDDEN,
+    NEEDS_CONNECTION,
+    UNAVAILABLE,
+    Failure,
+)
+from src.request_memo import memoized
+from src.semantic import certified_query_inputs as query_inputs
+from src.semantic.certified_query import CertifiedQueryError
+from src.source_access import bq_references
+
+log = logging.getLogger(__name__)
+
+KEY_PREFIX = "artcert"
+LEASE_PREFIX = "artcert-run"
+LAPSED = "lapsed"
+INCOMPLETE = "incomplete"
+INTERNAL_KEYS = ("input_binding", "enforcement_mode", "run_id", "committed_at", *result_records.INTERNAL_FIELDS)
+_KINDS = {
+    query_inputs.INPUT_NEEDS_CONNECTION: NEEDS_CONNECTION,
+    query_inputs.INPUT_FORBIDDEN: FORBIDDEN,
+    query_inputs.INPUT_UNAVAILABLE: UNAVAILABLE,
+    query_inputs.KIND_CODES["budget_exhausted"]: BUDGET_EXHAUSTED,
+    query_inputs.INPUT_TRUNCATED: INCOMPLETE,
+    **{query_inputs.KIND_CODES[kind]: kind for kind in ("throttled", "deadline", "too_large")},
+}
+
+
+def input_queries(manifest: Any) -> list[Any]:
+    return [q for q in getattr(manifest, "queries", ()) if certified_entries.reads_inputs(q)]
+
+
+def names(manifest: Any) -> set[str]:
+    return {q.name for q in input_queries(manifest)}
+
+
+def person_id(viewer: Any) -> str | None:
+    return str(viewer["id"]) if isinstance(viewer, dict) and viewer.get("id") else None
+
+
+def binding(state: certified_entries.Current, user_id: str | None) -> str:
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    try:
+        sources, tools = mcp_sources_repo(), tool_registry_repo()
+        specs = query_inputs.normalize_inputs((state.definition or {}).get("inputs"))
+        return fetch_live._digest(
+            {
+                "switch": query_inputs.enabled(),
+                "user": user_id,
+                "run_date": fetch_live.today().isoformat(),
+                "lapse": state.lapse,
+                "certification": (state.certification or {}).get("id"),
+                "definition": (state.definition or {}).get("definition_hash"),
+                "params": state.values,
+                "inputs": [fetch_live.call_revision(spec, sources, tools, user_id) for spec in specs],
+            }
+        )
+    except Exception:
+        log.warning("artifacts: could not read the binding of a certified query's inputs", exc_info=True)
+        return "unknown:" + uuid4().hex
+
+
+def _current_binding(query: Any, user_id: str | None) -> str:
+    params = json.dumps((query.certified or {}).get("params") or {}, sort_keys=True, default=str)
+    key = ("certified_input_binding", certified_entries.query_id(query), params, user_id)
+    return memoized(key, lambda: binding(certified_entries.current(query), user_id))
+
+
+def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Failure:
+    kind = _KINDS.get(exc.code)
+    if kind is None:
+        kind = "failed" if "fetch_kind" in exc.extra else FORBIDDEN
+    wanted = exc.extra.get("input")
+    spec = next((i for i in (state.definition or {}).get("inputs") or [] if i.get("name") == wanted), None)
+    source = str(spec["source"]) if spec is not None else None
+    return Failure(kind, exc.code, exc.message, source=source, source_id=_source_id(source))
+
+
+def _source_id(source: str | None) -> str | None:
+    if source is None:
+        return None
+    from src.repositories import mcp_sources_repo
+
+    row = mcp_sources_repo().get_by_name(source)
+    return str(row["id"]) if row else None
+
+
+def gate_failure(state: certified_entries.Current, viewer: Any) -> Failure | None:
+    from src.source_access.principal import is_view_as
+
+    if not query_inputs.enabled():
+        return Failure(UNAVAILABLE, certified_entries.FEATURE_DISABLED, certified_entries.INPUTS_OFF_TEXT)
+    if person_id(viewer) is None or is_view_as(viewer):
+        return Failure(
+            FORBIDDEN, "principal_not_supported", "these numbers are fetched with a person's own sign-in only"
+        )
+    assert state.definition is not None and state.values is not None
+    try:
+        query_inputs.admit_run(state.definition, state.specs, state.values, viewer)
+    except CertifiedQueryError as exc:
+        return failure_of(exc, state)
+    return None
+
+
+def _unverifiable() -> Failure:
+    return Failure(FORBIDDEN, "unverifiable", "your access to these numbers could not be verified")
+
+
+def _gate(state: certified_entries.Current, viewer: Any) -> Failure | None:
+    try:
+        return gate_failure(state, viewer)
+    except Exception:
+        log.warning("artifacts: could not check access to the inputs of a certified query", exc_info=True)
+        return _unverifiable()
+
+
+def _lapse_failure(held: certified_entries.Hold) -> Failure:
+    kind = UNAVAILABLE if held.reason == certified_entries.FEATURE_DISABLED else LAPSED
+    return Failure(kind, held.reason, held.message)
+
+
+def _failed(failure: Failure, attempt: str | None, run_date: str | None = None) -> dict[str, Any]:
+    from src.artifacts.live_data import _viewer_carry_forward
+
+    entry = _viewer_carry_forward(None, None, failure.message, attempt)
+    entry.update(
+        state=failure.kind,
+        reason=failure.reason,
+        source=failure.source,
+        source_id=failure.source_id,
+        stale=False,
+        run_date=run_date,
+        tables=[],
+        policies={},
+        completeness={"complete": False, "reason": failure.kind, "fetches": {}},
+    )
+    if failure.kind == NEEDS_CONNECTION and failure.source:
+        entry["error_connection"] = failure.source
+    return entry
+
+
+def public(entry: dict) -> dict:
+    return {k: v for k, v in entry.items() if k not in INTERNAL_KEYS}
+
+
+def refused_entry(query: Any, viewer: Any) -> dict | None:
+    held = certified_entries.hold(query, None, mode="viewer")
+    failure = _lapse_failure(held) if held is not None else _gate(certified_entries.current(query), viewer)
+    return _failed(failure, None) if failure is not None else None
+
+
+def _key(artifact: dict, manifest: Any, viewer: dict, name: str) -> str:
+    generation = int(artifact.get("share_generation") or 0)
+    mode = artifact.get("data_mode") or "none"
+    return f"{KEY_PREFIX}:{artifact['id']}:{person_id(viewer)}:g{generation}:{mode}:{manifest.hash}:{name}"
+
+
+def _load(live: Any, key: str) -> dict | None:
+    raw = live.cache.kv_get(key)
+    try:
+        entry = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    return entry if isinstance(entry, dict) else None
+
+
+def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: Any) -> dict | None:
+    entry = _load(live, _key(artifact, manifest, viewer, query.name))
+    if entry is None or entry.get("input_binding") != _current_binding(query, person_id(viewer)):
+        return None
+    wrapped = {"enforcement_mode": entry.get("enforcement_mode"), "results": {query.name: entry}}
+    return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
+
+
+def cached(live: Any, artifact: dict, manifest: Any, viewer: Any) -> dict[str, dict]:
+    if person_id(viewer) is None:
+        return {}
+    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in input_queries(manifest)}
+    return {name: entry for name, entry in found.items() if entry is not None}
+
+
+def served(live: Any, artifact: dict, query: Any, viewer: dict, entry: dict) -> dict:
+    if not entry.get("rows") and entry.get("refreshed_at") is None:
+        return public(entry)
+    try:
+        failure = _serve_failure(live, artifact, query, viewer, entry)
+    except Exception:
+        log.warning("artifacts: could not re-check a certified query result with inputs", exc_info=True)
+        failure = _unverifiable()
+    if failure is None:
+        return public(entry)
+    return _failed(failure, entry.get("last_attempt_at"), entry.get("run_date"))
+
+
+def _serve_failure(live: Any, artifact: dict, query: Any, viewer: dict, entry: dict) -> Failure | None:
+    held = live._certified_hold(artifact, query, entry, "viewer")
+    if held is not None:
+        return _lapse_failure(held)
+    if entry.get("input_binding") != _current_binding(query, person_id(viewer)):
+        return Failure(
+            CHANGED, "binding_changed", "the connection or the tool settings changed; refresh to see the numbers"
+        )
+    failure = _gate(certified_entries.current(query), viewer)
+    if failure is not None:
+        return failure
+    denied = live._denial(query, viewer, entry)
+    return Failure(CHANGED, "access_changed", denied) if denied is not None else None
+
+
+def _stamp(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value) if isinstance(value, str) and value else None
+    except ValueError:
+        return None
+    if parsed is None:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def due_at(live: Any, artifact: dict, stored: dict | None, shown: dict | None, now: datetime) -> datetime:
+    attempt = _stamp((stored or {}).get("last_attempt_at"))
+    if stored is None or attempt is None:
+        return now
+    if stored.get("error"):
+        floor = int(live.limits.get("min_refresh_interval_s", 60) or 60)
+        return attempt + timedelta(seconds=floor)
+    if shown is None or shown.get("error"):
+        return now
+    return attempt + timedelta(seconds=live._interval(artifact))
+
+
+def next_due(
+    live: Any, artifact: dict, manifest: Any, stored: dict[str, Any], shown: dict[str, Any]
+) -> datetime | None:
+    now = datetime.now(UTC)
+    due = [due_at(live, artifact, stored.get(name), shown.get(name), now) for name in names(manifest)]
+    return min(due) if due else None
+
+
+@dataclass(frozen=True)
+class Run:
+    live: Any
+    artifact: dict
+    manifest: Any
+    viewer: dict
+    http_request: Any
+    attempt: str
+    expires_at: str
+    ttl_s: int
+    enforcement_mode: str
+    run_id: str = ""
+
+    def entry(self, values: dict[str, Any], bound: str) -> dict[str, Any]:
+        return {
+            **values,
+            "input_binding": bound,
+            "enforcement_mode": self.enforcement_mode,
+            "run_id": self.run_id,
+            "committed_at": datetime.now(UTC).isoformat(),
+        }
+
+    def failed(self, failure: Failure, bound: str, evidence: dict | None = None) -> dict[str, Any]:
+        return self.entry(
+            {**_failed(failure, self.attempt, fetch_live.today().isoformat()), "evidence": evidence}, bound
+        )
+
+    def lapsed(self, query: Any, held: certified_entries.Hold, bound: str) -> dict[str, Any]:
+        return self.failed(_lapse_failure(held), bound, certified_entries.lapsed_evidence(query, held.reason))
+
+
+def refresh(run: Run) -> dict[str, dict]:
+    live, artifact, manifest, viewer = run.live, run.artifact, run.manifest, run.viewer
+    queries = input_queries(manifest)
+    if not queries:
+        return {}
+    have = cached(live, artifact, manifest, viewer)
+    now = datetime.now(UTC)
+    shown = {q.name: served(live, artifact, q, viewer, have[q.name]) for q in queries if q.name in have}
+    due = [q for q in queries if due_at(live, artifact, have.get(q.name), shown.get(q.name), now) <= now]
+    workers = min(len(due), live.viewer_query_workers())
+    if workers <= 1:
+        ran = [_refresh_one(run, query) for query in due]
+    else:
+        contexts = [contextvars.copy_context() for _ in due]
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
+            ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
+    return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
+
+
+def _refresh_one(run: Run, query: Any) -> dict:
+    live = run.live
+    key = _key(run.artifact, run.manifest, run.viewer, query.name)
+    lease = f"{LEASE_PREFIX}:{fetch_live._digest(key)[:32]}"
+    run = replace(run, run_id=uuid4().hex)
+    timeout = fetch_live._timeout_s(live)
+    deadline = fetch_live._clock() + 3 * timeout
+    while not live.cache.lease_acquire(lease, run.run_id, ttl_s=4 * timeout + fetch_live.LEASE_MARGIN_S):
+        owner = live.cache.lease_owner(lease)
+        if owner is not None:
+            fetch_live._wait_for(live.cache, lease, owner, deadline)
+            other = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
+            if other is not None and other.get("run_id") == owner:
+                return other
+        if fetch_live._clock() >= deadline:
+            return run.failed(
+                Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again shortly"), ""
+            )
+    try:
+        done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
+        if done is not None and str(done.get("committed_at") or "") >= run.attempt:
+            return done
+        return _commit(run, key, _execute(run, query))
+    finally:
+        live.cache.lease_release(lease, run.run_id)
+        try:
+            live.cache.publish(fetch_live._done_channel(lease), run.run_id)
+        except Exception:
+            log.warning("artifacts: could not announce the end of a certified input run", exc_info=True)
+
+
+def _commit(run: Run, key: str, entry: dict) -> dict:
+    live = run.live
+    with live.data_repo.engine.begin() as conn:
+        live.data_repo.lock_viewer_cache(conn, key)
+        newer = _load(live, key)
+        if newer is not None and str(newer.get("last_attempt_at") or "") > run.attempt:
+            return entry
+        live.cache.kv_set(key, json.dumps(entry, allow_nan=False), ttl_s=max(1, run.ttl_s))
+    return entry
+
+
+def _execute(run: Run, query: Any) -> dict:
+    state = certified_entries.current(query)
+    user_id = person_id(run.viewer)
+    bound = binding(state, user_id)
+    if state.lapse is not None:
+        return run.lapsed(query, certified_entries.Hold(state.lapse, str(state.message)), bound)
+    resolution = certified_entries.resolution_of(state)
+    if not state.has_inputs:
+        superseded = certified_entries.CERTIFICATION_SUPERSEDED
+        held = certified_entries.Hold(superseded, certified_entries.LAPSE_TEXT[superseded])
+        return run.lapsed(query, held, bound)
+    attempted = certified_entries.attempt_evidence(resolution)
+    outcome = _gate(state, run.viewer) or _compute(run, query, state, resolution)
+    if isinstance(outcome, Failure):
+        return run.failed(outcome, bound, attempted)
+    newer = certified_entries.moved(query, state.certification)
+    if newer is not None:
+        return run.lapsed(query, newer, bound)
+    failure = fetch_live._without_memo(lambda: _gate(state, run.viewer))
+    if failure is None and fetch_live._without_memo(lambda: binding(state, user_id)) != bound:
+        failure = Failure(
+            CHANGED,
+            "binding_changed",
+            "the connection or the tool settings changed while these numbers were fetched; refresh again",
+        )
+    if failure is not None:
+        return run.failed(failure, bound, attempted)
+    return run.entry(outcome, bound)
+
+
+def _compute(
+    run: Run, query: Any, state: certified_entries.Current, resolution: certified_entries.Resolution
+) -> dict | Failure:
+    from src.artifacts.live_data import _ViewerQueryBusy
+    from src.query_inputs import input_refusal
+    from src.source_access.refusals import refused_connection
+
+    live, viewer = run.live, run.viewer
+    sql = str(state.sql)
+    assert state.definition is not None and state.values is not None
+    try:
+        live._assert_executable_sql(sql)
+        dependencies = live._dependencies(sql, viewer, state.input_names)
+        live._assert_remote_allowed(run.artifact, sql, dependencies["tables"], state.input_names)
+    except ArtifactError as exc:
+        return Failure("invalid", exc.code, exc.message)
+    except Exception:
+        log.warning("artifacts: could not resolve the tables of certified query %s", query.name, exc_info=True)
+        return Failure(
+            "invalid",
+            "tables_unresolved",
+            "the tables this query reads could not be verified, so its rows are not kept",
+        )
+    before = live._read_versions(dependencies)
+    try:
+        fetched = query_inputs.fetch(state.definition, state.specs, state.values, viewer, query_inputs.RUN_ARTIFACT)
+    except CertifiedQueryError as exc:
+        return failure_of(exc, state)
+    except Exception:
+        log.warning("artifacts: the inputs of certified query %s could not be fetched", query.name, exc_info=True)
+        return Failure("failed", query_inputs.INPUT_FAILED, "the inputs of this query could not be fetched")
+    if not query_inputs.enabled():
+        return Failure(UNAVAILABLE, certified_entries.FEATURE_DISABLED, certified_entries.INPUTS_OFF_TEXT)
+    try:
+        with live.viewer_query_slot(viewer), bq_references.collect_source_bases() as bases:
+            result = live._run(query, viewer, http_request=run.http_request, sql=sql, inputs=fetched.relations)
+        entry = {
+            "columns": list(result.columns),
+            "rows": [list(row) for row in result.rows],
+            "row_count": len(result.rows),
+            "truncated": bool(result.truncated),
+            "error": None,
+            "refreshed_at": run.attempt,
+            "last_attempt_at": run.attempt,
+        }
+        live._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
+        scope = result_records.execution_scope(result.row_scope)
+        entry.update(
+            expires_at=run.expires_at,
+            source_bases=live._result_record(bases, sql, tables=dependencies["tables"]),
+            execution_scope=scope,
+            evidence=result_records.run_evidence(
+                replace(resolution, inputs_fetched_at=fetched.fetched_at),
+                provenance.pinned_through_run(before, live._read_versions(dependencies)),
+                datetime.now(UTC),
+                person_id(viewer),
+                scope,
+            ),
+            state=None,
+            reason=None,
+            stale=False,
+            run_date=fetch_live.today().isoformat(),
+            completeness={
+                "complete": True,
+                "reason": None,
+                "fetches": {
+                    name: {"complete": True, "pages": meta["pages"], "rows": meta["rows"], "reason": None}
+                    for name, meta in fetched.detail.items()
+                },
+            },
+            **dependencies,
+        )
+    except _ViewerQueryBusy as exc:
+        return Failure(BUSY, "no_query_slot", str(exc))
+    except Exception as exc:
+        refused = input_refusal(getattr(exc, "detail", None))
+        message = str(refused.get("message") or refused["error"]) if refused else live._error_text(exc)
+        log.warning("artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], message)
+        return Failure("sql", "query_failed", message, source=refused_connection(exc))
+    return entry

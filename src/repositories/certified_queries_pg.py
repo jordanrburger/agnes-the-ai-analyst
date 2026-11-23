@@ -6,7 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 _QUERY_COLUMNS = (
@@ -261,25 +261,50 @@ class CertifiedQueriesPgRepository:
         if not query_ids:
             return {}
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"""
-                        SELECT DISTINCT ON (certified_query_id) {_CERT_COLUMNS}
-                        FROM certified_query_certifications
-                        WHERE certified_query_id = ANY(:ids) AND revoked_at IS NULL
-                        ORDER BY certified_query_id, certified_at DESC, id DESC
-                        """
-                    ),
-                    {"ids": query_ids},
-                )
-                .mappings()
-                .all()
+            return self._newest_active_in(conn, query_ids)
+
+    @staticmethod
+    def _newest_active_in(conn: Connection, query_ids: list[str]) -> dict[str, dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(
+                    f"""
+                    SELECT DISTINCT ON (certified_query_id) {_CERT_COLUMNS}
+                    FROM certified_query_certifications
+                    WHERE certified_query_id = ANY(:ids) AND revoked_at IS NULL
+                    ORDER BY certified_query_id, certified_at DESC, id DESC
+                    """
+                ),
+                {"ids": query_ids},
             )
+            .mappings()
+            .all()
+        )
         return {r["certified_query_id"]: dict(r) for r in rows}
+
+    def lock_current_in(
+        self, conn: Connection, query_ids: list[str]
+    ) -> dict[str, tuple[dict[str, Any], dict[str, Any] | None]]:
+        ids = sorted(set(query_ids))
+        if not ids:
+            return {}
+        rows = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {_QUERY_COLUMNS} FROM certified_queries "
+                    "WHERE id = ANY(:ids) AND deleted_at IS NULL ORDER BY id FOR SHARE"
+                ),
+                {"ids": ids},
+            )
+            .mappings()
+            .all()
+        )
+        certifications = self._newest_active_in(conn, ids)
+        return {r["id"]: (dict(r), certifications.get(r["id"])) for r in rows}
 
     def revoke_active(self, query_id: str, revoked_by: str, reason: str) -> list[str]:
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT 1 FROM certified_queries WHERE id = :id FOR UPDATE"), {"id": query_id})
             rows = conn.execute(
                 sa.text(
                     """

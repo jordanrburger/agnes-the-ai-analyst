@@ -2001,7 +2001,18 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
     "definition_changed": ("The definition changed after it was approved.", True),
     "certification_revoked": ("The certification this number relied on was withdrawn.", True),
     "certification_superseded": (
-        "The query was certified again. Ask the author to publish a new version to pin the new certification.",
+        "The query was certified again and its new version has not been computed yet. Refresh the numbers in the"
+        " document, then check again.",
+        False,
+    ),
+    "parameters_incompatible": (
+        "The parameters stored in this document no longer fit the certified query. Ask the author to publish a new"
+        " version with parameters that fit.",
+        False,
+    ),
+    "input_needs_viewer_mode": (
+        "The certified query now reads data with each reader's own sign-in, which this document's shared data"
+        " cannot do. Ask the author to use the viewer data mode.",
         False,
     ),
 }
