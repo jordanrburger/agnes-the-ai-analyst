@@ -1,9 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { RESOLVE_LEAVE_MS } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentFixApi, refreshAgentData } from '../agent-fixes/actions'
+import { ACCESS_REQUEST_CLOSED, decideArtifactAccess } from '../artifact-access/api'
 import { decisionsApi } from '../decisions/api'
 import { failureText } from '../user-memory/format'
 import type { NotificationItem } from './api'
@@ -119,7 +121,10 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
           .then(refresh)
           .catch((error: unknown) => {
             restore(id)
-            toast(failureText(error), 'error')
+            toast(
+              apiErrorCode(error) === 'audience_exceeded' ? humanError(error) : failureText(error),
+              'error',
+            )
           })
       }
       const dismiss = toast(message, 'success', {
@@ -170,13 +175,14 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     (item: NotificationItem, decision: AccessDecision) => {
       const requestId = item.target_id
       if (!requestId) return
-      defer(item.id, decisionText(item, decision), (options) =>
-        item.kind === CONNECTION_ACCESS
-          ? client.decideConnectionAccess(requestId, decision, options)
-          : client.decideAccess(requestId, decision, options),
-      )
+      defer(item.id, decisionText(item, decision), async (options) => {
+        if (item.kind === CONNECTION_ACCESS)
+          return client.decideConnectionAccess(requestId, decision, options)
+        const result = await decideArtifactAccess(api, requestId, decision, options)
+        if (result === null) toast.info(ACCESS_REQUEST_CLOSED)
+      })
     },
-    [client, defer],
+    [api, client, defer],
   )
 
   const confirmDecision = useCallback(

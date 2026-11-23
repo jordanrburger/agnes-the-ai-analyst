@@ -1876,6 +1876,44 @@ describe('Inbox resolves in place', () => {
     await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
   })
 
+  it.each([
+    ['request_closed', true],
+    ['audience_exceeded', false],
+  ] as const)('reconciles the request when approval returns %s', async (code, closed) => {
+    const pending = [access()]
+    handlers.set(DECISION, () => {
+      if (closed) pending.length = 0
+      return json(
+        {
+          detail: {
+            error: code,
+            message: 'Audience does not cover this person.',
+            hint: 'Ask the owner to change the live-data account.',
+          },
+        },
+        409,
+      )
+    })
+    mount(pending, [[]])
+    const approve = { name: 'Approve: Churn drivers' }
+    await userEvent.click(await screen.findByRole('button', approve))
+    const reads = () =>
+      calls.filter((call) => call.path === LIST && call.search.includes('needs_you')).length
+    const before = reads()
+    await act(async () => vi.advanceTimersByTime(5500))
+    if (closed) {
+      await toastShown('This access request is already closed.')
+      await waitFor(() => expect(reads()).toBeGreaterThan(before))
+      expect(screen.queryByRole('button', approve)).toBeNull()
+    } else {
+      await toastShown(
+        'Audience does not cover this person. Ask the owner to change the live-data account.',
+        'error',
+      )
+      expect(await screen.findByRole('button', approve)).toBeVisible()
+    }
+  })
+
   it('keeps the Undo window when the Inbox is left, and decides once it ends', async () => {
     handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
     mount([access()], [[]])

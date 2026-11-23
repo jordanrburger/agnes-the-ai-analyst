@@ -222,16 +222,21 @@ describe('artifact sharing panels', () => {
     expect(settingsCalls).toHaveLength(0)
   })
 
-  it('keeps link changes unsaved when the people save fails', async () => {
-    shareResponse = () => json({ detail: 'boom' }, 500)
+  it('explains the live-data audience refusal and leaves link changes unsaved', async () => {
+    const message = 'This share would reach people outside the live-data account’s audience.'
+    const hint = 'Remove Finance or ask an admin to widen the service account’s audience.'
+    shareResponse = () => json({ detail: { error: 'audience_exceeded', message, hint } }, 409)
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add people or groups' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     await chooseAccess(dialog, /^Everyone$/)
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls).toHaveLength(1))
-    expect(await dialog.findByRole('alert')).toBeInTheDocument()
+    const alert = await dialog.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(alert).toHaveTextContent(hint)
     expect(settingsCalls).toHaveLength(0)
   })
 

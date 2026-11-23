@@ -12,6 +12,7 @@ import {
   type DetailPageProps,
   type DetailSection,
 } from '../../patterns'
+import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import { artifactDetailApi, KEYS, type AccessRequestDetail } from '../artifact-detail/api'
 import { REQUEST_ROLES, requestRoleLabel, SHARING_ROLES } from '../artifact-detail/shareTargets'
@@ -58,13 +59,15 @@ export function useAccessDecisionPage({
       client.decideAccessRequest(requestId, decision, decision === 'approve' ? level : undefined),
     meta: { success: { inPlace: true } },
     onSuccess: (result, decision) => {
-      toast.success(
-        decision === 'decline'
-          ? 'Request declined'
-          : result.status === 'resolved'
-            ? 'They already had access'
-            : `Approved as ${requestRoleLabel(result.granted_level)}`,
-      )
+      if (result === null) toast.info(ACCESS_REQUEST_CLOSED)
+      else
+        toast.success(
+          decision === 'decline'
+            ? 'Request declined'
+            : result.status === 'resolved'
+              ? 'They already had access'
+              : `Approved as ${requestRoleLabel(result.granted_level)}`,
+        )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequest(requestId) })
       if (query.data) {
         void queryClient.invalidateQueries({
@@ -122,10 +125,10 @@ export function useAccessDecisionPage({
       ),
       back: { href: `/artifacts/${request.artifact_id}`, label: 'Back to the artifact' },
     }),
-    notes: () =>
-      decide.error ? (
+    notes: (request) =>
+      request.status === 'pending' && decide.error ? (
         <Note tone="danger" role="alert">
-          Could not save the answer: {humanError(decide.error)} Try again.
+          Could not save the answer: {humanError(decide.error)}
         </Note>
       ) : null,
     sections: (request): DetailSection[] => [
@@ -142,7 +145,7 @@ export function useAccessDecisionPage({
           />
         ),
       },
-      request.status === 'pending'
+      request.status === 'pending' && decide.data !== null
         ? {
             id: 'answer',
             title: 'Answer',
@@ -180,7 +183,7 @@ export function useAccessDecisionPage({
             title: 'Answered',
             body: (
               <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
-                <p className="tw:m-0">{outcome(request)}</p>
+                <p className="tw:m-0">{outcome(request) || ACCESS_REQUEST_CLOSED}</p>
                 {request.decided_at && (
                   <p className="tw:m-0 tw:text-muted-foreground">
                     <Timestamp value={request.decided_at} />

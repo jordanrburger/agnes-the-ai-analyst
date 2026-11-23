@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clickToastAction, toastShown } from '../../test-toasts'
 import {
@@ -66,8 +67,11 @@ afterEach(() => {
 describe('ShareRequests', () => {
   it('keeps a shared person as a quiet pending row and saves when the toast closes', async () => {
     setup()
+    decision = () => json({ ...REQUEST, status: 'approved', granted_level: 'manage' })
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Role for Ana Novak' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Editor' }))
     fireEvent.click(await screen.findByRole('button', { name: "Approve Ana Novak's request" }))
-    expect(screen.getByText('Reader · Approving…')).toBeInTheDocument()
+    expect(screen.getByText('Editor · Approving…')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: "Approve Ana Novak's request" })).toBeNull()
     expect(
       screen.getByRole('button', { name: "Undo approving Ana Novak's request" }),
@@ -77,8 +81,8 @@ describe('ShareRequests', () => {
     expect(decisions()).toHaveLength(0)
     await pass(2000)
     await waitFor(() => expect(decisions()).toHaveLength(1))
-    expect(decisions()[0]?.body).toEqual({ decision: 'approve', level: 'read' })
-    await toastShown('Approved. Ana Novak can open it as Reader', 'success')
+    expect(decisions()[0]?.body).toEqual({ decision: 'approve', level: 'manage' })
+    await toastShown('Approved. Ana Novak can open it as Editor', 'success')
     await waitFor(() => expect(screen.queryByText('Ana Novak')).toBeNull())
   })
 
@@ -114,15 +118,46 @@ describe('ShareRequests', () => {
 
   it('puts the request back and reloads the list when saving fails', async () => {
     setup()
-    decision = () => json({ detail: 'boom' }, 500)
+    decision = () =>
+      json(
+        {
+          detail: {
+            error: 'audience_exceeded',
+            message: 'The live-data account does not cover Ana.',
+            hint: 'Ask an admin to widen its audience.',
+          },
+        },
+        409,
+      )
     fireEvent.click(await screen.findByRole('button', { name: "Approve Ana Novak's request" }))
     const before = listReads()
     await pass(UNDO_MS + 1000)
-    await toastShown(/^Could not answer Ana Novak\..*Try again\.$/, 'error')
+    await toastShown(
+      'Could not answer Ana Novak. The live-data account does not cover Ana. Ask an admin to widen its audience.',
+      'error',
+    )
     expect(
       await screen.findByRole('button', { name: "Approve Ana Novak's request" }),
     ).toBeInTheDocument()
     await waitFor(() => expect(listReads()).toBeGreaterThan(before))
+  })
+
+  it('removes a request that closed while the Share dialog was open', async () => {
+    setup()
+    decision = () => {
+      open = false
+      return json(
+        { detail: { error: 'request_closed', message: 'this request was already answered' } },
+        409,
+      )
+    }
+    fireEvent.click(await screen.findByRole('button', { name: "Approve Ana Novak's request" }))
+    const before = listReads()
+    await pass(UNDO_MS + 1000)
+    await toastShown('This access request is already closed.')
+    await waitFor(() => expect(listReads()).toBeGreaterThan(before))
+    expect(screen.queryByRole('button', { name: "Approve Ana Novak's request" })).toBeNull()
+    expect(decisions()).toHaveLength(1)
   })
 
   it('does not claim a share when the person already had access', async () => {

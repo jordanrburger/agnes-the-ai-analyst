@@ -2,6 +2,7 @@ import { Button, Select } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ListRow, Note, Timestamp } from '../../patterns'
+import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
 import { humanError } from '../../api/errorMessages'
@@ -29,12 +30,17 @@ export function AccessRequestsSection({
     mutationFn: (change: Decision) =>
       client.decideAccessRequest(change.id, change.decision, quickShare ? change.level : undefined),
     onSuccess: (result, change) => {
-      toast.success(
-        result.status === 'resolved'
-          ? `${change.name} already had access, so nothing was changed`
-          : change.decision === 'approve'
-            ? `Approved. ${change.name} can open it as ${requestRoleLabel(result.granted_level)}`
-            : 'Request declined',
+      if (result === null) toast.info(ACCESS_REQUEST_CLOSED)
+      else
+        toast.success(
+          result.status === 'resolved'
+            ? `${change.name} already had access, so nothing was changed`
+            : change.decision === 'approve'
+              ? `Approved. ${change.name} can open it as ${requestRoleLabel(result.granted_level)}`
+              : 'Request declined',
+        )
+      queryClient.setQueryData<AccessRequestItem[]>(KEYS.accessRequests(artifactId), (rows) =>
+        rows?.filter((row) => row.id !== change.id),
       )
       void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -110,7 +116,7 @@ export function AccessRequestsSection({
         )
       })}
       {decide.error && (
-        <Note tone="danger">Could not save the answer: {humanError(decide.error)} Try again.</Note>
+        <Note tone="danger">Could not save the answer: {humanError(decide.error)}</Note>
       )}
     </div>
   )

@@ -29,6 +29,7 @@ import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifa
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from '../artifact-detail/AccessExtras'
+import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { ShareRequests } from '../artifact-detail/ShareRequests'
 import { useRecordOpen } from '../artifact-detail/recentlyOpened'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
@@ -630,9 +631,14 @@ export function useArtifactViewer(
   const decide = useMutation({
     mutationFn: (v: { id: string; decision: 'approve' | 'decline' }) =>
       client.decide(v.id, v.decision),
-    onSuccess: (_r, v) => {
-      toast.success(
-        v.decision === 'approve' ? 'Approved. They can open it as Reader' : 'Request declined',
+    onSuccess: (result, v) => {
+      if (result === null) toast.info(ACCESS_REQUEST_CLOSED)
+      else
+        toast.success(
+          v.decision === 'approve' ? 'Approved. They can open it as Reader' : 'Request declined',
+        )
+      queryClient.setQueryData<typeof requests.data>(VIEWER_KEYS.requests(id), (rows) =>
+        rows?.filter((row) => row.id !== v.id),
       )
       void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.requests(id) })
     },
