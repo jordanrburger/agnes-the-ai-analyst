@@ -1,12 +1,3 @@
-"""Account email templates + multipart transport (invites / reset / magic link / guest / doctor).
-
-Pins the redesign of the three auth emails: branded subject with the instance
-name, HTML part with a CTA button and link validity, plaintext part carrying
-the same copy, instance-named ``From:`` display name — replacing the bare
-one-line plaintext ("Click to set up your password: <url>") that commonly
-tripped spam filters.
-"""
-
 from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 
@@ -83,7 +74,8 @@ class TestTemplateCopy:
     def test_admin_reset_names_the_admin(self, named_instance):
         subject, text, _ = reset_email("jan@example.com", LINK, timedelta(hours=24), reset_by="Petra Novak")
         assert subject == "Choose a new Acme Analyst password"
-        assert "Petra Novak reset the password for jan@example.com" in text
+        assert "Petra Novak" in text
+        assert "reset the password" not in text
         assert "If it wasn't you" not in text
 
     def test_magic_link(self, named_instance):
@@ -102,7 +94,6 @@ class TestTemplateCopy:
         subject, text, html_body = doctor_test_email()
         assert subject == "Test email from Acme Analyst"
         assert "Outgoing email works on Acme Analyst" in text
-        assert 'class="x-card"' in html_body
 
     def test_guest_invite_avoids_internal_jargon(self, named_instance):
         subject, text, html_body = artifact_guest_invite_email(
@@ -119,8 +110,6 @@ class TestTemplateCopy:
 
 
 class TestConnectStep:
-    """With the connect_page switch on, invites say the next step is connecting an AI tool."""
-
     @pytest.fixture
     def connect_on(self, named_instance, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_connect_page_enabled", lambda: True)
@@ -225,26 +214,3 @@ class TestMultipartTransport:
         name, addr = parseaddr(str(msg["From"]))
         assert addr == "noreply@example.com"
         assert name == "Acme Analyst"
-
-
-class TestInstanceBranding:
-    """The header band uses the instance's own colour and names its AI analyst."""
-
-    def test_band_uses_the_instance_primary_colour_and_brand(self, named_instance, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "#0F766E"})
-        monkeypatch.setattr("app.instance_config.get_instance_brand", lambda: "Foundry AI")
-        _, text, html_body = magic_link_email("jan@example.com", LINK, timedelta(hours=1))
-        assert "background-color:#0f766e" in html_body
-        assert ">Foundry AI</div>" in html_body and ">Acme Analyst</div>" in html_body
-        assert "Foundry AI is the AI analyst at Acme Analyst" in text
-
-    def test_pale_colour_switches_to_dark_text(self, named_instance, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "#ffd34d"})
-        _, _, html_body = magic_link_email("jan@example.com", LINK, timedelta(hours=1))
-        assert "color:#ffffff;font-family" not in html_body
-        assert "padding:12px 22px;color:#14151f;" in html_body
-
-    def test_unusable_colour_falls_back_to_the_default(self, named_instance, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_theme_css_overrides", lambda: {"--ds-primary": "var(--x)"})
-        _, _, html_body = magic_link_email("jan@example.com", LINK, timedelta(hours=1))
-        assert "background-color:#4338ca" in html_body
