@@ -7,7 +7,6 @@ import logging
 import uuid
 from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime, timedelta
-from itertools import repeat
 from typing import Any
 
 import duckdb
@@ -150,6 +149,38 @@ _TOKEN_GROUPS = """
     GROUP BY user_id, session, day, model, basis
     ORDER BY user_id, session, day, basis, model
 """
+
+
+_HOME_SESSIONS = """
+    home_sessions AS (
+        SELECT
+            session,
+            BOOL_OR(basis <> 'prompt') AS counted,
+            SUM(prompts) AS prompts,
+            SUM(input_tokens) AS input_tokens,
+            SUM(output_tokens) AS output_tokens,
+            SUM(cache_read_tokens) AS cache_read_tokens,
+            SUM(cache_creation_tokens) AS cache_creation_tokens
+        FROM home_rows
+        GROUP BY session
+    )
+"""
+
+
+def _home_stats(rows: Sequence, cwds: Sequence) -> dict:
+    active = [r for r in rows if r[2]]
+    projects, covered = folder_counts(((r[0], r[1], True) for r in active), cwds)
+    totals = [sum(int(r[i] or 0) for r in rows) for i in range(3, 8)]
+    return {
+        "sessions": len(active),
+        "prompts": totals[0],
+        "input_tokens": totals[1],
+        "output_tokens": totals[2],
+        "cache_read": totals[3],
+        "cache_creation": totals[4],
+        "projects": projects,
+        "projects_covered": covered,
+    }
 
 
 def _token_group_rows(rows: Sequence) -> list[dict]:
@@ -811,32 +842,20 @@ class UsageRepository:
 
     def home_stats(self, user_id: str, username: str, since: datetime) -> dict:
         """Sessions / prompts / tokens / distinct-projects counters for the
-        /home status frame, over ``[since, now)``.
-
-        Matches on both ``user_id`` (stable, populated by the v45 pipeline)
-        and ``username`` (legacy rows before the v45 backfill) so stats stay
-        complete during the transition period. Mirrored in
-        ``UsagePgRepository.home_stats`` with identical aggregation semantics.
+        /home status frame, over ``[since, now)``, by the rule of
+        :meth:`summary_active_days_by_user`: sessions active in the window,
+        tokens and prompts on the day their session started. ``username``
+        only finds the ``cwd`` of legacy events for the projects count.
         """
-        sess = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) FILTER (WHERE counted)                          AS sessions,
-                COALESCE(SUM(user_messages) FILTER (WHERE counted), 0)   AS prompts,
-                COALESCE(SUM(input_tokens) FILTER (WHERE counted), 0)    AS input_tokens,
-                COALESCE(SUM(output_tokens) FILTER (WHERE counted), 0)   AS output_tokens,
-                COALESCE(SUM(cache_read_tokens) FILTER (WHERE counted), 0) AS cache_read,
-                COALESCE(SUM(cache_creation_tokens) FILTER (WHERE counted), 0) AS cache_creation,
-                LIST(session_file ORDER BY session_file)                 AS files,
-                LIST(counted ORDER BY session_file)                      AS counted
-            FROM (
-                SELECT *, started_at >= $since AS counted FROM usage_session_summary
-                WHERE (user_id = $uid OR username = $uname)
-                  AND (started_at >= $since OR ended_at >= $since)
-            )
+        ctes, params = self._active_session_days(since, user_id)
+        rows = self.conn.execute(
+            f"""
+            WITH {ctes}, home_rows AS (SELECT * FROM token_groups), {_HOME_SESSIONS}
+            SELECT session, NULL, counted, prompts, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens
+            FROM home_sessions
             """,
-            {"uid": user_id, "uname": username, "since": since},
-        ).fetchone() or (0, 0, 0, 0, 0, 0, None, None)
+            params,
+        ).fetchall()
         cwds = self.conn.execute(
             """
             SELECT DISTINCT session_file, cwd FROM usage_events
@@ -846,18 +865,7 @@ class UsageRepository:
             """,
             [user_id, username, since],
         ).fetchall()
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
-        projects, covered = folder_counts(zip(sess[6] or [], repeat(None), sess[7] or []), cwds)
-        return {
-            "sessions": sessions,
-            "prompts": prompts,
-            "input_tokens": input_t,
-            "output_tokens": output_t,
-            "cache_read": cache_read,
-            "cache_creation": cache_creation,
-            "projects": projects,
-            "projects_covered": covered,
-        }
+        return _home_stats(rows, cwds)
 
     # ------------------------------------------------------------------
     # session summary aggregate reads (DuckDB).
@@ -1601,7 +1609,8 @@ class UsageRepository:
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
                        COALESCE(SUM({self._CALLS_SUM}), 0),
-                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+                       COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND {self.REAL_SESSION_PREDICATE}
@@ -1617,6 +1626,7 @@ class UsageRepository:
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
                 "unattributed_prompts": int(r[7] or 0),
+                "unattributed_tokens": int(r[8] or 0),
             }
             for r in rows
         }
@@ -1756,7 +1766,8 @@ class UsageRepository:
                        COALESCE(SUM(user_messages), 0),
                        COALESCE(SUM({self._TOKEN_SUM}), 0),
                        COALESCE(SUM({self._CALLS_SUM}), 0),
-                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
+                       COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+                       COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                   FROM usage_session_summary
                   WHERE CAST(started_at AS DATE) >= ?
                     AND (user_id = ? OR username = ?)
@@ -1773,6 +1784,7 @@ class UsageRepository:
                 "tokens": int(r[5] or 0),
                 "tool_calls": int(r[6] or 0),
                 "unattributed_prompts": int(r[7] or 0),
+                "unattributed_tokens": int(r[8] or 0),
             }
             for r in rows
         }

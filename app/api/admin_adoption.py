@@ -206,6 +206,15 @@ def _prompts_by_day(user_id: str | None, start: date) -> dict[date, int] | None:
     return {date.fromisoformat(row["day"]): row["prompts"] for row in days}
 
 
+def _tokens_by_day(user_id: str | None, start: date) -> dict[date, int] | None:
+    try:
+        days = usage_stats.tokens_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
+    except Exception:
+        logger.exception("token read failed; the adoption trend falls back to session-start tokens")
+        return None
+    return {date.fromisoformat(day): tokens for day, tokens in days.items()}
+
+
 def _connector_calls(since: datetime) -> list[dict]:
     groups = audit_repo().mcp_tool_call_groups(since)
     return connector_activity.connector_calls(groups)
@@ -352,6 +361,7 @@ def _build_series(
     start: date,
     connector_map: dict[date, int],
     prompts_map: dict[date, int] | None,
+    tokens_map: dict[date, int] | None,
     *,
     per_user: bool = False,
 ) -> list[dict]:
@@ -370,7 +380,9 @@ def _build_series(
             "prompts": s.get("prompts", 0)
             if prompts_map is None
             else prompts_map.get(d, 0) + s.get("unattributed_prompts", 0),
-            "tokens": s.get("tokens", 0),
+            "tokens": s.get("tokens", 0)
+            if tokens_map is None
+            else tokens_map.get(d, 0) + s.get("unattributed_tokens", 0),
             "skill_invocations": e.get("skill_events", 0),
             "connector_calls": connector_map.get(d, 0),
         }
@@ -468,6 +480,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
         start,
         _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), UTC))),
         _prompts_by_day(None, start),
+        _tokens_by_day(None, start),
     )
     return {"start_date": start.isoformat(), "days": days}
 
@@ -643,6 +656,7 @@ def adoption_user_series(
             user_id,
         ),
         _prompts_by_day(user_id, start),
+        _tokens_by_day(user_id, start),
         per_user=True,
     )
     return {"start_date": start.isoformat(), "days": days}

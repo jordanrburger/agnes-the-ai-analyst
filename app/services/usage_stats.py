@@ -208,6 +208,11 @@ def tokens_view(user_id: str, days: int) -> dict[str, Any]:
     return {**_fold(rows), "daily": _daily(rows)}
 
 
+def tokens_by_day(user_id: str | None, since: datetime) -> dict[str, int]:
+    rows = usage_repo().activity_token_groups(since, None if user_id is None else [user_id])
+    return {day["day"]: day["total"] for day in _daily(rows)}
+
+
 def session_upload_dirs(user_id: str, email_local: str) -> list[Path]:
     """Both ingestion layouts (#640): the legacy collector writes under the
     email LOCAL-PART, the upload API under ``users.id``. ``SESSION_DATA_DIR``
