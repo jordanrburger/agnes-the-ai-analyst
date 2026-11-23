@@ -107,7 +107,7 @@ def _agent_conv():
         f"AND {not_private_sql('f')} "
         "AND (f.source <> 'chat' OR EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.id = f.thread_id "
         "AND cs.channel_thread_id IS NULL AND cs.profile IS NULL "
-        "AND COALESCE(cs.memory_off, FALSE) = FALSE AND cs.is_co_session = FALSE))"
+        "AND COALESCE(cs.memory_off, FALSE) = FALSE))"
     )
 
 

@@ -217,8 +217,8 @@ async def publish_inbound(
     turn's memory provenance could record ``source_turn_id`` but never
     ``source_message_id``).
 
-    ``sender`` is the address that actually TYPED the message, which in a
-    co-session is not the session owner. The consuming gateway needs it
+    ``sender`` is the address that actually TYPED the message, which
+    need not be the session owner. The consuming gateway needs it
     because ``agent_runs`` records who CAUSED a chat run, and two of that
     row's rules key on whether that person is the agent's owner
     (``app/chat/agent_run_chat.py``) — falling back to the owner there would

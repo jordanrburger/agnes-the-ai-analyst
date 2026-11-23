@@ -56,7 +56,7 @@ def test_workspace_transfer_refuses_symlinks_and_escaping_paths(tmp_path, monkey
 
 
 def _session():
-    return SimpleNamespace(id="chat_ab12cd34ef56", user_email="person@example.com", is_co_session=False)
+    return SimpleNamespace(id="chat_ab12cd34ef56", user_email="person@example.com")
 
 
 def _archive(path, files):

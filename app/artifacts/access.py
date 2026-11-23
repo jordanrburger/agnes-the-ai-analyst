@@ -75,30 +75,27 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
-    if isinstance(user, SessionPrincipal):
-        return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
 def require_person(user: Any) -> str:
     """The signed-in person's id, or ``403 principal_not_supported`` for a
-    restricted principal (agent / co-session / data-app viewer credential).
+    restricted principal (agent / data-app viewer credential).
 
     For the surfaces that act as, or on the private state of, the PERSON —
-    their design systems, their private tags, publishing on behalf of a
-    co-session — which a principal's intersection cannot express."""
+    their design systems, their private tags — which a principal's intersection cannot express."""
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(
             status_code=403,
             detail={
                 "error": "principal_not_supported",
-                "message": "this action needs a person's own credential, not an agent or shared-session one",
+                "message": "this action needs a person's own credential, not an agent one",
             },
         )
     return human_id(user)
@@ -459,7 +456,7 @@ def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
       the id outlives a link rotation (it is in URLs, data tokens,
       responses), and "Rotate link" must cut every link-holder off here as
       it does on the reader host;
-    - a restricted principal (agent / co-session / data-app viewer) keeps
+    - a restricted principal (agent / data-app viewer) keeps
       :func:`effective_level` alone — its authority is its intersection,
       never the open web's;
     - a trashed artifact is served by no reader route, so it opens nothing;

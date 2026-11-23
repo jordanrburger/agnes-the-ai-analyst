@@ -143,7 +143,7 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
 
     The pause is a person pausing THEIR OWN god-mode, so it must only apply to
     authorization questions asked about that person. ``can_access`` is also
-    called about OTHER users — the co-drive invite checks the invitee's access,
+    called about OTHER users — an admin page checks another user's access,
     not the caller's — and consulting the caller's pause there told an admin
     their admin colleague "lacks chat access" while the colleague's own
     permissions were untouched (Devin Review on #1146).

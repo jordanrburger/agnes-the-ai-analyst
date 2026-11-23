@@ -630,7 +630,7 @@ though, belongs in the reply itself, not in a file.
 {% else %}
 How a chart reaches the user depends on which surface you are actually running
 in, not on this file. Inside a **chat** (this workspace pasted into a
-co-presence session, or any Agnes web chat) only the ` ```flint ` block below
+chat session, or any Agnes web chat) only the ` ```flint ` block below
 renders — a file path or a `data:` image URI both silently fail there. In a
 plain **terminal** session, though, this filesystem really is the user's own
 computer, and a flint block is unreadable markup there, not a picture: save an

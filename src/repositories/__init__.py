@@ -162,7 +162,6 @@ __all__ = [
     "chat_session_repo",
     "chat_message_repo",
     "user_workdirs_repo",
-    "chat_session_participants_repo",
     # OAuth 2.1 MCP connector
     "oauth_clients_repo",
     # Collections
@@ -783,10 +782,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "user_workdirs": {
         DUCKDB: ("app.chat.persistence", "ChatRepository"),
         PG: ("src.repositories.user_workdirs_pg", "UserWorkdirPgRepository"),
-    },
-    "chat_session_participants": {
-        DUCKDB: ("app.chat.persistence", "ChatRepository"),
-        PG: ("src.repositories.chat_session_participants_pg", "ChatSessionParticipantPgRepository"),
     },
     "oauth_clients": {
         DUCKDB: ("src.repositories.oauth_clients", "OAuthClientsRepository"),
@@ -2018,10 +2013,6 @@ def chat_message_repo() -> Any:
 
 def user_workdirs_repo() -> Any:
     return _build("user_workdirs")
-
-
-def chat_session_participants_repo() -> Any:
-    return _build("chat_session_participants")
 
 
 def oauth_clients_repo() -> Any:

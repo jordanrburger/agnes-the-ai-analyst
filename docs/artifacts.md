@@ -2346,7 +2346,7 @@ readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
 places the row last rather than revealing its rank. With the `open_counts`
 switch on, every artifact's opens are counted and every row carries them, for
-every caller who can list it (an agent or co-session acting for a person
+every caller who can list it (an agent acting for a person
 included), whatever the artifact's readership setting — see
 [Open counts for every artifact](#open-counts-for-every-artifact).
 
@@ -3298,7 +3298,7 @@ about 40 bits, so they carry nothing from the title.
   CLI and MCP tools call for an `/a/` link of the connected instance
   (`src/artifacts/refs.py`, kind `words`).
 - **Slowdown** (`app/artifacts/link_throttle.py`): a token bucket for the
-  signed-in account (`human_id`, so an agent or co-session credential counts
+  signed-in account (`human_id`, so an agent credential counts
   as the person behind it) and for the client address (`trusted_client_ip`);
   both routes draw from the same buckets and a miss costs a token. An empty
   bucket waits for the next token, with one waiting request per key and a cap
@@ -5112,7 +5112,7 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 |---|---|---|
 | *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
-| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
 The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`,
 `chat_suggested_questions`; `agnes artifact settings --chat/--no-chat
@@ -6886,8 +6886,7 @@ never stored — computed on the live `assistant_message` frame and again by
 turn. A model-written `artifact:` line naming an artifact the viewer cannot
 resolve is dropped rather than shown as the model's id. The live frame goes
 to every sink and into the replay stream, so it resolves for the session's
-identity (`content_principal`: the participants' grant intersection for a
-co-drive session, a scoped agent's authority for an agent session, the owner
+identity (`content_principal`: a scoped agent's authority for an agent session, the owner
 only for a plain solo session); a reload resolves for the caller, and one
 resolver cache serves the whole request. A query chip carries the query's
 latest `refreshed_at` and no version (live data follows the head); the
@@ -6969,7 +6968,7 @@ current version, and the raw arguments behind a "Technical details"
 disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
-resolve for, so a co-session or a scoped agent sees its intersection, never
+resolve for, so a scoped agent sees its intersection, never
 the owner's whole authority (with `agent_artifact_reach` on, that intersection
 includes the artifacts its owner can reach, at `read`) — through `resolve_agent_artifact` and the write
 route's own predicate, `effective_level` (what `require_artifact_level("read")`
@@ -7209,7 +7208,7 @@ settings; while the instance switch is off every write answers `409
 artifact_chat_disabled`. `chat_agent_id` must name, by slug or id, a live
 agent the **setting** user owns — not one merely granted to them, and not the
 artifact owner's (`403 chat_agent_not_owned`, `422 invalid_chat_agent`); an
-agent, co-session or data-app principal can neither set nor clear it. A
+agent or data-app principal can neither set nor clear it. A
 pinned agent lends the companion **only its instructions** — every reader
 chats with their own access, never the agent owner's. Deleting the agent
 clears the pin on every artifact naming it (the agent-delete cascade; the
@@ -7373,8 +7372,7 @@ are gated by the owning gateway's consumer, and the agent-session API
 conversation. Legacy companion sessions are listed in the `/chat` rail like
 any other conversation (the page that used to find them again is gone), and
 stay excluded from
-the conversation-analysis corpus, and cannot be invited into a co-session
-(`409 companion_session`).
+the conversation-analysis corpus.
 
 **Deferred, tracked on the issue:** the server-side read-only tool allowlist
 (the companion is read-only by persona until then, and writes still go
@@ -7445,7 +7443,7 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
 - *Grounding.* The server never trusts the frame's claim
   (`app/chat/artifact_selection.py`, called from the WebSocket route before
   the message is persisted). The field is honoured only on an
-  `artifact-companion` session — on any other session, or from a co-driver,
+  `artifact-companion` session — on any other session,
   the whole frame is refused with a `user_message_nack` naming
   `selection_unsupported`, never silently stripped — and re-parsed under the
   caps (`exact` 1..2000, `prefix`/`suffix` ≤ 64, text only, no other key;
@@ -7717,7 +7715,7 @@ then the companion's fixed rules **minus** the read-only one, then a session
 context naming identifiers only. The pin lends instructions only: no
 memories are materialized (neither the pin owner's nor the reader's default
 agent's), no memory writes (`403 companion_memory_writes_disabled`), no
-delegation, no co-presence invite (`409 companion_session`), and the token
+delegation, and the token
 API answers `404 session_not_found` for it — the same privacy the
 companion has.
 

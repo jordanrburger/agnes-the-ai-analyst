@@ -292,7 +292,7 @@ The highest Audience Tier of a Tiered Collection; only its readers and admins ge
 _Avoid_: Top class, top tier
 
 **Least Privileged Tier**:
-The lowest Audience Tier of a Tiered Collection; the one an agent or a co-session gets unless an Audience Tier Pin says otherwise.
+The lowest Audience Tier of a Tiered Collection; the one an agent gets unless an Audience Tier Pin says otherwise.
 _Avoid_: Default class, lowest class
 
 **Audience Tier Pin**:
@@ -2186,7 +2186,7 @@ _Avoid_: Approval request (an agent asking its owner to approve a tool use), pro
 
 **Chat Channel**:
 A conversation space that belongs to a team rather than to one person: its members, one shared agent, a fixed Channel Scope and its Channel Threads. The agent answers only when a member who may run it @mentions it, uses only data every member may read, and never data that differs per person; its answer appears once it is finished and has been checked against the current members. Exists only where Chat Channels are turned on.
-_Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, team chat, co-session (that is a temporary co-driven fork of one person's chat)
+_Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, team chat
 
 **Channel Scope**:
 The data a Chat Channel's agent may use, declared once when the channel is created and never changed afterwards: data packages, tables and collections, expanded at that moment into the concrete tables and collections they hold. A person joins only if they can already read all of it, and a member who later loses part of it cannot read the channel until that is fixed.
@@ -2223,7 +2223,7 @@ _Avoid_: Thread scope, thread permissions
 
 **Collaborative Session**:
 One session that several people work in together, made by promoting a person's own chat and inviting people. Everyone who accepts lends their Agnes setup to it under their own Guard Rails and gets their own Member Session. Every member reads the main session and every member's Guard Rails; a Member Session is private to its member. Exists only where collaborative sessions are turned on. Its owner or a manager can archive it when the work is done: archiving is final, nobody writes in it or uses anyone's setup through it again, and it leaves the Sessions list while its members can still read it.
-_Avoid_: Shared chat, co-session (a temporary co-driven fork of one person's chat), channel, room
+_Avoid_: Shared chat, channel, room
 
 **Main Session**:
 The conversation of a Collaborative Session where its agent does the shared work. People read it but do not write in it; their agents carry what they agreed on into it from their Member Sessions.

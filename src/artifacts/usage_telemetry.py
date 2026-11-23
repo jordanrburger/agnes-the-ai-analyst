@@ -438,7 +438,7 @@ def in_scope(scope: str | None, data_mode: str | None) -> bool:
 
 def _actor_user_id(actor: Any) -> str | None:
     """The signed-in account behind ``actor`` (a person, or the person an
-    agent/co-session/data-app principal acts for), or ``None``."""
+    agent/data-app principal acts for), or ``None``."""
     if actor is None:
         return None
     try:
@@ -460,7 +460,7 @@ def _guest_id(actor: Any) -> str | None:
 
 
 def is_human(actor: Any) -> bool:
-    """A signed-in person acting as themself — not an agent, co-session or
+    """A signed-in person acting as themself — not an agent or
     data-app viewer principal (``ArtifactsService._restricted``'s rule)."""
     from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -499,7 +499,7 @@ def emit(
     ``user.full_name`` only when ``include_identity`` is on AND ``actor`` is
     a signed-in person. A read is deduplicated per ``(artifact, reader)``
     over :data:`READ_DEDUPE_SECONDS` BEFORE any identity lookup; its kind is
-    ``user`` (a person), ``agent`` (an agent / co-session / data-app
+    ``user`` (a person), ``agent`` (an agent / data-app
     principal — it resolves to a person, but is neither that person nor a
     unique reader, so it carries no ``_user`` and no identity) or
     ``anonymous`` (never any identity).

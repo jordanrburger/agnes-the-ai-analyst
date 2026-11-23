@@ -1,7 +1,7 @@
 import pytest
 
 from app.auth.human_caller import HumanCaller, resolve_human_caller
-from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
 INTERSECTION = {"table": frozenset({"t1"})}
 
@@ -49,15 +49,6 @@ CASES = {
             intersection=INTERSECTION,
         ),
         HumanCaller("viewer", "viewer@example.com"),
-    ),
-    "co_session": (
-        SessionPrincipal(
-            session_id="s",
-            participant_user_ids=["a", "b"],
-            participant_emails=["a@example.com", "b@example.com"],
-            intersection=INTERSECTION,
-        ),
-        None,
     ),
     "unknown": (object(), None),
     "none": (None, None),

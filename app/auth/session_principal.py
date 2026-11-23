@@ -1,32 +1,9 @@
-"""SessionPrincipal — the auth subject of a live co-drive session.
-
-A co-session is driven by 2+ humans. Its effective authority is the
-*intersection* of all live participants' grants (never any one user's full
-set, never the Admin god-mode short-circuit). The resolver builds this from
-``chat_session_participants WHERE left_at IS NULL`` on every request; the JWT
-carries no participant identity (SR-4), so this object is always live-fresh.
-"""
+"""Principal dataclasses: the auth subjects of restricted (non-person) callers."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import ClassVar, Union
-
-
-@dataclass(frozen=True)
-class SessionPrincipal:
-    #: Whether ``src.rbac`` keeps the internal usage tables
-    #: (``agnes_sessions`` & co.) reachable for this principal kind despite
-    #: its intersection — the chat-context carve-out (a co-session or agent
-    #: has no personal stack, and the row filter still yields only its own
-    #: rows). A NEW principal kind must opt in explicitly; the default read by
-    #: ``src.rbac`` is False.
-    internal_tables_reachable: ClassVar[bool] = True
-
-    session_id: str
-    participant_user_ids: list[str]
-    participant_emails: list[str]
-    intersection: dict[str, frozenset[str]]  # resource_type -> allowed resource_ids
 
 
 @dataclass(frozen=True)
@@ -42,7 +19,7 @@ class AgentPrincipal:
     THIRD-PARTY admin explicitly granted to the agent (recorded via
     ``agent_scope.granted_by``, granter distinct from the owner) — that item
     is the agent's own authority in its own right and MAY exceed what the
-    owner personally holds (D-C2). Like ``SessionPrincipal`` the
+    owner personally holds (D-C2). The
     intersection is rebuilt live per request (the token bakes in no
     grants), so revoking a grant or narrowing the agent takes effect on the
     next request with no stale-replay window.
@@ -62,7 +39,6 @@ class AgentPrincipal:
     exercised there.
     """
 
-    #: See :attr:`SessionPrincipal.internal_tables_reachable`.
     internal_tables_reachable: ClassVar[bool] = True
 
     session_id: str
@@ -147,7 +123,7 @@ class MonitoringPrincipal:
     personal_email: str | None = None
 
 
-Principal = Union[SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
+Principal = Union[AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal, MonitoringPrincipal]
 
 #: Runtime companion to :data:`Principal` for ``isinstance`` checks —
 #: ``isinstance(x, Principal)`` is a TypeError on a ``typing.Union``. Every
@@ -161,7 +137,6 @@ Principal = Union[SessionPrincipal, AgentPrincipal, DataAppViewerPrincipal, Chan
 #: ``SessionPrincipal`` directly — that is the signal they are NOT a
 #: restricted-principal seam.
 PRINCIPAL_TYPES: tuple[type, ...] = (
-    SessionPrincipal,
     AgentPrincipal,
     DataAppViewerPrincipal,
     ChannelPrincipal,

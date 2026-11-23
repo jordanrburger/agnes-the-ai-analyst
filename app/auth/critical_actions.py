@@ -21,7 +21,7 @@ ASK_FOR_A_CARD = (
     "or the share tool, so the person gets an approval card. A script cannot do it on its own."
 )
 ASK_IN_WEB_UI = "Ask the person to do it in the web UI."
-_AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session", "co_session"})
+_AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session"})
 
 
 def _key(session_id: str, turn_id: str) -> str:

@@ -206,7 +206,7 @@ class TestGetAccessibleTables:
 class TestGetAccessibleIds:
     """``get_accessible_ids`` — generic grant-based id set for any
     resource_type. Admin → None; non-admin → frozenset of granted ids;
-    SessionPrincipal → intersection membership (never None)."""
+    AgentPrincipal → intersection membership (never None)."""
 
     def test_admin_returns_none(self, setup_db):
         from src.db import get_system_db
@@ -260,14 +260,9 @@ class TestGetAccessibleIds:
 
     def test_session_principal_returns_intersection(self, setup_db):
         from src.rbac import get_accessible_ids
-        from app.auth.session_principal import SessionPrincipal
+        from app.auth.session_principal import AgentPrincipal
 
-        principal = SessionPrincipal(
-            session_id="s1",
-            participant_user_ids=["analyst1"],
-            participant_emails=["analyst@test.com"],
-            intersection={"recipe": frozenset({"recipe-a", "recipe-b"})},
-        )
+        principal = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"recipe": frozenset({"recipe-a", "recipe-b"})})
         assert get_accessible_ids(principal, "recipe") == frozenset({"recipe-a", "recipe-b"})
         # No admin god-mode, no personal stack — resource_type absent from
         # the intersection yields empty, never None.

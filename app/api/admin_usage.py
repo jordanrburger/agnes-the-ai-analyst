@@ -760,7 +760,7 @@ def summarise_next_actions(
         "The memory chip always sits third, so its rate is not directly comparable to the first model chip's.",
         (
             "Units: offered.model counts every chip line persisted in a web answer (one per reader for a "
-            "single-reader session; a co-driven session under-counts); offered.memory counts one offer per "
+            "single-reader session); offered.memory counts one offer per "
             "reader, turn and item. Compare per chip, not across sources as a whole."
         ),
     ]

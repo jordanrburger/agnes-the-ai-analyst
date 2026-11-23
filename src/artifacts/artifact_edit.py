@@ -161,7 +161,7 @@ def _replacements(ops: list[dict[str, Any]]) -> list[Replacement]:
 
 
 def fresh_actor(actor: Any) -> Any:
-    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     if not isinstance(actor, dict):
         return actor
@@ -173,12 +173,6 @@ def fresh_actor(actor: Any) -> Any:
         caller = principal.caller_user_id or principal.owner_user_id
         fresh["principal"] = dataclasses.replace(
             principal, intersection=resolve_caller_authority(principal.agent_id, caller)
-        )
-    elif isinstance(principal, SessionPrincipal):
-        from src.grant_intersection import compute_grant_intersection
-
-        fresh["principal"] = dataclasses.replace(
-            principal, intersection=compute_grant_intersection(list(principal.participant_emails))
         )
     return fresh
 

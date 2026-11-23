@@ -183,8 +183,6 @@ def post_to_agent_thread(
     session = chat_session_repo().get_session(session_id)
     if session is None or not session.agent_id:
         raise _error(409, "post_requires_agent_session")
-    if session.is_co_session:
-        raise _error(403, "post_requires_single_driver")
     if session.user_email.lower() != caller_email.lower():
         raise _error(403, "post_session_mismatch")
     if not main_conversation_runnable(session):

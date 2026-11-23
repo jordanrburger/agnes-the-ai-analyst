@@ -13,8 +13,6 @@ The per-session dir becomes ``/work`` and the user's workspace is mounted at the
 *same absolute path* the gateway sees, so the session dir's symlinks (``.claude``,
 ``CLAUDE.md``, ``snapshots``, …) resolve natively inside the container. No
 100 MB cap, no per-spawn tar.gz, and files the agent writes persist on the host.
-Ephemeral co-drive sessions get the ephemeral dir and nothing else, so SR-6
-("never persist back into a personal workspace") holds structurally.
 
 **Pause is ``docker pause``, not a memory snapshot.** Process memory survives
 while the daemon does; it does not survive a daemon restart or host reboot.
@@ -494,9 +492,8 @@ class DockerSandboxProvider:
 
         ``WorkdirManager`` lays sessions out as
         ``<data>/users/<safe_email>/sessions/<chat_id>`` with symlinks into
-        ``<data>/users/<safe_email>/workspace``. Co-drive sessions live under
-        ``<data>/ephemeral_sessions/<chat_id>`` and have no personal workspace
-        at all — the ``sessions`` parent check is what keeps SR-6 structural.
+        ``<data>/users/<safe_email>/workspace``. The ``sessions`` parent check is what keeps
+        SR-6 structural.
         """
         if workdir.parent.name != "sessions":
             return None
