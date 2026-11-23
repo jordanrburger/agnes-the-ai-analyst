@@ -78,6 +78,7 @@ SHAREPOINT_EXCLUDED_SUFFIX = ".sp-excluded.duckdb"
 #: no speculative config knob for a value nothing has yet needed to change.
 _DEFAULT_CHUNK_BATCH_SIZE = 500
 _DEFAULT_MAX_CHUNKS = 300_000
+_SQL_BIGINT_MAX = 2**63 - 1
 _MAX_ARTIFACT_BYTES = 2 * 1024**3
 
 
@@ -453,7 +454,7 @@ def run_packaging_pass(
             if exclude and not _has_files_outside_sharepoint(cid):
                 chunk_count = 0
             else:
-                chunk_count = _count_chunks(cid, limit=cap + 1, outside_sharepoint_only=exclude)
+                chunk_count = _count_chunks(cid, limit=min(cap + 1, _SQL_BIGINT_MAX), outside_sharepoint_only=exclude)
             if chunk_count > cap:
                 _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap, chunks_at_least=True)
                 summary["skipped_too_large"].append(cid)
