@@ -205,7 +205,7 @@ function removeCopy(removing: Removing): { title: string; body: string } {
   if (removing.row.target_kind === 'url')
     return {
       title: 'Stop sending to this URL?',
-      body: 'The channel stays in What you follow; only this artifact stops using it.',
+      body: 'The channel stays in My watches; only this artifact stops using it.',
     }
   return {
     title: 'Stop sending to your agent?',

@@ -1,45 +1,34 @@
 import Foundation
-import Security
 
 protocol PushBindingStoring {
-  func load() -> PushBinding?
+  func load(origin: String) -> PushBinding?
   func save(_ binding: PushBinding) -> Bool
-  func wipe()
+  func wipe(origin: String)
 }
 
 struct PushBindingKeychain: PushBindingStoring {
-  private static let service = "com.keboola.agnes.ios.session"
-  private static let account = "push-binding"
+  var items: SecureItems = KeychainItems()
 
-  private var baseQuery: [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: Self.service,
-      kSecAttrAccount as String: Self.account,
-    ]
-  }
-
-  func load() -> PushBinding? {
-    var query = baseQuery
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var result: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-      let data = result as? Data
-    else { return nil }
-    return try? JSONDecoder().decode(PushBinding.self, from: data)
+  func load(origin: String) -> PushBinding? {
+    guard case .data(let data) = items.read(service: KeychainLayout.bindingService, account: origin) else {
+      return LegacyItems(items: items).binding(origin: origin)
+    }
+    guard let binding = try? JSONDecoder().decode(PushBinding.self, from: data), binding.origin == origin else {
+      return nil
+    }
+    return binding
   }
 
   func save(_ binding: PushBinding) -> Bool {
-    guard let data = try? JSONEncoder().encode(binding) else { return false }
-    SecItemDelete(baseQuery as CFDictionary)
-    var item = baseQuery
-    item[kSecValueData as String] = data
-    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    guard let data = try? JSONEncoder().encode(binding),
+      items.write(service: KeychainLayout.bindingService, account: binding.origin, data: data)
+    else { return false }
+    LegacyItems(items: items).removeBinding(origin: binding.origin)
+    return true
   }
 
-  func wipe() {
-    SecItemDelete(baseQuery as CFDictionary)
+  func wipe(origin: String) {
+    items.delete(service: KeychainLayout.bindingService, account: origin)
+    LegacyItems(items: items).removeBinding(origin: origin)
   }
 }

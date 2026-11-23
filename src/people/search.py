@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
+from src.directory.absences import ABSENCES_SHOWN_MAX, absences_between, away_by_email
 from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people import snapshot
@@ -29,7 +31,7 @@ from src.repositories import (
 from src.service_accounts import is_person
 from src.user_identity import normalize_email
 
-VIEWS = ("everyone", "my_unit", "leads", "agents", "operations", "coverage")
+VIEWS = ("everyone", "my_unit", "leads", "agents", "operations", "coverage", "away")
 
 
 def _is_active(u: dict[str, Any]) -> bool:
@@ -127,6 +129,7 @@ def search(
     offset: int,
     agents_visible: bool = True,
     admin: bool = False,
+    away_range: tuple[date, date] | None = None,
 ) -> dict[str, Any]:
     caller_id = str(user.get("id") or "")
     caller_email = normalize_email(user.get("email"))
@@ -307,6 +310,18 @@ def search(
     for r in agent_rows:
         if gaps is not None and r["key"] in gaps.agents:
             r["coverage_reason"] = gaps.agents[r["key"]]
+    away = away_by_email([r["email"] for r in people]) if people else {}
+    for r in people:
+        r["away"] = away.get(r["email"])
+    if away_range is not None:
+        between = absences_between([r["email"] for r in people], *away_range) if people else {}
+        for r in people:
+            found_absences = between.get(r["email"], [])
+            r["absences"] = found_absences[:ABSENCES_SHOWN_MAX]
+            r["absences_truncated"] = len(found_absences) > ABSENCES_SHOWN_MAX
+        away_now = [r for r in people if r["absences"]]
+    else:
+        away_now = [r for r in people if r["away"] and r["away"]["today"]]
     covered = [r for r in found if "coverage_reason" in r]
     response["view_counts"] = {
         "everyone": len(people),
@@ -315,6 +330,7 @@ def search(
         "agents": len(agent_rows),
         "operations": sum(1 for r in people if operations.get(r["user_id"] or "")),
         "coverage": len(covered) if gaps is not None else None,
+        "away": len(away_now),
     }
     if view == "agents":
         matched = agent_rows
@@ -322,6 +338,8 @@ def search(
         matched = [r for r in people if "operations_count" in r]
     elif view == "coverage":
         matched = covered
+    elif view == "away":
+        matched = away_now
     elif view == "leads":
         matched = [r for r in people if r["_lead"]]
     elif view == "my_unit" and not own_scopes:

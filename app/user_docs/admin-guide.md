@@ -529,12 +529,23 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   a negative value is refused.
   To change a registered tool without registering it again,
   `agnes admin mcp tool update <tool_id>` takes `--mutating` or
-  `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
+  `--no-mutating`, `--read-only` or `--no-read-only`, `--enabled` or `--disabled`,
+  `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed. A workflow reads with a tool only once you mark it
-  `--no-mutating` here: the read-only flag a tool gets when it is registered
-  comes from the connected server and does not count.
+  `--no-mutating` or `--read-only` here: the read-only flag a tool gets when it is registered
+  comes from the connected server and does not count. `--no-read-only` takes
+  your mark back without making the tool mutating, so it stays available to
+  everyone it is granted to. Chat on the `claude-code` and `copilot` harnesses
+  then asks for an approval again unless something else already allows the
+  call, and a workflow can no longer read with the tool: a workflow that was
+  activated while the tool was marked stops until you mark the tool again.
+  Chat on the kai engine
+  follows `--mutating` only and does not change. A tool that can
+  change data cannot be marked read-only. `agnes admin mcp tool list` shows
+  the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
+  backend.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000
@@ -1801,9 +1812,15 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Memory settings like any others, which can mean without anyone reviewing them
   first.
 - [Issue reports](/admin/issues): problems people reported, their
-  conversation, status and who holds each one. How reports reach your teams
-  or a support team, which settings to turn on and what to agree with your
-  operator are in
+  conversation, status and who holds each one. While session analysis is on,
+  {{ brand }} also files a report here when the same one of its own errors or
+  the same failing tool comes back across several people's conversations. An
+  action that changes something and was refused because nobody could approve
+  it is not filed: that refusal is how unattended runs are meant to behave.
+  Without a support tracker configured, these reports stay here; an issues
+  webhook, if one is set, still gets its short summary. How reports
+  reach your teams or a support team, which settings to turn on and what to
+  agree with your operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and

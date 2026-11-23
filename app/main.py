@@ -825,6 +825,8 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_directory_absences import job_router as directory_absences_job_router
+from app.api.admin_directory_absences import router as admin_directory_absences_router
 from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
 from app.api.admin_directory_imports import router as admin_directory_imports_router
@@ -1011,6 +1013,7 @@ from app.api.data import router as data_router
 from app.api.data_apps import router as data_apps_router
 from app.api.data_apps_alerts import router as data_apps_alerts_router
 from app.api.data_apps_jobs import router as data_apps_jobs_router
+from app.api.data_apps_code import router as data_apps_code_router
 from app.api.data_apps_collaborators import router as data_apps_collaborators_router
 from app.api.data_apps_deployments import router as data_apps_deployments_router
 from app.api.data_apps_files import router as data_apps_files_router
@@ -1019,6 +1022,7 @@ from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
+from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
@@ -1045,6 +1049,7 @@ from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
+from app.api.nav_pins import router as nav_pins_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -1188,6 +1193,7 @@ from app.api.workflow_approvals import router as workflow_approvals_router
 from app.api.workflow_event_webhooks import router as workflow_event_webhooks_router
 from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
+from app.api.workflow_run_card import router as workflow_run_card_router
 from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
@@ -4279,6 +4285,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_directory_imports_router)
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)
+    app.include_router(admin_directory_absences_router)
+    app.include_router(directory_absences_job_router)
     app.include_router(admin_directory_review_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
@@ -4449,6 +4457,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
     app.include_router(workflow_forms_router)
+    app.include_router(workflow_run_card_router)
     app.include_router(workflow_event_webhooks_router)
     app.include_router(workflow_recipients_router)
     app.include_router(workflow_triggers_router)
@@ -4533,6 +4542,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_computer_router)
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
+    app.include_router(nav_pins_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
@@ -4562,7 +4572,9 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_router)
     app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_views_router)
     app.include_router(data_apps_files_router)
+    app.include_router(data_apps_code_router)
     app.include_router(data_apps_secrets_router)
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)

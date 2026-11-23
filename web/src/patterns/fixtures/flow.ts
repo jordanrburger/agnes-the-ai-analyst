@@ -1,4 +1,4 @@
-import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowStatus } from '../flowLayout'
+import type { FlowEdgeSpec, FlowLane, FlowNodeSpec, FlowProblem, FlowStatus } from '../flowLayout'
 
 export const NODES: FlowNodeSpec[] = [
   {
@@ -131,6 +131,60 @@ export const LANED_NODES: FlowNodeSpec[] = NODES.map((node) => ({
   ...node,
   lane: LANE_OF[node.id],
 }))
+
+const plus = (id: string, title: string): FlowNodeSpec => ({
+  id,
+  shape: 'slot',
+  tone: 'flow',
+  glyph: 'add',
+  title,
+})
+
+const laned = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
+  ...(LANED_NODES.find((node) => node.id === id) as FlowNodeSpec),
+  ...extra,
+})
+
+export const EDIT_NODES: FlowNodeSpec[] = [
+  laned('start', { openable: true }),
+  plus('add-start', 'Add a step at the start'),
+  laned('read'),
+  plus('add-read', 'Add a step after “Read”'),
+  laned('decide'),
+  plus('add-problem', 'Add a step at the start of “problem” in “Decide”'),
+  laned('ask'),
+  plus('add-ask', 'Add a step after “Ask”'),
+  plus('add-decide', 'Add a step after “Decide”'),
+  laned('fan', { openable: true }),
+  laned('left'),
+  laned('right'),
+  plus('add-fan', 'Add a step after “Fan out”'),
+  laned('gate'),
+  laned('notify'),
+  plus('add-notify', 'Add a step after “Notify”'),
+  laned('end'),
+]
+
+export const EDIT_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'add-start' },
+  { from: 'add-start', to: 'read' },
+  { from: 'read', to: 'add-read' },
+  { from: 'add-read', to: 'decide' },
+  { from: 'decide', to: 'add-problem', label: 'problem' },
+  { from: 'decide', to: 'end', label: 'otherwise' },
+  { from: 'add-problem', to: 'ask' },
+  { from: 'ask', to: 'add-ask' },
+  { from: 'add-ask', to: 'add-decide' },
+  { from: 'add-decide', to: 'fan' },
+  { from: 'fan', to: 'add-fan' },
+  { from: 'add-fan', to: 'gate' },
+  { from: 'gate', to: 'notify' },
+  { from: 'notify', to: 'add-notify' },
+]
+
+export const EDIT_PROBLEMS: Record<string, FlowProblem> = {
+  notify: { count: 2, label: '2 problems' },
+}
 
 const step = (
   id: string,

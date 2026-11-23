@@ -40,19 +40,19 @@ def email_offered() -> bool:
 def login_buttons(next_path: str) -> list[LoginButton]:
     buttons: list[LoginButton] = []
     if google_offered():
-        buttons.append(_button("google", "Sign in with Google", "/auth/google/login", "primary", next_path))
+        buttons.append(_button("google", "Continue with Google", "/auth/google/login", "primary", next_path))
     if provider_allowed("password"):
-        buttons.append(_button("password", "Sign in with Email & Password", "/login/password", "secondary", next_path))
+        buttons.append(_button("password", "Use email and password", "/login/password", "secondary", next_path))
     if email_offered():
-        buttons.append(_button("email", "Sign in with Email Link", "/login/email", "secondary", next_path))
+        buttons.append(_button("email", "Email me a sign-in link", "/login/email", "secondary", next_path))
     if provider_allowed("keboola") and _probe("keboola", "is_available"):
-        buttons.append(_button("keboola", "Sign in with Keboola", "/auth/keboola/login", "primary", next_path))
+        buttons.append(_button("keboola", "Continue with Keboola", "/auth/keboola/login", "primary", next_path))
     if provider_allowed("microsoft") and _probe("microsoft", "is_available"):
-        buttons.append(_button("microsoft", "Sign in with Microsoft", "/auth/microsoft/login", "primary", next_path))
+        buttons.append(_button("microsoft", "Continue with Microsoft", "/auth/microsoft/login", "primary", next_path))
     if provider_allowed("sso"):
         sso_label = _probe("sso", "login_offering")
         if sso_label:
-            buttons.append(_button("sso", f"Sign in with {sso_label}", "/auth/sso/login", "primary", next_path))
+            buttons.append(_button("sso", f"Continue with {sso_label}", "/auth/sso/login", "primary", next_path))
     return buttons
 
 

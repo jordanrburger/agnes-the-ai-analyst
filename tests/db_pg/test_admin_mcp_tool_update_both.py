@@ -115,3 +115,69 @@ def test_a_workflow_reads_with_a_tool_only_once_an_admin_marks_it_read_only(seed
         r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"mutating": mutating}, headers=_hdr(seeded_app_both))
         assert r.status_code == 200, r.text
         assert (gap() is None) is readable
+
+
+def _put(seeded_app, body):
+    return seeded_app["client"].put(f"/api/admin/mcp-tools/{TOOL_ID}", json=body, headers=_hdr(seeded_app))
+
+
+def _mark_state(seeded_app):
+    client = seeded_app["client"]
+    detail = client.get(f"/api/admin/mcp-tools/{TOOL_ID}", headers=_hdr(seeded_app)).json()
+    listed = client.get("/api/admin/mcp-tools", params={"source_id": "upd-src"}, headers=_hdr(seeded_app)).json()
+    [row] = [t for t in listed if t["tool_id"] == TOOL_ID]
+    assert row["admin_read_only"] == detail["admin_read_only"]
+    return detail["mutating"], detail["admin_read_only"]
+
+
+def test_the_read_only_mark_is_set_and_cleared_on_its_own(seeded_app_both, state_backend):
+    if state_backend != "pg":
+        pytest.skip("admin_read_only is stored only in Postgres")
+    _seed()
+    assert _mark_state(seeded_app_both) == (True, False)
+    steps = [
+        ({"mutating": False}, (False, True)),
+        ({"admin_read_only": False}, (False, False)),
+        ({"admin_read_only": True}, (False, True)),
+        ({"mutating": True}, (True, False)),
+        ({"mutating": False, "admin_read_only": False}, (False, False)),
+    ]
+    for body, expected in steps:
+        r = _put(seeded_app_both, body)
+        assert r.status_code == 200, r.text
+        assert (r.json()["mutating"], r.json()["admin_read_only"]) == expected
+        assert _mark_state(seeded_app_both) == expected, body
+
+    _put(seeded_app_both, {"mutating": False})
+    _put(seeded_app_both, {"admin_read_only": False})
+    rows, _ = audit_repo().query(action="mcp_tool.update", limit=1)
+    assert _obj(rows[0]["params_before"])["before"]["admin_read_only"] is True
+    after = _obj(rows[0]["params"])["after"]
+    assert (after["admin_read_only"], after["mutating"], after["changed_fields"]) == (False, False, ["admin_read_only"])
+
+
+@pytest.mark.parametrize(
+    "first,body",
+    [(None, {"admin_read_only": True}), ({"mutating": False}, {"mutating": True, "admin_read_only": True})],
+    ids=["mark-alone-on-a-mutating-tool", "mutating-and-mark-together"],
+)
+def test_a_mutating_tool_cannot_be_marked_read_only(seeded_app_both, state_backend, first, body):
+    if state_backend != "pg":
+        pytest.skip("admin_read_only is stored only in Postgres")
+    _seed()
+    if first:
+        assert _put(seeded_app_both, first).status_code == 200
+    before = _mark_state(seeded_app_both)
+    r = _put(seeded_app_both, body)
+    assert r.status_code == 409
+    assert _mark_state(seeded_app_both) == before
+
+
+def test_the_duckdb_backend_refuses_the_mark_instead_of_dropping_it(seeded_app_both, state_backend):
+    if state_backend != "duckdb":
+        pytest.skip("the DuckDB app-state backend has no admin_read_only column")
+    _seed()
+    r = _put(seeded_app_both, {"admin_read_only": False})
+    assert r.status_code == 501
+    assert r.json()["error"] == "requires_postgres_backend"
+    assert _put(seeded_app_both, {"mutating": False}).status_code == 200

@@ -40,6 +40,7 @@ import {
 } from './dayModel'
 import { canPrepare, meetingFact, nextToPrepare, taskFact } from './rowFacts'
 import { useOpenDayItem } from './DayPanel'
+import { useMonitoringHome } from './MonitoringHome'
 import { FactBadge } from './FactBadge'
 import { IssueStage } from './IssueStage'
 import { PRIORITY_WORD, STAGE_WORD, stageWord, taskSections, type Task } from './tasks'
@@ -446,6 +447,14 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
   )
 }
 
+function named(item: DayItem, monitoring: ReturnType<typeof useMonitoringHome>): DayItem {
+  if (item.kind !== 'inbox' || item.item.target_type !== 'monitoring_finding') return item
+  const found = item.item.target_id ? monitoring?.describeFinding(item.item.target_id) : undefined
+  return found
+    ? { ...item, title: found.name, context: `Needs attention · ${found.headline}` }
+    : item
+}
+
 export function NeedsYouCard({
   group,
   total,
@@ -457,8 +466,9 @@ export function NeedsYouCard({
   now?: Date
   onRetry?: () => void
 }) {
+  const monitoring = useMonitoringHome()
   const count = group.state === 'ready' ? (total ?? group.items.length) : 0
-  const shown = group.state === 'ready' ? group.items : []
+  const shown = group.state === 'ready' ? group.items.map((item) => named(item, monitoring)) : []
   const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
   const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
   return (

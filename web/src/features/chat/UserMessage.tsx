@@ -48,7 +48,8 @@ export const UserMessage = ({
       blocks.files.length +
       (blocks.run ? 1 : 0) +
       (blocks.about ? 1 : 0) +
-      (blocks.askContext ? 1 : 0) >
+      (blocks.askContext ? 1 : 0) +
+      (blocks.view ? 1 : 0) >
     0
   return (
     <MessageBubble

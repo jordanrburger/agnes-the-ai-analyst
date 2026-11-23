@@ -547,3 +547,75 @@ def test_monitoring_cli_text_preserves_requested_content_and_json_contract(capsy
         assert all(value in output for value in expected)
         _output(httpx.Response(200, json=payload), True, render=render)
         assert json.loads(capsys.readouterr().out) == {**payload, "origin": "server"}
+
+
+def test_out_of_date_check_keeps_its_last_value_only_while_access_holds(world):
+    from datetime import UTC, datetime
+
+    from src.monitoring.authority import provision_default_evaluator, resolve_authority
+    from src.repositories import metric_repo, monitoring_repo
+
+    provision_default_evaluator("admin1")
+    metric_repo().create(
+        id="bookings",
+        name="bookings",
+        display_name="Bookings",
+        category="Sales",
+        sql="SELECT 12 AS value",
+        grain="current",
+    )
+    repo = monitoring_repo()
+    row = repo.save_set("admin1", {"name": "Last known", "scope": "personal"})
+    indicator = repo.save_indicator(
+        row["id"], {"name": "Bookings", "source": {"kind": "metric", "metric_id": "bookings"}}
+    )
+    repo.select("admin1", set_id=row["id"])
+    row = repo.get_set(row["id"])
+    _principal, proof, _agent = resolve_authority(row)
+    run = repo.begin_evaluation(row["id"], row["config_revision"], idempotency_key="last-known")
+    repo.claim_evaluation(run["id"], "last-known")
+    repo.update_evaluation_context(run["id"], "last-known", proof)
+    observation = {
+        "indicator_id": indicator["id"],
+        "name": "Bookings",
+        "source": {"kind": "metric", "metric_id": "bookings"},
+        "status": "ready",
+        "value": 12,
+        "refreshed_at": datetime.now(UTC).isoformat(),
+    }
+    assessment = {"indicator_id": indicator["id"], "status": "okay", "headline": "Steady", "explanation": "Steady."}
+    assert repo.publish_evaluation(
+        run["id"],
+        "last-known",
+        row["config_revision"],
+        proof,
+        {
+            "summary": "Steady",
+            "observations": [observation],
+            "assessments": [assessment],
+            "evidence": [],
+            "evaluated_at": datetime.now(UTC).isoformat(),
+            "agent_id": "monitor",
+        },
+        [],
+    )
+    client = world["client"]
+    owner = _auth(world["admin_token"])
+
+    def read():
+        response = client.get(f"{BASE}/evaluations/{run['id']}", headers=owner)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    current = read()
+    assert current["outdated"] is False and current["last_known"] is None
+    metric_repo().update("bookings", sql="SELECT 13 AS value")
+    changed = read()
+    assert changed["outdated"] is True and changed["result"] is None
+    [kept] = changed["last_known"]["observations"]
+    assert (kept["value"], kept["status"]) == (12, "stale")
+    repo.save_indicator(row["id"], {"name": "Other", "source": {"kind": "metric", "metric_id": "bookings"}})
+    assert [item["indicator_id"] for item in read()["last_known"]["observations"]] == [indicator["id"]]
+    metric_repo().delete("bookings")
+    gone = read()
+    assert gone["outdated"] is True and gone["last_known"] is None

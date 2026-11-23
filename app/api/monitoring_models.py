@@ -64,6 +64,7 @@ class MonitoringObservationOut(BaseModel):
     period: str | None = None
     previous: float | None = None
     target: float | None = None
+    good: Literal["up", "down"] | None = None
     series: list[MonitoringSeriesPointOut] = Field(default_factory=list)
     refreshed_at: str | None = None
     verification: MonitoringVerificationOut | None = None
@@ -92,6 +93,11 @@ class MonitoringResultOut(BaseModel):
     agent_id: str
 
 
+class MonitoringLastKnownOut(BaseModel):
+    evaluated_at: datetime | None = None
+    observations: list[MonitoringObservationOut]
+
+
 class MonitoringEvaluationOut(BaseModel):
     id: str
     set_id: str
@@ -104,6 +110,7 @@ class MonitoringEvaluationOut(BaseModel):
     result: MonitoringResultOut | None = None
     outdated: bool
     data_stale: bool
+    last_known: MonitoringLastKnownOut | None = None
 
 
 class MonitoringCapabilitiesOut(BaseModel):

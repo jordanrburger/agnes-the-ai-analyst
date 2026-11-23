@@ -29,6 +29,8 @@ export const Route = createFileRoute('/dashboard')({
     monitoring_set: typeof search.monitoring_set === 'string' ? search.monitoring_set : undefined,
     monitoring_finding:
       typeof search.monitoring_finding === 'string' ? search.monitoring_finding : undefined,
+    monitoring_number:
+      typeof search.monitoring_number === 'string' ? search.monitoring_number : undefined,
     monitoring_cursor:
       typeof search.monitoring_cursor === 'string' ? search.monitoring_cursor : undefined,
   }),
@@ -151,10 +153,12 @@ function DashboardRoute() {
         enabled={!!bootstrap.home?.monitored_indicators}
         onAsk={onTrack}
         brand={brand}
+        viewerId={bootstrap.user.id ? String(bootstrap.user.id) : undefined}
         query={{
           numbers: search.monitoring_numbers,
           finding: search.monitoring_finding,
           set: search.monitoring_set,
+          number: search.monitoring_number,
           cursor: search.monitoring_cursor,
         }}
         onQuery={(patch) =>
@@ -164,6 +168,7 @@ function DashboardRoute() {
               ...(Object.hasOwn(patch, 'numbers') ? { monitoring_numbers: patch.numbers } : {}),
               ...(Object.hasOwn(patch, 'set') ? { monitoring_set: patch.set } : {}),
               ...(Object.hasOwn(patch, 'finding') ? { monitoring_finding: patch.finding } : {}),
+              ...(Object.hasOwn(patch, 'number') ? { monitoring_number: patch.number } : {}),
               ...(Object.hasOwn(patch, 'cursor') ? { monitoring_cursor: patch.cursor } : {}),
             }),
             replace: true,

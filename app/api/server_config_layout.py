@@ -2220,15 +2220,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Use the cheapest model this instance can call.",
         "hidden": "tuning",
     },
-    "session_analysis.failure_issues.enabled": {
-        "label": "File recurring tool failures as issue reports",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "When the same tool keeps failing, or the assistant keeps being "
-        "unable to do something, across several people's conversations, file "
-        "one issue report with links to them. Off by default.",
-    },
     "session_analysis.failure_issues.min_conversations": {
         "label": "Failing conversations before a report",
         "area": "knowledge",
@@ -3901,6 +3892,33 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.agent_data_app_access": {
+        "label": "Agents read hosted apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
+        "MCP, under the app's data identity. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_in_agnes_view": {
+        "label": "Open apps inside Agnes",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows a hosted app inside Agnes with an Ask Agnes bar, so people open it from the app menu "
+        "without leaving the page. Off by default.",
+        "control": "toggle",
+    },
+    "features.app_nav_pins": {
+        "label": "Pin apps to the menu",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people pin an app, or one page of an app, to the left menu. Needs apps opened inside "
+        "Agnes. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_trash_enabled": {
         "label": "Move apps to trash",
         "area": "integrations",
@@ -5176,15 +5194,6 @@ FIELDS: dict[str, _Field] = {
         "proposal never shows evidence nothing backs. Off by default.",
         "control": "toggle",
     },
-    "features.memory_group_scoped_knowledge": {
-        "label": "Let groups keep their own knowledge",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
-        "On by default.",
-        "control": "toggle",
-    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
@@ -5351,6 +5360,16 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off by default: a group appears when its first member is synced.",
         "control": "toggle",
     },
+    "features.texting_style": {
+        "label": "Agents talk like a colleague texting",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agents write short messages instead of one long reply. In the web chat each one is a bubble "
+        "that arrives whole, one pulsing line in the agent's words says what it is doing while it works, and "
+        "finished steps are not listed. Off by default.",
+        "control": "toggle",
+    },
     "features.inline_agent_output": {
         "label": "Agent work in the main chat",
         "area": "chat",
@@ -5389,6 +5408,15 @@ FIELDS: dict[str, _Field] = {
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
+    "features.diagram_full_screen": {
+        "label": "Open diagrams full screen",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A diagram or chart in a chat answer or on a guide page opens on the whole screen, fitted to it, with "
+        "zoom in, zoom out and dragging to move it. Off, diagrams keep their own full-screen toggle.",
+        "control": "toggle",
+    },
     "features.person_initials_avatars": {
         "label": "Initials avatars for people",
         "area": "look",
@@ -5405,6 +5433,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
         "empty page. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_views": {
+        "label": "Interactive chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agnes may answer with an interactive view (key numbers, charts and tables you can filter, "
+        "checklists, a week planner, comparisons, run timelines) when that helps more than text. Short questions "
+        "still get short answers. Off by default.",
         "control": "toggle",
     },
     "features.answer_card": {
@@ -6096,6 +6134,49 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
+    },
+    "data_apps.code_open_max_bytes": {
+        "label": "Largest file opened in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "KiB",
+        "display_scale": 1024,
+        "help": "The largest file the Code tab opens as text. A bigger file is listed but not shown.",
+    },
+    "data_apps.code_tree_max_entries": {
+        "label": "Files listed in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files the Code tab lists before it cuts the file tree.",
+    },
+    "data_apps.code_upload_max_file_bytes": {
+        "label": "Largest file added in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest single file someone can add to a draft in the Code tab.",
+    },
+    "data_apps.code_upload_max_bytes": {
+        "label": "Largest upload in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The total size of one upload to a draft in the Code tab.",
+    },
+    "data_apps.code_upload_max_files": {
+        "label": "Files in one upload in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one upload to a draft in the Code tab may hold.",
     },
     "data_apps.trash_retention_days": {
         "label": "Days an app stays in trash",
@@ -7471,6 +7552,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 50,
     },
+    "features.computer_site_link": {
+        "label": "Link to allow a blocked site",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "advanced",
+        "help": "When a computer's browser refuses a site that is not among its allowed sites, the agent gives the "
+        "person a link that opens Add an allowed site with that site filled in, for them to confirm. Needs Computers "
+        "and the agent browser.",
+        "control": "toggle",
+    },
     "computers.backend": {
         "label": "Computer backend",
         "area": "server",
@@ -7636,14 +7727,14 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Computers",
         "tier": "advanced",
-        "help": "Computers that may run at once on this server; a start beyond it is refused.",
+        "help": "A host-safety cap on computers running at once on this server, counted over everyone; 0 means no cap. A conversation that cannot start its computer because of it runs in a temporary sandbox and tells the person why.",
     },
     "computers.max_per_owner": {
         "label": "Computers per person",
         "area": "computers",
         "group": "Each person",
         "tier": "advanced",
-        "help": "Computers one person may have, their agents' computers included. An agent whose owner is at the limit works on the owner's My computer.",
+        "help": "Computers one person may have, their agents' computers included. A person's agents share one computer; raise this to let someone give an agent a computer of its own, to keep agents' access apart. People above the limit keep their computers but cannot add one.",
     },
     "computers.pool_min_free_gb": {
         "label": "Free space the computers keep on the host",
@@ -7651,7 +7742,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Computers",
         "tier": "advanced",
         "unit": "GiB",
-        "help": "Below this free space in the host's storage pool no new agent computer is created and the agent works on its owner's My computer.",
+        "help": "Below this free space in the host's storage pool no computer of an agent's own is created; asking for one is refused.",
     },
     "computers.idle_stop_minutes": {
         "label": "Minutes before an idle computer sleeps",
@@ -8722,6 +8813,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
             "features.computer_teach_enabled",
             "features.computer_screens_enabled",
             "features.computer_snapshots_enabled",
+            "features.computer_site_link",
             "computers.",
         ),
         {"key": "features.computers_enabled", "values": [True]},

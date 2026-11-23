@@ -5,24 +5,29 @@ import { isToolsNoteDismissed, rememberToolsNoteDismissed, toolsSummary } from '
 import type { ToolsSnapshot } from './useChatSession'
 
 export const ToolsNote = ({
-  chatId,
   snapshot,
   isDefaultAgent,
+  onConnect,
 }: {
-  chatId: string
   snapshot: ToolsSnapshot | null
   isDefaultAgent: boolean
+  onConnect?: (sourceId: string, fallbackHref: string) => void
 }) => {
-  const [dismissed, setDismissed] = useState(() => isToolsNoteDismissed(chatId))
-  const summary = dismissed ? null : toolsSummary(snapshot, isDefaultAgent)
-  if (!summary) return null
+  const summary = toolsSummary(snapshot, isDefaultAgent)
+  const [dismissed, setDismissed] = useState(false)
+  if (!summary || dismissed || isToolsNoteDismissed(summary)) return null
+  const { link, connectSource } = summary
+  const action =
+    link && connectSource && onConnect
+      ? { label: link.label, onClick: () => onConnect(connectSource, link.href) }
+      : (link ?? undefined)
   return (
     <Note
       tone="warn"
-      action={summary.link ?? undefined}
+      action={action}
       dismissLabel="Dismiss the tool warning"
       onDismiss={() => {
-        rememberToolsNoteDismissed(chatId)
+        if (summary.agent) rememberToolsNoteDismissed(summary)
         setDismissed(true)
       }}
     >

@@ -3,16 +3,16 @@ import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
-  Bell,
-  BellRing,
   Bot,
   Building2,
   Calendar,
   EllipsisIcon,
   Eye,
   Globe,
+  Link2,
   Lock,
   ScanSearch,
+  Server,
   MessageSquare,
   Shield,
   Users,
@@ -43,6 +43,7 @@ import {
   SPACE,
   kindOf,
   appStatus,
+  hostingOf,
   isUnpublished,
   visibleAsAdmin,
 } from './appRows'
@@ -88,6 +89,10 @@ export interface RowContext {
   searchMode?: boolean
   pageLinks?: boolean
   thumbFor?: (id: string) => string | null
+  selectable?: boolean
+  appLook?: boolean
+  appMenu?: (row: ArtifactRowData) => ReactNode
+  hosting?: boolean
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -185,6 +190,33 @@ function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode 
   )
 }
 
+const HOSTING_HINTS = {
+  Hosted: 'Hosted: Agnes runs this app next to your data',
+  Linked: 'Linked: the app runs somewhere else and opens at its own address',
+} as const
+
+function Hosting({ row }: { row: ArtifactRowData }) {
+  if (!row.app) return null
+  const word = hostingOf(row.app)
+  const Icon = word === 'Linked' ? Link2 : Server
+  return (
+    <span className="artifact-card__hosting" title={HOSTING_HINTS[word]}>
+      <Icon aria-hidden size={13} />
+      {word}
+    </span>
+  )
+}
+
+function serviceAppFlag(row: ArtifactRowData): ReactNode[] {
+  const account = row.app?.service_account
+  if (!account) return []
+  return [
+    <Badge key="service" color="teal-inverse">
+      {`Service app · Runs as ${account.name ?? 'a service account'}`}
+    </Badge>,
+  ]
+}
+
 export function rowFlags(
   row: ArtifactRowData,
   me: string | null,
@@ -200,6 +232,7 @@ export function rowFlags(
         New
       </Badge>,
     )
+  flags.push(...serviceAppFlag(row))
   const verifiable = row.verifiable_numbers ?? 0
   if (verifiable > 0)
     flags.push(
@@ -356,6 +389,7 @@ function TitleLine({
   lead,
   wrap = false,
   showFlags = true,
+  showKindFlags = false,
   status,
 }: {
   row: ArtifactRowData
@@ -364,9 +398,14 @@ function TitleLine({
   lead?: ReactNode
   wrap?: boolean
   showFlags?: boolean
+  showKindFlags?: boolean
   status?: ReactNode
 }) {
-  const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const flags = showFlags
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : showKindFlags
+      ? serviceAppFlag(row)
+      : []
   const opens = opensInNewTab(row, ctx)
   const link = opens
     ? {
@@ -536,6 +575,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         row={row}
         ctx={ctx}
         showFlags={seen(ctx, 'marks')}
+        showKindFlags
         status={ctx.look && !row.is_space && seen(ctx, 'status') ? cardStatus(row) : undefined}
       />
       <ChipLine
@@ -729,27 +769,28 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
   const watching = row.i_watch === true
   const title = row.title || 'Untitled artifact'
   return (
-    <Tooltip tooltip={watching ? 'Following. Select to stop.' : 'Follow'} triggerAsChild>
+    <Tooltip tooltip={watching ? 'Watching. Select to stop.' : 'Watch'} triggerAsChild>
       <Toggle
         size="small"
         variant="ghost"
-        aria-label={`Follow ${title}`}
+        aria-label={`Watch ${title}`}
         pressed={watching}
         disabled={ctx.watchPendingId === row.id}
         onPressedChange={() => ctx.onWatch(row)}
-        icon={watching ? <BellRing aria-hidden size={16} /> : <Bell aria-hidden size={16} />}
+        icon={<Eye aria-hidden size={16} />}
         style={watching ? undefined : { color: T.textMuted }}
       />
     </Tooltip>
   )
 }
 
-function lookable(row: ArtifactRowData): boolean {
-  return !row.app && !row.is_space && canPreview(row)
+function lookable(row: ArtifactRowData, ctx: RowContext): boolean {
+  if (row.app) return ctx.appLook === true
+  return !row.is_space && canPreview(row)
 }
 
 export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (!ctx.onQuickLook || !lookable(row)) return null
+  if (!ctx.onQuickLook || !lookable(row, ctx)) return null
   const open = ctx.onQuickLook
   return (
     <Tooltip tooltip="Quick look (Space bar)" triggerAsChild>
@@ -767,6 +808,7 @@ export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowCo
 }
 
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (row.app && ctx.appMenu) return <>{ctx.appMenu(row)}</>
   const app = row.app
   const title = row.title || 'Untitled artifact'
   const settingsInSheet = !app && ctx.viewer === true
@@ -780,7 +822,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="end" data-row-activate-ignore>
-        {NO_HOVER && ctx.checked.size === 0 && (
+        {NO_HOVER && ctx.selectable !== false && ctx.checked.size === 0 && (
           <DropdownMenu.Item onSelect={() => ctx.onCheck(row, true)}>Select</DropdownMenu.Item>
         )}
         {row.url && !trashed && (
@@ -938,7 +980,7 @@ function useLongPressSelect(row: ArtifactRowData, ctx: RowContext): PressProps {
     style: { WebkitTouchCallout: 'none' },
     onPointerDown: (event) => {
       fired.current = false
-      if (event.pointerType !== 'touch' || ctx.checked.size > 0) return
+      if (event.pointerType !== 'touch' || ctx.checked.size > 0 || ctx.selectable === false) return
       origin.current = { x: event.clientX, y: event.clientY }
       cancel()
       timer.current = window.setTimeout(select, LONG_PRESS_MS)
@@ -1038,6 +1080,16 @@ export function columns(
     },
     { id: 'name', header: 'Name', cell: (row) => <NameCell row={row} ctx={ctx} /> },
     {
+      id: 'hosting',
+      header: 'Hosting',
+      cell: (row) => (
+        <span className="tw:text-sm tw:text-muted-foreground">
+          <Hosting row={row} />
+        </span>
+      ),
+      col: { width: '112px' },
+    },
+    {
       id: 'made_by',
       header: 'Made by',
       cell: (row) => <MadeByCell row={row} me={ctx.me} />,
@@ -1073,7 +1125,7 @@ export function columns(
       cell: (row) => (
         <span className="row-actions">
           {ctx.onQuickLook &&
-            (lookable(row) ? (
+            (lookable(row, ctx) ? (
               <QuickLookButton row={row} ctx={ctx} />
             ) : (
               <span aria-hidden className="row-actions__slot" />
@@ -1087,7 +1139,11 @@ export function columns(
   ]
   const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'opens', 'edited'])
   const wanted = all.filter(
-    (c) => !(ctx.look && c.id === 'status') && (!optional.has(c.id) || seen(ctx, c.id as Property)),
+    (c) =>
+      !(ctx.look && c.id === 'status') &&
+      !(ctx.selectable === false && c.id === 'select') &&
+      !(!ctx.hosting && c.id === 'hosting') &&
+      (!optional.has(c.id) || seen(ctx, c.id as Property)),
   )
   return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
@@ -1134,6 +1190,7 @@ function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: 
           },
         ]
       : []),
+    ...(ctx.hosting && row.app ? [{ key: 'hosting', node: <Hosting row={row} /> }] : []),
     ...(row.is_space && seen(ctx, 'spaces')
       ? [
           {
@@ -1273,7 +1330,9 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
 
 function CardBadges({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const flags = seen(ctx, 'marks')
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : serviceAppFlag(row)
   if (!status && flags.length === 0) return null
   return (
     <span className="card-badges">
@@ -1296,9 +1355,11 @@ function CardTile({
     <div className="artifact-card__tile">
       <PreviewLink row={row} ctx={ctx} preview={preview} />
       <CardBadges row={row} ctx={ctx} />
-      <span className="artifact-card__select card-control card-control--select">
-        <SelectCell row={row} ctx={ctx} />
-      </span>
+      {ctx.selectable !== false && (
+        <span className="artifact-card__select card-control card-control--select">
+          <SelectCell row={row} ctx={ctx} />
+        </span>
+      )}
       <span className="artifact-card__actions card-control" data-row-actions>
         <QuickLookButton row={row} ctx={ctx} />
         <WatchButton row={row} ctx={ctx} />
@@ -1475,7 +1536,9 @@ export function ArtifactCard({
   const { label } = dateText(row.effective_updated_at ?? row.updated_at, undefined, ctx.look)
   const created = dateText(row.effective_created_at ?? row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const flags = seen(ctx, 'marks')
+    ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
+    : serviceAppFlag(row)
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [

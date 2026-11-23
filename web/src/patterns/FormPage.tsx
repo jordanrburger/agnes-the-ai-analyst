@@ -53,6 +53,7 @@ interface FieldBase {
   help?: ComputedNode
   tooltip?: ReactNode
   visibleWhen?: (values: FormValues) => boolean
+  problems?: readonly string[]
 }
 
 export interface FieldPattern {
@@ -110,7 +111,6 @@ export type FormField =
       compareTo?: string
       compareLabel?: string
       tools?: CodeTool[]
-      problems?: readonly string[]
     })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
   | (FieldBase & {
@@ -153,7 +153,25 @@ export interface SelectOption {
   value: string
   label: string
   hint?: ReactNode
-  unavailable?: string
+  unavailable?: string | null
+  group?: string | null
+}
+
+interface SelectGroup {
+  label: string
+  items: SelectOption[]
+}
+
+function grouped(options: readonly SelectOption[]): (SelectOption | SelectGroup)[] {
+  if (!options.some((option) => option.group)) return [...options]
+  const groups: SelectGroup[] = []
+  for (const option of options) {
+    const label = option.group ?? ''
+    const group = groups.find((entry) => entry.label === label)
+    if (group) group.items.push(option)
+    else groups.push({ label, items: [option] })
+  }
+  return groups
 }
 
 export type SecretState = 'set' | 'unset' | 'pinned'
@@ -183,6 +201,7 @@ export interface FormSection {
   submitLabel?: string
   submitDisabled?: boolean
   hideSubmit?: boolean
+  inlineSubmit?: boolean
   onValuesChange?: (values: FormValues) => void
   disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm | null)
@@ -510,15 +529,16 @@ function SearchableSelect({
 }) {
   const inputId = useId()
   const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  const items = useMemo(() => grouped(spec.options), [spec.options])
   return (
     <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
       <Label htmlFor={inputId}>
         {spec.label}
         {spec.required && <Label.Required />}
       </Label>
-      <Combobox<SelectOption>
+      <Combobox<SelectOption, SelectGroup>
         id={inputId}
-        items={spec.options}
+        items={items}
         value={spec.options.find((option) => option.value === value) ?? null}
         allowClear={false}
         filter={(option, query) => matchesAllTerms(option.label, query)}
@@ -688,6 +708,30 @@ function ShownProblems({ problems }: { problems: readonly string[] }) {
   return null
 }
 
+function FieldProblems({
+  form,
+  name,
+  problems,
+}: {
+  form: SectionForm
+  name: string
+  problems: readonly string[]
+}) {
+  useEffect(() => {
+    const shown = problems.length > 0 ? [...problems] : undefined
+    form.setFieldMeta(name, (meta) =>
+      meta === undefined || (meta.errorMap.onServer === undefined && shown === undefined)
+        ? meta
+        : {
+            ...meta,
+            isBlurred: shown !== undefined || meta.isBlurred,
+            errorMap: { ...meta.errorMap, onServer: shown },
+          },
+    )
+  }, [form, name, problems])
+  return null
+}
+
 function FieldControl({
   spec,
   form,
@@ -714,7 +758,7 @@ function FieldControl({
   if (spec.kind === 'secret' && spec.state === 'pinned') {
     return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
   }
-  return (
+  const control = (
     <form.AppField
       name={scope.field(spec.name)}
       validators={
@@ -902,6 +946,13 @@ function FieldControl({
         }
       }}
     </form.AppField>
+  )
+  if (!spec.problems || spec.kind === 'code') return control
+  return (
+    <>
+      {control}
+      <FieldProblems form={form} name={scope.field(spec.name)} problems={spec.problems} />
+    </>
   )
 }
 
@@ -1149,7 +1200,12 @@ function SectionForm({
         )}
       </form.Subscribe>
       <form.AppForm>
-        <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
+        <form.FormBody
+          id={formId}
+          aria-label={section.title}
+          className={section.inlineSubmit ? 'form-page__body--inline-submit' : undefined}
+          onSubmitCapture={askFirst}
+        >
           {section.fields.map((spec) =>
             isComputed(spec) ? (
               <form.Subscribe key={spec.name} selector={(state) => scope.plain(state.values)}>

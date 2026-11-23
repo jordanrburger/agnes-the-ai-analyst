@@ -200,7 +200,7 @@ def test_no_model_migration_drift(pg_engine):
     command.upgrade(cfg, "head")
 
     try:
-        from src.db_pg import Base, compare_column_type
+        from src.db_pg import Base, compare_column_type, include_schema_object
     except ImportError:
         pytest.skip("src.db_pg not present yet; drift test waits for Phase D")
         return
@@ -212,6 +212,7 @@ def test_no_model_migration_drift(pg_engine):
                 "compare_type": compare_column_type,
                 "compare_server_default": True,
                 "include_schemas": False,
+                "include_object": include_schema_object,
             },
         )
         diff = compare_metadata(mc, Base.metadata)

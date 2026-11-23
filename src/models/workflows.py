@@ -551,6 +551,8 @@ class WorkflowApproval(Base):
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_code: Mapped[str | None] = mapped_column(String, nullable=True)
     escalated_from: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -601,6 +603,8 @@ class WorkflowHumanTask(Base):
     answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     answered_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

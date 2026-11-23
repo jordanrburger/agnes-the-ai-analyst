@@ -189,6 +189,45 @@ def test_the_job_route_needs_the_source_scope_and_leaves_a_job_in_the_history(tm
     assert [(h["channel"], h["status"]) for h in history] == [("job", "applied")]
 
 
+def test_the_job_token_also_replaces_its_source_absences_and_answers_with_counts(tmp_path, monkeypatch, pg_engine):
+    from src.directory.absences import today
+
+    client, admin = _client(tmp_path, monkeypatch, pg_engine)
+    job = _job_token(client, admin, "directory-import:hr", "hr-job")
+    assert (
+        client.put("/api/directory/sources/hr", json={"generated_at": NEW, "rows": _rows(2)}, headers=job).status_code
+        == 200
+    )
+    day = today().isoformat()
+    body = {
+        "rows": [
+            {"email": "p0@example.com", "start_date": day, "end_date": day, "reason": "Doctor"},
+            {"email": "nobody@example.com", "start_date": day, "end_date": day},
+        ]
+    }
+    done = client.put("/api/directory/sources/hr/absences", json=body, headers=job)
+    assert done.status_code == 200, done.text
+    assert (done.json()["stored"], done.json()["unmatched"]) == (1, 1)
+    assert "unmatched_emails" not in done.json()
+    bad = client.put("/api/directory/sources/hr/absences", json={"rows": [{"email": "p0@example.com"}]}, headers=job)
+    assert bad.status_code == 422 and bad.json()["detail"][0]["loc"][:2] == ["body", "rows"]
+    many = client.put(
+        "/api/directory/sources/hr/absences", json={"rows": [{"email": "p0@example.com"}] * 60}, headers=job
+    )
+    assert many.status_code == 422 and len(many.json()["detail"]) == 50
+    url, big = "/api/directory/sources/hr/absences", b'{"rows": [' + b" " * (9 * 1024 * 1024) + b"]}"
+    as_json = {**job, "Content-Type": "application/json"}
+    assert client.put(url, content=big, headers=as_json).status_code == 413
+    assert client.put(url, content=iter([big[: 4 << 20], big[4 << 20 :]]), headers=as_json).status_code == 413
+    for media_type in ("text/plain", "application/vnd.api+json"):
+        refused = client.put(url, content=b'{"rows": []}', headers={**job, "Content-Type": media_type})
+        assert refused.status_code == 415
+    assert client.put("/api/directory/sources/hr/absences", json=body, headers=admin).status_code == 403
+    other = _job_token(client, admin, "directory-import:lms", "lms-job")
+    assert client.put("/api/directory/sources/hr/absences", json=body, headers=other).status_code in (401, 403)
+    assert client.put("/api/admin/directory/sources/hr/absences", json=body, headers=job).status_code in (401, 403)
+
+
 def test_a_removed_source_comes_back_with_its_place_and_the_first_import_reverts_to_no_source(
     tmp_path, monkeypatch, pg_engine
 ):

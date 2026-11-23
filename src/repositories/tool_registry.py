@@ -279,3 +279,14 @@ class ToolRegistryRepository:
             [tool_id, *group_ids],
         ).fetchone()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        placeholders = ",".join("?" * len(group_ids))
+        rows = self.conn.execute(
+            f"SELECT DISTINCT tool_id FROM tool_grants WHERE group_id IN ({placeholders}) "
+            "AND COALESCE(allow_mutating, FALSE) = TRUE",
+            list(group_ids),
+        ).fetchall()
+        return {r[0] for r in rows}

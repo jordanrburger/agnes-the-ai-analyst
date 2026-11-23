@@ -319,6 +319,7 @@ __all__ = [
     "data_app_collaborators_repo",
     "data_app_files_repo",
     "data_app_tables_repo",
+    "data_app_agent_access_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "artifact_pages_repo",
@@ -445,6 +446,7 @@ __all__ = [
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
+    "nav_pins_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -456,6 +458,7 @@ __all__ = [
     "directory_corrections_repo",
     "directory_changes_repo",
     "unit_groups_repo",
+    "directory_absences_repo",
     "agent_place_repo",
     "agent_units_repo",
     "agent_responsibilities_repo",
@@ -1294,6 +1297,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_collaborators": {
         PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
     },
+    "data_app_agent_access": {
+        PG: ("src.repositories.data_app_agent_access_pg", "DataAppAgentAccessPgRepository"),
+    },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
     # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1669,6 +1675,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
+    "nav_pins": {
+        PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
+    },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
     },
@@ -1697,6 +1706,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
     "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
     "unit_groups": {PG: ("src.repositories.unit_groups_pg", "UnitGroupsPgRepository")},
+    "directory_absences": {PG: ("src.repositories.directory_absences_pg", "DirectoryAbsencesPgRepository")},
     "directory_corrections": {
         PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
     },
@@ -2582,6 +2592,10 @@ def data_app_collaborators_repo() -> Any:
     return _build("data_app_collaborators")
 
 
+def data_app_agent_access_repo() -> Any:
+    return _build("data_app_agent_access")
+
+
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; the
 # artifacts REST/reader/CLI/MCP surface lets that propagate to the
@@ -3077,6 +3091,10 @@ def home_pins_repo() -> Any:
     return _build("home_pins")
 
 
+def nav_pins_repo() -> Any:
+    return _build("nav_pins")
+
+
 def monitoring_repo() -> Any:
     return _build("monitoring")
 
@@ -3163,6 +3181,10 @@ def directory_changes_repo() -> Any:
 
 def unit_groups_repo() -> Any:
     return _build("unit_groups")
+
+
+def directory_absences_repo() -> Any:
+    return _build("directory_absences")
 
 
 def directory_corrections_repo() -> Any:

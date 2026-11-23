@@ -895,7 +895,6 @@ export function Triage({
           <div className="tw:pt-4">
             <TellSomeone
               key={asking.id}
-              startOpen
               name={asking.title}
               message={adminMessage(asking.title, asking.context ?? 'it needs an admin')}
               whoHint="Your workspace admin, by name or Slack channel"

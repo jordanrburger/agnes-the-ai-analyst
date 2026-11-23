@@ -343,7 +343,7 @@ mutation and no arbitrary CLI execution.
 with `sips` and builds `Contents/Resources/AppIcon.icns` with `iconutil`;
 nothing generated is committed. The rail's brand mark is
 `Sources/AgnesDesktop/Resources/AgnesOrb.png`. `AgnesPalette` (in `AgnesCore`)
-carries the web's paper tokens for light mode and its navy dark palette, and
+carries the Agnes design system's colour roles (`ds-*` tokens, light and dark), and
 `Views/AgnesTheme.swift` resolves each colour per appearance; Settings → Appearance picks System (default),
 Light or Dark. Type is the system font at the web's sizes.
 

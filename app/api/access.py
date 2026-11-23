@@ -98,6 +98,7 @@ from src.repositories import (
     resource_grants_repo,
     store_entities_repo,
     tool_registry_repo,
+    use_pg,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
@@ -303,6 +304,7 @@ class AccessOverviewGroup(BaseModel):
     super_admin_only: bool = False
     owner_id: str | None = None
     owner: str | None = None
+    service_managed: bool = False
 
 
 class AccessOverviewAudience(BaseModel):
@@ -392,13 +394,21 @@ def access_overview(
         logger.warning("access-overview: could not resolve the everyone carrier: %s", e)
         _carrier = None
 
-    owners = users_repo().get_by_ids(sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")}))
+    owner_ids = sorted({g["owner_id"] for g in groups_rows if g.get("owner_id")})
+    accounts = users_repo()
+    owners = accounts.get_by_ids(owner_ids)
+    service_owner_ids = (
+        {account["id"] for account in accounts.list_service_accounts()}
+        if owner_ids and use_pg() and switches.switch_value(OWNED_GROUPS_SWITCH)
+        else set()
+    )
     groups = []
     for g in groups_rows:
         groups.append(
             {
                 "owner_id": g.get("owner_id"),
                 "owner": owners.get(g["owner_id"], g["owner_id"]) if g.get("owner_id") else None,
+                "service_managed": g.get("owner_id") in service_owner_ids,
                 "id": g["id"],
                 "name": g["name"],
                 "display_name": _display_name(g),
@@ -1743,6 +1753,24 @@ def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[Resour
                 ),
             },
         )
+    if rt == ResourceType.DATA_APP and payload.resource_id:
+        from src.data_apps.identity import service_account_of
+        from src.repositories import data_apps_repo
+
+        app_row = data_apps_repo().get_by_slug(payload.resource_id, include_trashed=True)
+        if app_row is not None and service_account_of(app_row) is not None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "use_service_app_sharing",
+                    "message": (
+                        "This app runs as a service account, so it is shared through the sharing API, which "
+                        "asks you to confirm that everyone in the group will see what the account may see: "
+                        "PUT /api/sharing/data_app/{slug} with confirm_broad_share, or "
+                        "`agnes app share SLUG --group G --confirm-broad-share`."
+                    ),
+                },
+            )
     if rt == ResourceType.AGENT:
         from app.services.library_sharing import agent_is_ready
         from src.repositories import agents_repo

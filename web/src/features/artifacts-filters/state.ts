@@ -43,6 +43,7 @@ function legacySel(view: unknown, sel: string | undefined): string | undefined {
 export const FACET_KEYS = [
   'kind',
   'hosting',
+  'type',
   'tags',
   'state',
   'data',
@@ -73,7 +74,7 @@ export const PLACE_TITLES: Record<Place, string> = {
   all: 'All',
   mine: 'Mine',
   shared: 'Shared with me',
-  watching: 'Following',
+  watching: 'Watching',
   recent: 'Recent',
   trash: 'Trash',
   instance: 'All on instance',

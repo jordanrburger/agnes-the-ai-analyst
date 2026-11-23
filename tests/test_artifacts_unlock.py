@@ -177,6 +177,49 @@ def test_a_stale_form_keeps_the_return_address_it_carried(locked_client):
     assert "utm_source%3Dnews" in response.text
 
 
+def test_unlocking_returns_to_the_link_in_its_language(locked_client):
+    response = _unlock(locked_client, data={"next": f"/p/{SHARE}?lang=en&utm_source=news"})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/p/{SHARE}?utm_source=news&lang=en"
+
+
+@pytest.mark.parametrize("space_reader", [True, False])
+@pytest.mark.parametrize(
+    ("candidate", "returned"),
+    [
+        (f"/p/{SHARE}/v/2?lang=en", f"/p/{SHARE}/v/2?lang=en"),
+        (f"/p/{SHARE}?utm_source=tv&lang=pt-BR&refresh=auto", f"/p/{SHARE}?utm_source=tv&refresh=auto&lang=pt-BR"),
+        (f"/p/{SHARE}?utm_source=tv&lang=en&lang=cs", f"/p/{SHARE}?utm_source=tv"),
+        (f"/p/{SHARE}?utm_source=tv&lang=en%22", f"/p/{SHARE}?utm_source=tv"),
+        (f"/p/{SHARE}?utm_source=tv&lang=e", f"/p/{SHARE}?utm_source=tv"),
+    ],
+)
+def test_unlocking_keeps_one_valid_language_whatever_the_space_reader_says(
+    monkeypatch, space_reader, candidate, returned
+):
+    from app.api.artifacts_reader import _unlock_return_path
+
+    monkeypatch.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: space_reader)
+    assert _unlock_return_path(candidate, SHARE) == returned
+
+
+@pytest.mark.parametrize(
+    ("candidate", "returned"),
+    [
+        (f"/p/{SHARE}/pages/research?space=spaceA&lang=en", f"/p/{SHARE}/pages/research?space=spaceA&lang=en"),
+        (f"/p/{SHARE}/pages/research?lang=en&space=spaceA", f"/p/{SHARE}/pages/research?space=spaceA&lang=en"),
+        (f"/p/{SHARE}/pages/research?space=spaceA&lang=en&lang=cs", f"/p/{SHARE}/pages/research?space=spaceA"),
+        (f"/p/{SHARE}/pages/research?space=spaceA&lang=e", f"/p/{SHARE}/pages/research?space=spaceA"),
+        (f"/p/{SHARE}/v/2?lang=en&lang=cs", f"/p/{SHARE}/v/2"),
+    ],
+)
+def test_the_space_reader_return_normalises_the_language(monkeypatch, candidate, returned):
+    from app.api.artifacts_reader import _unlock_return_path
+
+    monkeypatch.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: True)
+    assert _unlock_return_path(candidate, SHARE) == returned
+
+
 def test_a_password_change_invalidates_every_cookie_already_issued(locked_client, locked):
     """Epoch invalidation, the whole point of putting the epoch in the token:
     no per-cookie bookkeeping, no revocation list."""

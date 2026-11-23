@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode, type RefObject } from 'react'
+import { useEffect, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { toast as designToast, Toaster } from '@keboola/design'
 import { CircleCheck, Info } from '@keboola/design/icons'
 
@@ -100,12 +100,37 @@ function takeFlash(): { text: string; kind: ToastKind } | null {
   }
 }
 
+let raised = false
+const raisedListeners = new Set<() => void>()
+
+function setRaised(next: boolean): void {
+  if (raised === next) return
+  raised = next
+  raisedListeners.forEach((listener) => listener())
+}
+
+function subscribeRaised(listener: () => void): () => void {
+  raisedListeners.add(listener)
+  return () => {
+    raisedListeners.delete(listener)
+  }
+}
+
+export function useToastsAtTop(active: boolean): void {
+  useEffect(() => {
+    if (!active) return
+    setRaised(true)
+    return () => setRaised(false)
+  }, [active])
+}
+
 export function ToastHost() {
+  const atTop = useSyncExternalStore(subscribeRaised, () => raised)
   useEffect(() => {
     const flash = takeFlash()
     if (flash) show(flash.text, flash.kind)
   }, [])
-  return <Toaster />
+  return <Toaster position={atTop ? 'top-right' : 'bottom-right'} />
 }
 
 export function useToastClearance(ref: RefObject<HTMLElement | null>) {

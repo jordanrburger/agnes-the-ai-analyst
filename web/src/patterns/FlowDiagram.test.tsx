@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlowLayout, FlowNodeSpec } from './flowLayout'
 
@@ -14,7 +15,7 @@ vi.mock('./flowLayout', async (original) => {
           y: index * 100,
           width: 200,
           height: 80,
-          group: false,
+          group: node.shape === 'group',
         })),
         edges: [],
         width: 200,
@@ -33,6 +34,16 @@ const spec = (id: string): FlowNodeSpec => ({
   glyph: 'action',
   title: `Step ${id}`,
 })
+
+const slot = (id: string, title: string): FlowNodeSpec => ({
+  id,
+  shape: 'slot',
+  tone: 'flow',
+  glyph: 'add',
+  title,
+})
+
+const fan: FlowNodeSpec = { ...spec('g'), shape: 'group', glyph: 'fork', title: 'Fan out' }
 
 describe('FlowDiagram', () => {
   beforeEach(() => {
@@ -81,5 +92,115 @@ describe('FlowDiagram', () => {
     })
     expect(screen.getByText('Renamed')).toBeTruthy()
     expect(screen.getByText('ran 2 times')).toBeTruthy()
+  })
+
+  it('describes no node moves or deletes, which the diagram does not offer', async () => {
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[{ ...spec('a'), openable: true }, spec('b')]}
+        edges={[{ from: 'a', to: 'b' }]}
+        onOpen={() => {}}
+      />,
+    )
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Step a' })).toBeTruthy()
+    const described = Array.from(document.querySelectorAll('[aria-describedby]'))
+      .flatMap((element) => (element.getAttribute('aria-describedby') ?? '').split(' '))
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ')
+    expect(described).not.toMatch(/arrow keys|delete|remove/i)
+    expect(document.querySelector('[aria-live="assertive"]')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/press enter or space|delete|remove it/i)
+  })
+
+  it('draws no edit controls without the edit props', async () => {
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[{ ...spec('a'), openable: true }, fan]}
+        edges={[]}
+        onOpen={() => {}}
+      />,
+    )
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: /^More for/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fan out' })).toBeNull()
+    expect(document.querySelector('.flow-diagram__problem')).toBeNull()
+  })
+
+  it('puts the + buttons and the card menus in the tab order in reading order', async () => {
+    const onOpen = vi.fn()
+    const onInsert = vi.fn()
+    const remove = vi.fn()
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[
+          { ...spec('a'), openable: true },
+          slot('s1', 'Add a step after “Step a”'),
+          { ...spec('b'), openable: true },
+        ]}
+        edges={[
+          { from: 'a', to: 's1' },
+          { from: 's1', to: 'b' },
+        ]}
+        onOpen={onOpen}
+        onInsert={onInsert}
+        cardMenu={(id) => [
+          { label: 'Move up', disabled: true, disabledReason: 'It is already first' },
+          { label: 'Delete', danger: true, onSelect: () => remove(id) },
+        ]}
+        problems={{ b: { count: 2, label: '2 problems' } }}
+      />,
+    )
+    await act(async () => {})
+    const order: (string | null)[] = []
+    for (let i = 0; i < 5; i++) {
+      await userEvent.tab()
+      order.push(document.activeElement?.getAttribute('aria-label') ?? null)
+    }
+    expect(order).toEqual([
+      'Step a',
+      'More for Step a',
+      'Add a step after “Step a”',
+      'Step b, 2 problems',
+      'More for Step b',
+    ])
+    await userEvent.click(screen.getByRole('button', { name: 'Add a step after “Step a”' }))
+    expect(onInsert).toHaveBeenCalledWith('s1')
+    await userEvent.click(screen.getByRole('button', { name: 'More for Step b' }))
+    expect(await screen.findByText('It is already first')).toBeTruthy()
+    await userEvent.click(screen.getByText('Delete'))
+    expect(remove).toHaveBeenCalledWith('b')
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('lets a group be selected and opens the kind menu behind a +', async () => {
+    const onOpen = vi.fn()
+    const pick = vi.fn()
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={[
+          { ...fan, openable: true },
+          { ...slot('s1', 'Add a step at the start of “Fan out”'), parent: 'g' },
+        ]}
+        edges={[]}
+        selectedId="g"
+        onOpen={onOpen}
+        insertMenu={(id) => [{ label: 'Agent', onSelect: () => pick(id) }]}
+      />,
+    )
+    await act(async () => {})
+    const head = screen.getByRole('button', { name: 'Fan out' })
+    expect(head.getAttribute('aria-pressed')).toBe('true')
+    await userEvent.click(head)
+    expect(onOpen).toHaveBeenCalledWith('g')
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add a step at the start of “Fan out”' }),
+    )
+    await userEvent.click(await screen.findByText('Agent'))
+    expect(pick).toHaveBeenCalledWith('s1')
   })
 })

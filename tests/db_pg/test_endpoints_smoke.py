@@ -305,7 +305,9 @@ class TestArtifactThumbsSmoke:
         row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
         assert row["thumb"]["widths"] == [720, 480, 240]
         assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
-        bundle = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h)
+        bundle = c.get(
+            "/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h
+        )
         assert bundle.status_code == 200, bundle.text
         assert set(bundle.json()) == {artifact_id}
         assert bundle.headers["cache-control"] == "private, no-cache"
@@ -372,7 +374,8 @@ class TestDataAppTrashSmoke:
         instance_config._instance_config = None
         monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         try:
-            data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
+            binned = data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
+            data_apps_repo().create_draft(parent_app_id=binned, slug="binned--zs", branch="zs", owner_user_id="admin1")
             c, admin, analyst = (
                 seeded_app_both["client"],
                 _admin_headers(seeded_app_both),
@@ -381,6 +384,13 @@ class TestDataAppTrashSmoke:
             trashed = c.post("/api/data-apps/binned/trash", headers=admin)
             assert trashed.status_code == 200, trashed.text
             assert trashed.json()["trashed_at"] is not None
+            from app.api.data_apps import release_op_lease, try_acquire_op_lease
+
+            assert data_apps_repo().get_by_slug("binned--zs") is None
+            for leased in ("binned--zs", "binned"):
+                acquired, lease_holder = try_acquire_op_lease(leased)
+                assert acquired, leased
+                release_op_lease(leased, lease_holder)
             assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
             assert "binned" not in [a["slug"] for a in c.get("/api/data-apps", headers=admin).json()]
             in_trash = c.get("/api/data-apps", params={"trashed": "true"}, headers=admin).json()
@@ -831,6 +841,11 @@ class TestPeopleAndCapabilitiesSmoke:
                 headers=admin,
             ),
             "history": c.get("/api/admin/directory/sources/hr/imports", headers=admin),
+            "absences": c.put(
+                "/api/admin/directory/sources/hr/absences",
+                json={"rows": [{"email": "analyst@test.com", "start_date": "2026-01-05", "end_date": "2026-01-09"}]},
+                headers=admin,
+            ),
         }
         if seeded_app_both["backend"] == "duckdb":
             for r in reads.values():
@@ -856,6 +871,7 @@ class TestPeopleAndCapabilitiesSmoke:
             "main_preview",
             "only",
             "notices",
+            "absences",
         ):
             assert reads[name].status_code == 200, (name, reads[name].text)
         assert reads["resolve"].status_code in (200, 404), reads["resolve"].text
@@ -5085,14 +5101,22 @@ class TestAgentSessionAnswerRoutesSmoke:
 
         class _OneCardManager:
             async def deliver_approval_decision(
-                self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
+                self,
+                chat_id,
+                request_id,
+                decision,
+                *,
+                sender_email=None,
+                by_person=False,
+                by_agent=False,
+                idempotency_key=None,
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None
+                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6875,7 +6899,9 @@ class TestNotificationInboxSmoke:
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
-        assert count.json() == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+        counts = count.json()
+        assert isinstance(counts.pop("needs_you_new_as_of"), int)
+        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert read_one.status_code == 404
