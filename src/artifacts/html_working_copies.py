@@ -714,7 +714,12 @@ class HtmlWorkingCopies:
         token = f"hwc:{copy['id']}:{expected_revision}"
         text = note if note is not None else self._note(repo, copy, current)
         guard = self._publish_guard(
-            actor, owner, artifact_id, expected_revision, current["html_sha256"] if copy["kind"] == "html" else None
+            actor,
+            owner,
+            artifact_id,
+            copy["id"],
+            expected_revision,
+            current["html_sha256"] if copy["kind"] == "html" else None,
         )
         base_row = self.artifacts.repo.get_version(artifact_id, head) or {}
         kept = base_row.get("summary") if base_row.get("summary_source") == "author" else None
@@ -900,7 +905,9 @@ class HtmlWorkingCopies:
             **ComposedArtifacts(self.artifacts).part(loaded, part, name, offset, limit),
         }
 
-    def _publish_guard(self, actor: Any, owner: str, artifact_id: str, revision: int, sha: str | None) -> Any:
+    def _publish_guard(
+        self, actor: Any, owner: str, artifact_id: str, copy_id: str, revision: int, sha: str | None
+    ) -> Any:
         from src import request_memo
         from src.artifacts.content_access import ArtifactContentAccess
 
@@ -917,7 +924,7 @@ class HtmlWorkingCopies:
                 locked = _repo().lock_for_publish(conn, artifact_id, owner, revision)
             except RepoConflict as exc:
                 raise RevisionMismatch(revision, exc.current) from exc
-            if locked is None:
+            if locked is None or locked["id"] != copy_id:
                 raise WorkingCopyNotFound("The working copy was discarded before it was published")
             stored = conn.execute(
                 sa.text("SELECT html_sha256 FROM artifact_versions WHERE artifact_id = :id AND number = :number"),

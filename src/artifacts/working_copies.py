@@ -86,12 +86,21 @@ def encode_cursor(row: dict) -> str:
     return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
 
 
-def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+def encode_html_cursor(offset: int) -> str:
+    return base64.urlsafe_b64encode(json.dumps({"h": offset}).encode("utf-8")).decode("ascii")
+
+
+def decode_list_cursor(cursor: str | None) -> tuple[int, tuple[datetime, str] | None]:
     if not cursor:
-        return None
+        return 0, None
     try:
         data = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")))
-        return datetime.fromisoformat(data["u"]), str(data["i"])
+        if "h" in data:
+            offset = int(data["h"])
+            if offset < 0:
+                raise ValueError(offset)
+            return offset, None
+        return 0, (datetime.fromisoformat(data["u"]), str(data["i"]))
     except (ValueError, KeyError, TypeError):
         raise InvalidContent("the cursor is not valid", hint="use the next_cursor of the previous page") from None
 
@@ -274,9 +283,16 @@ class WorkingCopies:
     def list_mine(self, user: Any, user_id: str, *, limit: int, cursor: str | None) -> dict:
         from app.artifacts.access import effective_level
 
-        after = decode_cursor(cursor)
-        html = self._html_changes(user, user_id, limit - 1) if after is None else []
-        limit -= len(html)
+        html_from, after = decode_list_cursor(cursor)
+        html: list[dict] = []
+        if after is None:
+            found = self._html_changes(user, user_id, html_from + limit + 1)
+            html = found[html_from : html_from + limit]
+            if len(found) > html_from + limit or (
+                len(html) == limit and self.repo.list_page(user_id, limit=1, after=None)
+            ):
+                return {"data": html, "has_more": True, "next_cursor": encode_html_cursor(html_from + len(html))}
+            limit -= len(html)
         page = limit + 1
 
         def rows() -> Iterator[dict]:

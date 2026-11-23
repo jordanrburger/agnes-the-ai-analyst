@@ -184,17 +184,40 @@ it('ignores an undo-one-change request without a user gesture', async () => {
   expect(calls).toEqual([])
 })
 
-it('reverts the change its toast names, not the newest one', async () => {
+it('reverts the change its toast names, not the newest one, by its revision', async () => {
   const page = new Map([
     ['s1_a', 'EMEA grew 8%'],
     ['s2_b', 'APAC grew 3%'],
   ])
+  const history: [string, string][][] = [[], [], [...page]]
   let revision = 2
   const calls = serve((path, body) => {
     if (path.endsWith('/outline')) return outline([...page].map(([id, text]) => ({ id, text })))
+    if (path.endsWith('/working-copy')) return json({ ...copy, revision, revisions: [] })
+    if (path.endsWith('/working-copy/restore')) {
+      const {
+        revision: to,
+        expected_revision,
+        only,
+      } = body as {
+        revision: number
+        expected_revision: number
+        only?: number
+      }
+      if (expected_revision !== revision)
+        return json({ detail: { code: 'working_copy_revision_mismatch' } }, 409)
+      if (only) {
+        const before = new Map(history[to])
+        const after = new Map(history[only])
+        for (const [id, text] of after) if (before.get(id) !== text) page.set(id, before.get(id)!)
+      } else for (const [id, text] of history[to]!) page.set(id, text)
+      history[++revision] = [...page]
+      return json({ working_copy_revision: revision, receipt: { text_changes: 1 } })
+    }
     const op = (body as { ops: { span: string; new: string }[] }).ops[0]!
     page.set(op.span, op.new)
-    return json({ working_copy_revision: ++revision, receipt: { text_changes: 1 } })
+    history[++revision] = [...page]
+    return json({ working_copy_revision: revision, receipt: { text_changes: 1 } })
   })
   const onUndone = vi.fn()
   const { onChanged, send } = setup({ onUndone })
@@ -209,10 +232,45 @@ it('reverts the change its toast names, not the newest one', async () => {
     .mock.calls.find(([title]) => title === 'Changed \u201cEMEA grew 9%\u201d')
   act(() => first?.[2]?.action?.onClick())
   await waitFor(() => expect(onUndone).toHaveBeenCalledWith(5))
-  expect(calls.at(-1)?.body).toMatchObject({
-    ops: [{ op: 'replace_text', span: 's1_a', new: 'EMEA grew 8%' }],
-  })
+  expect(calls.at(-1)?.body).toEqual({ revision: 2, expected_revision: 4, only: 3 })
+  expect(page.get('s1_a')).toBe('EMEA grew 8%')
   expect(page.get('s2_b')).toBe('APAC grew 4%')
+})
+
+it('undoes a typed change that made a duplicate on the edited paragraph, not the first match', async () => {
+  const page = new Map([
+    ['s1_a', 'Approved'],
+    ['s2_b', 'Pending'],
+    ['s3_c', 'Pending'],
+  ])
+  const history: [string, string][][] = [[], [], [...page]]
+  let revision = 2
+  const calls = serve((path, body) => {
+    if (path.endsWith('/outline')) return outline([...page].map(([id, text]) => ({ id, text })))
+    if (path.endsWith('/working-copy/restore')) {
+      const { revision: to } = body as { revision: number }
+      for (const [id, text] of history[to]!) page.set(id, text)
+      history[++revision] = [...page]
+      return json({ working_copy_revision: revision, receipt: { text_changes: 1 } })
+    }
+    const op = (body as { ops: { span: string; new: string }[] }).ops[0]!
+    page.set(op.span, op.new)
+    history[++revision] = [...page]
+    return json({ working_copy_revision: revision, receipt: { text_changes: 1 } })
+  })
+  const { onChanged, send } = setup()
+  send({ type: 'pub-edit-open', id: 'e3abc', old: 'Pending' })
+  send({ ...edit, id: 'e3abc', old: 'Pending', new: 'Approved', occurrence: 1, count: 2 })
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(3))
+  const changed = vi
+    .mocked(toast)
+    .mock.calls.filter(([title]) => title === 'Changed \u201cApproved\u201d')
+    .at(-1)
+  act(() => changed?.[2]?.action?.onClick())
+  await waitFor(() => expect(calls.at(-1)?.path).toMatch(/working-copy\/restore$/))
+  await waitFor(() => expect(page.get('s2_b')).toBe('Pending'))
+  expect(page.get('s1_a')).toBe('Approved')
+  expect(page.get('s3_c')).toBe('Pending')
 })
 
 it('saves a second typed change made while the first is still saving, in order', async () => {

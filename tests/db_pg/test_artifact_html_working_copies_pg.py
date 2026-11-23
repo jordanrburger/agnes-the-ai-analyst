@@ -336,3 +336,17 @@ def test_my_unpublished_changes_list_html_changes_until_they_are_discarded(env):
     assert [(r["artifact_id"], r["artifact_title"] is not None, r["revision"]) for r in rows] == [(aid, True, 1)]
     assert not [r for r in back.json()["data"] if r["kind"] == "html"]
     assert not [r for r in gone.json()["data"] if r["kind"] == "html"]
+
+    others = [_create(c, tok) for _ in range(3)]
+    for n, other in enumerate(others):
+        _edit(other, key=f"page-{n}")
+    seen: list[str] = []
+    cursor = None
+    for _ in range(10):
+        params = {"limit": 1, **({"cursor": cursor} if cursor else {})}
+        page = c.get("/api/artifacts/working-copies", params=params, headers=tok).json()
+        seen += [r["artifact_id"] for r in page["data"] if r.get("kind") == "html"]
+        cursor = page["next_cursor"]
+        if not page["has_more"]:
+            break
+    assert sorted(seen) == sorted(others)

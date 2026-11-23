@@ -5498,6 +5498,22 @@ def _comment_images_on(ctx: ReaderContext) -> bool:
     return ctx.actor is not None and asset_service.switch_on()
 
 
+def _anchor_staleness(artifact_id: str, head_version: int, anchored: list[dict]) -> dict[str, dict]:
+    groups: dict[str | None, list[dict]] = {}
+    for row in anchored:
+        page = row.get("page_id")
+        groups.setdefault(None if page in (None, "home") else page, []).append(row)
+    found: dict[str, dict] = {}
+    for page, rows in groups.items():
+        try:
+            found.update(
+                _service().anchor_resolutions(artifact_id, page, head_version if page is None else None, rows) or {}
+            )
+        except ArtifactError:
+            continue
+    return found
+
+
 @router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
 def list_comments(
     status: str | None = None,
@@ -5524,10 +5540,7 @@ def list_comments(
     staleness = resolutions
     anchored = [row for row in out["data"] if row.get("selector")]
     if staleness is None and anchored and ctx.artifact.get("head_version") is not None:
-        try:
-            staleness = _service().anchor_resolutions(ctx.artifact_id, None, ctx.artifact["head_version"], anchored)
-        except ArtifactError:
-            staleness = None
+        staleness = _anchor_staleness(ctx.artifact_id, ctx.artifact["head_version"], anchored)
     names = _author_names(ctx.artifact_id, out["data"], signed_in=ctx.actor is not None)
     response = JSONResponse(
         {
