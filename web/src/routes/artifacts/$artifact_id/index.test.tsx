@@ -54,7 +54,11 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
 }
 
 beforeAll(async () => {
-  await import('./index')
+  await Promise.all([
+    import('../../../features/artifact-viewer/useArtifactViewer'),
+    import('../../../features/artifact-detail/useArtifactDetailPage'),
+    import('../../../patterns'),
+  ])
 }, 60000)
 
 function mount(
