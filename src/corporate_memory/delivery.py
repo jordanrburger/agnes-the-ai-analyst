@@ -140,11 +140,9 @@ def domain_bundle_md5(body: str) -> str:
 
 
 def _people_behind(principal: Any) -> list[str]:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
-    if isinstance(principal, SessionPrincipal):
-        people = list(principal.participant_user_ids)
-    elif isinstance(principal, AgentPrincipal):
+    if isinstance(principal, AgentPrincipal):
         people = [principal.owner_user_id, principal.caller_user_id]
     elif isinstance(principal, DataAppViewerPrincipal):
         people = [principal.owner_user_id, principal.viewer_user_id]

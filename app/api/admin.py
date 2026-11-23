@@ -7376,7 +7376,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets artifact search rank by meaning. Used only while better_search is on.",
+            "hint": "The embedding model that lets artifact search rank by meaning. With url and model empty, the model built into the image is used. Used only while better_search is on.",
             "fields": {
                 "url": {
                     "kind": "string",
@@ -7384,7 +7384,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty turns semantic artifact search off. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Read on every call."
                     ),
                 },
                 "model": {
@@ -7403,7 +7403,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "dimensions": {
                     "kind": "int",
                     "default": 1024,
-                    "hint": "Length of the vectors the model returns (1024 for BAAI/bge-m3). Read on every call.",
+                    "hint": "Length of the vectors the endpoint returns (1024 for BAAI/bge-m3). Not used by the built-in model. Read on every call.",
                 },
                 "timeout_ms": {
                     "kind": "int",
@@ -12909,6 +12909,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answer 404 and the MCP tools are hidden. Takes effect on the next request."
             ),
         },
+        "artifact_agnes_panel": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_agnes_panel", False),
+            "hint": (
+                "Edit with Agnes: an Editor's edits made through Agnes go to a private working copy of an HTML "
+                "artifact that only that Editor sees, until they publish it as a new version or discard it. Needs "
+                "the artifact viewer and the edit operations switches. OFF by default; off, working copies cannot "
+                "be read, changed or published. Takes effect on the next request."
+            ),
+        },
         "session_projection_incremental": {
             "kind": "bool",
             "default": _flag_default("features", "session_projection_incremental", False),
@@ -13222,6 +13232,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
                 "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
                 "Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_word_order_key": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_word_order_key", False),
+            "hint": (
+                "With graph_write_time_resolution or graph_auto_reconcile on, a Knowledge Graph name of three or more "
+                "words also matches one that differs only in which word it starts from. Never for a type whose "
+                "ontology marks a person's name. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "session_topic_name_fit_check": {

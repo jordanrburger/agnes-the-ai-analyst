@@ -4891,6 +4891,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_agnes_panel",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-19",
+        config_keys=("features", "artifact_agnes_panel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Edit with Agnes: an Editor or an agent acting for one applies edit operations to a private working "
+            "copy of an HTML artifact that only that Editor sees, instead of publishing a version. Readers keep "
+            "seeing the published version until the Editor publishes the working copy as a new version, restores "
+            "an earlier revision of it, or discards it. A Markdown artifact is edited the same way when "
+            "artifact_web_editor is on: Agnes changes the Editor's draft in the web editor, one text change at a "
+            "time, and each change can be undone. With it on, the artifact viewer is the editor: an Editor edits a "
+            "whole Markdown document on its page and retypes short plain text on an HTML page into the same "
+            "private copy, with quick Rewrite, Shorten and Make formal on a selection. Requires artifact_viewer and "
+            "artifact_content_and_design_separation. Off: the working copy routes answer 404 "
+            "artifact_agnes_panel_disabled, edits cannot target a working copy, and existing working copies are "
+            "kept unseen."
+        ),
+    ),
+    Switch(
         name="better_search",
         purpose="rollout",
         issue=2982,
@@ -4904,8 +4930,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
-            "With an embedding model under search.embeddings, also ranks by meaning over heading sections "
-            "and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
+            "Also ranks by meaning over heading sections, with the embedding model under search.embeddings or, when none is set, "
+            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
         ),
     ),
     Switch(
@@ -6101,6 +6127,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Items. It works without "
             "graph_write_time_resolution too: names are then recorded but not joined as they arrive. Off: such Nodes "
             "stay separate. Postgres only."
+        ),
+    ),
+    Switch(
+        name="graph_word_order_key",
+        purpose="rollout",
+        issue=7949,
+        introduced="2026-11-20",
+        config_keys=("features", "graph_word_order_key"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds one more rule to graph_write_time_resolution and graph_auto_reconcile: a name of three or more "
+            "words joins the Knowledge Graph Node whose name differs only in which word it starts from, such as "
+            '"Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Swapped inner words never match, a type '
+            "whose ontology marks a person's name never uses it, and different values of an Identifying Attribute "
+            "still turn the match into a Graph Review Item. It does nothing unless one of those two switches is on. "
+            "Off: no word-order key is written or looked up. Postgres only."
         ),
     ),
     Switch(

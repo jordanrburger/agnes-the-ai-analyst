@@ -749,6 +749,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}/outline": ("artifact outline", "artifact_outline"),
     "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": ("artifact part", "artifact_part_read"),
     "/api/artifacts/{artifact_id}/look-lock": ("artifact lock", "artifact_lock"),
+    "/api/artifacts/{artifact_id}/working-copy": ("artifact working-copy show", "artifact_working_copy_get"),
+    "/api/artifacts/{artifact_id}/working-copy/publish": (
+        "artifact working-copy publish",
+        "artifact_working_copy_publish",
+    ),
+    "/api/artifacts/{artifact_id}/working-copy/restore": (
+        "artifact working-copy restore",
+        "artifact_working_copy_restore",
+    ),
     "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
         "artifact page convert-media",
         "artifact_page_convert_media",
@@ -1752,6 +1761,11 @@ _EXEMPT: dict[str, str] = {
     "/api/data-apps/{slug}/agent-access/sync": (
         "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
         "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
+    ),
+    "/api/workflows/{artifact_id}/edits/propose": (
+        "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
+        "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "
+        "a CLI never holds"
     ),
     "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,

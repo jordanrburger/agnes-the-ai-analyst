@@ -211,7 +211,7 @@ def test_a_service_account_receives_nothing(shared_world):
 
 
 def test_session_callers_that_are_not_alone_receive_nothing(shared_world):
-    from app.auth.access import mint_channel_session_jwt, mint_co_session_jwt
+    from app.auth.access import mint_channel_session_jwt
     from src.repositories import agents_repo
 
     w = shared_world
@@ -222,14 +222,12 @@ def test_session_callers_that_are_not_alone_receive_nothing(shared_world):
     slack_thread = _session("Max@test.com", origin="slack_thread", surface=Surface.SLACK_THREAD)
     slack_dm = _session("Max@test.com", origin="slack_dm", surface=Surface.SLACK_DM)
     cos = _session("Max@test.com", origin="cos_thread")
-    shared_chat = _session("Max@test.com")
     callers = {
         "someone else's agent": _session_token("Max@test.com", on_their_agent.id),
         "chat channel principal": mint_channel_session_jwt(channel.id, "turn-1", 1),
         "slack channel thread": _session_token("Max@test.com", slack_thread.id),
         "slack direct message": _session_token("Max@test.com", slack_dm.id),
         "agent to agent origin": _session_token("Max@test.com", cos.id),
-        "collaborative session seat": mint_co_session_jwt(shared_chat.id),
     }
     for name, token in callers.items():
         answers = _surfaces(w, headers=_bearer(token))
@@ -511,12 +509,11 @@ def test_a_repository_labelled_by_an_earlier_classifier_shares_without_a_new_pus
     assert _index_owner()["status"] == "current"
 
 
-def test_the_shared_gate_refuses_a_channel_or_co_session_principal_on_its_own(shared_world):
+def test_the_shared_gate_refuses_a_channel_principal_on_its_own(shared_world):
     from fastapi import HTTPException, Request
 
     from app.api.shared_knowledge import shared_caller
-    from app.auth.session_principal import ChannelPrincipal, SessionPrincipal
-    from src.source_access.refusals import SourceAccessRefusal
+    from app.auth.session_principal import ChannelPrincipal
 
     session = _session("Max@test.com")
     request = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": []})
@@ -534,12 +531,6 @@ def test_the_shared_gate_refuses_a_channel_or_co_session_principal_on_its_own(sh
     with pytest.raises(HTTPException) as refused:
         shared_caller(request, user=channel)
     assert refused.value.status_code == 404
-
-    seat = SessionPrincipal(
-        session_id=session.id, participant_user_ids=["max1"], participant_emails=["Max@test.com"], intersection={}
-    )
-    with pytest.raises(SourceAccessRefusal):
-        shared_caller(request, user=seat)
 
 
 def test_search_does_not_match_words_only_a_hidden_link_target_holds(shared_world):

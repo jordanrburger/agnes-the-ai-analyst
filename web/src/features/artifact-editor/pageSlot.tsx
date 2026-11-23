@@ -165,14 +165,14 @@ export function pageExtensions(): AnyExtension[] {
   return []
 }
 
-export function surfaceStyle(frontMatter: string): CSSProperties {
+export function surfaceStyle(frontMatter: string, reading = false): CSSProperties {
   const { width } = readPageSettings(frontMatter)
   return {
     position: 'relative',
     boxSizing: 'content-box',
     maxWidth: widthValue(width),
     margin: '0 auto',
-    padding: '24px 16px 96px',
+    padding: reading ? '2.5rem 1.25rem 5rem' : '24px 16px 96px',
   }
 }
 

@@ -164,7 +164,7 @@ function ChatsRoute() {
   const elsewhere =
     view === 'all' || term.trim() === '' ? 0 : found(all).length - found(rows).length
   const shownViews = (lookNext ? VIEWS : CLASSIC_VIEWS).filter(
-    (v) => (v.id !== 'pinned' && v.id !== 'shared') || counts[v.id] > 0 || v.id === view,
+    (v) => v.id !== 'pinned' || counts[v.id] > 0 || v.id === view,
   )
 
   const refresh = () =>
@@ -255,9 +255,8 @@ function ChatsRoute() {
     selected,
     onChange: setSelected,
     label: (r: ChatRow) => `Select ${r.title}`,
-    selectable: (r: ChatRow) => r.owned,
   }
-  const menu = (r: ChatRow) => (r.owned ? rowMenuItems(r, handlers) : [])
+  const menu = (r: ChatRow) => rowMenuItems(r, handlers)
   const menuLabel = (r: ChatRow) => `Actions for ${r.title}`
   const messages = {
     loading: 'Loading…',

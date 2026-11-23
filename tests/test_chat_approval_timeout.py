@@ -175,7 +175,7 @@ def test_a_resumed_engine_handle_keeps_the_reply_mode_of_its_surface(monkeypatch
     mgr._config = SimpleNamespace(approval_timeout_seconds=40, question_timeout_seconds=2, approvals_enabled=True)
 
     def env(surface):
-        session = SimpleNamespace(id="s", user_email="u@x", is_co_session=False, surface=surface)
+        session = SimpleNamespace(id="s", user_email="u@x", surface=surface)
         return mgr._provider_resume_env(session)[runner.TIMEOUT_REPLY_ENV]
 
     assert env(Surface.WEB) == runner.TIMEOUT_REPLY_CARD

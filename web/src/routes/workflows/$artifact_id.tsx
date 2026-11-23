@@ -7,6 +7,7 @@ import {
   canDesign,
   designerHref,
   designerRequested,
+  takeFirstAsk,
   withoutDesigner,
 } from '../../features/workflows/designer'
 import { SERVICE_WORKFLOW, ServiceIcon } from '../../features/workflows/ServiceWorkflows'
@@ -98,7 +99,8 @@ function WorkflowRoute() {
     queryFn: () => client.show(id),
   })
   const show = query.data
-  const designable = canDesign(show, viewer.isAdmin)
+  const designable =
+    bootstrap.flags?.guards.agent_workflows_authoring !== false && canDesign(show, viewer.isAdmin)
   const openDesigner = useCallback(() => {
     const { pathname, searchStr: current } = router.state.location
     void router.navigate({ href: designerHref(pathname, current) })
@@ -160,6 +162,10 @@ function WorkflowRoute() {
   }, [show, bootstrap.instance.name])
 
   const latest = show?.versions[0]?.version_number ?? null
+  useEffect(() => {
+    const first = takeFirstAsk(id)
+    if (first) setDesignerRequest({ text: first, send: true })
+  }, [id])
   useEffect(() => {
     if (!wantsDesigner || !show || activateRaw !== null) return
     const { pathname, searchStr: current } = router.state.location

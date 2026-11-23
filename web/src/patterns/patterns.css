@@ -12,6 +12,12 @@
   display: none;
 }
 
+@media (hover: none) {
+  [data-radix-popper-content-wrapper]:has([role='tooltip']) {
+    display: none;
+  }
+}
+
 .page-action-menu {
   max-width: 360px;
 }

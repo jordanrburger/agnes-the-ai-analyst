@@ -1461,7 +1461,7 @@ class ArtifactsPgRepository:
         """One page of the artifacts list, fully decorated, in ONE query.
 
         ``principal_ids`` (not ``None``) narrows the rows for a restricted
-        principal (agent or co-session credential acting for ``user_id``):
+        principal (agent credential acting for ``user_id``):
         only ids in that live intersection, plus — with
         ``principal_agent_id`` — the artifacts that agent created for
         ``user_id``. The same rule as ``app.artifacts.access.effective_level``.

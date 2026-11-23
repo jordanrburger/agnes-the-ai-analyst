@@ -982,7 +982,6 @@ from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
 from app.api.chat_citation import router as chat_citation_router
-from app.api.chat_copresence import router as chat_copresence_router
 from app.api.chat_session_files import router as chat_session_files_router
 from app.api.chat_uploads import router as chat_uploads_router
 from app.api.claude_md import router as claude_md_router
@@ -1199,6 +1198,7 @@ from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
 from app.api.workflow_triggers import router as workflow_triggers_router
+from app.api.workflows import designer_router as workflow_designer_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
 from app.api.workflows_authority import safety_router as workflows_safety_router
@@ -4454,6 +4454,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
+    app.include_router(workflow_designer_router)
     app.include_router(workflows_router)
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
@@ -4531,7 +4532,6 @@ def create_app() -> FastAPI:
     app.include_router(chat_uploads_router)
     app.include_router(chat_session_files_router)
     app.include_router(chat_citation_router)
-    app.include_router(chat_copresence_router)
     app.include_router(slack_router)
     app.include_router(teams_router)
     app.include_router(admin_chat_router)

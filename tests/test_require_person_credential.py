@@ -45,7 +45,6 @@ def test_admits_a_persons_own_credential(payload, surface):
         pytest.param({}, id="empty-payload"),
         pytest.param(_claims(scope="chat", chat_session_id="c1"), id="chat-runner-token"),
         pytest.param(_claims(typ="session", scope="chat", chat_session_id="c1"), id="broker-chat-jwt"),
-        pytest.param(_claims(typ="co_session", scope="chat"), id="co-session"),
         pytest.param(_claims(typ="agent_session", scope="chat"), id="agent-session"),
         pytest.param(_claims(typ="session", scope="mcp-oauth"), id="mcp-oauth"),
         pytest.param(_claims(typ="session", scope="future-scope"), id="unknown-scoped-session"),
@@ -67,9 +66,9 @@ def test_refuses_every_other_credential(payload):
 
 
 def test_refuses_restricted_principal_even_with_session_payload():
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal("c2", ["u1"], ["person@example.com"], {})
+    principal = AgentPrincipal(session_id="c2", agent_id="agent-restricted", owner_user_id="u1", owner_email="person@example.com", intersection={})
     with pytest.raises(HTTPException) as exc:
         require_person_credential(_request(_claims(typ="session")), principal)
     assert exc.value.status_code == 403

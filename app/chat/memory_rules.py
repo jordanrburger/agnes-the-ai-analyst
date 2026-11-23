@@ -58,7 +58,7 @@ def render_memory_rule_files(
 
     ``principal`` is the session's effective identity
     (``app.chat.session_identity.content_principal``) when it NARROWS the
-    caller — a scoped agent, a co-session. Pass it and the bundle is resolved
+    caller — a scoped agent. Pass it and the bundle is resolved
     against that authority instead of the user's own grants: an agent scoped
     to one memory domain must not begin its turn holding every rule its caller
     can reach, which is text its declared scope exists to withhold. The tool
@@ -184,7 +184,7 @@ def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | No
 def delivered_memory_refs(session: Any, *, owner: dict | None = None, selection: Any = None) -> list[tuple[str, int]]:
     from src.corporate_memory.delivery import delivery_enabled
 
-    if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
+    if session is None or not delivery_enabled():
         return []
     user_email = getattr(session, "user_email", None)
     if not user_email or not getattr(session, "id", None):
@@ -205,7 +205,7 @@ def delivered_memory_refs(session: Any, *, owner: dict | None = None, selection:
 
 
 def links_user_rules(session: Any) -> bool:
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         return False
     if not getattr(session, "agent_id", None):
         return True
@@ -264,7 +264,7 @@ def record_session_decision_delivery(
     session: Any, subject: Any, owner: dict | None = None, *, rendered: str | None
 ) -> int:
     try:
-        if session is None or getattr(session, "is_co_session", False) or not rendered:
+        if session is None or not rendered:
             return 0
         in_file = set(DECISION_ID_IN_TEXT_RE.findall(rendered))
         if not in_file:

@@ -10,7 +10,7 @@ export interface BannerInput {
   head: number | null
   showingNote?: string | null
   onBackToCurrent: () => void
-  published?: { version: number; onShow: () => void } | null
+  published?: { version: number; by?: string | null; onShow: () => void } | null
   changes: Changes | null
   highlight: boolean
   onHighlight: (on: boolean) => void
@@ -22,6 +22,7 @@ export interface BannerInput {
   onDecide: (id: string, decision: 'approve' | 'decline') => void
   draftSavedAt?: string | null
   onDiscardDraft?: () => void
+  onContinueDraft?: () => void
   pageDraft?: { title: string; onContinue: () => void } | null
   checks?: { tone: string; text: string }[]
   validUntil?: { date: string; ended: boolean } | null
@@ -101,10 +102,18 @@ export function bannerItems(input: BannerInput): NoteItem[] {
       id: 'draft',
       tone: 'neutral',
       title: 'You have unpublished changes',
-      detail: `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
-      action: input.onDiscardDraft
-        ? { label: 'Discard…', onClick: input.onDiscardDraft }
-        : undefined,
+      detail: input.onContinueDraft
+        ? `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them.`
+        : `Last saved ${relativeAgo(input.draftSavedAt)}. Only you see them until you publish them from the editor.`,
+      action: input.onContinueDraft
+        ? { label: 'Continue editing', onClick: input.onContinueDraft }
+        : input.onDiscardDraft
+          ? { label: 'Discard…', onClick: input.onDiscardDraft }
+          : undefined,
+      secondary:
+        input.onContinueDraft && input.onDiscardDraft
+          ? { label: 'Discard…', onClick: input.onDiscardDraft }
+          : undefined,
     })
   }
   if (input.pageDraft) {
@@ -148,7 +157,9 @@ function versionItem(input: BannerInput): NoteItem | null {
     return {
       id: 'published',
       tone: 'neutral',
-      title: `v${input.published.version} has been published`,
+      title: input.published.by
+        ? `${input.published.by} published v${input.published.version}`
+        : `v${input.published.version} has been published`,
       detail: `You are reading v${input.showing}.`,
       action: { label: 'Show it', onClick: input.published.onShow },
     }
