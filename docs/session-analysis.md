@@ -308,10 +308,15 @@ Each tick is additionally bounded by `max_conversations_per_run` (see
 budget, and — on the analyst side — by the session-pipeline runner's 150s
 per-tick budget. These are now real bounds on the LLM call itself, not just
 on when the driver starts one: the chat driver passes its REMAINING tick
-budget to the extractor as a per-call `timeout_s` (below a ~5s floor it does
-not start the call at all), and the analyst driver passes a fixed 120s cap
-per call. Either way, the provider client's own timeout cuts a call already
-in flight at that deadline instead of running to the provider's worst case.
+budget to the extractor as a per-call `timeout_s`, and the analyst driver
+passes what is left of its pass, at most 120s. Neither starts a call with
+less than 30s left (`MIN_CALL_BUDGET_S` in `src/session_analysis/extract.py`):
+on the internal instance (5–19 Nov 2026, Sonnet 5) half of all analysis calls
+took more than 13s and one in twenty more than 47s, and the 62 calls cut by
+the tick had a median of 23s left, so a call started that late was a cut call
+more often than an answer. Either way, the provider client's own timeout cuts
+a call already in flight at that deadline instead of running to the provider's
+worst case.
 Running out of budget is not a failure on either side: the chat driver leaves
 its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
@@ -653,8 +658,17 @@ prompt at 2× and then 4× the cap, so those conversations paid for their
 input two or three times: 1.15–1.41 calls per conversation where one was
 expected. Measured over successful replies, output ran p50 609–1004, p90
 1344–1700, p99 2222–2584 and max 4425 tokens, thinking included.
+The cap was then set to 4800. On the internal instance (Sonnet 5, 5–19 Nov
+2026) 23 attempts still stopped at 4800: thinking length varies from call to
+call, and one chat conversation needed more than 4800 tokens on one call and
+3415 on the next with the same input. Each such attempt took 53–59s, so the 2×
+retry seldom fit in what was left of the call budget and the call timed out.
 `MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
-4800, which covers the longest observed reply in one call. The cap is a
+8000: below the 8,192-token output limit that common OpenAI-compatible
+endpoints enforce, which refuse a request asking for more, and at about 55s
+per 4800 tokens about 92s of writing, near the most an analyst call can run. A
+chat call has a longer budget, so a longer chat reply can still reach the cap
+and be retried at 2×. The cap is a
 ceiling, not a charge: only the tokens produced are billed. The backfill
 estimate prices output at 2000 tokens, above the measured p90 — not at the
 cap, which would quote every conversation at its worst case.
