@@ -77,6 +77,17 @@ def _head_summary(artifact: dict) -> str | None:
     return (version or {}).get("summary")
 
 
+def _as_recipient_sees(artifact: dict, user: dict) -> dict:
+    from app.artifacts.access import effective_level
+    from src.artifacts.code_review import as_seen_at
+
+    try:
+        return as_seen_at(artifact, effective_level(user, artifact))
+    except Exception:
+        logger.warning("share-notify: could not resolve the version %s sees", user.get("id"), exc_info=True)
+        return artifact
+
+
 def _email_body(artifact: dict, sharer_name: str, title: str, role: str) -> tuple[str, str]:
     from app.auth.email_templates import Card, compose_email
 
@@ -173,7 +184,7 @@ def send_user_chat(user_id: str, text: str, *, unfurl: bool = True, slack_text: 
 
 
 def _send_email(user: dict, *, artifact: dict, sharer_name: str, title: str, role: str) -> None:
-    text, html_body = _email_body(artifact, sharer_name, title, role)
+    text, html_body = _email_body(_as_recipient_sees(artifact, user), sharer_name, title, role)
     send_user_email(user, _email_subject(sharer_name, title), text, html_body)
 
 

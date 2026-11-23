@@ -73,8 +73,8 @@ def _owner_email(
             "Nothing changes until you confirm on the request page."
         )
         rich = (
-            f'Or share as <a class="x-link" href="{html.escape(commenter)}" style="color:#4338ca;">Commenter</a>'
-            f' · <a class="x-link" href="{html.escape(editor)}" style="color:#4338ca;">Editor</a>. '
+            f'Or share as <a class="x-ink" href="{html.escape(commenter)}" style="color:#0f1115;text-decoration:underline;">Commenter</a>'
+            f' · <a class="x-ink" href="{html.escape(editor)}" style="color:#0f1115;text-decoration:underline;">Editor</a>. '
             "Nothing changes until you confirm on the request page."
         )
         blocks.append(Text(plain, rich))
