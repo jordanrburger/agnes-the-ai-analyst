@@ -395,9 +395,8 @@ def reset_email(email: str, link: str, ttl: timedelta, *, reset_by: str | None =
         heading = "Choose a new password"
         preheader = f"{who} sent you a link to choose a new password."
         intro = Text(
-            f"{who} sent a link to choose a new password for {email}. Nothing about how you sign in changes until you do.",
-            f"{_strong(who)} sent a link to choose a new password for {_strong(email)}. "
-            "Nothing about how you sign in changes until you do.",
+            f"{who} sent a link to choose a new password for {email}.",
+            f"{_strong(who)} sent a link to choose a new password for {_strong(email)}.",
         )
         why = f"An admin at {name} asked you to choose a new password. Questions? Ask {who}."
     else:
