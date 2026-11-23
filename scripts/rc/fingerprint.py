@@ -257,7 +257,11 @@ def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     leaves_b = _mapping(b.get("leaves"))
     for key in sorted(set(settings_a) & set(settings_b)):
         state_a, state_b = _mapping(settings_a[key]), _mapping(settings_b[key])
-        if _excluded(key, skipped) or _per_instance(key) or not (state_a.get("configured") or state_b.get("configured")):
+        if (
+            _excluded(key, skipped)
+            or _per_instance(key)
+            or not (state_a.get("configured") or state_b.get("configured"))
+        ):
             continue
         if state_a.get("value") != state_b.get("value"):
             differing.append(f"setting.{key}")
@@ -311,7 +315,11 @@ def main(
 ) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["compare"]:
-        parser = argparse.ArgumentParser(prog="fingerprint.py compare")
+        parser = argparse.ArgumentParser(
+            prog="fingerprint.py compare",
+            description="Exit 0 when the candidate's and the baseline's fingerprints agree, 1 when they differ. "
+            "What the comparison leaves out: docs/RELEASING.md, S1 align.",
+        )
         parser.add_argument("candidate", type=Path)
         parser.add_argument("baseline", type=Path)
         parsed = parser.parse_args(arguments[1:])
