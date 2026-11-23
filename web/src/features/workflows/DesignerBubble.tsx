@@ -268,15 +268,32 @@ export function DesignerBubble({
       if (shift) pill.style.setProperty('transform', `translateX(-${shift}px)`)
       else pill.style.removeProperty('transform')
     }
+    let frame = 0
+    const schedule = () => {
+      if (frame === 0)
+        frame = requestAnimationFrame(() => {
+          frame = 0
+          place()
+        })
+    }
     place()
-    const watch = new ResizeObserver(place)
+    const watch = new ResizeObserver(schedule)
     watch.observe(document.body)
-    window.addEventListener('scroll', place, { passive: true })
-    window.addEventListener('resize', place)
+    const moved = new MutationObserver(schedule)
+    moved.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    })
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
     return () => {
+      cancelAnimationFrame(frame)
       watch.disconnect()
-      window.removeEventListener('scroll', place)
-      window.removeEventListener('resize', place)
+      moved.disconnect()
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
       pill.style.removeProperty('transform')
     }
   }, [pillDocked])
