@@ -209,23 +209,39 @@ def _chunks(rows, size):
         yield chunk
 
 
-def _sorted_struct_type(data_type):
+def _merged_type(left, right):
     import pyarrow as pa
 
-    if pa.types.is_struct(data_type):
-        fields = sorted((data_type.field(i) for i in range(data_type.num_fields)), key=lambda f: f.name)
-        return pa.struct([f.with_type(_sorted_struct_type(f.type)) for f in fields])
-    if pa.types.is_list(data_type):
-        return pa.list_(data_type.value_field.with_type(_sorted_struct_type(data_type.value_type)))
-    if pa.types.is_large_list(data_type):
-        return pa.large_list(data_type.value_field.with_type(_sorted_struct_type(data_type.value_type)))
-    return data_type
+    if left.equals(right):
+        return left
+    if pa.types.is_null(left):
+        return right
+    if pa.types.is_null(right):
+        return left
+    scalar = (pa.types.is_boolean, pa.types.is_integer, pa.types.is_floating)
+    if any(check(left) for check in scalar) and any(check(right) for check in scalar):
+        return pa.float64() if pa.types.is_floating(left) or pa.types.is_floating(right) else pa.int64()
+    if pa.types.is_list(left) and pa.types.is_list(right):
+        return pa.list_(_merged_type(left.value_type, right.value_type))
+    if pa.types.is_struct(left) and pa.types.is_struct(right):
+        left_fields = {left.field(i).name: left.field(i).type for i in range(left.num_fields)}
+        right_fields = {right.field(i).name: right.field(i).type for i in range(right.num_fields)}
+        return pa.struct(
+            [
+                (name, _merged_type(left_fields.get(name, pa.null()), right_fields.get(name, pa.null())))
+                for name in sorted(left_fields.keys() | right_fields.keys())
+            ]
+        )
+    raise TypeError(f"usage_events export: incompatible column types {left} and {right}")
 
 
-def _with_sorted_struct_fields(schema):
+def _merged_schema(schemas):
     import pyarrow as pa
 
-    return pa.schema([f.with_type(_sorted_struct_type(f.type)) for f in schema], metadata=schema.metadata)
+    merged = schemas[0]
+    for schema in schemas[1:]:
+        merged = pa.schema([pa.field(f.name, _merged_type(f.type, schema.field(f.name).type)) for f in merged])
+    return merged
 
 
 def _spool_parquet(cols, rows, sink) -> int:
@@ -251,10 +267,11 @@ def _spool_parquet(cols, rows, sink) -> int:
             with finalized(pq.ParquetWriter(SpoolSink(sink), empty.schema)) as parquet:
                 parquet.write_table(empty)
             return 0
-        schema = _with_sorted_struct_fields(pa.unify_schemas(schemas, promote_options="permissive"))
+        schema = _merged_schema(schemas)
         with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
             for start, length in segments:
-                parquet.write_table(pa.ipc.open_stream(read_spool(staging, start, length)).read_all().cast(schema))
+                staged = pa.ipc.open_stream(read_spool(staging, start, length)).read_all()
+                parquet.write_table(pa.Table.from_pylist(staged.to_pylist(), schema=schema))
         return row_count
     finally:
         discard_spool(staging)

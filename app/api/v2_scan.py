@@ -1266,31 +1266,6 @@ def scan_endpoint(
     spool: IO[bytes] | None = None
     try:
         spool = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
-        # Row count as counted while serializing -- never by decoding `ipc`
-        # again, which cost a second full copy of the result (up to
-        # `api.scan.max_result_bytes`) per snapshot.
-        # bytes_scanned / bytes_billed / bq_job_id come from job_info,
-        # populated by _run_bq_scan for BigQuery-source scans (#752); stay
-        # None for local-table scans and the from_query streaming path.
-        rows_written = job_info.get("rows_written")
-        try:
-            audit_repo().log(
-                user_id=identity_for_audit(user)[0],
-                action="snapshot.create",
-                resource=resource,
-                params={
-                    "rows_written": rows_written,
-                    "bytes_scanned": job_info.get("bytes_scanned"),
-                    "bytes_billed": job_info.get("bytes_billed"),
-                    "bq_job_id": job_info.get("bq_job_id"),
-                    "snapshot_name": snapshot_name,
-                    "duration_ms": int((time.monotonic() - t0) * 1000),
-                },
-                result="success",
-                client_kind=client_kind_from_user(user),
-            )
-        except Exception:
-            logger.exception("audit_log write failed for snapshot.create; continuing")
         # Task 11 (§10): this endpoint returns raw Arrow IPC bytes -- no JSON
         # body to carry `row_scope` -- so disclose via a response header
         # instead, built from whichever branch of `run_scan` populated
@@ -1355,6 +1330,25 @@ def scan_endpoint(
                 else:
                     response_headers["X-Agnes-Policy-Table-Id"] = policied_id
         response = SpooledResponse(spool, media_type=CONTENT_TYPE, headers=response_headers)
+        rows_written = job_info.get("rows_written")
+        try:
+            audit_repo().log(
+                user_id=identity_for_audit(user)[0],
+                action="snapshot.create",
+                resource=resource,
+                params={
+                    "rows_written": rows_written,
+                    "bytes_scanned": job_info.get("bytes_scanned"),
+                    "bytes_billed": job_info.get("bytes_billed"),
+                    "bq_job_id": job_info.get("bq_job_id"),
+                    "snapshot_name": snapshot_name,
+                    "duration_ms": int((time.monotonic() - t0) * 1000),
+                },
+                result="success",
+                client_kind=client_kind_from_user(user),
+            )
+        except Exception:
+            logger.exception("audit_log write failed for snapshot.create; continuing")
         spool = None
         return response
     except SourceAccessRefusal as refusal:

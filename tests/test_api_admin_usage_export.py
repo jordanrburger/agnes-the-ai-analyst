@@ -196,9 +196,9 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
     monkeypatch.setattr(admin_usage, "_PARQUET_ROW_GROUP_ROWS", 2)
     cols = ["a", "b", "tags", "meta"]
     rows = [
-        (1, None, [], {"z": 1}),
+        (1, None, [], {"z": 1, "flag": True}),
         (2, None, None, None),
-        (3, "x", ["t"], {"a": 2}),
+        (3, "x", ["t"], {"a": 2, "flag": 1.5}),
         (4.5, "y", ["u", "v"], None),
         (5, None, None, {"z": 3, "a": 4}),
     ]
@@ -218,7 +218,7 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         return b"".join(sent)
 
     parquet = pq.ParquetFile(io.BytesIO(asyncio.run(_collect())))
-    whole = pa.Table.from_pylist([dict(zip(cols, row)) for row in rows])
+    whole = pa.Table.from_pylist([dict(zip(cols, row)) for row in rows[1:]] + [dict(zip(cols, rows[0]))])
     assert row_count == 5
     assert parquet.metadata.num_row_groups == 3
     schema = parquet.schema_arrow
@@ -228,7 +228,7 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         pa.string(),
     )
     assert schema.field("meta").type == whole.schema.field("meta").type
-    assert parquet.read().to_pylist() == whole.to_pylist()
+    assert parquet.read().to_pylist() == whole.to_pylist()[-1:] + whole.to_pylist()[:-1]
     assert response._spool.closed
 
 
