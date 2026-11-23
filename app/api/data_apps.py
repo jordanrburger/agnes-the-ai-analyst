@@ -2532,6 +2532,7 @@ class DataAppDetailOut(DataAppOut):
     visibility: Literal["private", "shared", "workspace"]
     last_deployment: DataAppLastDeploymentOut | None = None
     alerts_available: bool | None = None
+    can_author: bool | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -3508,6 +3509,11 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if out["can_edit"] and out["kind"] == "hosted":
+        from app.instance_config import get_data_app_discuss_chat_enabled
+
+        if get_data_app_discuss_chat_enabled():
+            out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
     if (
         out["kind"] == "hosted"
         and not row.get("is_draft")

@@ -35339,6 +35339,7 @@ export interface components {
         };
         DataAppDetailOut: {
             alerts_available?: boolean | null;
+            can_author?: boolean | null;
             can_edit: boolean;
             cover_url?: string | null;
             cpu_limit?: string | null;

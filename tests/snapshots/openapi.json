@@ -51614,6 +51614,17 @@
             ],
             "title": "Alerts Available"
           },
+          "can_author": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Author"
+          },
           "can_edit": {
             "title": "Can Edit",
             "type": "boolean"
