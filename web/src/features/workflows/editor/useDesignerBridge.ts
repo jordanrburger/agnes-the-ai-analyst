@@ -80,12 +80,14 @@ export function useDesignerBridge({
   artifactId,
   editor,
   headYaml,
+  selectedStep = null,
   onProposed,
   onSaved,
 }: {
   artifactId: string
   editor: WorkflowEditor
   headYaml: string | null
+  selectedStep?: string | null
   onProposed?: () => void
   onSaved?: (version: number | null) => void
 }): DesignerBridge {
@@ -103,8 +105,16 @@ export function useDesignerBridge({
   const yaml = fresh ?? (dirty ? null : headYaml)
   const copy = useMemo(
     () =>
-      yaml ? { type: WORKFLOW_WORKING_COPY_MESSAGE, artifactId, baseVersion: base, yaml } : null,
-    [artifactId, base, yaml],
+      yaml
+        ? {
+            type: WORKFLOW_WORKING_COPY_MESSAGE,
+            artifactId,
+            baseVersion: base,
+            yaml,
+            ...(selectedStep ? { selectedStep } : {}),
+          }
+        : null,
+    [artifactId, base, yaml, selectedStep],
   )
   const copyRef = useRef(copy)
   useEffect(() => {

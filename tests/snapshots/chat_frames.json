@@ -4075,6 +4075,11 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "selected_step": {
+            "default": null,
+            "title": "Selected Step",
+            "type": "string"
+          },
           "yaml": {
             "maxLength": 262144,
             "minLength": 1,

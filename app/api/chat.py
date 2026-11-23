@@ -625,7 +625,7 @@ async def create_session(
             # Rendered HERE, as the caller: the renderer's own access check
             # (the agent builder 404s a non-owner) runs before a session
             # exists, so a refused context never leaves a session behind.
-            context_text = render_profile_context(body.profile, body.profile_context, user)
+            context_text = await asyncio.to_thread(render_profile_context, body.profile, body.profile_context, user)
         except ValidationError as exc:
             first = exc.errors()[0] if exc.errors() else {}
             raise HTTPException(

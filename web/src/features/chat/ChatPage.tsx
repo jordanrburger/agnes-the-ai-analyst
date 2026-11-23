@@ -54,7 +54,7 @@ import { replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
-import { useWorkflowBridge } from './useWorkflowBridge'
+import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
 import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
 import { CoPresence } from './CoPresence'
@@ -364,7 +364,7 @@ export const ChatPage = ({
   const [handoff, setHandoff] = useState(() =>
     link.q ? null : handoffQuestion(peekHomeAsk(), chatId, draft.value),
   )
-  const viewport = useViewportRest()
+  const viewport = useViewportRest(proposeEdits ? 0 : undefined)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
@@ -1382,6 +1382,13 @@ export const ChatPage = ({
     settled: (sending) => {
       if (!sending) setHandoff(null)
     },
+  })
+  useFirstAskSend({
+    text: proposeEdits ? workflowBridge.firstAsk : null,
+    ready: !session.loading,
+    hasTurns,
+    send: (text) => submit(text),
+    clear: workflowBridge.clearFirstAsk,
   })
   useAgentLink({
     agentRef: linkedAgent,

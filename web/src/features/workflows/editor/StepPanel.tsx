@@ -17,7 +17,6 @@ import {
   type Control,
   type FieldChange,
 } from './fields'
-import { AskDesigner, type DesignerAsk } from './AskDesigner'
 import { stepsOf } from './ops'
 import { problemsAt, type PlacedIssue } from './problems'
 import { readOnlyControls } from './readOnly'
@@ -102,7 +101,6 @@ export function StepPanel({
   onRetryCatalogue,
   onClose,
   onEditAsYaml,
-  designer,
   structure,
   bindings,
   readOnly = false,
@@ -120,7 +118,6 @@ export function StepPanel({
   onRetryCatalogue?: () => void
   onClose: () => void
   onEditAsYaml?: () => void
-  designer?: DesignerAsk
   structure?: StructurePanel
   bindings?: BindingTools
   readOnly?: boolean
@@ -194,11 +191,6 @@ export function StepPanel({
       title={title}
       subtitle={subtitle}
       closeLabel={stepName === null ? 'Close the workflow’s settings' : 'Close the step’s settings'}
-      bar={
-        designer && stepName !== null && !readOnly
-          ? { buttons: <AskDesigner designer={designer} name={stepName} title={title} /> }
-          : undefined
-      }
     >
       {catalogueState === 'pending' ? (
         <StateView state="loading" message="Loading the fields…" />
