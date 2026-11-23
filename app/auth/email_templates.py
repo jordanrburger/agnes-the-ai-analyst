@@ -137,7 +137,7 @@ class Facts:
 Block = Text | Steps | Facts
 
 
-def _text_html(block: Text, accent: str) -> str:
+def _text_html(block: Text) -> str:
     return f'<p class="x-text" style="margin:0 0 12px;font-size:15px;line-height:1.6;color:{_TEXT};">{block.rich}</p>'
 
 
@@ -152,7 +152,7 @@ def _steps_html(block: Steps, accent: str) -> str:
     return f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px;">{rows}</table>'
 
 
-def _facts_html(block: Facts, accent: str) -> str:
+def _facts_html(block: Facts) -> str:
     rows = "".join(
         f'<tr><td class="x-muted" valign="top" style="padding:4px 16px 4px 0;font-size:13px;color:{_MUTED};'
         f'white-space:nowrap;">{_esc(label)}</td>'
@@ -166,8 +166,8 @@ def _block_html(block: Block, accent: str) -> str:
     if isinstance(block, Steps):
         return _steps_html(block, accent)
     if isinstance(block, Facts):
-        return _facts_html(block, accent)
-    return _text_html(block, accent)
+        return _facts_html(block)
+    return _text_html(block)
 
 
 def _block_text(block: Block) -> str:
@@ -178,7 +178,7 @@ def _block_text(block: Block) -> str:
     return block.plain
 
 
-def _button_html(label: str, url: str, accent: str, *, primary: bool) -> str:
+def _button_html(label: str, url: str, accent: str) -> str:
     cell = f'style="background-color:{accent};border-radius:999px;"'
     link_style = f"padding:12px 22px;color:{_on_accent(accent)};"
     return (
@@ -217,7 +217,7 @@ def _render(
 
     actions = ""
     if cta_label and cta_url:
-        buttons = _button_html(cta_label, cta_url, accent, primary=True)
+        buttons = _button_html(cta_label, cta_url, accent)
         actions = (
             f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0 0;"><tr>{buttons}'
             f"</tr></table>"
