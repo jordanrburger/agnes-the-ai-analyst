@@ -125,9 +125,16 @@ def away_view(periods: Iterable[Period], on: date) -> dict[str, Any] | None:
     return _shown(upcoming[0], now=False) if upcoming else None
 
 
+def _shifted(day: date, days: int) -> date:
+    try:
+        return day + timedelta(days=days)
+    except OverflowError:
+        return date.max if days > 0 else date.min
+
+
 def _stretches(wanted: list[str] | None, first: date, last: date | None) -> dict[str, list[Period]]:
-    margin = timedelta(days=JOIN_LOOKBACK_DAYS)
-    lo, hi = first - margin, None if last is None else last + margin
+    lo = _shifted(first, -JOIN_LOOKBACK_DAYS)
+    hi = None if last is None else _shifted(last, JOIN_LOOKBACK_DAYS)
     repo = directory_absences_repo()
     joined: dict[str, list[Period]] = {}
     emails = wanted
@@ -147,12 +154,11 @@ def _stretches(wanted: list[str] | None, first: date, last: date | None) -> dict
                 if hi is not None and period.end_date >= hi:
                     latest = max(latest or period.end_date, period.end_date)
                     again.add(email)
-        if not again:
+        wider_lo = lo if earliest is None else _shifted(earliest, -JOIN_LOOKBACK_DAYS)
+        wider_hi = hi if latest is None else _shifted(latest, JOIN_LOOKBACK_DAYS)
+        if not again or (wider_lo, wider_hi) == (lo, hi):
             return joined
-        if earliest is not None:
-            lo = earliest - margin
-        if latest is not None:
-            hi = latest + margin
+        lo, hi = wider_lo, wider_hi
         emails = sorted(again)
 
 
@@ -198,5 +204,5 @@ def absences_between(emails: Iterable[str], start: date, end: date) -> dict[str,
             if p.start_date <= end and p.end_date >= start
         ]
         if overlapping:
-            shown[email] = overlapping[:ABSENCES_SHOWN_MAX]
+            shown[email] = overlapping
     return shown

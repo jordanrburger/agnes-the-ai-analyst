@@ -312,6 +312,8 @@ def search(
         typer.echo(_row_line(row))
         for absence in row.get("absences") or []:
             typer.echo(_absence_line(absence))
+        if row.get("absences_truncated"):
+            typer.echo("    more absences in this range than shown; ask for a shorter range")
         index = row.get("matched_responsibility")
         if index is not None and index < len(row.get("responsibilities") or []):
             typer.echo(f"    {row['responsibilities'][index]['text']}")

@@ -254,6 +254,10 @@ class PeopleSearchRow(BaseModel):
         default=None,
         description="With `away_from` and `away_to`, the person's approved absences that overlap that range, overlapping and back-to-back ones joined, earliest first and at most 50; an empty list when they have none. Null without a range and on an agent row.",
     )
+    absences_truncated: bool | None = Field(
+        default=None,
+        description="With `away_from` and `away_to`, true when the person has more than 50 absences in that range and `absences` shows the first 50; ask for a shorter range for the rest. Null without a range.",
+    )
 
 
 class PeopleViewCounts(BaseModel):

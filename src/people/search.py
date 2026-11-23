@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from src.directory.absences import absences_between, away_by_email
+from src.directory.absences import ABSENCES_SHOWN_MAX, absences_between, away_by_email
 from src.directory.names import display_name
 from src.directory.units import placed_unit, placed_units, unit_branches
 from src.people import snapshot
@@ -316,7 +316,9 @@ def search(
     if away_range is not None:
         between = absences_between([r["email"] for r in people], *away_range) if people else {}
         for r in people:
-            r["absences"] = between.get(r["email"], [])
+            found_absences = between.get(r["email"], [])
+            r["absences"] = found_absences[:ABSENCES_SHOWN_MAX]
+            r["absences_truncated"] = len(found_absences) > ABSENCES_SHOWN_MAX
         away_now = [r for r in people if r["absences"]]
     else:
         away_now = [r for r in people if r["away"] and r["away"]["today"]]

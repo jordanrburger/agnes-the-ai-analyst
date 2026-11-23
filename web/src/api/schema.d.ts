@@ -44556,6 +44556,7 @@ export interface components {
         };
         PeopleSearchRow: {
             absences?: components["schemas"]["AbsenceOut"][] | null;
+            absences_truncated?: boolean | null;
             accountable?: components["schemas"]["app__api__people_models__PersonRefOut"] | null;
             agent?: components["schemas"]["PeopleAgentFacts"] | null;
             agent_count: number;

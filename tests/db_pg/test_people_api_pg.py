@@ -2482,6 +2482,12 @@ class TestAbsences:
                 {"email": "admin@test.com", "start_date": day(first), "end_date": day(first + 29)}
                 for first in (100, 130, 160, 190)
             ),
+            {"email": "admin@test.com", "start_date": "0001-01-01", "end_date": day(1)},
+            {"email": "analyst@test.com", "start_date": "9999-12-20", "end_date": "9999-12-31"},
+            *(
+                {"email": "analyst@test.com", "start_date": day(500 + 2 * n), "end_date": day(500 + 2 * n)}
+                for n in range(51)
+            ),
         ]
         assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
         viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
@@ -2495,6 +2501,24 @@ class TestAbsences:
         assert stretches["admin@test.com"] == [
             {"start_date": day(100), "end_date": day(219), "start_half_day": False, "end_half_day": False}
         ]
+        many = client.get(
+            "/api/directory/people", params={"away_from": day(500), "away_to": day(700)}, headers=viewer
+        ).json()
+        analyst = next(row for row in many["data"] if row["key"] == "analyst@test.com")
+        assert len(analyst["absences"]) == 50 and analyst["absences_truncated"] is True
+        assert analyst["absences"][0]["start_date"] == day(500)
+        edges = client.get(
+            "/api/directory/people", params={"away_from": "9999-12-25", "away_to": "9999-12-31"}, headers=viewer
+        ).json()
+        assert {row["key"]: row["absences"] for row in edges["data"]}["analyst@test.com"][0]["end_date"] == "9999-12-31"
+        earliest = client.get(
+            "/api/directory/people", params={"away_from": "0001-01-01", "away_to": "0001-01-05"}, headers=viewer
+        )
+        assert earliest.status_code == 200
+        today_view = {
+            row["key"]: row["away"] for row in client.get("/api/directory/people", headers=viewer).json()["data"]
+        }
+        assert today_view["admin@test.com"]["start_date"] == "0001-01-01" and today_view["admin@test.com"]["today"]
         week = {"away_from": day(18), "away_to": day(30)}
         everyone = client.get("/api/directory/people", params=week, headers=viewer).json()
         absences = {row["key"]: row["absences"] for row in everyone["data"]}
@@ -2506,7 +2530,7 @@ class TestAbsences:
         away = client.get("/api/directory/people", params={**week, "view": "away"}, headers=viewer).json()
         assert [row["key"] for row in away["data"]] == ["petra@test.com"]
         plain = client.get("/api/directory/people", headers=viewer).json()["data"]
-        assert all(row.get("absences") is None for row in plain)
+        assert all(row.get("absences") is None and row.get("absences_truncated") is None for row in plain)
         for bad in (
             {"away_from": day(1)},
             {"away_from": day(10), "away_to": day(1)},

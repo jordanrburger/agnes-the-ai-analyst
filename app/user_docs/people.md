@@ -539,7 +539,9 @@ agnes capabilities confirm KEY
 
 With `--from` and `--to` (both, at most 366 days apart), the search lists each person's absences in
 that range, and `--view away` keeps the people away at any time in it, so an agent planning on-call or
-a holiday cover sees who is out on which days, including a half day at either end. Without the range,
+a holiday cover sees who is out on which days, including a half day at either end. A person shows at
+most 50 absences in a range, earliest first; when there are more the search says so, and a shorter
+range shows the rest. Without the range,
 `--view away` lists who is away today. A server older than this release would ignore the range, so the
 CLI refuses it there. The MCP tool `directory_search` takes the same range as `away_from` and `away_to`.
 
