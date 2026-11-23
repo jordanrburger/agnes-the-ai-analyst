@@ -126,6 +126,5 @@ def finalized(writer):
 
 
 def parse_ipc_bytes(data: bytes | IO[bytes]) -> pa.Table:
-    """Deserialize an Arrow IPC stream, as bytes or a readable binary file, to a pyarrow.Table."""
     reader = pa.ipc.open_stream(io.BytesIO(data) if isinstance(data, bytes) else data)
     return reader.read_all()

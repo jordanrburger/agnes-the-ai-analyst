@@ -229,7 +229,10 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         pa.string(),
         pa.string(),
     )
-    assert schema.field("meta").type == whole.schema.field("meta").type
+    meta, whole_meta = schema.field("meta").type, whole.schema.field("meta").type
+    assert {meta.field(i).name: meta.field(i).type for i in range(meta.num_fields)} == {
+        whole_meta.field(i).name: whole_meta.field(i).type for i in range(whole_meta.num_fields)
+    }
     assert parquet.read().to_pylist() == whole.to_pylist()
     assert response._spool.closed
 

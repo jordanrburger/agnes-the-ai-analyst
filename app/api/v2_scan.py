@@ -6,6 +6,8 @@ import json
 import logging
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import IO
 
 import duckdb
@@ -256,22 +258,19 @@ def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | No
     return sql
 
 
-def _spool_ipc(table, job_info: dict | None) -> IO[bytes]:
+@contextmanager
+def _owned_spool() -> Iterator[IO[bytes]]:
+    spool = new_spool()
     try:
-        spool = new_spool()
-    except BaseException:
-        if isinstance(table, pa.RecordBatchReader):
-            try:
-                table.close()
-            except Exception:
-                logger.warning("closing the scan reader after a spool failure raised", exc_info=True)
-        raise
-    try:
-        truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), SpoolSink(spool))
-        rewind_spool(spool)
+        yield spool
     except BaseException:
         discard_spool(spool)
         raise
+
+
+def _spool_ipc(table, job_info: dict | None, spool: IO[bytes]) -> IO[bytes]:
+    truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), SpoolSink(spool))
+    rewind_spool(spool)
     if job_info is not None:
         job_info["rows_written"] = rows_written
         if truncated:
@@ -285,20 +284,18 @@ def _materialize_remote_select(
     from app.api.query import run_remote_select_to_arrow
 
     policy_info: dict = {}
-    spools: list[IO[bytes]] = []
-
-    def _consume(table) -> IO[bytes]:
-        spools.append(_spool_ipc(table, job_info))
-        return spools[-1]
-
-    try:
-        spool = run_remote_select_to_arrow(
-            conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, consume=_consume
+    with _owned_spool() as spool:
+        written = run_remote_select_to_arrow(
+            conn,
+            user,
+            sql,
+            bq=bq,
+            quota=quota,
+            policy_info=policy_info,
+            consume=lambda table: _spool_ipc(table, job_info, spool),
         )
-    except BaseException:
-        for orphan in spools:
-            discard_spool(orphan)
-        raise
+        if written is not spool:
+            raise RuntimeError("remote select returned without writing the scan spool")
     if job_info is not None and policy_info.get("policied_table_ids"):
         job_info["policied_table_ids"] = policy_info["policied_table_ids"]
     return spool
@@ -1067,7 +1064,7 @@ def run_scan(
             conn, user, _build_policied_remote_sql(row, req, safe_where), bq=bq, quota=quota, job_info=job_info
         )
 
-    with quota.acquire(user=user_id):
+    with _owned_spool() as spool, quota.acquire(user=user_id):
         if _executes_on_databricks(row):
             from connectors.databricks.remote import DatabricksRemoteError, execute_scan_to_arrow
 
@@ -1238,14 +1235,10 @@ def run_scan(
         # Enforce max_result_bytes guard (spec §3.4 step 8). Streams with the
         # cap applied, so a RecordBatchReader (duckdb>=1.5 `.arrow()`) is
         # never fully materialized on an over-cap result.
-        spool = _spool_ipc(table, job_info)
+        _spool_ipc(table, job_info, spool)
 
         # Record bytes for daily quota
-        try:
-            quota.record_bytes(user=user_id, n=rewind_spool(spool))
-        except BaseException:
-            discard_spool(spool)
-            raise
+        quota.record_bytes(user=user_id, n=rewind_spool(spool))
         return spool
 
 
