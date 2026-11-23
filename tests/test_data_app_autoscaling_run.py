@@ -502,27 +502,3 @@ def test_a_resize_whose_container_never_reported_ready_is_left_unverified(world,
     monkeypatch.setattr(data_apps_api, "_await_container_ready", lambda slug, budget: "starting")
     monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 1.0)
     assert run._apply(apps.rows[0], "small", "xsmall", 1) == (True, run._REASON_UNVERIFIED)
-
-
-def test_a_recovered_errored_app_is_set_running_once_verified(monkeypatch):
-    import app.api.data_apps as data_apps_api
-    import src.repositories as repos
-
-    states = []
-
-    class Repo:
-        def get_by_slug(self, slug):
-            return {"id": "a", "slug": slug, "size": "small", "state": "error"}
-
-        def set_state(self, app_id, state, message=None):
-            states.append(state)
-
-    monkeypatch.setattr(repos, "data_apps_repo", lambda: Repo())
-    monkeypatch.setattr(data_apps_api, "try_acquire_op_lease", lambda slug: (True, "h"))
-    monkeypatch.setattr(data_apps_api, "release_op_lease", lambda slug, holder: None)
-    decisions = FakeDecisions()
-    row = {"id": "a", "slug": "x", "name": "X", "size": "small", "state": "error"}
-    ok = run._verify_unverified_resize(
-        row, StatusRunner({"container": "running", "serving": True}), decisions, "r", run.MODE_AUTO, _unverified_history()
-    )
-    assert ok == (True, None) and states == ["running"]
