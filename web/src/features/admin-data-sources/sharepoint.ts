@@ -157,16 +157,20 @@ export function checkSpIdentity(form: Pick<SpForm, 'tenantId' | 'clientId'>): st
 
 export async function completeSpIdentity(
   client: {
+    connections: (source_type: string) => Promise<SourceConnection[]>
     updateConnection: (
       id: string,
       body: { config: Record<string, unknown> },
     ) => Promise<SourceConnection>
   },
-  row: SourceConnection,
+  id: string,
   form: Pick<SpForm, 'tenantId' | 'clientId'>,
 ): Promise<void> {
   try {
-    await client.updateConnection(row.id, {
+    const row = (await client.connections('sharepoint')).find((c) => c.id === id)
+    if (!row) throw new Error('That connection no longer exists')
+    if (hasSpIdentity(row)) return
+    await client.updateConnection(id, {
       config: {
         ...configOf(row),
         tenant_id: form.tenantId.trim(),
@@ -174,7 +178,9 @@ export async function completeSpIdentity(
       },
     })
   } catch (error) {
-    throw new ConnectionSaveError(`Could not save the tenant and client ID: ${detailOf(error)}`)
+    throw new ConnectionSaveError(
+      `Could not save the tenant and client ID: ${detailOf(error)}. Try again, or close the panel and open it again.`,
+    )
   }
 }
 

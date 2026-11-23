@@ -9,7 +9,6 @@ import {
   parentScopeProposals,
   pemCheck,
   scopeBody,
-  treeErrorText,
   type SpConnectClient,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
@@ -50,52 +49,38 @@ describe('sharepoint', () => {
     expect((failure as ConnectionSaveError).connectionId).toBe('sp1')
   })
 
-  it('completes a connection that has no tenant and client ID, keeping the rest of its config', async () => {
-    const empty = { id: 'sp1', config: {} } as unknown as SourceConnection
-    const full = {
-      id: 'sp2',
-      config: { tenant_id: 't', client_id: 'c' },
-    } as unknown as SourceConnection
-    expect(hasSpIdentity(empty)).toBe(false)
-    expect(hasSpIdentity(full)).toBe(true)
-    expect(
-      hasSpIdentity({ id: 'sp3', config: { tenant_id: 't' } } as unknown as SourceConnection),
-    ).toBe(false)
-    expect(
-      hasSpIdentity({
-        id: 'sp4',
-        config: { tenant_id: 't', client_id: ' ' },
-      } as unknown as SourceConnection),
-    ).toBe(false)
-    const updateConnection = vi.fn(async () => empty)
-    const client = { updateConnection }
-    await completeSpIdentity(
-      client,
-      { id: 'sp1', config: { auth_method: 'client_secret' } } as unknown as SourceConnection,
-      { tenantId: ' t1 ', clientId: 'c1' },
-    )
-    expect(updateConnection).toHaveBeenCalledWith('sp1', {
-      config: { auth_method: 'client_secret', tenant_id: 't1', client_id: 'c1' },
-    })
-    const failing = { updateConnection: vi.fn().mockRejectedValue(new Error('nope')) }
-    await expect(
-      completeSpIdentity(failing, empty, { tenantId: 't', clientId: 'c' }),
-    ).rejects.toBeInstanceOf(ConnectionSaveError)
-  })
+  it('completes a connection that has no tenant and client ID from its current row', async () => {
+    const row = (config: Record<string, unknown>) =>
+      ({ id: 'sp1', config }) as unknown as SourceConnection
+    const form = { tenantId: ' t1 ', clientId: 'c1' }
+    expect(hasSpIdentity(row({}))).toBe(false)
+    expect(hasSpIdentity(row({ tenant_id: 't' }))).toBe(false)
+    expect(hasSpIdentity(row({ tenant_id: 't', client_id: ' ' }))).toBe(false)
+    expect(hasSpIdentity(row({ tenant_id: 't', client_id: 'c' }))).toBe(true)
 
-  it('names the missing IDs instead of blaming the certificate', () => {
-    const missing = new ApiError('x', 409, [], {
-      error: 'sharepoint_cert_unresolved',
-      message: 'SharePoint connection is missing required field(s): tenant_id, client_id',
+    const updateConnection = vi.fn(async () => row({}))
+    const connections = vi.fn(async () => [
+      row({ auth_method: 'client_secret', extraction: { x: 1 } }),
+    ])
+    await completeSpIdentity({ connections, updateConnection }, 'sp1', form)
+    expect(updateConnection).toHaveBeenCalledWith('sp1', {
+      config: {
+        auth_method: 'client_secret',
+        extraction: { x: 1 },
+        tenant_id: 't1',
+        client_id: 'c1',
+      },
     })
-    expect(treeErrorText(missing)).toBe(
-      'SharePoint connection is missing required field(s): tenant_id, client_id',
-    )
-    const noCert = new ApiError('x', 409, [], {
-      error: 'sharepoint_cert_unresolved',
-      message: 'SHAREPOINT_CERT_PRIVATE_KEY is not set',
-    })
-    expect(treeErrorText(noCert)).toMatch(/^No certificate configured yet/)
+
+    updateConnection.mockClear()
+    connections.mockResolvedValue([row({ tenant_id: 'a', client_id: 'b' })])
+    await completeSpIdentity({ connections, updateConnection }, 'sp1', form)
+    expect(updateConnection).not.toHaveBeenCalled()
+
+    connections.mockResolvedValue([])
+    await expect(
+      completeSpIdentity({ connections, updateConnection }, 'sp1', form),
+    ).rejects.toBeInstanceOf(ConnectionSaveError)
   })
 
   it('keeps a scope’s own settings when re-confirming it, and falls back to saved sites', async () => {

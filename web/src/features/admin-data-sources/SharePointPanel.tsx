@@ -374,11 +374,11 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
 
   const connect = async (): Promise<string | null> => {
     if (chosen !== NEW_CONNECTION) {
-      if (picked && needsIdentity) {
+      if (needsIdentity) {
         const invalid = checkSpIdentity(form)
         if (invalid) return invalid
         try {
-          await completeSpIdentity(client, picked, form)
+          await completeSpIdentity(client, chosen, form)
         } catch (error) {
           return detailOf(error)
         } finally {
@@ -696,7 +696,10 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         existing={existing}
         needsIdentity={needsIdentity}
         chosen={chosen}
-        onChosen={setChosen}
+        onChosen={(id) => {
+          setChosen(id)
+          setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
+        }}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
