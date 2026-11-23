@@ -272,7 +272,7 @@ def _rollback_unverified(row: dict, previous: str, expected_size: str) -> bool |
     try:
         repo = data_apps_repo()
         fresh = repo.get_by_slug(row["slug"]) or row
-        if sizes.resolve(fresh)[0] != expected_size:
+        if sizes.resolve(fresh)[0] != expected_size or fresh.get("state") not in ("running", "error"):
             return None
         return _restore(repo, fresh, previous)
     finally:
