@@ -128,11 +128,20 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
         still_open.append(
             f"what to check with them before acting ({choices}; S or a skip means `{DEFAULT_CHECK_BEFORE}`)"
         )
+    default = CHECK_BEFORE[DEFAULT_CHECK_BEFORE]
     return (
-        f"[Your setup is still open. Still unanswered: {' and '.join(still_open)}. If this message answers a "
-        "setup question, "
-        "save the answer now with `agent_settings_update` (the job as `instructions`, the other as `check_before`) "
-        "before anything else, then ask only what is still open. Do not start the work until both are answered. "
+        f"[Your setup is still open. Still unanswered: {' and '.join(still_open)}. Setup never blocks work. "
+        "First decide what this message is. "
+        'A description of your own lasting work ("watch our churn every week", or a bare purpose such as '
+        '"weekly report of X") is your job: save it with `agent_settings_update` as `instructions`, and an answer '
+        "to what to check before acting as `check_before`, then ask only what is still open. "
+        "A request (a question, a task to do now, or creating an agent) is not your job: never save it as "
+        "`instructions`; do it right away, and until they answer, check with them "
+        f"{default} (`{DEFAULT_CHECK_BEFORE}`). "
+        '"Create (a new) agent…" or "another agent" always means a separate agent: create it with '
+        "`create_agent_from_conversation` at once, without a clarifying question. "
+        "A message with both saves the job first, then does the request. "
+        "After a request, do not ask the setup questions again; the person answers them when they want. "
         "When you ask what to check before acting, end your reply with this block, unchanged, so the person can "
         f"answer with a click or a key:\n{_choices_fence(_owner_language(agent))}]"
     )

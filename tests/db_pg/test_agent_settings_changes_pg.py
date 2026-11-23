@@ -234,6 +234,34 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
     assert "```setup_choices" in messages[0].content
 
 
+def test_setup_note_reaches_the_agent_only_while_its_setup_is_open(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.agent_chat_setup.check_before import with_check_before
+    from src.agent_chat_setup.opening import setup_turn_note
+    from src.repositories import agents_repo
+
+    world = settings_world
+    session = _live_turn(world)
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(session.id)),
+        json={"key": "setup-note", "name": "Setup Note"},
+    ).json()
+    agent_id, conversation = created["agent_id"], created["conversation_id"]
+
+    assert setup_turn_note(agent_id, conversation) != ""
+    assert setup_turn_note(agent_id, "another-conversation") == ""
+
+    world.flags["agent_chat_setup"] = False
+    assert setup_turn_note(agent_id, conversation) == ""
+    world.flags["agent_chat_setup"] = True
+
+    agents_repo().update(agent_id, system_prompt="Watch churn every week.")
+    assert setup_turn_note(agent_id, conversation) != ""
+    agents_repo().update(agent_id, system_prompt=with_check_before("Watch churn every week.", "writes"))
+    assert setup_turn_note(agent_id, conversation) == ""
+
+
 def test_new_agent_opens_in_its_owners_language(settings_world):
     from app.api.broker import _mint_identity_jwt
     from src.agent_chat_setup.opening import opening_text
