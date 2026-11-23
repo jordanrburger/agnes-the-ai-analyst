@@ -151,33 +151,28 @@ def test_preloaded_text_is_ignored_for_a_file_type_that_needs_its_own_transform(
     assert "PRELOADED BODY" not in texts
 
 
-def test_embedding_stops_when_the_collection_is_gone_before_the_first_slice(e2e_env, tmp_path, monkeypatch):
+def test_embedding_stops_between_slices_when_the_collection_is_deleted(e2e_env, tmp_path, monkeypatch):
     import src.ingest.runner as runner_mod
-    from src.repositories import corpus_chunks_repo, corpus_files_repo
+    from src.ingest.document import EMBED_SLICE_SIZE
+    from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
-    corpus_id = _new_corpus("ing-gone-before-embed")
-    doc = tmp_path / "gone.txt"
-    doc.write_text("a body that is about to be embedded", encoding="utf-8")
-    file_id = _add_file(corpus_id, "gone.txt", "txt", str(doc))
+    corpus_id = _new_corpus("ing-gone-between-slices")
+    doc = tmp_path / "long.txt"
+    doc.write_text("word " * 30000, encoding="utf-8")
+    file_id = _add_file(corpus_id, "long.txt", "txt", str(doc))
 
-    embedded: list[list[str]] = []
-    monkeypatch.setattr(
-        "src.ingest.document.embed_texts",
-        lambda texts: embedded.append(texts) or [[0.0] * 384 for _ in texts],
-    )
-    real_live = runner_mod._live_corpus_id
-    live_checks: list[str] = []
+    encoded: list[int] = []
 
-    def _gone_on_the_second_check(fid):
-        live_checks.append(fid)
-        if len(live_checks) == 2:
-            raise runner_mod.IngestTargetGone(fid)
-        return real_live(fid)
+    class _Model:
+        def encode(self, texts, **kwargs):
+            encoded.append(len(texts))
+            file_corpora_repo().soft_delete(corpus_id)
+            return [[0.0] * 384 for _ in texts]
 
-    monkeypatch.setattr(runner_mod, "_live_corpus_id", _gone_on_the_second_check)
+    monkeypatch.setattr("src.ingest.embeddings._load_model", lambda: _Model())
 
     assert runner_mod.ingest_file(file_id) == "needs_review"
-    assert embedded == []
+    assert encoded == [EMBED_SLICE_SIZE]
     assert corpus_files_repo().get(file_id)["processing_detail"]["reason"] == runner_mod._STOPPED_DETAIL["reason"]
     assert corpus_chunks_repo().list_for_file(file_id) == []
 

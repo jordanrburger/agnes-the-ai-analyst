@@ -6,14 +6,6 @@ from src.ingest.document import EMBED_SLICE_SIZE, SourceDocument, embed_chunks, 
 from src.ingest.text_extract import UnsupportedDocument
 
 
-def _fake_embed(calls: list[int]):
-    def embed(texts: list[str]) -> list[list[float]]:
-        calls.append(len(texts))
-        return [[float(len(t))] for t in texts]
-
-    return embed
-
-
 @pytest.mark.parametrize(
     ("name", "file_type", "text", "kept", "dropped"),
     [
@@ -44,15 +36,16 @@ def test_text_for_a_format_that_needs_its_own_reader_is_unsupported():
 
 
 def test_embedding_goes_in_slices_and_checks_the_hook_before_each(monkeypatch):
-    calls: list[int] = []
-    hooks: list[int] = []
-    monkeypatch.setattr("src.ingest.document.embed_texts", _fake_embed(calls))
+    events: list[str] = []
+    monkeypatch.setattr(
+        "src.ingest.document.embed_texts",
+        lambda texts: events.append(f"embed {len(texts)}") or [[0.0] for _ in texts],
+    )
     chunks = [Chunk(ordinal=i, text=f"chunk {i}") for i in range(EMBED_SLICE_SIZE * 2 + 5)]
 
-    vectors = embed_chunks(chunks, lambda: hooks.append(1))
+    vectors = embed_chunks(chunks, lambda: events.append("hook"))
 
-    assert calls == [EMBED_SLICE_SIZE, EMBED_SLICE_SIZE, 5]
-    assert len(hooks) == 3
+    assert events == ["hook", f"embed {EMBED_SLICE_SIZE}", "hook", f"embed {EMBED_SLICE_SIZE}", "hook", "embed 5"]
     assert vectors is not None and len(vectors) == len(chunks)
 
 
