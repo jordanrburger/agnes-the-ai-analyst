@@ -1028,9 +1028,7 @@ export const ChatPage = ({
       if (attachments.count > 0) {
         if (draft.value.trim() === '') suggest.onPick(text, turnId)
         else {
-          toast.info(
-            'Send or clear your message and attachments first, or use the pencil to edit this suggestion.',
-          )
+          toast.info('Send or clear your message and attachments first, then pick this suggestion.')
           textareaRef.current?.focus()
         }
         return
