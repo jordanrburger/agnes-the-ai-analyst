@@ -15,4 +15,6 @@
   `Content-Length`. A scan being sent takes temporary disk about the size of its body, which
   `api.scan.max_result_bytes` bounds only approximately; a parquet export briefly needs room
   for an Arrow staging copy plus the parquet file. Keep `AGNES_TEMP_DIR` on a disk-backed
-  filesystem: on a memory-backed one these files count against the container's memory.
+  filesystem (on a memory-backed one these files count against the container's memory); to
+  use a separate disk under compose, mount it into the API container and point
+  `AGNES_TEMP_DIR` at its path inside the container.
