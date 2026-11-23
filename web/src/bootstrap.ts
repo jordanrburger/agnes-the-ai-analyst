@@ -259,6 +259,8 @@ export const BootstrapSchema = z.object({
       metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
+      data_app_in_agnes_view: z.boolean().optional(),
+      app_nav_pins: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
       semantic_ossie_0_3: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),

@@ -121,6 +121,7 @@ export interface ChatSessionOptions {
   onFrame?: (frame: ServerFrame) => void
   workingCopy?: () => Promise<WorkingCopy | null>
   openSocket?: OpenSocket
+  createSession?: () => Promise<CreatedSession>
 }
 
 interface PreparedSession {
@@ -301,6 +302,7 @@ export const useChatSession = ({
   onFrame: onFrameOption,
   workingCopy,
   openSocket = browserSocket,
+  createSession,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
   const uploads = useMemo(() => uploadsApi(api), [api])
@@ -373,6 +375,7 @@ export const useChatSession = ({
     applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
+    createSession,
     workingCopy,
   })
   const created = useRef<string | null>(null)
@@ -440,6 +443,7 @@ export const useChatSession = ({
       applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
+      createSession,
       workingCopy,
     }
   })
@@ -1281,7 +1285,9 @@ export const useChatSession = ({
       if (warm.timer !== null) clearTimeout(warm.timer)
       prepared.current = null
     }
-    const session = await (warm?.promise ?? live.current.client.create(agent, memoryOff))
+    const session = await (warm?.promise ??
+      live.current.createSession?.() ??
+      live.current.client.create(agent, memoryOff))
     fallbackAgent.current = null
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)

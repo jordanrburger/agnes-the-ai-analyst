@@ -37,6 +37,8 @@ spaCatalog -> apiMcpSources "MCP sources and passthrough" "HTTPS"
 spaCatalog -> apiSourceConnections "Personal source credentials" "HTTPS"
 spaCatalog -> apiOnboarding "MCP connect, personal connections and documentation" "HTTPS"
 spaCatalog -> apiDataApps "Hosted data apps" "HTTPS"
+spaCatalog -> apiDataAppViews "Agent access section, and the Ask bar that reads an app through its views" "HTTPS"
+spaCatalog -> apiNavPins "Menu pins" "HTTPS"
 spaCatalog -> spaPatterns "Page patterns" "in-process"
 spaCatalog -> apiInstanceAdmin "Advanced setup guide" "HTTPS"
 

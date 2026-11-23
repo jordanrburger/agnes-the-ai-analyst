@@ -14,6 +14,7 @@ import { CollaboratorsEditor } from './collaborators'
 import { DeleteAppChoiceDialog } from './DeleteAppChoiceDialog'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY } from './keys'
 import { canOpenApp } from '../artifacts-filters/appRows'
+import { isIsolatedOrigin } from '../data-app-view/model'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { pluralize } from '../../patterns/pluralize'
@@ -52,6 +53,7 @@ export function useDataAppHeaderActions(
   canDiscuss: boolean,
   trashEnabled = false,
   shareLink = false,
+  inAgnesView = false,
   fromList = false,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
@@ -156,10 +158,19 @@ export function useDataAppHeaderActions(
       ? { label: 'Discuss in Agnes', href: `/chat?data_app=${encodeURIComponent(app.slug)}` }
       : null
 
+  const viewItems: OverflowMenuItem[] =
+    inAgnesView &&
+    app.kind === 'hosted' &&
+    !app.is_draft &&
+    canOpenApp(app) &&
+    (isIsolatedOrigin(app.url) || app.my_role === 'owner')
+      ? [{ label: 'Open in Agnes', href: `/apps/view/${encodeURIComponent(app.slug)}` }]
+      : []
+
   if (!canManage)
     return lookNext
-      ? { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
-      : { secondaryAction, menu: [copyLinkItem], dialog: null }
+      ? { primaryAction: openButton('primary'), menu: [...viewItems, copyLinkItem], dialog: null }
+      : { secondaryAction, menu: [...viewItems, copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const permanentDialog = (
@@ -303,6 +314,7 @@ export function useDataAppHeaderActions(
     secondaryAction,
     openShare,
     menu: [
+      ...viewItems,
       ...(discussItem ? [discussItem] : []),
       shareItem,
       copyLinkItem,

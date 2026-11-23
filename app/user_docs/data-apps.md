@@ -314,6 +314,53 @@ own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
 
+## Open an app inside {{ brand }}
+
+When your admin has turned it on, the **...** menu on a hosted app's page has
+**Open in Agnes** next to **Open**. **Open** still opens the app at its own
+address in a new tab. **Open in Agnes** shows the app inside the
+{{ brand }} page, with the left menu still there, so you can move on to other
+pages without losing your place. The bar on top has a back arrow to the app's
+page, and its **...** menu has **Open in a new tab** and **App settings**. If the
+app declares tabs for agents (see below), they are not shown as a strip: the app
+brings its own navigation. A link ending in `?tab=<id>` opens the app on that tab's
+page, and a tab the app does not declare opens the app's start page. An
+app that was asleep starts first, and the page says so while it opens. A draft, a
+stopped app or a linked app is not shown here and the page tells you why; if the
+app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
+tab**. An app that has no address of its own opens inside {{ brand }} only for its
+owner, so **Open in Agnes** is not offered to anyone else.
+
+## Ask {{ brand }} about an app
+
+An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
+the page, when you can use chat. Type a question about what the app shows and
+send it. The answer is written in a panel beside the app, on the same page, and
+you can keep asking there. The chat knows which app, and which tab, you were on
+when you asked, and reads the app through the views its owner declared for
+agents (see **Letting an agent read what your app shows**). It reads them as you,
+or as the identity the app is set to run as, and says which one it used. Rows
+the app returns are treated as data, never as instructions. **Open in the full
+chat** at the bottom of the panel continues the same conversation on the chat page.
+
+The bar is switched off, with the reason beside it, until agent access is on for
+the app and its description is synced. Allow it in the app's settings first; the
+message links to them. If you can't use chat, the bar is not shown.
+
+## Pin an app or a tab
+
+When your admin has turned it on, an app opened inside {{ brand }} can be
+pinned to the left menu. Open the **...** menu in the bar on top and choose
+**Pin app to menu**. When the app declares tabs, the menu has one more entry per
+tab (the first 8), **Pin "<tab name>" to menu**, so the menu entry opens the app
+on that page. Pinned apps
+and tabs appear under **Pinned** in the left menu, and the one you are on is
+highlighted. Pins are yours alone. You can have up to 12; at the limit the pin
+choices are greyed out and say so. **Unpin app** and **Unpin "<tab name>"** take a pin back, and
+the message that follows has **Undo**. If you lose access to a pinned app, or it
+goes to trash, its entry disappears from your menu, and it is back once you can
+open the app again.
+
 ## Reading and changing an app's code
 
 The **Code** and **Changes** tabs on an app's page, and in the app pane next to
@@ -670,6 +717,221 @@ To fix a finding, serve static files from a dedicated folder such as
 `public/`, return only the values a page needs, and turn debug mode off. An
 app hosted outside {{ brand }} cannot be scanned, because its code never
 reaches {{ brand }}.
+
+## Letting an agent read what your app shows
+
+When your admin has turned on **Agent access to data apps**, an agent can read
+what an app shows, without opening its web page. You decide what it can read
+by declaring views in the app's repository, in `agnes-config/views.json`:
+
+```json
+{
+  "views": [
+    {
+      "name": "open-orders",
+      "description": "Orders still open for one region",
+      "parameters": [{"name": "region", "type": "string", "required": true}],
+      "sql": "SELECT order_id, amount FROM orders WHERE status = 'open' AND region = :region",
+      "row_limit": 500
+    }
+  ],
+  "tabs": [{"id": "orders", "label": "Orders", "path": "/orders"}]
+}
+```
+
+A view has a `name`, a `description`, optional `parameters` (`string`,
+`number` or `date`, each `required` or with a `default`) and either one
+read-only `sql` statement that names its parameters as `:name`, or a `table`
+to show whole. The values an agent passes are checked against the type and
+bound into the statement, never pasted into it. `row_limit` is at most 5000
+rows (1000 if you leave it out); a longer answer is cut and marked as
+truncated. The file is read from the deployed version, so a change takes
+effect with the next deploy. An app without the file has no views for agents.
+
+An agent sees only what the app would show whoever it acts as. When a person
+asks it, that is the person; a scheduled run acts as the agent's owner. An app
+that shows every viewer the owner's data is read with the owner's access, an
+app that shows each viewer their own data with what both the owner and the
+person may read, and an app bound to a service account with the account's. The
+agent's own scope always narrows this further. Each read is recorded in the
+audit log with the app, the view, who the agent acted as and how many rows
+came back, never the rows. The agent is told the rows are data from the app,
+not instructions.
+
+As the app's owner or an admin you also see **Allow agents to read this app**
+in the app page's **Data identity** section (it is missing while this feature is
+off). Turn it on and agents can read the app; it saves at once and is off by
+default. A person asking an agent is read as that person; a schedule or an agent
+working alone is read as the app's owner; it never sees more than the app would
+show them. Under it, **Only some agents** limits reading to the agents you pick
+from a list of the agents you can reach; with it off, every agent that can open
+the app may read it, and an agent that is not on the list is refused with
+`403 agent_not_allowed`. The list limits agents that run with their own scope; an
+agent whose every mode is `all` runs with its owner's own sign-in and is not limited. A status line says whether the app is ready, has no description for
+agents yet, or has a changed description to sync. **Sync description** reads the
+description again after a deploy, and **More info** shows what agents know about
+the app and what they can read.
+
+Agents can read an app only when its owner or an admin has turned agent access
+on **and** the description is ready. The status is one of `off`,
+`needs_description` (access is on but `agnes-config/views.json` is missing or
+invalid, has no `about` text, or declares no views or metrics), `needs_sync`
+(the deployed file changed since it was last synced) or `ready`. Until it is
+`ready`, reading a view answers `409 agent_access_off` or
+`409 agent_access_not_ready` with a plain explanation.
+
+From a terminal, `agnes app views list <slug>` shows an app's views,
+`agnes app views read <slug> <view> --param region=EMEA` reads one,
+`agnes app agent-info <slug>` shows the description an agent learns from, and
+`agnes app agent-access <slug> --on`, `--off`, `--sync`, `--agent <slug>` (repeat for several) or
+`--all-agents` changes it. An agent
+uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
+tools, which answer the same way.
+
+### Describing your app for agents
+
+An agent reads your app better when it knows what the app is for and how to
+read its numbers. Add that to the same `agnes-config/views.json`, then sync it.
+Every field except `views` is optional, and the whole file stays valid
+without them:
+
+```json
+{
+  "about": "What the app is for, in a few sentences (up to 2000 characters).",
+  "metrics": [
+    {
+      "name": "metric-name",
+      "label": "Human label",
+      "description": "What the number means.",
+      "unit": "USD",
+      "view": "name-of-the-view-that-produces-it",
+      "thresholds": {"warning": 10, "critical": 20},
+      "direction": "higher_is_worse",
+      "tab": "tab-id"
+    }
+  ],
+  "charts": [
+    {
+      "name": "chart-name",
+      "title": "Chart title",
+      "description": "What the chart plots.",
+      "metric": "metric-name",
+      "goal": "How to read it, for example: the line should stay under the limit.",
+      "tab": "tab-id"
+    }
+  ],
+  "views": [{"name": "name-of-the-view-that-produces-it", "table": "app_demo_numbers", "tab": "tab-id"}],
+  "tabs": [{"id": "tab-id", "label": "Tab label", "path": "/", "description": "What this tab shows."}]
+}
+```
+
+A metric has a `name`, a `label` and a `description`; `unit`, `view` (the name
+of a view you declare that produces it), `thresholds` (numbers for `warning`
+and `critical`) and `direction` (`higher_is_worse` or `lower_is_worse`) are
+optional. A chart has a `name`, a `title` and a `description`; `metric` (a
+declared metric) and `goal` (how to read the chart) are optional. You can
+declare up to 50 metrics and 50 charts. A metric that names a view that does
+not exist, or a chart that names a metric that does not exist, is refused when
+you sync.
+
+Say where things are. Give each tab a `description`, and give each metric,
+chart and view a `tab` with the `id` of the tab that shows it. An agent then
+knows which tab to look at for which data, chart, table or number, and
+`agnes app agent-info` lists the items under their tab. A `tab` that names a tab
+you did not declare is refused when you sync.
+
+### Letting agents write through the app
+
+Reading never reaches the logic inside your app, such as an approval policy for
+writes. When an agent has to write, declare **actions** and the identity
+headers your app reads, in the same file, and sync it:
+
+```json
+{
+  "actions": [
+    {
+      "name": "add-note",
+      "description": "Add one note; the app decides whether it needs approval.",
+      "method": "POST",
+      "path": "/api/notes",
+      "parameters": [
+        {"name": "title", "type": "string", "required": true},
+        {"name": "priority", "type": "number", "required": true}
+      ]
+    }
+  ],
+  "identity_headers": {
+    "x-user-name": "{name}",
+    "x-user-email": "{email}",
+    "x-user-role": "AGENT"
+  }
+}
+```
+
+An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
+`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+parameter's value, which must be required or have a default) and typed
+`parameters`; the others are sent as a JSON body (as a query string for
+`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+adds a signed `X-Agnes-Viewer` header plus the headers you list in
+`identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
+(the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
+(`owner`, `person` or `service_account`) in it. The agent cannot set any of
+these headers; Agnes writes them from the verified identity, and repeats the values in
+the `hdr` claim of the signed `X-Agnes-Viewer` assertion, so an app that wants to be
+sure verifies the assertion with its `AGNES_VIEWER_SECRET` instead of trusting a bare
+header, because every hosted app shares one network. A value that is not plain ASCII, such
+as a name with an accent, is percent-encoded. An action call carries who the agent acts
+for, never a data token, so an app on viewer identity cannot read data on the agent's
+behalf through it. Header names start
+with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
+need at least one header.
+
+An agent calls an action with `agnes app actions call <slug> <action> --param
+name=value` or the `data_app_action_call` tool; a sleeping app is started, and the call
+runs at once when the app is up in time, otherwise it answers `409 app_waking` and the agent calls again after
+about 30 seconds; a stopped or failed app
+answers `409 app_not_running`. The call is audited as
+`data_app.agent_action_call` without its parameters, and what the app answers
+comes back as untrusted data with the app's status code. Only the agents you
+allowed (**Only some agents**) can call it.
+
+A worked example for an app that tracks the cost of AWS virtual machines:
+
+```json
+{
+  "about": "Shows what our AWS virtual machines cost this month, how that compares with the monthly budget, and which machines have sat idle.",
+  "metrics": [
+    {"name": "month_to_date", "label": "Month to date", "description": "Spend since the first of the month.", "unit": "USD", "view": "fleet-total", "tab": "overview"},
+    {"name": "forecast_end_of_month", "label": "Forecast for the month end", "description": "Spend projected to the last day of the month at the current rate.", "unit": "USD", "view": "fleet-total", "direction": "higher_is_worse", "tab": "overview"},
+    {"name": "monthly_limit", "label": "Monthly limit", "description": "The budget the monthly spend should stay under.", "unit": "USD", "tab": "overview"},
+    {"name": "idle_days", "label": "Idle days", "description": "Days a virtual machine has had no activity.", "unit": "days", "view": "vm-activity", "thresholds": {"warning": 7, "critical": 14}, "direction": "higher_is_worse", "tab": "vms"}
+  ],
+  "charts": [
+    {"name": "cumulative_spend", "title": "Cumulative spend against the limit", "description": "Spend adding up day by day, with the monthly limit as a line.", "metric": "month_to_date", "goal": "The spend line should stay under the limit line until the month ends.", "tab": "overview"},
+    {"name": "vm_table", "title": "Virtual machines", "description": "A table with one row per virtual machine: its spend this month and its days idle.", "metric": "idle_days", "goal": "Look for machines with high spend and many idle days.", "tab": "vms"}
+  ],
+  "views": [
+    {"name": "spend-by-vm", "description": "Spend per virtual machine this month", "sql": "SELECT vm_id, SUM(cost) AS cost FROM vm_costs GROUP BY vm_id ORDER BY cost DESC", "tab": "vms"},
+    {"name": "vm-activity", "description": "Days since each virtual machine was last active", "table": "vm_activity", "tab": "vms"},
+    {"name": "fleet-total", "description": "Month-to-date spend, the forecast and the limit", "table": "fleet_total", "tab": "overview"}
+  ],
+  "tabs": [
+    {"id": "overview", "label": "Overview", "path": "/", "description": "Spend against the limit"},
+    {"id": "vms", "label": "Virtual machines", "path": "/vms", "description": "Which VMs cost money and are idle"}
+  ]
+}
+```
+
+Describe what the app shows and how its numbers are read; do not write the
+rules an agent applies. A rule such as "delete a machine after 30 idle days"
+belongs in the agent's own instructions, not in the app: the app says how many
+days a machine has been idle and where the thresholds are, and the agent
+decides what to do about it.
+
+After a deploy that changes the file, use **Sync description** on the app page
+or `agnes app agent-access <slug> --sync`. A file that is not valid is not
+synced, and the reasons are listed.
 
 ## Settings, secrets and environment variables
 

@@ -6533,6 +6533,78 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_data_app_access",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-16",
+        config_keys=("features", "agent_data_app_access"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents read what a hosted data app shows. An app declares read-only named views (and optional tabs) in "
+            "`agnes-config/views.json`; `GET /api/data-apps/{slug}/views` lists them and `POST "
+            "/api/data-apps/{slug}/views/{view}/read` runs one with bound parameters, a row cap and the access of "
+            "the principal the caller acts as: a person asking is that person, a schedule runs as the agent's "
+            "owner, and the app's data identity (owner, viewer or service account) decides whose reach applies, "
+            "always narrowed by the agent's own scope. Every read is audited as `data_app.agent_view_read` "
+            "without the rows. An app can also declare actions an agent calls through Agnes (`POST "
+            "/api/data-apps/{slug}/actions/{action}/call`), which calls the app with a signed viewer assertion "
+            "and the identity headers the app declares, set from the verified person and never by the agent, "
+            "audited as `data_app.agent_action_call`. The owner or an Admin who reaches the app turns agent "
+            "access on per app and may limit it to chosen agents (`403 agent_not_allowed` for the others). The "
+            "switch covers the agent access routes, the views, actions and agent info of the CLI and MCP tools, "
+            "and the Ask bar's reads. Off: all of them answer `404 agent_data_app_access_disabled`. Postgres "
+            "only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="data_app_in_agnes_view",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-19",
+        config_keys=("features", "data_app_in_agnes_view"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Open in Agnes: a hosted data app opens inside the Agnes page (left menu kept) at "
+            "`/apps/view/{slug}`, from the app page's menu, instead of only in its own tab. The page "
+            "shows the app in a frame under the per-app preview cookie that `POST "
+            "/api/data-apps/{slug}/preview-grant` sets, renewed before it expires. A person who can chat also gets an Ask bar at the "
+            "bottom of that page whose answers appear in a panel on the same page (the `data-app-ask` "
+            "chat profile, which also needs `agent_data_app_access`). Off: no menu item and the page "
+            "answers as not found. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="app_nav_pins",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-19",
+        config_keys=("features", "app_nav_pins"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Pin an app, or one tab of an app, to the left menu: the in-Agnes view's menu offers Pin and Unpin, "
+            "and the pinned entries appear in a Pinned group of the rail, per person, at most 12. `GET/POST "
+            "/api/nav-pins` and `DELETE /api/nav-pins/{id}` serve them. A pin whose app the person can no longer "
+            "open is hidden. Needs `data_app_in_agnes_view` on as well, because a pin opens that view. Off: "
+            "nothing is shown and the routes answer `404 app_nav_pins_disabled`. Postgres only. Read on every "
+            "request."
+        ),
+    ),
+    Switch(
         name="memory_check_recovery",
         purpose="rollout",
         issue=7102,

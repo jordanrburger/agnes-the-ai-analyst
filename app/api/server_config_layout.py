@@ -3882,6 +3882,33 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.agent_data_app_access": {
+        "label": "Agents read hosted apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
+        "MCP, under the app's data identity. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
+    "features.data_app_in_agnes_view": {
+        "label": "Open apps inside Agnes",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Shows a hosted app inside Agnes with an Ask Agnes bar, so people open it from the app menu "
+        "without leaving the page. Off by default.",
+        "control": "toggle",
+    },
+    "features.app_nav_pins": {
+        "label": "Pin apps to the menu",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets people pin an app, or one page of an app, to the left menu. Needs apps opened inside "
+        "Agnes. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_trash_enabled": {
         "label": "Move apps to trash",
         "area": "integrations",

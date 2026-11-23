@@ -201,6 +201,17 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDataAppAsk: (slug: string, tab: string | null): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-ask',
+            profile_context: tab ? { data_app_slug: slug, tab_id: tab } : { data_app_slug: slug },
+          },
+        }),
+      ),
     createWorkflowDesigner: (artifact: string): Promise<CreatedSession> =>
       call(
         api.POST('/api/chat/sessions', {

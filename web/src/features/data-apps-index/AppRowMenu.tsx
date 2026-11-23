@@ -31,6 +31,7 @@ export function AppRowMenu({
     canDiscuss,
     trashEnabled,
     shareLink,
+    false,
     true,
   )
   const items: OverflowMenuItem[] = [
