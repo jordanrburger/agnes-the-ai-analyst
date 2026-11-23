@@ -237,6 +237,7 @@ def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, us
 
     data_apps_repo().create(slug="my-app", name="My App", owner_user_id=user_id)
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
+    monkeypatch.setattr("app.instance_config.get_data_app_discuss_chat_enabled", lambda: True)
 
     resp = seeded_app["client"].get(
         "/api/data-apps/my-app",
