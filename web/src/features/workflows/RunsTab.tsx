@@ -261,7 +261,7 @@ export function RunsTab({
     <SectionCard
       id="workflow-runs"
       title="Runs"
-      description={`Live runs act with the owner’s authority. A test run reads for real and only pretends to write.${
+      description={`${show.instance ? 'Live runs act as Agnes and may only start the granted job.' : 'Live runs act with the owner’s authority.'} A test run reads for real and only pretends to write.${
         canReplay ? ' A replay runs the active version over an earlier run’s input.' : ''
       }${show.can_test_versions ? ' To test another saved version, pick it in Definition.' : ''}`}
       actions={

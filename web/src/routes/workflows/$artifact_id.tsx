@@ -408,16 +408,20 @@ function WorkflowRoute() {
                       />
                     ),
                   },
-                  {
-                    id: 'approvals',
-                    title: 'Waiting for you',
-                    content: (
-                      <div className="tw:flex tw:flex-col tw:gap-4">
-                        <TasksSection api={api} show={show} />
-                        <ApprovalsTab api={api} show={show} />
-                      </div>
-                    ),
-                  },
+                  ...(show.instance
+                    ? []
+                    : [
+                        {
+                          id: 'approvals',
+                          title: 'Waiting for you',
+                          content: (
+                            <div className="tw:flex tw:flex-col tw:gap-4">
+                              <TasksSection api={api} show={show} />
+                              <ApprovalsTab api={api} show={show} />
+                            </div>
+                          ),
+                        },
+                      ]),
                   {
                     id: 'definition',
                     title: 'Definition',

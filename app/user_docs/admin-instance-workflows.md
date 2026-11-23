@@ -80,6 +80,10 @@ granted it when. An admin changes the job there with **Change job** or
 removes it with **Revoke**. While no job is granted, or the granted job is
 not the one the definition starts, the page says so at the top.
 
+A service workflow's page has no **Waiting for you** tab and no **Consents**
+under Settings: it has no steps for a person, nothing waits for an approval,
+and it runs as {{ brand }}, so nobody lends it a connection.
+
 ## Set one up (technical)
 
 1. Bind the service app to its service account and deploy it, so its job

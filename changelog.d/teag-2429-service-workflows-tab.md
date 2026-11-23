@@ -15,5 +15,6 @@
 ### Changed
 - **Instance workflows are now called service workflows** in the web, the
   docs and messages, and carry a new service icon on their page and on their
-  run cards. CLI commands, flags, MCP tool names and API fields
+  run cards. A service workflow's page drops the **Waiting for you** tab and
+  the Consents section, which could never hold anything for it. CLI commands, flags, MCP tool names and API fields
   keep `instance`.
