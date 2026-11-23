@@ -84,6 +84,8 @@ export interface PeopleAgentFacts {
 
 export type PersonStatus = 'active' | 'deactivated' | 'not_reported'
 
+export type Away = components['schemas']['AwayOut']
+
 export type PersonGroup = components['schemas']['PersonGroupOut']
 export type PeopleGroupRow = components['schemas']['PeopleGroupRow']
 export type PeopleGroupList = components['schemas']['PeopleGroupList']
@@ -97,6 +99,21 @@ export const GROUP_ORIGIN_LABELS: Record<GroupOrigin, string> = {
   microsoft: 'Microsoft Entra ID',
   keboola: 'Keboola',
   agnes: 'Agnes',
+  directory: 'Directory',
+}
+
+export function unitScopeText(path: readonly string[], includeBelow: boolean): string {
+  return `${unitLabel(path)} ${includeBelow ? 'and below' : 'only'}`
+}
+
+export function groupSourceText(group: {
+  origin: GroupOrigin
+  unit_path?: readonly string[] | null
+  include_below?: boolean | null
+}): string {
+  if (group.origin === 'directory' && group.unit_path && group.unit_path.length > 0)
+    return `${GROUP_ORIGIN_LABELS.directory}: ${unitScopeText(group.unit_path, group.include_below !== false)}`
+  return GROUP_ORIGIN_LABELS[group.origin]
 }
 
 export const GROUPS_PATH = '/people/groups'
@@ -147,11 +164,19 @@ export interface PeopleSearchRow extends PersonStatusFields {
   operations_count?: number | null
   coverage_reason?: CoverageReason | null
   coverage_detail?: string | null
+  away?: Away | null
 }
 
 export type CoverageReason = 'agent_no_backup' | 'owner_deactivated' | 'no_backup' | 'only_holder'
 
-export type PeopleView = 'everyone' | 'my_unit' | 'leads' | 'agents' | 'operations' | 'coverage'
+export type PeopleView =
+  | 'everyone'
+  | 'my_unit'
+  | 'leads'
+  | 'agents'
+  | 'operations'
+  | 'coverage'
+  | 'away'
 
 export interface PeopleViewCounts {
   everyone: number
@@ -160,6 +185,7 @@ export interface PeopleViewCounts {
   agents: number
   operations?: number | null
   coverage?: number | null
+  away?: number
 }
 
 export interface PeopleSearchResponse {
@@ -232,6 +258,7 @@ export interface DirectoryPerson extends DirectoryPersonCard {
   is_self: boolean
   capabilities?: CapabilityOut[]
   groups?: PersonGroup[]
+  away?: Away | null
 }
 
 export interface JobDescriptionIn {
@@ -454,6 +481,41 @@ export function isAgentLed(unit: Pick<UnitNode, 'kind'>): boolean {
 
 export function agentLedUnits(units: readonly UnitNode[]): UnitNode[] {
   return flattenUnits(units).filter((unit) => isAgentLed(unit) && unit.lead)
+}
+
+type UnitEntry = { unit?: string | null; unit_path?: readonly string[] | null }
+
+function unitCandidates(name: string, units: readonly UnitNode[]): string[][] {
+  return flattenUnits(units)
+    .filter((unit) => !isAgentLed(unit) && unit.unit_path.at(-1) === name)
+    .map((unit) => [...unit.unit_path])
+}
+
+export function scopeUnitPath(entry: UnitEntry, units: readonly UnitNode[]): string[] | null {
+  const explicit = (entry.unit_path ?? []).filter(Boolean)
+  if (explicit.length > 0) return explicit
+  const name = entry.unit
+  if (!name?.trim()) return null
+  const found = unitCandidates(name, units)
+  if (found.length === 0) return [name]
+  return found.length === 1 ? (found[0] ?? null) : null
+}
+
+export function placedUnitPath(entry: UnitEntry, units: readonly UnitNode[]): string[] | null {
+  const explicit = (entry.unit_path ?? []).filter(Boolean)
+  if (explicit.length > 0) return explicit
+  const name = entry.unit
+  if (!name?.trim()) return null
+  const found = unitCandidates(name, units)
+  const [only, ...others] = found
+  if (!only) return [name]
+  if (others.length === 0) return [...only]
+  const common: string[] = []
+  for (const [index, part] of only.entries()) {
+    if (!others.every((path) => path[index] === part)) break
+    common.push(part)
+  }
+  return common.length > 0 ? common : null
 }
 
 export type LinesNode = components['schemas']['ReportingLinesNode']

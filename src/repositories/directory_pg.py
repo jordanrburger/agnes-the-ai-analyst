@@ -253,6 +253,9 @@ def _people_for_emails(
         ),
         {"ids": sorted(set(found.values()))},
     )
+    from src.directory.unit_groups import sync_members
+
+    sync_members(conn, found.values())
     return found
 
 
@@ -1473,7 +1476,14 @@ class DirectoryPgRepository:
         ).first()
         if taken:
             return "user_already_linked"
+        previous = conn.execute(
+            sa.text("SELECT user_id FROM directory_people WHERE id = :p"), {"p": person_id}
+        ).scalar()
         conn.execute(sa.text("UPDATE directory_people SET user_id = :u WHERE id = :p"), {"u": user_id, "p": person_id})
+        if previous and previous != user_id:
+            from src.directory.unit_groups import drop_account
+
+            drop_account(conn, previous, person_id)
         email = account[0]
         if email and email not in email_holders(conn, [email]):
             add_identity(conn, person_id, "alias", email, "account")
@@ -1483,13 +1493,19 @@ class DirectoryPgRepository:
     def unlink_account(self, person_id: str) -> bool:
         with self._engine.begin() as conn:
             _lock_all(conn)
-            return (
-                conn.execute(
-                    sa.text("UPDATE directory_people SET user_id = NULL WHERE id = :p AND user_id IS NOT NULL"),
-                    {"p": person_id},
-                ).rowcount
-                > 0
-            )
+            row = conn.execute(
+                sa.text(
+                    "UPDATE directory_people p SET user_id = NULL FROM directory_people o "
+                    "WHERE p.id = :p AND o.id = p.id AND p.user_id IS NOT NULL RETURNING o.user_id"
+                ),
+                {"p": person_id},
+            ).first()
+            if row is None:
+                return False
+            from src.directory.unit_groups import drop_account
+
+            drop_account(conn, row[0], person_id)
+            return True
 
     def link_unmatched(self, person_id: str, unmatched_id: str) -> str:
         with self._engine.begin() as conn:

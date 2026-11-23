@@ -517,3 +517,16 @@ class TestPullPassthroughNotice:
             result = runner.invoke(pull_app, ["--json"])
         payload = json.loads(_clean(result.stdout).strip())
         assert payload["passthrough_removed"] == ["cz_recent", "mat"]
+
+
+@pytest.mark.parametrize("command", ["pull", "push", "init"])
+def test_data_commands_say_they_are_not_used_in_a_chat_sandbox(command, monkeypatch):
+    from cli.main import app
+
+    monkeypatch.setenv("AGNES_SESSION_ID", "chat-1")
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    result = runner.invoke(app, [command])
+    assert result.exit_code == 0
+    out = _clean(result.output)
+    assert "not used in a chat sandbox" in out and "agnes query" in out
+    assert "import-token" not in out

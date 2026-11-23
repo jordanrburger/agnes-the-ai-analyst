@@ -11,6 +11,7 @@ fire RED on three common, dangerous mistakes:
 Per the parent plan, this is the discipline that retires the
 ``system.duckdb.pre-migrate`` snapshot dance.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,8 +66,7 @@ def test_full_chain_roundtrip(pg_engine):
     # (the version tracker itself). Snapshot excludes it.
     inspector = sa.inspect(pg_engine)
     leftover = [
-        t for t in inspector.get_table_names(schema="public")
-        if t != "alembic_version" and not t.startswith("pg_")
+        t for t in inspector.get_table_names(schema="public") if t != "alembic_version" and not t.startswith("pg_")
     ]
     assert leftover == [], f"downgrade base left tables: {leftover}"
 
@@ -154,12 +154,8 @@ def test_pairwise_roundtrip(pg_engine, monkeypatch):
             )
 
     if aborted_at is not None:
-        failures.append(
-            f"walk aborted at {aborted_at}; later pairs were not checked"
-        )
-    assert not failures, "pairwise round-trip failures:\n" + "\n".join(
-        f"  - {f}" for f in failures
-    )
+        failures.append(f"walk aborted at {aborted_at}; later pairs were not checked")
+    assert not failures, "pairwise round-trip failures:\n" + "\n".join(f"  - {f}" for f in failures)
     assert sorted(covered) == sorted(pairs.items()), (
         "the linear walk did not cover exactly the pairs the pairing rule defines"
     )
@@ -200,7 +196,7 @@ def test_no_model_migration_drift(pg_engine):
     command.upgrade(cfg, "head")
 
     try:
-        from src.db_pg import Base, compare_column_type
+        from src.db_pg import Base, compare_column_type, include_schema_object
     except ImportError:
         pytest.skip("src.db_pg not present yet; drift test waits for Phase D")
         return
@@ -212,6 +208,7 @@ def test_no_model_migration_drift(pg_engine):
                 "compare_type": compare_column_type,
                 "compare_server_default": True,
                 "include_schemas": False,
+                "include_object": include_schema_object,
             },
         )
         diff = compare_metadata(mc, Base.metadata)
@@ -223,7 +220,7 @@ def test_no_model_migration_drift(pg_engine):
         "model vs migration drift detected:\n"
         + "\n".join(f"  - {d}" for d in diff_real)
         + "\nFix: either run `alembic revision --autogenerate -m '...'` or "
-          "update src/db_pg.py to match the migration."
+        "update src/db_pg.py to match the migration."
     )
 
 
@@ -238,24 +235,36 @@ def _is_alembic_table_diff(diff_entry) -> bool:
     return False
 
 
-def _section_migration():
+_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py",)
+
+
+def _migration_module(filename: str, name: str):
     import importlib.util
 
-    path = REPO_ROOT / "migrations" / "versions" / "0481_artifact_search_sections.py"
-    spec = importlib.util.spec_from_file_location("_section_migration_0470", path)
+    path = REPO_ROOT / "migrations" / "versions" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _section_migration():
+    return _migration_module("0481_artifact_search_sections.py", "_section_migration_0470")
 
 
 def _rebuild_section_table(engine, module) -> None:
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
+    follow_ups = [
+        _migration_module(name, f"_section_follow_up_{n}") for n, name in enumerate(_SECTION_TABLE_FOLLOW_UPS)
+    ]
     with engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE artifact_search_sections"))
         with Operations.context(MigrationContext.configure(conn)):
             module.upgrade()
+            for follow_up in follow_ups:
+                follow_up.upgrade()
 
 
 def _embedding_type(engine) -> str | None:
@@ -297,6 +306,39 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
     assert repo.vector_enabled() is True
     with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
+
+
+def test_the_section_template_column_migration_can_run_again_and_back_twice(pg_engine_at_head):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    module = _migration_module("0634_artifact_section_templates.py", "_section_templates_0634")
+
+    def has_column() -> bool:
+        with pg_engine_at_head.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM information_schema.columns "
+                        "WHERE table_name = 'artifact_search_sections' AND column_name = 'template'"
+                    )
+                ).first()
+                is not None
+            )
+
+    def run(step) -> None:
+        with pg_engine_at_head.begin() as conn:
+            with Operations.context(MigrationContext.configure(conn)):
+                step()
+
+    assert has_column()
+    run(module.upgrade)
+    assert has_column()
+    run(module.downgrade)
+    run(module.downgrade)
+    assert not has_column()
+    run(module.upgrade)
+    assert has_column()
 
 
 def test_section_embedding_is_vector_when_pgvector_is_installable(pg_engine_at_head):

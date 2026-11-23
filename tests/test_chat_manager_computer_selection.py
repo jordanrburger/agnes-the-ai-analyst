@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.chat.manager import COMPUTER_FALLBACK_NOTICE, SessionComputersDisabled, agnes_server_url
+from app.chat.manager import SessionComputersDisabled, agnes_server_url, computer_fallback_notice
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
 from src.agent_action_policy import CONFINED_PROFILES
@@ -65,9 +65,17 @@ async def _stop(mgr, s, task, *handles):
 
 def test_owner_session_uses_computer_when_assigned(wired):
     mgr, _, computer, audits = wired
+    starting = []
+
+    async def spawn(**kw):
+        starting.append(mgr.starting_on_computer(kw["env"]["AGNES_SESSION_ID"]))
+        return computer
+
+    mgr._computer_provider.spawn = AsyncMock(side_effect=spawn)
 
     async def run():
         s, task = await _start(mgr)
+        assert not mgr.starting_on_computer(s.id)
         live = mgr._live[s.id]
         assert live.provider_kind == "computer"
         assert mgr._provider_for_reference(live.handle.sandbox_id) is mgr._computer_provider
@@ -82,6 +90,7 @@ def test_owner_session_uses_computer_when_assigned(wired):
     assert kw["env"]["AGNES_SERVER"] == agnes_server_url()
     assert kw["argv"][:2] == ["python3", "/work/runner.py"]
     mgr._provider.spawn.assert_not_awaited()
+    assert starting == [True]
     texts = _stdin_user_texts(computer)
     assert texts[0].endswith("hello")
     assert texts[0].startswith(computer_rail(agnes_server_url()))
@@ -156,17 +165,22 @@ def test_runner_unavailable_falls_back_with_notice_and_audit(wired, failure, rea
     async def run():
         s, task = await _start(mgr)
         assert mgr._live[s.id].provider_kind == "docker"
+        await _wait_until(lambda: mgr._live[s.id].sinks)
+        ws = mgr._live[s.id].sinks[0].sink
         await mgr.send_user_message(s.id, "hello")
         first = list(_stdin_user_texts(docker))
         await mgr.send_user_message(s.id, "again")
         second = _stdin_user_texts(docker)
+        told = [f for f in ws.sent if f.get("type") == "computer_fallback"]
         await _stop(mgr, s, task, docker)
-        return first, second
+        return first, second, told
 
-    first, second = asyncio.run(run())
+    first, second, told = asyncio.run(run())
     mgr._provider.spawn.assert_awaited_once()
-    assert first[0].startswith(COMPUTER_FALLBACK_NOTICE)
+    message = computers_service.fallback_message(reason)
+    assert first[0].startswith(computer_fallback_notice(message))
     assert first[0].endswith("hello")
+    assert [(f["reason"], f["message"]) for f in told] == [(reason, message)]
     assert second[1] == "again"
     fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
     assert len(fallbacks) == 1
@@ -199,11 +213,18 @@ def test_without_a_computer_provider_everything_is_docker(manager):  # noqa: F81
     assert manager._provider_for_reference("computer:c1:s1") is manager._provider
 
 
-def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch):
+@pytest.mark.parametrize(
+    "failure,reason",
+    [
+        (ComputerError(404, "computer_not_found", "gone"), "computer_not_found"),
+        (RuntimeError("database down"), "computer_lookup_failed"),
+    ],
+)
+def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch, failure, reason):
     mgr, docker, _, audits = wired
 
     def refuse(agent, user_id):
-        raise ComputerError(404, "computer_not_found", "gone")
+        raise failure
 
     monkeypatch.setattr(computers_service, "computer_for_run", refuse)
 
@@ -213,10 +234,10 @@ def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch):
         await _stop(mgr, s, task, docker)
         return notice
 
-    assert asyncio.run(run()) == COMPUTER_FALLBACK_NOTICE
+    assert asyncio.run(run()) == computer_fallback_notice(computers_service.fallback_message(reason))
     mgr._computer_provider.spawn.assert_not_awaited()
     fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
-    assert [a["details"]["reason"] for a in fallbacks] == ["computer_not_found"]
+    assert [a["details"]["reason"] for a in fallbacks] == [reason]
     assert fallbacks[0]["details"]["computer_id"] is None
 
 
@@ -358,7 +379,7 @@ def test_a_starting_computer_keeps_the_socket_told_until_the_attach_ends(monkeyp
         await asyncio.wait_for(task, 1)
 
     asyncio.run(run())
-    assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True})}
+    assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True, "computer_starting": True})}
 
 
 def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_starts_it_again(wired):

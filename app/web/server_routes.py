@@ -15,6 +15,7 @@ from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
+    get_connect_page_enabled,
     get_knowledge_enabled,
     get_mcp_connector_ui_enabled,
     get_named_browse_destinations_enabled,
@@ -58,7 +59,8 @@ def how_it_works_page(
 
     from app.web.agent_registry import get_agent
 
-    target = f"/home?tool={quote(tool)}" if tool and get_agent(tool) else "/home"
+    base = "/connect" if get_connect_page_enabled() else "/home"
+    target = f"{base}?tool={quote(tool)}" if tool and get_agent(tool) else base
     return RedirectResponse(target, status_code=302)
 
 
@@ -81,7 +83,7 @@ async def me_ai_connector_page(
     if not get_mcp_connector_ui_enabled():
         return RedirectResponse("/", status_code=302)
 
-    return RedirectResponse("/home#connect", status_code=302)
+    return RedirectResponse("/connect" if get_connect_page_enabled() else "/home#connect", status_code=302)
 
 
 @router.get("/me/mcp", response_class=HTMLResponse)
@@ -989,6 +991,7 @@ def artifacts_open(
         tags=tags,
         space=viewer_links.space_from(request.query_params),
         screen=viewer_links.screen_from(request.query_params),
+        lang=viewer_links.lang_from(request.query_params),
     )
     artifact = artifacts_repo().get_by_share_id(share) if user is not None else None
     target = readable_link.open_target(user, artifact, host, share, place)
@@ -1012,7 +1015,7 @@ def artifact_link_card():
 async def artifact_readable_link(request: Request, words: str, user: Any = Depends(get_optional_user)):
     from starlette.concurrency import run_in_threadpool
 
-    from app.artifacts import link_throttle
+    from app.artifacts import link_throttle, viewer_links
     from app.instance_config import artifacts_config
 
     config = artifacts_config()
@@ -1021,10 +1024,12 @@ async def artifact_readable_link(request: Request, words: str, user: Any = Depen
         return readable_link.not_found()
     if not await link_throttle.admit(request, user):
         return readable_link.throttled()
-    return await run_in_threadpool(_readable_link_outcome, words, user, host)
+    return await run_in_threadpool(
+        _readable_link_outcome, words, user, host, viewer_links.lang_from(request.query_params)
+    )
 
 
-def _readable_link_outcome(words: str, user: Any, host: str):
+def _readable_link_outcome(words: str, user: Any, host: str, lang: str | None = None):
     from app.artifacts import viewer_links
     from app.artifacts.access import human_id
     from app.auth.public_url import shareable_origin
@@ -1046,7 +1051,7 @@ def _readable_link_outcome(words: str, user: Any, host: str):
     if artifact is None or artifact.get("status") == "trashed" or not origin:
         return readable_link.not_found()
     share = str(artifact["share_id"])
-    place = viewer_links.place_from()
+    place = viewer_links.place_from(lang=lang)
     if user is not None:
         return readable_link.redirect(readable_link.open_target(user, artifact, host, share, place))
     return readable_link.preview_page(

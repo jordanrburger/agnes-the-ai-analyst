@@ -47,7 +47,6 @@ export interface WatchChannelDialogProps {
   agentProfiles: boolean
   canManage?: boolean
   quick?: boolean
-  events?: WatchEvent[]
   onWatched: (
     channelId: string,
     isDefault: boolean,
@@ -67,7 +66,6 @@ export function WatchChannelDialog({
   agentProfiles,
   canManage = false,
   quick = false,
-  events: quickEvents,
   onWatched,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
@@ -105,7 +103,7 @@ export function WatchChannelDialog({
             <Modal.Header description={artifact.title}>Tell me when this changes?</Modal.Header>
           ) : (
             <Modal.Header description={<>{artifact.title} — where should its changes go?</>}>
-              Follow this artifact
+              Watch this artifact
             </Modal.Header>
           )}
           {open && (
@@ -114,7 +112,6 @@ export function WatchChannelDialog({
               artifactId={artifact.id}
               canManage={canManage}
               quick={quick}
-              quickEvents={quickEvents}
               channels={channels.data}
               channelsError={channels.error}
               taken={taken}
@@ -156,7 +153,6 @@ interface WatchFormProps {
   artifactId: string
   canManage: boolean
   quick: boolean
-  quickEvents?: WatchEvent[]
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   taken: ReadonlySet<string> | undefined
@@ -180,7 +176,6 @@ function WatchForm({
   artifactId,
   canManage,
   quick,
-  quickEvents,
   channels,
   channelsError,
   taken,
@@ -197,16 +192,12 @@ function WatchForm({
   const ids = { channel: useId(), target: useId(), events: useId() }
   const known: WatchChannel[] = channels?.data ?? []
   const [channel, setChannel] = useState<string | null>(null)
-  const startEvents = (): Record<WatchEvent, boolean> => {
-    const chosen = quickEvents ?? ['version', 'comment']
-    return {
-      version: chosen.includes('version'),
-      comment: chosen.includes('comment'),
-      read: chosen.includes('read'),
-      expiry: chosen.includes('expiry'),
-    }
-  }
-  const [events, setEvents] = useState(startEvents)
+  const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
+    version: true,
+    comment: true,
+    read: false,
+    expiry: false,
+  })
   const offered = watchEventsFor(canManage && channels?.manager_events === true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -254,7 +245,7 @@ function WatchForm({
     if (!plan || plan.kind === 'none' || plan.kind === 'watching') return
     setError(null)
     setBusy(true)
-    const chosen: WatchEvent[] = quickEvents ?? ['version', 'comment']
+    const chosen: WatchEvent[] = ['version', 'comment']
     try {
       let channelId: string
       let kind: ChannelKind = 'agent'
@@ -337,7 +328,8 @@ function WatchForm({
                   <ButtonInline
                     aria-expanded={showAdvanced}
                     onClick={() => {
-                      if (advanced) setEvents(startEvents())
+                      if (advanced)
+                        setEvents({ version: true, comment: true, read: false, expiry: false })
                       setAdvanced((v) => !v)
                     }}
                   >
@@ -442,7 +434,7 @@ function WatchForm({
           }
           onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
-          {quick ? 'Follow' : 'Follow this artifact'}
+          {quick ? 'Watch' : 'Watch this artifact'}
         </Button>
       </Modal.Footer>
     </>

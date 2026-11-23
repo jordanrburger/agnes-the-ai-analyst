@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { MessageSquare, SquareArrowOutUpRight } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter } from '@tanstack/react-router'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -19,7 +19,7 @@ import {
 } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from './embed'
+import { embedSrc, pageFrameKey, readingFrameKey } from './embed'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
@@ -74,6 +74,8 @@ import {
   hasArrival,
   readArrival,
   utmTags,
+  linkLanguage,
+  withLanguage,
   withVersion,
   withoutArrival,
 } from './arrival'
@@ -90,6 +92,7 @@ import {
   slideOf,
   SECTION_RE,
   spaceTrailFor,
+  translatedOf,
   userActivation,
   type NavigateRequest,
 } from './bridge'
@@ -101,7 +104,6 @@ import { offerItems } from './offer'
 import { WithShareOwnership } from '../share-dialog/useShareOwnership'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
-import { NotifyControl } from './notify'
 import { backTarget, stepBackOut, visitAt } from './backTarget'
 
 const RAIL_HOLD_QUERY = '(max-width: 1599px)'
@@ -313,6 +315,7 @@ export function useArtifactViewer(
   const head = data?.head_version ?? null
   const arrival = useRef(readArrival(window.location))
   const [campaign] = useState(() => utmTags(window.location.search))
+  const lang = useRouterState({ select: () => linkLanguage(window.location.search) })
   const [screen] = useState(
     () => new URLSearchParams(window.location.search).get('refresh') === 'auto',
   )
@@ -383,6 +386,7 @@ export function useArtifactViewer(
   const pendingReveal = useRef<string | null>(null)
   const revealOnAnchor = useRef<string | null>(null)
   const anchored = useRef<Set<string>>(new Set())
+  const [translated, setTranslated] = useState<Readonly<Record<string, string>>>({})
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
@@ -426,6 +430,7 @@ export function useArtifactViewer(
   const askedPage = search.page
   useEffect(() => {
     anchored.current = new Set()
+    setTranslated({})
     if (!askedPage || askedPage === 'home') return
     pendingReveal.current = null
     setPicked(null)
@@ -705,6 +710,7 @@ export function useArtifactViewer(
     [pageList.data],
   )
   const commentsCtx = {
+    translatedFrom: (t: { id: string }) => translated[t.id] ?? null,
     api,
     id: enabled ? id : '',
     imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
@@ -803,7 +809,8 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setOffer, setActive, showAll } = comments
+  const { setPassage, setOffer, focus, showAll, setPlaces } = comments
+  useEffect(() => setPlaces(null), [askedPage, setPlaces])
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
   const panelNow = useRef(panel)
@@ -816,12 +823,12 @@ export function useArtifactViewer(
     const thread = threadList.find((th) => th.id === tid)
     if (!thread) return
     if (thread.status && thread.status !== 'open') showAll()
-    setActive(thread.id)
+    focus(thread.id)
     if (thread.kind === 'document' || !thread.selector) return
     const elsewhere = !!thread.version_number && thread.version_number !== showing
     if (elsewhere || anchored.current.has(thread.id)) commentsCtxRef.current.onShowPassage(thread)
     else revealOnAnchor.current = thread.id
-  }, [threadList, setActive, showAll, head, showing])
+  }, [threadList, focus, showAll, head, showing])
   useEffect(() => {
     setPassage(null)
     setOffer(null)
@@ -883,20 +890,25 @@ export function useArtifactViewer(
           if (!ok) setDialog({ kind: 'passage-link', url })
         })
       } else if (msg.type === 'pub-anchored' && Array.isArray(msg.tids)) {
-        anchored.current = new Set(msg.tids.filter((x): x is string => typeof x === 'string'))
+        const tids = msg.tids.filter((x): x is string => typeof x === 'string')
+        anchored.current = new Set(tids)
+        setTranslated(translatedOf(msg.translated, anchored.current))
+        setPlaces((now) =>
+          now && now.length === tids.length && now.every((id, i) => id === tids[i]) ? now : tids,
+        )
         const waiting = revealOnAnchor.current
         if (waiting && anchored.current.has(waiting)) {
           revealOnAnchor.current = null
           postToFrame({ type: 'pub-reveal', tid: waiting })
         }
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
-        setActive(msg.tid)
+        focus(msg.tid)
         setPanel('comments')
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [setPassage, setActive])
+  }, [setPassage, focus, setPlaces])
   const shownPageRef = useRef<string | null>(null)
   shownPageRef.current = shownPage
   const securityContext = `${bootstrap.user.id ?? ''}`
@@ -1078,7 +1090,7 @@ export function useArtifactViewer(
       return
     }
     if (thread) {
-      setActive(thread)
+      focus(thread)
       setPanel('comments')
     }
     const inPlace = () => {
@@ -1463,28 +1475,18 @@ export function useArtifactViewer(
       ),
       titleMenu: true,
       secondaryAction: <ReadingNow presence={presence} />,
-      assistant: trashed ? undefined : (
-        <>
-          <NotifyControl
-            api={api}
-            artifact={{ id, title: a.title || 'Untitled artifact' }}
-            followsOn={bootstrap.settings?.personal_agent === true}
-            canManage={manage}
-            agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+      assistant:
+        a.viewer?.ask_url && !trashed ? (
+          <AskAgnesButton
+            look="pill"
+            href={
+              showing !== null && showing !== head
+                ? `${a.viewer.ask_url}?v=${showing}`
+                : a.viewer.ask_url
+            }
+            label={`Ask ${brand}`}
           />
-          {a.viewer?.ask_url && (
-            <AskAgnesButton
-              look="pill"
-              href={
-                showing !== null && showing !== head
-                  ? `${a.viewer.ask_url}?v=${showing}`
-                  : a.viewer.ask_url
-              }
-              label={`Ask ${brand}`}
-            />
-          )}
-        </>
-      ),
+        ) : undefined,
       tools: trashed ? undefined : (
         <>
           {a.viewer?.edit && (
@@ -1584,6 +1586,7 @@ export function useArtifactViewer(
           ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
           : undefined,
         copy,
+        watch: () => setWatching(true),
         rename: () => setDialog({ kind: 'rename' }),
         versions: () => setSettings('pd-versions'),
         status:
@@ -1694,13 +1697,17 @@ export function useArtifactViewer(
             bare
             title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
             seed={`${a.id}:${viewedPage.id}`}
-            openHref={`${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`}
-            loadKey={`${viewedPage.id}:${pageVersion}:${reloadTick}`}
+            openHref={withLanguage(
+              `${String(a.url).replace(/\/+$/, '')}/pages/${encodeURIComponent(viewedPage.id)}`,
+              lang,
+            )}
+            loadKey={pageFrameKey(viewedPage.id, pageVersion, reloadTick, lang)}
             load={() =>
               embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
                 pageId: viewedPage.id,
                 reading: true,
                 utm: campaign,
+                lang,
                 hash: documentHash(window.location.hash),
               })
             }
@@ -1776,8 +1783,13 @@ export function useArtifactViewer(
           bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
-          openHref={a.url}
-          loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}:${reloadTick}`}
+          openHref={a.url ? withLanguage(a.url, lang) : a.url}
+          loadKey={readingFrameKey(
+            showing,
+            highlight ? (changes?.compare?.from ?? null) : null,
+            reloadTick,
+            lang,
+          )}
           load={() =>
             embedSrc(
               api,
@@ -1787,6 +1799,7 @@ export function useArtifactViewer(
               {
                 reading: true,
                 utm: campaign,
+                lang,
                 hash: documentHash(window.location.hash),
                 onTicket: (value) => setTicket({ key: `${showing}`, value }),
               },
@@ -2016,18 +2029,16 @@ export function useArtifactViewer(
         />
       )}
 
-      {watching && (
-        <WatchChannelDialog
-          open
-          quick
-          onOpenChange={setWatching}
-          client={api}
-          agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
-          canManage={manage}
-          artifact={{ id, title: data.title || 'Untitled artifact' }}
-          onWatched={() => toast.success('Watching')}
-        />
-      )}
+      <WatchChannelDialog
+        open={watching}
+        quick
+        onOpenChange={setWatching}
+        client={api}
+        agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
+        canManage={manage}
+        artifact={{ id, title: data.title || 'Untitled artifact' }}
+        onWatched={() => toast.success('Watching')}
+      />
     </>
   ) : null
 

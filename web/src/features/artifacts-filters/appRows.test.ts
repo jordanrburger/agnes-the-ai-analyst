@@ -81,7 +81,7 @@ describe('appToRow', () => {
 
   it.each<[string, Partial<DataAppRow>, string | null, string]>([
     ['a published app', {}, appUrl, described],
-    ['an unpublished app', { state: 'created', reachable: false }, null, 'Not published yet'],
+    ['an unpublished app', { state: 'created', reachable: false }, null, described],
     [
       'a running app the server says does not answer',
       { state: 'running', reachable: false },

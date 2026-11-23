@@ -59,7 +59,7 @@ const say = (brand: string) => ({
 })
 
 export const SESSION_READ_ONLY_COPY =
-  "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
+  "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
@@ -152,8 +152,8 @@ export const chatErrorCopy = (
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
-      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and added to your stack — ` +
-      'a chat already open will not see one saved since it started, so start a new chat after adding it.'
+      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and turned on for you — ` +
+      'a chat already open will not see one saved since it started, so start a new chat after turning it on.'
     )
   }
   if (/^server_restarting$/i.test(k)) return words.restarting

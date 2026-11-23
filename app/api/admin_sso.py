@@ -54,7 +54,7 @@ class SsoConfigBody(BaseModel):
     issuer: str | None = None
     client_id: str
     display_name: str = Field(
-        description="Provider name, shown on the login page as “Sign in with <name>” — the name only, e.g. Okta"
+        description="Provider name, shown on the login page as “Continue with <name>” — the name only, e.g. Okta"
     )
     allowed_email_domains: list[str]
     enabled: bool = False

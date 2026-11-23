@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Note, pluralize } from '../../patterns'
+import { ApiError } from '../../api/errors'
 import type { FormField, FormValues } from '../../patterns/FormPage'
 import type { WorkflowsApi } from './api'
 import { definitionProblems, issueText } from './definitionCheck'
@@ -11,6 +12,13 @@ const NONE: readonly string[] = []
 interface Checked {
   problems: string[]
   warnings: string[]
+  unreadable: string | null
+}
+
+function unreadableText(error: unknown, problems: readonly string[]): string | null {
+  if (!(error instanceof ApiError) || error.status !== 400) return null
+  const detail = error.detail as { error?: unknown } | null | undefined
+  return detail?.error === 'invalid_content' ? (problems[0] ?? null) : null
 }
 
 type CodeFormField = Extract<FormField, { kind: 'code' }>
@@ -20,6 +28,7 @@ export interface DefinitionDraft {
   field: CodeFormField
   onValuesChange: (values: FormValues) => void
   problemCount: number
+  unreadable: string | null
   warnings: ReactNode
   blockedReason: string | null
   showSaveFailure: (error: unknown, sent: string) => boolean
@@ -59,10 +68,11 @@ export function useDefinitionDraft({
         return {
           problems: result.errors.map((issue) => issueText(checkedText, issue)),
           warnings: result.warnings.map((issue) => issueText(checkedText, issue)),
+          unreadable: null,
         }
       } catch (error) {
         const problems = definitionProblems(error, checkedText)
-        if (problems) return { problems, warnings: [] }
+        if (problems) return { problems, warnings: [], unreadable: unreadableText(error, problems) }
         throw error
       }
     },
@@ -132,6 +142,7 @@ export function useDefinitionDraft({
     field,
     onValuesChange,
     problemCount: problems.length,
+    unreadable: checked?.unreadable ?? null,
     warnings,
     blockedReason,
     showSaveFailure,

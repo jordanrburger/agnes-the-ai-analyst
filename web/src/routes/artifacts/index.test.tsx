@@ -516,9 +516,9 @@ describe('ArtifactsFiltersPage', () => {
     const { history } = mount()
     await screen.findByText('Rough notes')
     const title = screen.getByRole('heading', { level: 1 }).textContent
-    await user.click(screen.getAllByRole('link', { name: /^Following/ })[0] as HTMLElement)
+    await user.click(screen.getAllByRole('link', { name: /^Watching/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
-    expect(activeView()).toHaveTextContent('Following')
+    expect(activeView()).toHaveTextContent('Watching')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
@@ -526,7 +526,7 @@ describe('ArtifactsFiltersPage', () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
-    await user.click(screen.getAllByRole('link', { name: /^Following/ })[0] as HTMLElement)
+    await user.click(screen.getAllByRole('link', { name: /^Watching/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
@@ -608,7 +608,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(rowOf('Board pack')).getByText('board')).toBeInTheDocument()
   })
 
-  it('follows straight from the row with the bell button', async () => {
+  it('watches straight from the row with the eye button', async () => {
     const user = userEvent.setup()
     const watched: string[] = []
     mount({
@@ -618,7 +618,7 @@ describe('ArtifactsFiltersPage', () => {
       },
     })
     await screen.findByText('Quarterly review')
-    const eye = screen.getByRole('button', { name: 'Follow Quarterly review' })
+    const eye = screen.getByRole('button', { name: 'Watch Quarterly review' })
     expect(eye).toHaveAttribute('aria-pressed', 'false')
     await user.click(eye)
     await waitFor(() => expect(watched).toEqual(['/api/artifacts/f1/watches']))
@@ -655,8 +655,8 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('First to watch')
     await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
     const bar = screen.getByRole('region', { name: 'Selected artifacts' })
-    await user.click(within(bar).getByRole('button', { name: 'Follow' }))
-    expect(await screen.findByRole('dialog', { name: /Follow this artifact/ })).toBeInTheDocument()
+    await user.click(within(bar).getByRole('button', { name: 'Watch' }))
+    expect(await screen.findByRole('dialog', { name: /Watch this artifact/ })).toBeInTheDocument()
   }, 20_000)
 
   it('selects several artifacts and marks the ones you can edit as final in one go', async () => {
@@ -752,7 +752,7 @@ describe('ArtifactsFiltersPage', () => {
     )
   })
 
-  it('lists only pages, with no Kind or Hosting filter, while apps are not merged into Artifacts', async () => {
+  it('lists only pages, with no Kind or Where it runs filter, while apps are not merged into Artifacts', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -769,7 +769,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
     expect(within(menu).queryByRole('button', { name: /^Kind/ })).not.toBeInTheDocument()
-    expect(within(menu).queryByRole('button', { name: /^Hosting/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: /^Where it runs/ })).not.toBeInTheDocument()
   })
 
   it('says the list could not be loaded when the apps behind it fail, and retries them', async () => {
@@ -827,14 +827,14 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Shift planner')
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
-    await user.click(within(menu).getByRole('button', { name: /^Hosting/ }))
-    await user.click(within(menu).getByRole('checkbox', { name: /^Linked/ }))
+    await user.click(within(menu).getByRole('button', { name: /^Where it runs/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^External/ }))
     await user.click(within(menu).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(history.location.search).toContain('hosting=Linked'))
     expect(screen.getByText('CRM board')).toBeInTheDocument()
     expect(screen.queryByText('Shift planner')).not.toBeInTheDocument()
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Clear Hosting filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Where it runs filter' }))
     await user.keyboard('f')
     const again = await screen.findByRole('menu', { name: 'Filter artifacts' })
     await user.click(within(again).getByRole('button', { name: /^Status/ }))
@@ -872,7 +872,7 @@ describe('ArtifactsFiltersPage', () => {
     const bar = screen.getByRole('region', { name: 'Selected artifacts' })
     expect(within(bar).queryByRole('button', { name: 'Mark as final' })).not.toBeInTheDocument()
     expect(within(bar).queryByRole('button', { name: 'Move to trash' })).not.toBeInTheDocument()
-    expect(within(bar).getByRole('button', { name: 'Follow' })).toBeEnabled()
+    expect(within(bar).getByRole('button', { name: 'Watch' })).toBeEnabled()
     expect(within(bar).getByRole('button', { name: 'Add my label…' })).toBeEnabled()
   })
 
@@ -1609,7 +1609,7 @@ describe('ArtifactsFiltersPage', () => {
     )
     expect(within(tabs).getByRole('link', { name: 'Trash' })).toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: 'Artifacts sections' })).toBeNull()
-    await user.click(within(tabs).getByRole('link', { name: /^Following/ }))
+    await user.click(within(tabs).getByRole('link', { name: /^Watching/ }))
     await waitFor(() => expect(history.location.search).toBe('?watching=true'))
   })
 

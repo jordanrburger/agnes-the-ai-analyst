@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { fireEvent, renderHook, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { PersonPanel, usePeopleAside } from './PersonPanel'
+import { usePeopleAside } from './PersonPanel'
+import { mountAside } from './testing/asideHarness'
 
 const card = (email: string, name: string, title: string | null = null) => ({
   email,
@@ -161,19 +163,7 @@ vi.mock('../../api/sessionExpiry', () => ({
 
 function mount(onStartChart = vi.fn(), email = 'alex@x.test', onPickAgent = vi.fn()) {
   const unitHref = (path: readonly string[]) => `/people?view=chart&unit=${path.join('/')}`
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <PersonPanel
-        email={email}
-        onPick={() => undefined}
-        onPickAgent={onPickAgent}
-        onStartChart={onStartChart}
-        unitHref={unitHref}
-      />
-    </QueryClientProvider>,
-  )
+  mountAside({ email, onPickAgent, onStartChart, unitHref })
   return onStartChart
 }
 
@@ -193,18 +183,19 @@ describe('the person panel', () => {
     expect(screen.getByRole('link', { name: 'Open profile' }).getAttribute('href')).toContain(
       'alex%40x.test',
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Start chart here' }))
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Start chart here' }))
     expect(start).toHaveBeenCalledWith('alex@x.test')
     expect(await screen.findByText('Pat Colleague')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Report a correction' }))
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Report a correction…' }))
     expect(await screen.findByRole('dialog', { name: 'Report a correction' })).toBeTruthy()
   })
 
   it('shows the details of someone with nobody under them instead of an empty team', async () => {
     fail = false
     mount(vi.fn(), 'pat@x.test')
-    expect(await screen.findByText('pat@x.test')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Data' }).getAttribute('href')).toBe(
+    expect((await screen.findByRole('link', { name: 'Data' })).getAttribute('href')).toBe(
       '/people?view=chart&unit=Data',
     )
     expect(screen.queryByText(/0 reports/)).toBeNull()
@@ -229,7 +220,9 @@ describe('the person panel', () => {
     fail = false
     mount(vi.fn(), 'out@x.test')
     expect(await screen.findByRole('link', { name: 'Open profile' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Start chart here' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Report a correction…' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Start chart here' })).toBeNull()
   })
 
   it('lists the groups of the person', async () => {

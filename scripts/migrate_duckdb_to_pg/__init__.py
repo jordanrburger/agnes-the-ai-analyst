@@ -77,8 +77,11 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "directory_scim_resources": ["source", "scim_id"],
     "directory_photos": ["person_id", "provider"],
     "directory_source_rows": ["source", "person_id"],
+    "unit_groups": ["group_id"],
+    "directory_absences": ["source", "person_id", "start_date", "end_date"],
     "access_policy_writers": ["table_id"],
     "data_app_jobs": ["app_id", "name"],
+    "data_app_agent_access": ["app_id"],
     "agent_channels": ["channel_id"],
     "agent_exchange_policies": ["owner_user_id"],
     "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
@@ -293,6 +296,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # source; PK is (connection_id, kind, stable_id), not "id".
     "sharepoint_crawl_items": ["connection_id", "kind", "stable_id"],
     "sharepoint_facts_docs": ["connection_id", "doc_key"],
+    "sharepoint_label_observations": ["connection_id", "item_id"],
     # per-collection fact stats (0105) — PG-only with no DuckDB source; the
     # summary row is keyed by the collection alone, the two membership
     # tables by (collection, fact) / (collection, edge). `extraction_

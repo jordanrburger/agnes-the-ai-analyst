@@ -328,7 +328,12 @@ interface StepMeta {
   tour?: { id: string; step: string }
 }
 
-function stepMeta(key: string, brand: string, named: boolean): StepMeta | null {
+function stepMeta(
+  key: string,
+  brand: string,
+  named: boolean,
+  connectPage: boolean,
+): StepMeta | null {
   switch (key) {
     case 'first_asked':
       return {
@@ -345,6 +350,12 @@ function stepMeta(key: string, brand: string, named: boolean): StepMeta | null {
         tour: { id: WELCOME_TOUR, step: 'in-stack' },
       }
     case 'use_anywhere':
+      if (connectPage)
+        return {
+          label: `Use ${brand} in your AI tool`,
+          why: `Ask ${brand} from Claude or the tool you already use, with the same company data and the same access you have here.`,
+          href: '/connect',
+        }
       return {
         label: `Take ${brand} to your tools`,
         why: `Reuse the same trusted company context in Claude Code, Cursor, and VS Code — and pick where ${brand} reaches you when a long run finishes.`,
@@ -362,6 +373,7 @@ function GetStartedCard({ nav, cards }: { nav: Nav; cards: RailCards }) {
   const popover = cards.journeyCard
   const brand = nav.brand.short
   const named = !!nav.can.named_browse_destinations
+  const connectPage = !!nav.can.connect_page
   const journey = cards.journey
   const bot = telegramBot()
   const telegram = useQuery({
@@ -392,7 +404,7 @@ function GetStartedCard({ nav, cards }: { nav: Nav; cards: RailCards }) {
   }
 
   const steps = stepKeys.flatMap((k) => {
-    const meta = stepMeta(k, brand, named)
+    const meta = stepMeta(k, brand, named, connectPage)
     return meta ? [{ k, done: stepDone(k), ...meta }] : []
   })
   const next = steps.findIndex((s) => !s.done)

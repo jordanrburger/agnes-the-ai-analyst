@@ -758,6 +758,47 @@ extracted long ago as long as the run row exists. The kai engine mostly records
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
+### A task run that delivered its result
+
+A task run (a handoff, or a scheduled task's continuation) runs in a conversation
+of its own, and the result it hands back with `deliver_result` is posted to the
+task's topic, not to that conversation. After the delivery the platform refuses
+the run's next model call, and the engine drops the empty turn that refusal
+leaves, so the run's conversation often holds only the message that started it.
+Read on its own, that looks like a task given and nothing back.
+
+So when the conversation's latest agent run ended as `completed` on a `deliver`
+yield, `with_run_ends` (`app/worker/kinds_session_facets.py`) reads the delivered
+text from the topic post its receipt names (`agent_task_runs.yield_receipt`), and
+the model sees it as the run's last assistant message inside the transcript, with
+a metadata line saying the platform recorded the delivery. The model then judges
+the run by its result, so a wrong or incomplete result is still a failure. A run
+that failed after delivering does not end as `completed`, gets no delivered text
+and is decided by Rule 4 (`run_end`), and a run cut off before it delivered has
+no receipt, so neither changes.
+
+The delivered text lives in the topic, a conversation of its own that session
+sensitivity rates separately, so it is read only once that topic is cleared: its
+analysis readiness (`chat_analysis_readiness`) is `ready`. While the topic is unrated
+the run waits like an unrated conversation, so it is not extracted, and cached,
+without its result; a topic held as restricted or erased gives the run no delivered
+text. A long result goes through the same shortening as any final answer, so the
+message that started the run and the result's ending both stay in the transcript.
+The admin re-extract refuses (`409`) while the topic is unrated, for
+the same reason the walk holds the run, and under `pseudonymized` content export the
+extraction read scrubs the delivered text with the same scrubber as the transcript.
+The delivered result is not a turn of the stored conversation, so a Memory Signal that
+cites only it is dropped by `parse_knowledge_signals`: memory capture reads the stored
+messages, including when capture runs on request without the run lookup, and a turn
+that exists only at read time would point at nothing there.
+
+Only delivered task runs see different input, so this came without a prompt
+version change. The worker records when it first ran with it
+(`session_facets:delivered_result` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a delivered task
+run whose row was extracted before then. Re-extract now brings that row up to
+date; nothing re-extracts it on its own.
+
 ### Failure signatures
 
 `session_facets.failure_signatures` (Postgres-only, migration `0519`) holds the
@@ -805,7 +846,7 @@ extracted.
 
 | Code | What matched | Files a report |
 |---|---|---|
-| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
+| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes, unless the tool is declared to change state (a refused write is by design) |
 | `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
@@ -1353,7 +1394,21 @@ attached by link.
   inside the window that either carries a filing code in
   `failure_signatures` (see [Failure signatures](#failure-signatures)),
   whatever its `failure_type`, `technical_error` and `abrupt_termination`
-  included, or whose `failure_type` is `tool_error`. A `capability_gap` without
+  included, or whose `failure_type` is `tool_error`. A refused write is by
+  design and does not count: a tool whose own declaration says it changes
+  state (`readOnlyHint: false` on the `agnes` or `agnes-foundation` MCP
+  server, or `mutating` on a tool-registry row either server serves) and that
+  returned `unattended_denied` is dropped from that conversation's
+  `unattended_denied` and `not_declared_read_only` tool lists and from its
+  per-tool error counts before grouping, and a code left with no tool no
+  longer keys the conversation. `failure_signatures` names each tool once per
+  code, not once per refused call, so the whole tool is dropped: a write
+  refused several times leaves no stray errors behind, and the price is that
+  another call of the same tool that genuinely failed in that same
+  conversation is not counted there. A tool that keeps failing for real still
+  files from the conversations where it was not also refused. A lookup gated the
+  same way (one declared read-only, or not declared at all) still counts,
+  because its missing declaration is the bug. A `capability_gap` without
   a filing code is not filed: the data, access or skill a person lacked is the
   instance admins' to see on the session-analysis page, not a report. Open
   reports filed under capability-gap keys get no more evidence. A conversation
@@ -1455,8 +1510,7 @@ attached by link.
   `client_kind = system`.
 
 The job is `session-failure-issues` (LIGHT lane), one scheduler row at
-`daily 06:30`, registered only on Postgres while session analysis and this
-switch are both on. A run holds a Postgres advisory lock, so a second run that
+`daily 06:30`, registered on Postgres whenever session analysis is on. A run holds a Postgres advisory lock, so a second run that
 overlaps it (a manual enqueue, a reclaimed lease) skips with
 `already_running` instead of filing the same cluster twice. It makes no LLM calls. Keys, under
 `session_analysis.failure_issues`, read on every run and editable in
@@ -1464,16 +1518,18 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 
 | Key | Default | Bounds |
 |---|---|---|
-| `enabled` | `false` | The `session_analysis_failure_issues` switch |
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
 | `max_sessions_per_update` | `25` | 1-200: conversations a report's admin panel lists, newest first |
 
-**Rollout.** Off by default. It is turned on first for the internal dev
-instance only, and a week of real output (issues filed, clusters, false
-positives) decides whether the default flips. A noisy first version must not
-reach the support tracker from every instance.
+There is no switch. It was a rollout switch,
+`session_analysis.failure_issues.enabled`, until a week on the internal
+instance filed one report per code with no false positives. A leftover
+`enabled` value in the overlay is ignored, hidden from
+`GET /api/admin/server-config`, refused with `422 retired_key` when a save
+sets it, and cleared by sending `null`. An instance without a support tracker
+keeps the reports in `/admin/issues`.
 
 ## Session sensitivity
 

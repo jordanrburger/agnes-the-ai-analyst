@@ -801,9 +801,9 @@ decider picks the role instead (`level`: Reader, Commenter or Editor, stored as
 There is no withdraw in this version.
 
 **Sharing from the email** (`artifact_quick_share`). The owner's request email
-carries **Share as Reader / Commenter / Editor** and **Decline** links to
-`/artifacts/access-requests/{id}?role=…` or `?decision=decline` on the main
-origin, plus **Open sharing settings**; the Inbox item and chat message link to
+carries **Share as Reader** and **Decline** buttons plus **Commenter** and
+**Editor** links, to `/artifacts/access-requests/{id}?role=…` or
+`?decision=decline` on the main origin; the Inbox item and chat message link to
 the same page. The page reads the request (`GET
 /api/artifacts/access-requests/{id}`, owner or Admin only, any status, `404`
 otherwise) and only a click on it decides, through the usual decision
@@ -2571,6 +2571,185 @@ stale rows, so a fresh upgrade becomes fully searchable within minutes
 without an operator step. Until a row exists, that artifact is still found by
 title, owner, tags, summary and keywords.
 
+### Nearby artifacts
+
+`GET /api/artifacts/{id}/nearby` (MCP `artifact_nearby`, CLI `agnes artifact nearby <id>
+[--page ID] [--heading PATH] [--limit N] [--json]`) answers which other artifacts cover a
+topic similar to an artifact, one of its Pages or one section, from the section index of
+semantic search above. It never calls a model: the source's vectors are its stored section
+rows. It needs the `better_search` switch (`404 better_search_disabled`, after the caller is
+authenticated, while it is off;
+the MCP tool is hidden then) and, for a Page or Page section as source and for Pages as
+results, `artifact_knowledge_spaces` (`404 artifact_knowledge_spaces_disabled` for
+`page_id`; the artifact level then compares home documents only and says so in
+`index.reason`). The caller needs Reader access to the source (the same `404` as
+`/links` otherwise), and the read is audited as `artifact.read`.
+
+**Levels.** No `page_id` or `heading`: the artifact (home sections first, then its Pages'
+sections, at most 32). `page_id`: that Page's sections (at most 32). `heading`: one section, by its
+heading path as stored (`Plan > Risks`; `""` is text without a heading, which differs from
+omitting `heading`), of that Page with `page_id` or of the home document without it; the
+windows of its first occurrence are the source. The heading is looked up as the exact
+stored path first (it includes the document's own `#` title, as in `Postmortem > Root
+cause`); otherwise the end of a path at a ` > ` boundary is enough (`Root cause`) when
+exactly one distinct path ends with it, and several such paths answer
+`409 ambiguous_heading` with the full paths in `candidates`. An empty `page_id` answers
+`422 invalid_page_id`, an unknown or trashed Page `404 page_not_found`, and a heading the
+indexed source does not have `404 section_not_found`. At the artifact and Page level a
+section whose text (without its title prefix) is under 200 characters is skipped, after
+template sections are dropped. When no remaining section reaches that length the answer is
+`not_indexable` with "Too little text to compare." (a source with no text at all keeps its
+own reason); a single section asked by its heading is compared at any length.
+
+**How it is computed.** Step one finds candidates: for every source section at once, the
+100 nearest sections of other artifacts (the source's own rows are left out before the limit
+on both paths: the HNSW index with `hnsw.ef_search` set, and with pgvector 0.8 or later (checked on each request)
+`hnsw.iterative_scan = relaxed_order` so the filtered scan keeps going until the limit is
+filled, one statement for all source sections; or, without the `vector` extension, one pass
+of the in-memory snapshot, eight source vectors at a time, keeping the 400 nearest once),
+then the caller's access predicate (`_list_view_where`,
+restricted agent and shared-session scope included, Admin rights never widening it), live
+head version and Page version, the current model fingerprint and non-trashed artifacts and
+Pages. Only a source section whose first list came back full (100 rows before the access
+and freshness checks) can be asked again, once, with 400; a shorter list means nothing more
+exists for it. When all accepted neighbours together come from fewer than 20 distinct
+candidates (artifacts, or `(artifact, Page)` pairs at the Page level), every such section is
+asked again, because a long source's lists can all point at the same few documents;
+otherwise only those left with fewer than 20 accepted neighbours are. There is no full
+scan. Without a valid
+HNSW index for the configured dimensions the answer is `pending`, never a scan; in-memory
+candidates are checked in SQL against the stored rows and their generation. The 60 best
+candidates (artifacts, or `(artifact, Page)` pairs at the Page level) go to step two, which
+compares every source section with every live section of each candidate exactly: `m_i` is
+the best cosine similarity of source section `i` (0 below `NEARBY_MIN_SIMILARITY`, 0.5), and
+`score` = sum of `w_i * m_i` / sum of `w_i`, `w_i` = min(section length, 3,200) / 3,200.
+`matched` counts the source sections with a close section. When source and candidate both
+have two or more sections, a candidate needs two pairs above the threshold with different
+source sections and different target sections that are not neighbouring windows of one
+heading (same Page and heading path, ordinals one apart); each source section's four best
+targets are enough to decide it. The pairs shown are picked one to one, best
+similarity first. At the section level results are sections, at most two per artifact.
+
+**At most 32 source sections.** When more sections qualify, the longest are taken, spread
+over the home document and the Pages in turn (the longest of each part first, then the
+second longest of each, and so on), and compared in document order.
+
+**Template sections.** Template text (a "Definition of done" pasted into every component
+page, the same "Impact" and "Timeline" sections in every postmortem) would make every
+document of one template look close. The `artifacts-index` job marks such sections itself:
+at the end of every completed sweep it flags every section
+(`artifact_search_sections.template`, migration `0546_artifact_section_templates`) that has
+a copy (cosine similarity at least `search.nearby_template_similarity`, 0.8 to 0.99,
+default 0.90; every section text starts with its document's title, so copies of the same
+template text in two documents rarely reach 0.95) in at least
+`search.nearby_template_min_artifacts` other artifacts (default 10, at least 2, read on
+every pass, so a change applies on the next sweep). With pgvector it asks the HNSW index
+for each section's nearest sections of other artifacts with the current model, first
+`max(4 × the minimum, the minimum + 10)` of them; when every one of those is a copy but
+they come from fewer than the minimum of artifacts, it asks again with twice as many, up to
+2,000, and decides on what it saw at that cap (the pass logs how many sections reached it).
+Without pgvector it scores the in-memory snapshot. Only one pass runs at a time on the
+instance (a Postgres advisory lock); a sweep that finds it taken skips detection, and the
+next sweep, which every indexing job enqueues, runs it. Rows a write replaces start
+unflagged and are marked again on the next pass. Nearby artifacts ignores flagged sections
+as sources and as targets, before the nearest-neighbour limit on both paths (the in-memory
+snapshot carries the flag), uses them anyway when every source section is flagged, and
+always uses a section asked for with `heading`. Search ranking does not use the flag.
+
+Whether a section counts as a template is decided over **all** artifacts of the instance,
+including ones the caller cannot read, on purpose: templates are text shared across the
+whole corpus. So a section, and with it a result, can be left out because the same text
+exists in documents the caller cannot see. No ids, text, flags or counts of those documents
+are ever returned.
+
+**Minimum score.** A result whose score is below `search.nearby_min_score` (instance
+configuration, 0 to 1, default 0.65, read on every request) is not returned; at the
+section level the section's similarity is compared. When nothing is left, the status is
+still `ok`, `data` is empty and `index.reason` is "Nothing close enough to show."
+The score is directional (how much of the source the result covers) and is not a
+probability that the two are duplicates. Results are ordered by score, then artifact id and
+Page id.
+
+**Response.** `{level, source: {artifact_id, page_id, heading}, index: {status, reason,
+partial}, data: [...], has_more: false, next_cursor: null}`; each item `{artifact_id, title,
+page_id, page_title, score, matched, already_linked, pairs, explanation}` with up to three pairs
+`{source_heading, source_page_id, heading, page_id, snippet, open}` (`page_id` null for
+the home document, `snippet` the section's plain text, 240 characters). `already_linked`
+says whether a reference or related link joins the two artifacts. `open` names the read
+call: `artifact_page_section_read` with the `section_id` found in the stored outline of the
+scored Page version (the heading path rebuilt through the outline's parents, one match
+required; no source is fetched and no outline stored), otherwise `artifact_page_read` for a
+Page or `artifact_read` for the home document. Right before answering, every target section
+a result's score, `matched` or eligibility rests on is checked again in one statement (still
+readable, same head, Page version and generation); a result with any section that fails is
+dropped. The source's index stamp and its rows are read in one repeatable-read transaction,
+so the source is always one consistent snapshot; during a concurrent edit that can be the
+version just before it, and the targets are still revalidated before the response.
+
+**Explanation.** Each item carries `explanation: {coverage_pct, top_pair: {source_heading,
+heading}, shared_terms, sentence}`, computed without a model and only for returned items.
+`coverage_pct` is `round(score * 100)` (at the section level the section's similarity).
+`top_pair` holds the last heading of each side of the best pair, after dropping every
+heading path part equal to that side's artifact title or Page title (compared after NFC,
+case-folding and collapsing whitespace, so an imported page whose top heading repeats its title
+does not name the whole document). When either side has no heading left, both are empty strings
+and the sentence leaves the strongest match out. `shared_terms` are up to six lower-case words and two-word phrases found in both
+the source and the target texts of every pair the result's score and eligibility rest on (each
+source section's best match, the two witness pairs and the pairs shown, so more than the three
+pairs listed): the full stored section texts (not the snippet), already loaded for the source and
+for the hydration check of those contributors, so no other text is read and only sections that
+passed the caller's read predicate count. Texts and the title, Page title and heading labels are
+normalized to Unicode NFC and case-folded before they are split into words, so a composed and a
+decomposed `příčina` are one word. Stopwords (a short built-in English and Czech list), tokens
+under three characters, pure numbers, link targets, HTML or XML markup (anything inside
+`<...>`, escaped tags included, since HTML entities are decoded before NFC and case-folding so
+`&#80;raha` is `praha`; and whitespace-separated chunks containing `=`, an attribute value in
+quotes included, which also break a two-word phrase) and any word of either side's title, Page
+title or heading path are left out. The text is split once into chunks, so tokenizing stays
+linear in its length. Terms common across the instance are left out too: a term (word or
+two-word phrase) found in more than 10% (`COMMON_TERM_SHARE`) of a random sample of up to 3,000
+live sections of the current model. The sample is drawn with `TABLESAMPLE SYSTEM` (a percentage
+sized from the table's row estimate to about four times the wanted rows) before the joins to
+artifacts and Pages that keep only live, current rows, in one query under a 30-second statement
+and lock bound. When that draw yields fewer than 50 sections, it is drawn once more without
+`TABLESAMPLE` (the same query ordered by `random()`, same bound). Each process keeps the set per
+database and model fingerprint, computes it in a daemon thread on first need and refreshes it at
+most every six hours; after a failed sample, or when both draws stay under 50 sections, it keeps
+the previous set and tries again in ten minutes. Until a set is ready nothing is filtered, and no
+request waits for it. The thread is not started under `TESTING`. Like the template flag, the sample spans
+every artifact of the instance, including ones the caller cannot read. That is a deliberate
+trade-off with one visible effect: a term missing from `shared_terms` can reveal that it is frequent
+in documents the caller cannot see. No text, ids or counts of those documents are ever returned.
+A term ranks by the smaller of its two counts, then
+alphabetically. A single word is left out when a shared two-word phrase that contains it has the
+same count, since the phrase already says it (`consumer lag` without `consumer` and `lag`); with
+a higher count of its own the word stays next to the phrase. `sentence` is one English sentence built
+only from those three fields (`Covers 62% of this document; strongest match: "Root cause" and
+"Downstream write pressure"; shared terms: warehouse, backfill.`; at the section level
+`Matches this section at 81%; ...`; without a strongest match `Covers 62% of this document;
+shared terms: ...`); agents read it, and a UI may render its own text from the
+fields.
+
+**Statuses.** `ok`; `not_configured` (no embedding model); `pending` (the source is not
+indexed at its current head, Pages and model, the vector index is not ready, or the
+in-memory vectors are still loading); `model_changed` (the source was indexed with another
+model); `not_indexable` (a trashed source, no indexed text, too little text, or a Page
+without a Markdown source); `deadline`; `unavailable` (the vectors exceed `search.memory_max_sections`, counted in SQL while
+the in-memory vectors are not loaded, or the
+dimensions exceed what the vector index supports). Any status but `ok` has empty `data`
+and a one-sentence `reason`. Freshness is the same stamp the sweep uses (the home row's
+`index_stamp` against the live Pages), so a Page the indexer's caps left out does not keep
+the source pending. `partial` is true when an artifact the caller may read was skipped for a
+stale or other-model row; it never reflects artifacts the caller cannot read. Rows the caller cannot read are filtered
+after the nearest-neighbour limit, so they can still take up neighbour slots and reduce
+recall (the source's own rows cannot); the widening to 400 limits that.
+
+**Time and load.** `search.deadline_ms` bounds the request from after authorization:
+every statement runs under the time left, scoring checks it between chunks, and when it
+runs out the answer is empty with `deadline`, never a partial list. In-memory scoring runs
+at most two at a time per process; a request that cannot get a slot within its deadline
+answers `deadline` rather than queuing.
+
 ### Links between artifacts
 
 `artifact_links` records edges between artifacts, of two kinds:
@@ -2736,7 +2915,8 @@ else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
 ## Cover images and link previews
 
-Every artifact has one **cover image**, always 1200x630. Resolution on every
+Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is
+the rendered screenshot. Resolution on every
 read, in order:
 
 1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
@@ -2851,7 +3031,7 @@ stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
 - **What is stored.** `artifact_thumbs` (migration `0610_artifact_thumbs`,
   Postgres-only; primary key `artifact_id, width`, rows cascade with the
   artifact) holds one WebP per width in `render.previews.sizes` (default
-  `[480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
+  `[720, 480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
   with its sha256, the head version number, the cover source, the sha256 of the
   cover it was made from and a 16 px blurred
   WebP placeholder as a `data:` URL. Only stored covers get copies: `author`,
@@ -3351,13 +3531,19 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     two sentences what changed and whether it affects me."). Its short note
     reaches you where *Where your agent's answer goes* says (`deliver_to`):
     `agnes` — the bell icon (top right) and the agent's conversation history
-    (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
-    until Agnes can push to you there they are disabled with the next step —
+    (`/chats`), `telegram`, `slack` or `google_chat`. Telegram and Slack are
+    always listed, Google Chat while the `google_chat_notifications` switch is
+    on; until Agnes can push to you there they are disabled with the next step —
     *Connect Telegram in your profile* (`/settings/notifications`), *Connect
-    Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
-    the bot itself is missing (`surface_status` on `GET
+    Slack: run /agnes link in Slack*, *Turn on Google Chat messages in
+    Settings*, "can't reach you in Google Chat", or "isn't set up on this
+    instance" when the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
-    `not_configured`). Needs agent profiles turned on (`409
+    `not_reachable` / `not_configured`). A Google Chat answer that cannot be
+    sent is recorded as a failure naming Google Chat, like Telegram and Slack,
+    and is tried again a few times with growing waits; when Google Chat can
+    never reach the person (messages turned off, account inactive or not in
+    the Workspace directory) the channel pauses at once. Needs agent profiles turned on (`409
     agent_profiles_disabled` otherwise). No agent yet? The form offers
     *Create a watcher agent*: it opens the agent builder on a fresh agent in a
     new tab (`/agents?new=1` — the builder has no prefill, so the form shows
@@ -3417,7 +3603,10 @@ artifact, that you can still read it and that it is not in the trash; an
 artifact that fails is left out and recorded on its watch (`last_status:
 skipped`). If nothing readable is left the delivery is skipped. A skip is not
 a failure. Five failed deliveries in a row (`agent_api.webhook_max_failures`,
-the shared knob) pause the channel; resuming it clears the streak.
+the shared knob) pause the channel; resuming it clears the streak. A URL
+delivery counts only a 2xx answer and never follows a redirect; the channel's
+`last_error` names the receiver's status (`the receiver answered HTTP 302;
+redirects are not followed`).
 
 **URL body.**
 
@@ -6382,6 +6571,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
+| Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 

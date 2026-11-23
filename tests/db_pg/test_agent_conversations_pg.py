@@ -104,6 +104,61 @@ def test_history_pages_back_to_the_oldest_message(world):
     assert "agent_post_seq" not in second and "agent_post_seq" not in last
 
 
+def _artifact_read(artifact_id: str) -> dict:
+    return {
+        "type": "tool",
+        "tool_use_id": f"read-{artifact_id}",
+        "tool": "mcp__agnes__artifact_read",
+        "args": {"artifact_id": artifact_id},
+        "state": "output-available",
+        "result": json.dumps({"artifact_id": artifact_id, "version": 1, "content": "…"}),
+        "is_error": False,
+    }
+
+
+def test_chat_history_newest_page_carries_the_artifact_strip(world, monkeypatch):
+    from app.chat.persistence import ChatRepository
+    from src.repositories import agent_conversation_repo, artifacts_repo, chat_message_repo
+
+    monkeypatch.setitem(world.client.app.state._state, "chat_repo", ChatRepository(None))
+
+    readable = artifacts_repo().create(
+        owner_user_id="grantee1", title="Report", visibility="private", instance_audience="shared", reader_menu=False
+    )
+    hidden = artifacts_repo().create(
+        owner_user_id="owner1", title="Secret", visibility="private", instance_audience="shared", reader_menu=False
+    )
+    session, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
+    messages = chat_message_repo()
+    messages.append_message(session_id=session.id, role="user", content="m0")
+    messages.append_message(
+        session_id=session.id,
+        role="assistant",
+        content="m1",
+        parts=[_artifact_read(readable["id"]), _artifact_read(hidden["id"]), {"type": "text", "text": "m1"}],
+    )
+    messages.append_message(session_id=session.id, role="user", content="m2")
+
+    url = f"/api/chat/sessions/{session.id}/messages"
+    headers = _auth(world.grantee_token)
+
+    def page(**params):
+        return world.client.get(url, params={"direction": "backward", **params}, headers=headers).json()
+
+    with_answer = page(limit=2)
+    assert [m["content"] for m in with_answer["messages"]] == ["m1", "m2"]
+    assert [a["artifact_id"] for a in with_answer["messages"][0]["artifacts"]] == [readable["id"]]
+    assert "artifacts" not in with_answer["messages"][1]
+
+    without_answer = page(limit=1)
+    assert [m["content"] for m in without_answer["messages"]] == ["m2"]
+    assert [a["artifact_id"] for a in without_answer["messages"][0]["artifacts"]] == [readable["id"]]
+
+    older = page(limit=1, cursor=without_answer["next_cursor"])
+    assert [m["content"] for m in older["messages"]] == ["m1"]
+    assert all("artifacts" not in m for m in older["messages"])
+
+
 def test_agent_post_with_the_same_key_is_stored_once(world):
     from src.db_pg import get_engine
     from src.repositories import agent_conversation_repo

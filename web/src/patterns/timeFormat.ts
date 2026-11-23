@@ -48,6 +48,17 @@ const utcDayTimeFormat = new Intl.DateTimeFormat(undefined, {
 })
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 
+const monthYearFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+export function formatMonth(value: TimestampInput) {
+  const date = parseTimestamp(value)
+  return date ? monthYearFormat.format(date) : ''
+}
+
 export function formatAbsolute(value: TimestampInput, options: { dateOnly?: boolean } = {}) {
   const date = parseTimestamp(value)
   if (!date) return ''

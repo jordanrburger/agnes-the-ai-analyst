@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  calendarDay,
   clock,
   groupByPeriod,
   momentText,
@@ -85,5 +86,12 @@ describe('relativeAgo and sinceWord', () => {
     expect(sinceWord(at(-1), NOW)).toBe('yesterday')
     expect(sinceWord(at(-3), NOW)).toBe(weekday(at(-3)))
     expect(sinceWord(null, NOW)).toBe('earlier')
+  })
+})
+
+describe('calendarDay', () => {
+  it('reads an ISO day as that day in the viewer’s zone, not as midnight UTC', () => {
+    expect(calendarDay('2026-11-28')).toEqual(new Date(2026, 10, 28))
+    expect(calendarDay('28/11/2026')).toBeNull()
   })
 })

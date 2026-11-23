@@ -107,12 +107,6 @@ instance:
   #                                  # where to ask for help. HTML in, HTML out (same `| safe`
   #                                  # filter as overview). Empty/unset = block hidden.
   #                                  # Env override: AGNES_INSTANCE_SUPPORT.
-  # hide_login_features: [mcp]       # Feature-cards to hide on the /login left panel.
-  #                                  # Accepts a YAML list ([mcp, memory]) or a comma-
-  #                                  # separated string ("mcp,memory"). Valid keys:
-  #                                  # data, marketplace, mcp, memory, anywhere. Empty/
-  #                                  # unset hides nothing (default). Env override:
-  #                                  # AGNES_INSTANCE_HIDE_LOGIN_FEATURES.
   # custom_preamble: |               # Plain-text block injected at the TOP of the `agnes init`
   #   Trust note: {instance_brand} is operated internally.
   #                                  # install prompt (above "Set up the … CLI"). {instance_brand}
@@ -523,6 +517,7 @@ auth:
 #       url: ""
 #       timeout_s: 120
 #       retries: 5
+#       gzip: false        # compress requests (Content-Encoding: gzip)
 #     actions:
 #       mnpi: restrict
 #       personal: erase
@@ -1544,6 +1539,12 @@ data_apps:
   default_mem_limit: 1g
   default_cpus: 1.0
   max_apps_per_user: 3
+  # Code tab limits, read on every call.
+  code_open_max_bytes: 524288          # largest file the Code tab opens as text
+  code_tree_max_entries: 5000          # files listed before the tree says it was cut
+  code_upload_max_file_bytes: 5242880  # largest single uploaded file
+  code_upload_max_bytes: 26214400      # total size of one upload
+  code_upload_max_files: 500           # files in one upload
   # Container-hardening posture, instance-wide (not per-app overridable).
   # `cap_drop: ALL` and `no-new-privileges` are always applied and have no
   # knob. Only these two are configurable:

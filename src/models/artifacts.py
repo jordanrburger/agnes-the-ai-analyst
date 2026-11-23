@@ -816,7 +816,9 @@ class ArtifactWatchChannel(Base):
             "AND instruction IS NOT NULL)",
             name="ck_artifact_watch_channels_target",
         ),
-        CheckConstraint("deliver_to IN ('agnes', 'telegram', 'slack')", name="ck_artifact_watch_channels_deliver_to"),
+        CheckConstraint(
+            "deliver_to IN ('agnes', 'telegram', 'slack', 'google_chat')", name="ck_artifact_watch_channels_deliver_to"
+        ),
         CheckConstraint("digest_minutes >= 0 AND digest_minutes <= 1440", name="ck_artifact_watch_channels_digest"),
         CheckConstraint(
             "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
@@ -1058,6 +1060,7 @@ class ArtifactSearchSection(Base):
     model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

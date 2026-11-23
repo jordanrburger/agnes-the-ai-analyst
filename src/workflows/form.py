@@ -123,7 +123,7 @@ def compile_fields(fields: Any) -> tuple[dict[str, Any] | None, list[tuple[str, 
         except ShorthandError as exc:
             problems.append((path, str(exc)))
             continue
-        if compiled.get("type") not in _SCALAR_TYPES:
+        if compiled.get("type") not in _SCALAR_TYPES or "format" in compiled:
             problems.append(
                 (path, "a form field is a string, number, integer, boolean or a list of allowed words; nothing nested")
             )

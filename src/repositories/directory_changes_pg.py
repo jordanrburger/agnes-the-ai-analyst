@@ -19,9 +19,10 @@ class DirectoryChangesPgRepository:
         *,
         before_at: datetime | None = None,
         before_id: int | None = None,
+        skip_kinds: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         after_cursor = ""
-        params: dict[str, Any] = {"since": since, "limit": limit, "skip": sorted(skip_emails or [])}
+        params: dict[str, Any] = {"since": since, "limit": limit, "skip": sorted(skip_emails or []), "kinds": sorted(skip_kinds or [])}
         if before_at is not None:
             params["bat"] = before_at
             if before_id is None:
@@ -34,7 +35,7 @@ class DirectoryChangesPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT id, email, kind, before, after, source, at FROM directory_changes "
-                        f"WHERE at >= :since AND NOT (lower(email) = ANY(:skip)) {after_cursor}"
+                        f"WHERE at >= :since AND NOT (lower(email) = ANY(:skip)) AND NOT (kind = ANY(:kinds)) {after_cursor}"
                         "ORDER BY at DESC, id DESC LIMIT :limit"
                     ),
                     params,

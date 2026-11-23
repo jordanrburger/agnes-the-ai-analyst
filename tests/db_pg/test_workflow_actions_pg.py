@@ -12,7 +12,7 @@ from src.workflows.actions import connected, jira
 from src.workflows.actions.common import digest_of, verify_destinations
 from src.workflows.actions.errors import ActionBlocked, ActionRefused
 from src.workflows.engine.executors import ApprovalSpec, AttemptRef, EffectPlan, StepContext
-from src.workflows.errors import PayloadConflict
+from src.workflows.errors import ApprovalClosed, IdempotencyConflict, PayloadConflict
 from tests.db_pg.test_workflows_pg import (  # noqa: F401
     OTHER,
     OWNER,
@@ -302,12 +302,38 @@ def test_a_person_decides_only_the_content_they_reviewed_and_only_when_eligible(
         A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash="sha256:other")
     with pytest.raises(NotEligible):
         A.decide_by_person(approval_id=row["id"], user_id=OTHER, approve=True, payload_hash=row["payload_hash"])
-    decided = A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"])
+    decided = A.decide_by_person(
+        approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"], idempotency_key="k-1"
+    )
     assert decided["state"] == "approved" and decided["decided_via"] == "person"
     assert woken == [decided["root_run_id"]]
+    resent = A.decide_by_person(
+        approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"], idempotency_key="k-1"
+    )
+    assert (resent["id"], resent["state"], resent["decided_at"]) == (decided["id"], "approved", decided["decided_at"])
+    assert woken == [decided["root_run_id"]]
+    with pytest.raises(IdempotencyConflict):
+        A.decide_by_person(
+            approval_id=row["id"],
+            user_id=THIRD,
+            approve=False,
+            payload_hash=row["payload_hash"],
+            reason="no",
+            idempotency_key="k-1",
+        )
+    with pytest.raises(ApprovalClosed):
+        A.decide_by_person(approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"])
     assert open_notices() == []
     assert repo.sync_notices(row["id"], [THIRD], notice, A._now(), "gone") is None
     assert open_notices() == []
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE workflow_approvals SET state = 'cancelled' WHERE id = :id"), {"id": row["id"]})
+    later = A.decide_by_person(
+        approval_id=row["id"], user_id=THIRD, approve=True, payload_hash=row["payload_hash"], idempotency_key="k-1"
+    )
+    assert later["state"] == "approved"
 
 
 def test_a_write_whose_reply_is_lost_is_unknown_and_a_missing_credential_is_rejected(running, monkeypatch):

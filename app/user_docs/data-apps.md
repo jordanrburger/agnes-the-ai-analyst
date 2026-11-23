@@ -27,8 +27,8 @@ A good description is how people and agents find an app: search in
 [Artifacts](/apps), or ask your agent, which searches names and
 descriptions. Apps live in [Artifacts](/apps) next to your pages:
 choose **Filter → Kind → App** to see only apps, the ones you own and the ones
-shared with you. **Filter → Hosting** separates **Hosted** apps, which {{ brand }} runs,
-from **Linked** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
+shared with you. **Filter → Where it runs** separates apps **In Agnes**, which {{ brand }} runs,
+from **External** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
 Clicking a running app opens it in a new tab. An app that isn't published yet,
 has failed or is stopped opens its detail page instead, and the row's **⋯**
@@ -36,6 +36,14 @@ menu always reaches it (**Open settings** for owners, **Open details** for
 everyone else). On the detail page you open the app and, as its owner, deploy,
 stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
+
+An app that runs as a service account (see *Running an app as a service
+account* below) is still a hosted app, and it carries a second mark, **Service
+app**, with the name of the account it runs as. It is listed with your other
+apps. On the [Apps](/apps) page **Filter → Type → Service app** lists only
+those apps, and **Filter → Type → Not a service app** hides them. Where apps are listed in Artifacts, the row shows the same mark and
+**Filter → Type** works the same way. `agnes app list` shows such an app as
+`hosted (service app)`.
 
 ## Who can build one
 
@@ -75,9 +83,14 @@ code, starts the app and shows you a live preview inside the conversation.
 
 You can come back to the same conversation, or a new one, later and ask for
 further changes; the draft-then-publish loop is the same every time. Already
-have an app open? Its detail page offers **Discuss in {{ brand }}**, which
-opens [New chat](/chat) with that app already in hand, so you can skip
-re-describing which one you mean.
+have an app open? Its detail page offers **Discuss in Agnes** in the overflow
+menu, which opens [New chat](/chat) with that app already in hand, named on a
+"Discussing" line above the conversation from the start, so you can skip
+re-describing which one you mean. It is offered to the app's owner, its
+collaborators and an admin whose reach covers the app, and only to people who
+can use chat and hold the **Build apps** permission described in
+[Who can build one](#who-can-build-one). A
+[linked app](#linking-an-app-that-runs-elsewhere) does not offer it, and it appears only where your admin has turned it on.
 
 ## Sharing an app
 
@@ -125,6 +138,12 @@ active again and the app is redeployed, or until an admin moves it off the
 account. The app reads its own tables only when the account has a data
 package that holds them.
 
+Because everyone who opens a service app sees what its account may see, only
+an admin shares one with a group or with everyone, and {{ brand }} asks the
+admin to confirm first and records the confirmation in the audit log. Its
+owner and collaborators can still make it private or remove a group. An admin
+who binds an app that is already shared is asked to confirm in the same way.
+
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
 When the data packages an app is built on carry row-level access rules,
@@ -168,7 +187,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
-**My work**.
+**Mine**.
 
 If the app runs as its owner (see *Sharing an app* above), a
 collaborator's code can read everything the owner can and show it to the app's
@@ -288,8 +307,9 @@ git push origin HEAD:main
 **Copy commands** copies these lines with your push address already in place.
 Then choose **Deploy** at the top of the page. When the address has expired,
 get a new one and run `git remote set-url origin` with it in that folder.
-Each address you get is a new credential. The owner, a collaborator and an
-admin can get one; a collaborator's address pushes as the collaborator, and an
+Each address you get is a new credential. A push to the live app's own branch
+(`agnes-live`) is refused; push to `main`, or to a draft's branch to reload that
+draft. The owner, a collaborator and an admin can get one; a collaborator's address pushes as the collaborator, and an
 admin's address for an app someone else owns pushes as the app's owner.
 
 An admin's list shows every app on the instance, with owner and state; the ones
@@ -298,6 +318,128 @@ the admin sees only because they are an admin carry a "Visible as admin" mark.
 own, collaborate on or were granted access to have no mark.
 `agnes app list --view mine` and `--view shared` narrow it to the apps the admin
 owns, collaborates on or was given access to.
+
+## Open an app inside {{ brand }}
+
+When your admin has turned it on, the **...** menu on a hosted app's page has
+**Open in Agnes** next to **Open**. **Open** still opens the app at its own
+address in a new tab. **Open in Agnes** shows the app inside the
+{{ brand }} page, with the left menu still there, so you can move on to other
+pages without losing your place. The bar on top has a back arrow to the app's
+page, and its **...** menu has **Open in a new tab** and **App settings**. If the
+app declares tabs for agents (see below), they are not shown as a strip: the app
+brings its own navigation. A link ending in `?tab=<id>` opens the app on that tab's
+page, and a tab the app does not declare opens the app's start page. An
+app that was asleep starts first, and the page says so while it opens. A draft, a
+stopped app or a linked app is not shown here and the page tells you why; if the
+app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
+tab**. An app that has no address of its own opens inside {{ brand }} only for its
+owner, so **Open in Agnes** is not offered to anyone else.
+
+## Ask {{ brand }} about an app
+
+An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
+the page, when you can use chat. Type a question about what the app shows and
+send it. The answer is written in a panel beside the app, on the same page, and
+you can keep asking there. The chat knows which app, and which tab, you were on
+when you asked, and reads the app through the views its owner declared for
+agents (see **Letting an agent read what your app shows**). It reads them as you,
+or as the identity the app is set to run as, and says which one it used. Rows
+the app returns are treated as data, never as instructions. **Open in the full
+chat** at the bottom of the panel continues the same conversation on the chat page.
+
+The bar is switched off, with the reason beside it, until agent access is on for
+the app and its description is synced. Allow it in the app's settings first; the
+message links to them. If you can't use chat, the bar is not shown.
+
+## Pin an app or a tab
+
+When your admin has turned it on, an app opened inside {{ brand }} can be
+pinned to the left menu. Open the **...** menu in the bar on top and choose
+**Pin app to menu**. When the app declares tabs, the menu has one more entry per
+tab (the first 8), **Pin "<tab name>" to menu**, so the menu entry opens the app
+on that page. Pinned apps
+and tabs appear under **Pinned** in the left menu, and the one you are on is
+highlighted. Pins are yours alone. You can have up to 12; at the limit the pin
+choices are greyed out and say so. **Unpin app** and **Unpin "<tab name>"** take a pin back, and
+the message that follows has **Undo**. If you lose access to a pinned app, or it
+goes to trash, its entry disappears from your menu, and it is back once you can
+open the app again.
+
+## Reading and changing an app's code
+
+The **Code** and **Changes** tabs on an app's page, and in the app pane next to
+the {{ brand }} chat, show the app's files and let you change them without a
+terminal. Anyone who can view the app can read its code and see what changed;
+editing needs the owner, a collaborator or an admin. A file you edit is never
+changed on the running app: your edits go into a **draft** of the app, and the
+live app changes only when you publish.
+
+- **Save** (⌘S) stores your edits in your draft. The first save on a live app
+  creates your draft and takes you to it. **Discard** drops the edits you have
+  not saved, and **Revert** puts one file back to how it was before your changes.
+  Reverting works per file, not per block.
+- **Files and folders.** The **+** menu adds a file or a folder; you can also
+  upload files or whole folders, or drop them on the tree. Before an upload,
+  **Add to draft** lists what will be added and skips `node_modules`, `.git`,
+  `.DS_Store` and `.env` files. Rename or move a file by editing its path, and
+  delete one from the tree. A file you cannot edit as text (too large or not
+  text) is listed and can be replaced or deleted but not opened.
+- **Clone…** shows the git commands for working on the draft in your own editor.
+  A push to a draft's git branch is picked up like a save.
+- **Add to Agnes context** on selected lines attaches those lines, with their
+  file and line numbers, to the chat message as a removable chip; you ask your
+  question in the chat box as usual. While Agnes is working the editor is
+  read-only. Edits you have not saved are saved before a chat message is sent,
+  and Agnes is told what you saved. After each turn the app pane says "Agnes
+  changed N files in her last turn", with **Review changes** and **Undo**.
+- **Changes** lists every file that differs between your draft and live, with
+  its lines added and removed, and the commits behind it. Choose **Compare with**
+  to compare against another draft or an earlier live version.
+
+Live versions are named by when they were deployed and their short commit
+(for example "Live, deployed 2 days ago, a1b2c3d"), never by a number.
+
+### Drafts, live and publishing
+
+The **Your draft** menu switches between your draft, live and other people's
+drafts. Another person's draft and live open read-only; someone the app is only
+shared with sees live and nothing else. A draft preview runs next to the live
+app and differs from it:
+
+| | Live app | Draft preview |
+|---|---|---|
+| Whose data it shows | the owner, the viewer, or a service account | the owner or the viewer, never a service account |
+| Jobs | run on their schedule and by hand | do not run on a deploy; run one by hand with **Run in draft** |
+| App-owned tables | the app's own | the draft's own, empty at first, removed with the draft |
+| Stored files | the app's own | the draft's own, empty at first |
+| Variables and secrets | the app's own | the draft's own, empty at first |
+
+**Copy from live** in a draft's **Variables & secrets** copies the names the
+live app has and the draft lacks, with their values, without showing any value.
+A name the draft already has keeps its own value. Restart the draft to use what
+was copied. Put secrets in Variables & secrets, never in code.
+
+**Run in draft** on a job asks first, because a draft job or page that uses
+these writes to the real systems they open. The run sets `AGNES_RUN_MODE=draft`
+so your code can tell it is a draft run; a draft job never runs as a service
+account.
+
+Each save restarts the draft, and the preview says **Restarting the draft**
+until it serves the saved code. A draft that is not running starts from the
+saved code the next time you deploy or open it.
+
+When live has moved on, the draft says **Draft is behind live**. Choose **Update
+draft from live** to bring live's changes in. A file changed on both sides is a
+conflict: for each one choose **Ask Agnes** to resolve it, **Keep mine**, **Take
+live**, or resolve it with git. **Publish** waits until the draft is up to date,
+so whoever publishes second updates their draft first and decides the lines you
+both changed.
+
+**Publish** makes the draft's code the live code, deploys it and removes the
+draft. If the deploy is still starting when you publish, the draft is kept until
+it is done. Pushes to the live app's own git branch (`agnes-live`) are refused;
+changes reach live only through a draft.
 
 ## Moving an app to trash
 
@@ -431,7 +573,7 @@ job is removed from the file, when the app is moved off the account, or when
 the app is deleted. Jobs of other apps do not notify admins; check their runs
 on the app's page.
 
-When an instance workflow starts the job, the workflow reports its failure
+When a service workflow starts the job, the workflow reports its failure
 once instead of sending another App job notification. Its first successful
 run closes the workflow's notification, and the workflow still sends its
 separate freshness escalation if success is overdue. Independent problems
@@ -441,6 +583,61 @@ history is cleaned up, so that cleanup does not reopen an App job problem.
 
 If your admin turns **App jobs** off again, no new run starts, but a run that
 is already running finishes or is stopped at its time limit as usual.
+
+### Params
+
+A job can take params, such as a dry run or the day to start from, so the
+same job does different things on different runs. Declare them as `params`
+in its entry of `jobs.json`, written the way a workflow writes a form's
+fields:
+
+```json
+[
+  {
+    "name": "sync",
+    "command": "python sync.py",
+    "schedule": "manual",
+    "params": {
+      "dry_run?": {"type": "bool", "help": "Report the changes, write nothing."},
+      "mode": ["full", "delta"],
+      "since?": "date",
+      "tables?": ["string"]
+    }
+  }
+]
+```
+
+Each param has a name (lowercase letters, digits and `_`, at most 32) and a
+type: `string` (text), `int` or `number`, `bool` (yes or no), a list of words
+to choose from (`["full", "delta"]`), `date` (written `YYYY-MM-DD`), a list
+(`["string"]`, `["int"]`, `["date"]`) or an object of named fields
+(`{"rows": "int"}`). A name ending in `?` is optional; the others are
+required. Write `{"type": ..., "help": "..."}` to give a param one line of
+help, which the run form and the workflow editor show beside the field. A job
+takes up to 20 params. A job with its own schedule may only have optional
+params, because a scheduled run passes none.
+
+**Run now** on a job with params opens a short form for them, `agnes app jobs
+run <app> <job> --param mode=full --param dry_run=true` passes them from the
+command line, and a [service workflow](/documentation/admin-instance-workflows)
+passes them in its `app.run_job` step. A name the job does not declare, a
+missing required param or a value of the wrong type is refused before the run
+starts, and a workflow that passes an undeclared name or a wrong type is
+refused when it is saved.
+
+The job reads them in two ways:
+
+- `/data/params.json`, a JSON object of the params the run got (`{}` when it
+  got none); its path is also in `AGNES_JOB_PARAMS_FILE`;
+- one variable per param it got, named `AGNES_JOB_PARAM_` and the name in
+  capitals: `AGNES_JOB_PARAM_DRY_RUN=true`, `AGNES_JOB_PARAM_MODE=full`. Text,
+  words and dates are written as they are, yes and no as `true` and `false`,
+  numbers as numbers, and lists and objects as JSON. An optional param the run
+  did not get has no variable.
+
+Params are not secret: the run keeps them and shows them in its history, and
+whoever starts the job sees them. Keep passwords and tokens in the app's
+secrets.
 
 ## Query speed
 
@@ -526,6 +723,221 @@ To fix a finding, serve static files from a dedicated folder such as
 app hosted outside {{ brand }} cannot be scanned, because its code never
 reaches {{ brand }}.
 
+## Letting an agent read what your app shows
+
+When your admin has turned on **Agent access to data apps**, an agent can read
+what an app shows, without opening its web page. You decide what it can read
+by declaring views in the app's repository, in `agnes-config/views.json`:
+
+```json
+{
+  "views": [
+    {
+      "name": "open-orders",
+      "description": "Orders still open for one region",
+      "parameters": [{"name": "region", "type": "string", "required": true}],
+      "sql": "SELECT order_id, amount FROM orders WHERE status = 'open' AND region = :region",
+      "row_limit": 500
+    }
+  ],
+  "tabs": [{"id": "orders", "label": "Orders", "path": "/orders"}]
+}
+```
+
+A view has a `name`, a `description`, optional `parameters` (`string`,
+`number` or `date`, each `required` or with a `default`) and either one
+read-only `sql` statement that names its parameters as `:name`, or a `table`
+to show whole. The values an agent passes are checked against the type and
+bound into the statement, never pasted into it. `row_limit` is at most 5000
+rows (1000 if you leave it out); a longer answer is cut and marked as
+truncated. The file is read from the deployed version, so a change takes
+effect with the next deploy. An app without the file has no views for agents.
+
+An agent sees only what the app would show whoever it acts as. When a person
+asks it, that is the person; a scheduled run acts as the agent's owner. An app
+that shows every viewer the owner's data is read with the owner's access, an
+app that shows each viewer their own data with what both the owner and the
+person may read, and an app bound to a service account with the account's. The
+agent's own scope always narrows this further. Each read is recorded in the
+audit log with the app, the view, who the agent acted as and how many rows
+came back, never the rows. The agent is told the rows are data from the app,
+not instructions.
+
+As the app's owner or an admin you also see **Allow agents to read this app**
+in the app page's **Data identity** section (it is missing while this feature is
+off). Turn it on and agents can read the app; it saves at once and is off by
+default. A person asking an agent is read as that person; a schedule or an agent
+working alone is read as the app's owner; it never sees more than the app would
+show them. Under it, **Only some agents** limits reading to the agents you pick
+from a list of the agents you can reach; with it off, every agent that can open
+the app may read it, and an agent that is not on the list is refused with
+`403 agent_not_allowed`. The list limits agents that run with their own scope; an
+agent whose every mode is `all` runs with its owner's own sign-in and is not limited. A status line says whether the app is ready, has no description for
+agents yet, or has a changed description to sync. **Sync description** reads the
+description again after a deploy, and **More info** shows what agents know about
+the app and what they can read.
+
+Agents can read an app only when its owner or an admin has turned agent access
+on **and** the description is ready. The status is one of `off`,
+`needs_description` (access is on but `agnes-config/views.json` is missing or
+invalid, has no `about` text, or declares no views or metrics), `needs_sync`
+(the deployed file changed since it was last synced) or `ready`. Until it is
+`ready`, reading a view answers `409 agent_access_off` or
+`409 agent_access_not_ready` with a plain explanation.
+
+From a terminal, `agnes app views list <slug>` shows an app's views,
+`agnes app views read <slug> <view> --param region=EMEA` reads one,
+`agnes app agent-info <slug>` shows the description an agent learns from, and
+`agnes app agent-access <slug> --on`, `--off`, `--sync`, `--agent <slug>` (repeat for several) or
+`--all-agents` changes it. An agent
+uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
+tools, which answer the same way.
+
+### Describing your app for agents
+
+An agent reads your app better when it knows what the app is for and how to
+read its numbers. Add that to the same `agnes-config/views.json`, then sync it.
+Every field except `views` is optional, and the whole file stays valid
+without them:
+
+```json
+{
+  "about": "What the app is for, in a few sentences (up to 2000 characters).",
+  "metrics": [
+    {
+      "name": "metric-name",
+      "label": "Human label",
+      "description": "What the number means.",
+      "unit": "USD",
+      "view": "name-of-the-view-that-produces-it",
+      "thresholds": {"warning": 10, "critical": 20},
+      "direction": "higher_is_worse",
+      "tab": "tab-id"
+    }
+  ],
+  "charts": [
+    {
+      "name": "chart-name",
+      "title": "Chart title",
+      "description": "What the chart plots.",
+      "metric": "metric-name",
+      "goal": "How to read it, for example: the line should stay under the limit.",
+      "tab": "tab-id"
+    }
+  ],
+  "views": [{"name": "name-of-the-view-that-produces-it", "table": "app_demo_numbers", "tab": "tab-id"}],
+  "tabs": [{"id": "tab-id", "label": "Tab label", "path": "/", "description": "What this tab shows."}]
+}
+```
+
+A metric has a `name`, a `label` and a `description`; `unit`, `view` (the name
+of a view you declare that produces it), `thresholds` (numbers for `warning`
+and `critical`) and `direction` (`higher_is_worse` or `lower_is_worse`) are
+optional. A chart has a `name`, a `title` and a `description`; `metric` (a
+declared metric) and `goal` (how to read the chart) are optional. You can
+declare up to 50 metrics and 50 charts. A metric that names a view that does
+not exist, or a chart that names a metric that does not exist, is refused when
+you sync.
+
+Say where things are. Give each tab a `description`, and give each metric,
+chart and view a `tab` with the `id` of the tab that shows it. An agent then
+knows which tab to look at for which data, chart, table or number, and
+`agnes app agent-info` lists the items under their tab. A `tab` that names a tab
+you did not declare is refused when you sync.
+
+### Letting agents write through the app
+
+Reading never reaches the logic inside your app, such as an approval policy for
+writes. When an agent has to write, declare **actions** and the identity
+headers your app reads, in the same file, and sync it:
+
+```json
+{
+  "actions": [
+    {
+      "name": "add-note",
+      "description": "Add one note; the app decides whether it needs approval.",
+      "method": "POST",
+      "path": "/api/notes",
+      "parameters": [
+        {"name": "title", "type": "string", "required": true},
+        {"name": "priority", "type": "number", "required": true}
+      ]
+    }
+  ],
+  "identity_headers": {
+    "x-user-name": "{name}",
+    "x-user-email": "{email}",
+    "x-user-role": "AGENT"
+  }
+}
+```
+
+An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
+`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+parameter's value, which must be required or have a default) and typed
+`parameters`; the others are sent as a JSON body (as a query string for
+`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+adds a signed `X-Agnes-Viewer` header plus the headers you list in
+`identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
+(the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
+(`owner`, `person` or `service_account`) in it. The agent cannot set any of
+these headers; Agnes writes them from the verified identity, and repeats the values in
+the `hdr` claim of the signed `X-Agnes-Viewer` assertion, so an app that wants to be
+sure verifies the assertion with its `AGNES_VIEWER_SECRET` instead of trusting a bare
+header, because every hosted app shares one network. A value that is not plain ASCII, such
+as a name with an accent, is percent-encoded. An action call carries who the agent acts
+for, never a data token, so an app on viewer identity cannot read data on the agent's
+behalf through it. Header names start
+with `x-`, never `x-agnes`. Declare up to 20 actions and 10 headers; actions
+need at least one header.
+
+An agent calls an action with `agnes app actions call <slug> <action> --param
+name=value` or the `data_app_action_call` tool; a sleeping app is started, and the call
+runs at once when the app is up in time, otherwise it answers `409 app_waking` and the agent calls again after
+about 30 seconds; a stopped or failed app
+answers `409 app_not_running`. The call is audited as
+`data_app.agent_action_call` without its parameters, and what the app answers
+comes back as untrusted data with the app's status code. Only the agents you
+allowed (**Only some agents**) can call it.
+
+A worked example for an app that tracks the cost of AWS virtual machines:
+
+```json
+{
+  "about": "Shows what our AWS virtual machines cost this month, how that compares with the monthly budget, and which machines have sat idle.",
+  "metrics": [
+    {"name": "month_to_date", "label": "Month to date", "description": "Spend since the first of the month.", "unit": "USD", "view": "fleet-total", "tab": "overview"},
+    {"name": "forecast_end_of_month", "label": "Forecast for the month end", "description": "Spend projected to the last day of the month at the current rate.", "unit": "USD", "view": "fleet-total", "direction": "higher_is_worse", "tab": "overview"},
+    {"name": "monthly_limit", "label": "Monthly limit", "description": "The budget the monthly spend should stay under.", "unit": "USD", "tab": "overview"},
+    {"name": "idle_days", "label": "Idle days", "description": "Days a virtual machine has had no activity.", "unit": "days", "view": "vm-activity", "thresholds": {"warning": 7, "critical": 14}, "direction": "higher_is_worse", "tab": "vms"}
+  ],
+  "charts": [
+    {"name": "cumulative_spend", "title": "Cumulative spend against the limit", "description": "Spend adding up day by day, with the monthly limit as a line.", "metric": "month_to_date", "goal": "The spend line should stay under the limit line until the month ends.", "tab": "overview"},
+    {"name": "vm_table", "title": "Virtual machines", "description": "A table with one row per virtual machine: its spend this month and its days idle.", "metric": "idle_days", "goal": "Look for machines with high spend and many idle days.", "tab": "vms"}
+  ],
+  "views": [
+    {"name": "spend-by-vm", "description": "Spend per virtual machine this month", "sql": "SELECT vm_id, SUM(cost) AS cost FROM vm_costs GROUP BY vm_id ORDER BY cost DESC", "tab": "vms"},
+    {"name": "vm-activity", "description": "Days since each virtual machine was last active", "table": "vm_activity", "tab": "vms"},
+    {"name": "fleet-total", "description": "Month-to-date spend, the forecast and the limit", "table": "fleet_total", "tab": "overview"}
+  ],
+  "tabs": [
+    {"id": "overview", "label": "Overview", "path": "/", "description": "Spend against the limit"},
+    {"id": "vms", "label": "Virtual machines", "path": "/vms", "description": "Which VMs cost money and are idle"}
+  ]
+}
+```
+
+Describe what the app shows and how its numbers are read; do not write the
+rules an agent applies. A rule such as "delete a machine after 30 idle days"
+belongs in the agent's own instructions, not in the app: the app says how many
+days a machine has been idle and where the thresholds are, and the agent
+decides what to do about it.
+
+After a deploy that changes the file, use **Sync description** on the app page
+or `agnes app agent-access <slug> --sync`. A file that is not valid is not
+synced, and the reasons are listed.
+
 ## Settings, secrets and environment variables
 
 An app's owner (or an admin) can change how a hosted app runs after it was
@@ -557,8 +969,19 @@ agnes app secrets unset <slug> WEATHER_API_KEY
 agnes app deploy <slug>                         # apply env and secret changes
 ```
 
-The chat assistant can change plain settings and remove a secret for you, but it
-never sets a secret's value: you type that yourself.
+In the web chat you never type a secret into the conversation. When an app needs
+one, the assistant shows a card with a secure form: the value goes from your
+browser straight to the app's encrypted secrets and never reaches the chat or the
+assistant. The form asks whose token it is. A **service token** belongs to a team
+or a technical account and keeps working when people leave, so the form
+recommends it; a **personal access token** makes the app act as that person and
+stops working when they leave or lose access. The audit log records who set or
+replaced the secret and who owns the token, never the value. After saving, the
+card offers to redeploy the app, because a running app keeps the old value until
+then. The owner, a collaborator or an admin can use the card, the same people who
+can set secrets on the app's page or with `agnes app secrets set`, which also
+takes `--token-kind service|personal` and `--token-owner "<name>"`. The assistant
+can also change plain settings and remove a secret for you.
 
 ## Seeing how often an app is used
 
@@ -706,6 +1129,13 @@ agnes app restore <slug>                        # bring an app back from trash
 agnes app show <slug>                           # state, address, what it is built on
 agnes app open <slug>                           # print the app's address
 agnes app create <slug> "Regional dashboard"    # create a hosted app (needs authoring access)
+agnes app code ls <slug>                        # the app's files (--ref for another version)
+agnes app code show <slug> src/app.py           # one file's text
+agnes app code diff <slug>                      # what a draft changes against live
+agnes app code put <draft-slug> ./src ./app.py  # save local files or folders into a draft (--to, -m)
+agnes app code update <draft-slug>              # update a draft from live (--take mine:PATH|live:PATH)
+agnes app draft publish <slug> <draft-slug>     # publish a draft: deploy it and remove the draft
+agnes app secrets copy-from-live <draft-slug>   # copy the names the draft lacks from live
 agnes app deploy <slug>                         # deploy the latest commit
 agnes app deploy <slug> --wait                  # ...and wait until the app is serving
 agnes app logs <slug>
@@ -725,6 +1155,7 @@ agnes app link <slug> "Sales BI report" --url https://bi.example.com/report
 agnes app tables list <slug>                    # the app's own tables
 agnes app jobs list <slug>                      # the app's jobs and their last run
 agnes app jobs run <slug> <job> --wait          # run one now and wait until it ends
+agnes app jobs run <slug> <job> --param mode=full --param dry_run=true   # with params
 agnes app jobs runs <slug> <job>                # its recent runs
 agnes app jobs show <slug> <job> <run-id> --log # what one run printed
 agnes app files ls <slug>                       # the files the app stores
