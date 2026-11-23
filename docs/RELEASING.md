@@ -1443,8 +1443,9 @@ is one verdict message per candidate, posted at the end.
     releases have it and one instance pins it; a setting unless both releases
     have it and one instance configures it; profile keys unknown on either
     release; and keys the candidate lists as retired (a leftover
-    `chat.bootstrap_marketplace` on the baseline, for example). A config value
-    set on only one instance, or set differently on both, still stops the run.
+    `chat.bootstrap_marketplace` on the baseline, for example). Within the
+    sections the profile touches, a captured config value present on only one
+    instance, or with a different effective value, still stops the run.
     So does a profile that was applied but needs a restart (`apply_profile.py` exit 3): the record says "restart
     pending on <instance>" and nothing is restarted.
   - **S2 upgrade.** Not part of the run yet: it is tracked in

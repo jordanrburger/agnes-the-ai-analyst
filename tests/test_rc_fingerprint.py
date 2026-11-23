@@ -151,6 +151,12 @@ def test_compare_skips_the_instance_slug_and_keys_the_candidate_retired(tmp_path
     assert capsys.readouterr().out.strip() == "differs: config.chat.max_session_tokens"
     retired_on_baseline = capture("old", "qa-baseline", {}, retired=("chat.bootstrap_marketplace",))
     assert fp.main(["compare", str(baseline), str(retired_on_baseline)]) == fp.EXIT_DIFFERENT
+    for name, slug in (("legacy_a", "a1"), ("legacy_b", "b2")):
+        legacy = json.loads(candidate.read_text())
+        legacy["leaves"]["instance.slug"] = slug
+        legacy["settings"]["instance.slug"] = {"value": slug, "configured": True}
+        (tmp_path / f"{name}.json").write_text(json.dumps(legacy))
+    assert fp.main(["compare", str(tmp_path / "legacy_a.json"), str(tmp_path / "legacy_b.json")]) == fp.EXIT_EQUAL
 
 
 def test_compare_sees_a_pinned_switch_that_differs_and_skips_defaults_and_unknown_ones(tmp_path, capsys):
