@@ -102,13 +102,17 @@ def _list_chunks(corpus_id: str) -> List[Dict[str, Any]]:
     return corpus_chunks_repo().list_for_corpus(corpus_id)
 
 
-def _list_chunk_batch(corpus_id: str, *, after_id: Optional[str], limit: int) -> List[Dict[str, Any]]:
+def _list_chunk_batch(
+    corpus_id: str, *, after_id: Optional[str], limit: int, file_ids: Optional[List[str]] = None
+) -> List[Dict[str, Any]]:
     from src.repositories import corpus_chunks_repo
 
-    return corpus_chunks_repo().list_for_corpus_batch(corpus_id, after_id=after_id, limit=limit)
+    return corpus_chunks_repo().list_for_corpus_batch(corpus_id, after_id=after_id, limit=limit, file_ids=file_ids)
 
 
-def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE) -> Iterator[List[Dict[str, Any]]]:
+def _iter_chunk_batches(
+    corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, file_ids: Optional[List[str]] = None
+) -> Iterator[List[Dict[str, Any]]]:
     """Yield successive bounded, id-ordered pages of a corpus's chunks.
 
     Never materializes more than ``batch_size`` chunk rows (including their
@@ -120,7 +124,7 @@ def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_S
     """
     after_id: Optional[str] = None
     while True:
-        batch = _list_chunk_batch(corpus_id, after_id=after_id, limit=batch_size)
+        batch = _list_chunk_batch(corpus_id, after_id=after_id, limit=batch_size, file_ids=file_ids)
         if not batch:
             return
         yield batch
@@ -129,10 +133,10 @@ def _iter_chunk_batches(corpus_id: str, batch_size: int = _DEFAULT_CHUNK_BATCH_S
         after_id = batch[-1]["id"]
 
 
-def _non_sharepoint_file_ids(corpus_id: str) -> set[str]:
+def _non_sharepoint_file_ids(corpus_id: str) -> List[str]:
     from src.repositories import corpus_files_repo
 
-    return set(corpus_files_repo().list_ids_outside_sharepoint(corpus_id))
+    return sorted(set(corpus_files_repo().list_ids_outside_sharepoint(corpus_id)))
 
 
 def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: bool) -> Iterator[List[Dict[str, Any]]]:
@@ -140,12 +144,8 @@ def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: 
         yield from _iter_chunk_batches(corpus_id, batch_size)
         return
     other_ids = _non_sharepoint_file_ids(corpus_id)
-    if not other_ids:
-        return
-    for batch in _iter_chunk_batches(corpus_id, batch_size):
-        kept = [ch for ch in batch if ch.get("file_id") in other_ids]
-        if kept:
-            yield kept
+    if other_ids:
+        yield from _iter_chunk_batches(corpus_id, batch_size, file_ids=other_ids)
 
 
 def sharepoint_excluded_now() -> bool:
@@ -183,14 +183,10 @@ def _list_corpora() -> List[Dict[str, Any]]:
     return file_corpora_repo().list_all()
 
 
-def _count_chunks(corpus_id: str) -> int:
+def _count_chunks(corpus_id: str, *, limit: int, file_ids: Optional[List[str]] = None) -> int:
     from src.repositories import corpus_chunks_repo
 
-    return corpus_chunks_repo().count_for_corpus(corpus_id)
-
-
-def _sharepoint_free_chunk_count(corpus_id: str, batch_size: int) -> int:
-    return sum(len(batch) for batch in _package_chunk_batches(corpus_id, batch_size, True))
+    return corpus_chunks_repo().count_for_corpus(corpus_id, limit=limit, file_ids=file_ids)
 
 
 def max_chunks() -> int:
@@ -446,9 +442,8 @@ def run_packaging_pass(
         cid = corpus["id"]
         live_ids.add(cid)
         try:
-            chunk_count = 0 if exclude and not _non_sharepoint_file_ids(cid) else _count_chunks(cid)
-            if chunk_count > cap and exclude:
-                chunk_count = _sharepoint_free_chunk_count(cid, batch_size)
+            other_ids = _non_sharepoint_file_ids(cid) if exclude else None
+            chunk_count = 0 if other_ids == [] else _count_chunks(cid, limit=cap + 1, file_ids=other_ids)
             if chunk_count > cap:
                 _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap)
                 summary["skipped_too_large"].append(cid)

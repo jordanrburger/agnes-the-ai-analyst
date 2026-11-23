@@ -71,3 +71,17 @@ def test_a_mixed_corpus_packages_only_the_chunks_of_files_outside_sharepoint(pg_
 
     assert summary["errors"] == [] and summary["built"] == [cid]
     assert load_state()[cid]["chunks"] == 2
+
+
+def test_a_corpus_whose_sharepoint_chunks_exceed_the_cap_still_packages_its_other_chunks(pg_state, monkeypatch):
+    from src.knowledge_packaging import load_state, run_packaging_pass
+
+    monkeypatch.setattr("src.knowledge_packaging.max_chunks", lambda: 3)
+    cid = _seed([("sharepoint", 5), ("non_sharepoint", 2)])
+    statements = _chunk_statements(pg_state)
+
+    summary = run_packaging_pass()
+
+    assert summary["errors"] == [] and summary["built"] == [cid]
+    assert load_state()[cid]["chunks"] == 2
+    assert statements and all("file_id = ANY" in s for s in statements)

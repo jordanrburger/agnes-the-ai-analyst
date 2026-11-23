@@ -222,7 +222,14 @@ class CorpusChunksRepository:
         ).fetchall()
         return [dict(zip(_COLS, r)) for r in rows]
 
-    def list_for_corpus_batch(self, corpus_id: str, *, after_id: str | None = None, limit: int) -> list[dict[str, Any]]:
+    def list_for_corpus_batch(
+        self,
+        corpus_id: str,
+        *,
+        after_id: str | None = None,
+        limit: int,
+        file_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """One bounded, keyset-paginated page of a corpus's chunks, ordered
         by ``id`` ascending (TCRD-296 synthesis C.15 — knowledge-packaging
         memory bound).
@@ -245,16 +252,18 @@ class CorpusChunksRepository:
         (``src.knowledge_packaging.corpus_fingerprint`` hashes by id already;
         an artifact's insertion order is cosmetic).
         """
-        if after_id is None:
-            rows = self.conn.execute(
-                f"SELECT {_SELECT} FROM corpus_chunks WHERE corpus_id = ? ORDER BY id LIMIT ?",
-                [corpus_id, limit],
-            ).fetchall()
-        else:
-            rows = self.conn.execute(
-                f"SELECT {_SELECT} FROM corpus_chunks WHERE corpus_id = ? AND id > ? ORDER BY id LIMIT ?",
-                [corpus_id, after_id, limit],
-            ).fetchall()
+        where = "corpus_id = ?"
+        params: list[Any] = [corpus_id]
+        if file_ids is not None:
+            where += " AND list_contains(?::VARCHAR[], file_id)"
+            params.append(list(file_ids))
+        if after_id is not None:
+            where += " AND id > ?"
+            params.append(after_id)
+        rows = self.conn.execute(
+            f"SELECT {_SELECT} FROM corpus_chunks WHERE {where} ORDER BY id LIMIT ?",
+            [*params, limit],
+        ).fetchall()
         return [dict(zip(_COLS, r)) for r in rows]
 
     def list_for_corpora(
@@ -316,9 +325,18 @@ class CorpusChunksRepository:
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_chunks WHERE {collection_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
-    def count_for_corpus(self, corpus_id: str) -> int:
+    def count_for_corpus(self, corpus_id: str, *, limit: int | None = None, file_ids: list[str] | None = None) -> int:
         """Unscoped chunk count of one corpus, for the packaging job."""
-        row = self.conn.execute("SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id = ?", [corpus_id]).fetchone()
+        where = "corpus_id = ?"
+        params: list[Any] = [corpus_id]
+        if file_ids is not None:
+            where += " AND list_contains(?::VARCHAR[], file_id)"
+            params.append(list(file_ids))
+        query = f"SELECT COUNT(*) FROM corpus_chunks WHERE {where}"
+        if limit is not None:
+            query = f"SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks WHERE {where} LIMIT ?) AS bounded"
+            params.append(limit)
+        row = self.conn.execute(query, params).fetchone()
         return int(row[0]) if row else 0
 
     def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
