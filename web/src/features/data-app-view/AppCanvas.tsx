@@ -21,7 +21,7 @@ function OpenElsewhere({ href }: { href: string }) {
 function Frame({ src, title }: { src: string; title: string }) {
   const [loaded, setLoaded] = useState(false)
   return (
-    <div className="app-frame tw:relative tw:min-h-0 tw:w-full tw:flex-1">
+    <div className="app-frame tw:relative tw:h-0 tw:min-h-0 tw:w-full tw:flex-1">
       <iframe
         src={src}
         title={title}
