@@ -183,3 +183,18 @@ def test_the_built_in_model_embeds_for_indexing_and_for_a_query_and_refuses_a_wr
     monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: None)
     with pytest.raises(search_models.SearchModelError):
         search_models.embed(config, ["a"])
+
+
+def test_a_built_in_model_that_cannot_load_is_reported_as_an_error_not_as_loading(monkeypatch):
+    monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: None)
+    monkeypatch.setattr(search_models, "_WARM", threading.Event())
+    monkeypatch.setattr(search_models, "_FAILED", threading.Event())
+    config = search_models.EmbeddingsConfig(url="", model="m", dimensions=384, timeout_ms=300, batch=2)
+
+    with pytest.raises(search_models.SearchModelSkipped):
+        search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    _wait_until(search_models._FAILED.is_set)
+
+    with pytest.raises(search_models.SearchModelError) as refused:
+        search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    assert not isinstance(refused.value, search_models.SearchModelSkipped)

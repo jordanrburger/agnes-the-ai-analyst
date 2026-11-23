@@ -38,6 +38,7 @@ WARM_WORKERS = 4
 _CALLS = ThreadPoolExecutor(max_workers=MODEL_CALL_SLOTS, thread_name_prefix="search-model")
 _SLOTS = threading.BoundedSemaphore(MODEL_CALL_SLOTS)
 _WARM = threading.Event()
+_FAILED = threading.Event()
 _WARMING = threading.Lock()
 _FRAME = struct.Struct(">Q")
 _OK, _SKIPPED = b"o", b"s"
@@ -317,6 +318,7 @@ def _builtin_config() -> EmbeddingsConfig | None:
         dimensions=EMBED_DIM,
         timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
         batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
+        revision=_text("embeddings", "model_revision"),
     )
 
 
@@ -566,7 +568,7 @@ def _load_builtin() -> None:
         _builtin_vectors(["warm"])
         _WARM.set()
     except SearchModelError:
-        pass
+        _FAILED.set()
     finally:
         _WARMING.release()
 
@@ -582,6 +584,8 @@ def _builtin_ready() -> bool:
 def _start_builtin(text: str, deadline: float) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
+    if _FAILED.is_set():
+        raise SearchModelError("the built-in embedding model is unavailable")
     if not _builtin_ready():
         raise SearchModelSkipped("the built-in model is loading")
 

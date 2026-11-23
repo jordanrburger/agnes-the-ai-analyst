@@ -494,10 +494,12 @@ Semantic artifact search (rollout switch `better_search`, see
 [`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
 instance's own network. All keys live in the `search:` section, are editable in
 `/admin/server-config` (Integrations → Artifact search) and are read on every
-call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
-`.model` empty, search ranks by meaning with the model built into the image
-(`bge-small-en-v1.5`, 384 dimensions, English only, on the CPU, no re-ranking); with
-only one of the two set, search stays word matching. Both URLs must name a host in
+call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
+`.model` both empty, search ranks by meaning with the model built into the image
+(`bge-small-en-v1.5`, 384 dimensions, English only, on the CPU; re-ranking only when
+`search.reranker.*` is set); with only one of the two set, search stays word matching.
+`search.embeddings.model_revision` also applies to the built-in model: change it after an
+image update that ships new weights under the same name, and artifacts are indexed again. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
 on save and before every call. The `vector` extension is optional: the
 migration creates it when it can; without it the section vectors are stored as
