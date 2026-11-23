@@ -2,7 +2,7 @@ import { ApiError } from '../../api/errors'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import { readBootstrap } from '../../bootstrap'
 import type { TreeNode, TreePick } from '../../patterns/TreePicker'
-import { ConnectionSaveError } from './snowflake'
+import { ConnectionSaveError, configOf } from './snowflake'
 import type {
   SourceConnection,
   SpScope,
@@ -82,8 +82,8 @@ export function pemCheck(pem: string): { ok: boolean; text: string } | null {
 }
 
 export function checkSpForm(form: SpForm): string | null {
-  if (!form.tenantId.trim() || !form.clientId.trim())
-    return 'Tenant ID and Client ID are both required.'
+  const identity = checkSpIdentity(form)
+  if (identity) return identity
   if (form.credential === 'upload') {
     const check = pemCheck(form.pem)
     if (!check) return 'Paste or upload the certificate and its private key.'
@@ -145,8 +145,8 @@ export async function storeSpCredential(
 }
 
 export const hasSpIdentity = (row: SourceConnection | undefined): boolean => {
-  const config = row && typeof row.config === 'object' ? row.config : null
-  return Boolean(String(config?.tenant_id ?? '').trim() && String(config?.client_id ?? '').trim())
+  const config = configOf(row)
+  return Boolean(String(config.tenant_id ?? '').trim() && String(config.client_id ?? '').trim())
 }
 
 export function checkSpIdentity(form: Pick<SpForm, 'tenantId' | 'clientId'>): string | null {
@@ -168,7 +168,7 @@ export async function completeSpIdentity(
   try {
     await client.updateConnection(row.id, {
       config: {
-        ...(typeof row.config === 'object' ? row.config : {}),
+        ...configOf(row),
         tenant_id: form.tenantId.trim(),
         client_id: form.clientId.trim(),
       },
