@@ -48,6 +48,8 @@ import {
   ListTodoIcon,
 } from '@keboola/design/icons'
 import {
+  createContext,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -57,20 +59,19 @@ import {
   type ReactNode,
 } from 'react'
 import { IconButton } from './IconButton'
+import { identityByName } from './identityColors'
 import { LogoOrMonogram } from './LogoOrMonogram'
 import { formatNumber } from './numberFormat'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
 import {
-  ANCHOR_SIZE,
-  BRACKET_HEADER,
-  LANE_LABEL_W,
-  LANE_PAD,
+  FIT_PADDING,
   MAX_FLOW_NODES,
   NARROW_PX,
-  captionFor,
+  absolutize,
   edgeTitles,
+  insertPoint,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -78,20 +79,20 @@ import {
   narrowZoom,
   overflowsNarrow,
   nextVertical,
-  occupiedLanes,
   readingOrder,
   roundedPath,
+  usedLanes,
+  wrapWidth,
   type FlowEdgeSpec,
   type FlowGlyph,
+  type FlowInsert,
   type FlowLane,
   type FlowLayout,
   type FlowNodeSpec,
   type FlowProblem,
   type FlowStatus,
-  type PlacedBracket,
   type PlacedEdge,
-  type PlacedLane,
-  type PlacedRail,
+  type Point,
 } from './flowLayout'
 import './FlowDiagram.css'
 
@@ -136,23 +137,12 @@ interface CardData extends Record<string, unknown> {
   unreached: boolean
   vertical: boolean
   selected: boolean
-  laneLabel: string | undefined
   inLane: string | undefined
+  paint: CSSProperties | undefined
   onOpen: ((id: string) => void) | undefined
   menu: readonly OverflowMenuItem[] | undefined
   problem: FlowProblem | undefined
   highlighted: boolean
-}
-
-interface BackdropData extends Record<string, unknown> {
-  lanes: PlacedLane[]
-  brackets: PlacedBracket[]
-  rails: PlacedRail[]
-  specs: ReadonlyMap<string, FlowNodeSpec>
-  statuses: FlowDiagramProps['statuses']
-  tracked: boolean
-  heads: ReadonlySet<string>
-  selectedId: string | null | undefined
 }
 
 interface SlotData extends Record<string, unknown> {
@@ -162,22 +152,52 @@ interface SlotData extends Record<string, unknown> {
   menu: readonly OverflowMenuItem[] | undefined
 }
 
-interface HeadData extends Record<string, unknown> {
-  spec: FlowNodeSpec
-  status: FlowStatus | undefined
-  selected: boolean
-  selectable: boolean
+interface InsertData extends Record<string, unknown> {
+  edge: string
+  insert: FlowInsert
+  onInsert: ((id: string) => void) | undefined
   menu: readonly OverflowMenuItem[] | undefined
-  problem: FlowProblem | undefined
-  highlighted: boolean
 }
 
 type FlowCard = Node<CardData, 'card'>
 type FlowGroup = Node<CardData, 'group'>
-type FlowBackdrop = Node<BackdropData, 'lanes'>
-type FlowAnchor = Node<Record<string, unknown>, 'anchor'>
 type FlowSlot = Node<SlotData, 'slot'>
-type FlowHead = Node<HeadData, 'head'>
+type FlowInsertNode = Node<InsertData, 'insert'>
+
+interface EdgeHover {
+  shown: string | null
+  enter: (edge: string) => void
+  leave: (edge: string) => void
+}
+
+const HOVER_GRACE = 160
+const INSERT_SIZE = 24
+
+const NO_HOVER: EdgeHover = { shown: null, enter: () => {}, leave: () => {} }
+const HoverContext = createContext<EdgeHover>(NO_HOVER)
+
+function useEdgeHover(): EdgeHover {
+  const [shown, setShown] = useState<string | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return useMemo(
+    () => ({
+      shown,
+      enter: (edge: string) => {
+        clearTimeout(timer.current)
+        setShown(edge)
+      },
+      leave: (edge: string) => {
+        clearTimeout(timer.current)
+        timer.current = setTimeout(
+          () => setShown((now) => (now === edge ? null : now)),
+          HOVER_GRACE,
+        )
+      },
+    }),
+    [shown],
+  )
+}
 
 function Mark({ spec }: { spec: FlowNodeSpec }) {
   if (spec.logo) {
@@ -264,17 +284,16 @@ function ProblemMark({ problem }: { problem: FlowProblem }) {
   )
 }
 
-function CardBody({ spec, laneLabel }: { spec: FlowNodeSpec; laneLabel: string | undefined }) {
+function CardBody({ spec }: { spec: FlowNodeSpec }) {
   if (spec.shape === 'pill' || spec.shape === 'end') {
     return (
       <>
         <Mark spec={spec} />
         <span className="flow-diagram__pill-title">{spec.title}</span>
-        {laneLabel ? <span className="flow-diagram__kind">{laneLabel}</span> : null}
       </>
     )
   }
-  const kind = captionFor(spec.kindLabel, laneLabel)
+  const kind = spec.kindLabel
   return (
     <>
       <Mark spec={spec} />
@@ -298,8 +317,8 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     unreached,
     vertical,
     selected,
-    laneLabel,
     inLane,
+    paint,
     onOpen,
     menu,
     problem,
@@ -309,7 +328,9 @@ function CardNode({ data }: NodeProps<FlowCard>) {
   const label = describe(spec, status, inLane, problem)
   const common = {
     className: classes.join(' '),
+    style: paint,
     'data-tone': spec.tone,
+    'data-lane': paint ? spec.lane : undefined,
     'data-unreached': unreached || undefined,
     'data-skipped': status?.skipped || undefined,
     'data-selected': selected || undefined,
@@ -327,15 +348,15 @@ function CardNode({ data }: NodeProps<FlowCard>) {
           aria-label={label}
           aria-current={selected ? 'page' : undefined}
         >
-          <CardBody spec={spec} laneLabel={laneLabel} />
+          <CardBody spec={spec} />
         </a>
       ) : spec.openable && onOpen ? (
         <button type="button" {...common} aria-label={label} aria-pressed={selected}>
-          <CardBody spec={spec} laneLabel={laneLabel} />
+          <CardBody spec={spec} />
         </button>
       ) : (
         <div {...common} role="group" aria-label={label}>
-          <CardBody spec={spec} laneLabel={laneLabel} />
+          <CardBody spec={spec} />
         </div>
       )}
       {menu ? <CardMenu spec={spec} items={menu} /> : null}
@@ -416,123 +437,59 @@ function GroupNode({ data }: NodeProps<FlowGroup>) {
   )
 }
 
-function HeadNode({ data }: NodeProps<FlowHead>) {
-  const { spec, status, selected, selectable, menu, problem, highlighted } = data
-  const label = describe(spec, status, undefined, problem)
-  return (
-    <div
-      className="flow-diagram__bracket-head"
-      data-highlighted={highlighted || undefined}
-      role="group"
-      aria-label={label}
+function InsertButton({
+  id,
+  label,
+  onInsert,
+  menu,
+}: {
+  id: string
+  label: string
+  onInsert: ((id: string) => void) | undefined
+  menu: readonly OverflowMenuItem[] | undefined
+}) {
+  const button = (
+    <IconButton
+      variant="invisible"
+      size="icon-xs"
+      label={label}
+      onClick={menu ? undefined : () => onInsert?.(id)}
     >
-      <GroupHead
-        spec={spec}
-        label={label}
-        selected={selected}
-        selectable={selectable}
-        menu={menu}
-      />
-      {problem ? <ProblemMark problem={problem} /> : null}
-      {status && marksStatus(status) ? <Badge status={status} /> : null}
-    </div>
+      <PlusIcon size={14} aria-hidden />
+    </IconButton>
+  )
+  return menu ? (
+    <OverflowMenu label={label} items={[...menu]} align="start" trigger={button} />
+  ) : (
+    button
   )
 }
 
 function SlotNode({ data }: NodeProps<FlowSlot>) {
   const { spec, vertical, onInsert, menu } = data
-  const button = (
-    <IconButton
-      variant="invisible"
-      size="icon-xs"
-      label={spec.title}
-      onClick={menu ? undefined : () => onInsert?.(spec.id)}
-    >
-      <PlusIcon size={14} aria-hidden />
-    </IconButton>
-  )
   return (
     <>
       <Handles vertical={vertical} />
       <span className="flow-diagram__slot nopan" data-flow-control>
-        {menu ? (
-          <OverflowMenu label={spec.title} items={[...menu]} align="start" trigger={button} />
-        ) : (
-          button
-        )}
+        <InsertButton id={spec.id} label={spec.title} onInsert={onInsert} menu={menu} />
       </span>
     </>
   )
 }
 
-function LanesNode({ data }: NodeProps<FlowBackdrop>) {
-  const { lanes, brackets, rails, specs, statuses, tracked, heads, selectedId } = data
+function InsertNode({ data }: NodeProps<FlowInsertNode>) {
+  const { edge, insert, onInsert, menu } = data
+  const hover = useContext(HoverContext)
   return (
-    <div className="flow-diagram__lanes">
-      {lanes.map((lane, index) => (
-        <div
-          key={lane.id}
-          className="flow-diagram__lane"
-          data-first={index === 0 || undefined}
-          style={{ top: lane.y, height: lane.height }}
-        >
-          <span className="flow-diagram__lane-label" title={lane.label}>
-            {lane.label}
-          </span>
-        </div>
-      ))}
-      {rails.map((rail) => (
-        <div
-          key={`${rail.group}:${rail.x}`}
-          className="flow-diagram__rail"
-          style={{ left: rail.x, top: rail.y1, height: rail.y2 - rail.y1 }}
-        />
-      ))}
-      {brackets.map((bracket) => {
-        const spec = specs.get(bracket.group)
-        const status = statuses?.[bracket.group]
-        const headed = heads.has(bracket.group)
-        const own = bracket.head && !headed
-        return (
-          <div
-            key={`${bracket.group}:${bracket.y}`}
-            className="flow-diagram__bracket"
-            data-unreached={(tracked && !status) || undefined}
-            data-selected={(headed && selectedId === bracket.group) || undefined}
-            role={own && spec ? 'group' : undefined}
-            aria-label={own && spec ? describe(spec, status) : undefined}
-            aria-hidden={own ? undefined : true}
-            style={{
-              left: bracket.x,
-              top: bracket.y,
-              width: bracket.width,
-              height: bracket.height,
-            }}
-          >
-            {own && spec ? (
-              <GroupHead
-                spec={spec}
-                label=""
-                selected={false}
-                selectable={false}
-                menu={undefined}
-              />
-            ) : null}
-            {own && status && marksStatus(status) ? <Badge status={status} /> : null}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-function AnchorNode() {
-  return (
-    <>
-      <Handle type="target" position={Position.Left} isConnectable={false} />
-      <span className="flow-diagram__anchor" />
-      <Handle type="source" position={Position.Right} isConnectable={false} />
-    </>
+    <span
+      className="flow-diagram__insert nopan"
+      data-flow-control
+      data-shown={hover.shown === edge || undefined}
+      onPointerEnter={() => hover.enter(edge)}
+      onPointerLeave={() => hover.leave(edge)}
+    >
+      <InsertButton id={insert.id} label={insert.label} onInsert={onInsert} menu={menu} />
+    </span>
   )
 }
 
@@ -541,10 +498,12 @@ interface LinkData extends Record<string, unknown> {
   labelAt: PlacedEdge['labelAt']
   title: string | undefined
   reference?: boolean
+  insert?: boolean
 }
 
 function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
   const { id, data, markerEnd, label } = props
+  const hover = useContext(HoverContext)
   const [fallback, fx, fy] = getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -558,14 +517,26 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
   const routed = data && data.points.length >= 2
   const path = routed ? roundedPath(data.points) : fallback
   const at = routed && data.labelAt ? data.labelAt : { x: fx, y: fy }
+  const shown = data?.insert === true && hover.shown === id
   return (
     <>
       <BaseEdge
         id={id}
         path={path}
         markerEnd={markerEnd}
-        style={data?.reference ? { strokeDasharray: '5 4' } : undefined}
+        style={{
+          ...(data?.reference ? { strokeDasharray: '5 4' } : {}),
+          ...(shown ? { stroke: 'var(--ds-text-secondary)' } : {}),
+        }}
       />
+      {data?.insert ? (
+        <path
+          d={path}
+          className="flow-diagram__edge-hit"
+          onPointerEnter={() => hover.enter(id)}
+          onPointerLeave={() => hover.leave(id)}
+        />
+      ) : null}
       {label ? (
         <EdgeLabelRenderer>
           <div
@@ -584,10 +555,8 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 const NODE_TYPES = {
   card: CardNode,
   group: GroupNode,
-  lanes: LanesNode,
-  anchor: AnchorNode,
   slot: SlotNode,
-  head: HeadNode,
+  insert: InsertNode,
 }
 const EDGE_TYPES = { link: LinkEdge }
 const MIN_ZOOM = 0.3
@@ -597,6 +566,7 @@ export interface FlowDiagramProps {
   nodes: readonly FlowNodeSpec[]
   edges: readonly FlowEdgeSpec[]
   lanes?: readonly FlowLane[]
+  wrap?: boolean
   statuses?: Readonly<Record<string, FlowStatus>>
   selectedId?: string | null
   focusSelected?: boolean | 'auto'
@@ -633,36 +603,73 @@ function filled(
   return items && items.length > 0 ? items : undefined
 }
 
+function lanePaint(lanes: readonly FlowLane[] | undefined): Map<string, CSSProperties> {
+  const out = new Map<string, CSSProperties>()
+  for (const lane of lanes ?? []) {
+    const color = lane.color ? identityByName(lane.color) : undefined
+    if (color)
+      out.set(lane.id, {
+        '--lane-main': color.main,
+        '--lane-ink': color.ink,
+        '--lane-ink-dark': color.inkDark,
+      } as CSSProperties)
+  }
+  return out
+}
+
+function handleAt(
+  box: { x: number; y: number; width: number; height: number },
+  out: boolean,
+  vertical: boolean,
+): Point {
+  if (vertical) return { x: box.x + box.width / 2, y: out ? box.y + box.height : box.y }
+  return { x: out ? box.x + box.width : box.x, y: box.y + box.height / 2 }
+}
+
+function insertCentre(
+  edge: PlacedEdge,
+  boxes: ReadonlyMap<string, { x: number; y: number; width: number; height: number }>,
+  vertical: boolean,
+): Point | null {
+  if (edge.points.length >= 2)
+    return insertPoint(
+      edge.points,
+      edge.label && edge.labelAt ? { at: edge.labelAt, text: edge.label } : null,
+    )
+  const from = boxes.get(edge.from)
+  const to = boxes.get(edge.to)
+  if (!from || !to) return null
+  const source = handleAt(from, true, vertical)
+  const target = handleAt(to, false, vertical)
+  const [, x, y] = getSmoothStepPath({
+    sourceX: source.x,
+    sourceY: source.y,
+    targetX: target.x,
+    targetY: target.y,
+    sourcePosition: vertical ? Position.Bottom : Position.Right,
+    targetPosition: vertical ? Position.Top : Position.Left,
+    borderRadius: 12,
+    offset: 18,
+  })
+  return { x, y }
+}
+
 function toFlow(
   layout: FlowLayout,
   specs: ReadonlyMap<string, FlowNodeSpec>,
+  edgeSpecs: readonly FlowEdgeSpec[],
   props: Overlay,
 ): { nodes: Node[]; edges: Edge[] } {
   const { reading } = props
   const rankOf = (id: string) => reading?.get(id) ?? Number.MAX_SAFE_INTEGER
-  const shown = layout.nodes.filter((placed) => placed.anchor || specs.has(placed.id))
+  const shown = layout.nodes.filter((placed) => specs.has(placed.id))
   const ordered = reading
     ? shown.sort((a, b) => rankOf(a.id) - rankOf(b.id))
     : shown.sort((a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined))
   const tracked = props.statuses !== undefined
   const names = new Map((props.lanes ?? []).map((lane) => [lane.id, lane.label]))
-  const banded = layout.lanes !== undefined
+  const paints = lanePaint(props.lanes)
   const cards: Node[] = ordered.map((placed) => {
-    if (placed.anchor) {
-      return {
-        id: placed.id,
-        type: 'anchor',
-        position: { x: placed.x, y: placed.y },
-        width: placed.width,
-        height: placed.height,
-        draggable: false,
-        selectable: false,
-        focusable: false,
-        connectable: false,
-        deletable: false,
-        data: {},
-      } satisfies FlowAnchor
-    }
     const spec = specs.get(placed.id) as FlowNodeSpec
     if (spec.shape === 'slot') {
       return {
@@ -707,8 +714,8 @@ function toFlow(
         unreached: tracked && !status,
         vertical: layout.vertical,
         selected: props.selectedId === placed.id,
-        laneLabel: banded ? undefined : inLane,
         inLane,
+        paint: spec.lane && !placed.group ? paints.get(spec.lane) : undefined,
         onOpen: props.onOpen,
         menu: filled(props.cardMenu?.(placed.id)),
         problem: props.problems?.[placed.id],
@@ -716,72 +723,45 @@ function toFlow(
       } satisfies CardData,
     }
   })
-  const heads: FlowHead[] = banded
-    ? (layout.brackets ?? []).flatMap((bracket) => {
-        const spec = specs.get(bracket.group)
-        if (!bracket.head || !spec) return []
-        const selectable = Boolean(spec.openable && props.onOpen)
-        const menu = filled(props.cardMenu?.(spec.id))
-        const problem = props.problems?.[spec.id]
-        if (!selectable && !menu && !problem) return []
+  const editing = props.onInsert !== undefined || props.insertMenu !== undefined
+  const boxes = new Map(absolutize(layout.nodes).map((node) => [node.id, node]))
+  const inserts = new Set<string>()
+  const points: Node[] = editing
+    ? layout.edges.flatMap((edge, index) => {
+        const insert = edgeSpecs[index]?.insert
+        const at = insert ? insertCentre(edge, boxes, layout.vertical) : null
+        if (!insert || !at) return []
+        inserts.add(edge.id)
         return [
           {
-            id: `~head:${spec.id}`,
-            type: 'head',
-            position: { x: bracket.x, y: bracket.y },
-            width: bracket.width,
-            height: BRACKET_HEADER,
+            id: `~insert:${edge.id}`,
+            type: 'insert',
+            position: { x: at.x - INSERT_SIZE / 2, y: at.y - INSERT_SIZE / 2 },
+            width: INSERT_SIZE,
+            height: INSERT_SIZE,
+            zIndex: 1000,
             draggable: false,
             selectable: false,
             focusable: false,
             connectable: false,
             deletable: false,
             data: {
-              spec,
-              status: props.statuses?.[spec.id],
-              selected: props.selectedId === spec.id,
-              selectable,
-              menu,
-              problem,
-              highlighted: props.highlighted?.has(spec.id) === true,
-            },
-          } satisfies FlowHead,
+              edge: edge.id,
+              insert,
+              onInsert: props.onInsert,
+              menu: filled(props.insertMenu?.(insert.id)),
+            } satisfies InsertData,
+          } satisfies FlowInsertNode,
         ]
       })
     : []
-  const keyOf = (node: Node) => (node.type === 'head' ? (node as FlowHead).data.spec.id : node.id)
-  const front: Node[] =
-    heads.length > 0
-      ? [...cards, ...heads].sort((a, b) => rankOf(keyOf(a)) - rankOf(keyOf(b)))
-      : cards
-  const nodes: Node[] = banded
-    ? [
-        {
-          id: '~lanes',
-          type: 'lanes',
-          position: { x: 0, y: 0 },
-          width: layout.width,
-          height: layout.height,
-          zIndex: -1,
-          draggable: false,
-          selectable: false,
-          focusable: false,
-          connectable: false,
-          deletable: false,
-          data: {
-            lanes: layout.lanes ?? [],
-            brackets: layout.brackets ?? [],
-            rails: layout.rails ?? [],
-            specs,
-            statuses: props.statuses,
-            tracked,
-            heads: new Set(heads.map((head) => head.data.spec.id)),
-            selectedId: props.selectedId,
-          } satisfies BackdropData,
-        } satisfies FlowBackdrop,
-        ...front,
-      ]
-    : front
+  const sourceOf = new Map(layout.edges.map((edge) => [`~insert:${edge.id}`, edge.from]))
+  const keyOf = (node: Node) => {
+    const from = sourceOf.get(node.id)
+    return from === undefined ? rankOf(node.id) : rankOf(from) + 0.5
+  }
+  const nodes: Node[] =
+    points.length > 0 ? [...cards, ...points].sort((a, b) => keyOf(a) - keyOf(b)) : cards
   const edges: Edge[] = layout.edges.map((edge) => ({
     id: edge.id,
     type: 'link',
@@ -796,6 +776,7 @@ function toFlow(
       points: edge.points,
       labelAt: edge.labelAt,
       title: props.titles.has(edge.id) ? props.titles.get(edge.id) : edge.title,
+      insert: inserts.has(edge.id),
     } satisfies LinkData,
     markerEnd:
       specs.get(edge.to)?.shape === 'slot'
@@ -873,14 +854,16 @@ function Canvas({
     () =>
       cardMenu !== undefined ||
       problems !== undefined ||
+      edges.some((edge) => edge.insert) ||
       nodes.some((node) => node.shape === 'slot' || (node.shape === 'group' && node.openable))
         ? readingOrder(nodes)
         : undefined,
-    [nodes, cardMenu, problems],
+    [nodes, edges, cardMenu, problems],
   )
+  const hover = useEdgeHover()
   const flow = useMemo(
     () =>
-      toFlow(layout, specs, {
+      toFlow(layout, specs, edges, {
         statuses,
         selectedId,
         onOpen,
@@ -897,6 +880,7 @@ function Canvas({
     [
       layout,
       specs,
+      edges,
       statuses,
       selectedId,
       onOpen,
@@ -938,8 +922,8 @@ function Canvas({
           height,
           0,
           1,
-          0.1,
-        ).zoom < (layout.lanes ? 0.6 : MIN_ZOOM)))
+          FIT_PADDING,
+        ).zoom < MIN_ZOOM))
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   useEffect(() => {
     const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
@@ -955,74 +939,82 @@ function Canvas({
       )
     } else if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
     else
-      void fitView({
-        padding: 0.1,
-        maxZoom: 1,
-        minZoom: layout.lanes ? 0.6 : undefined,
-        duration: 0,
-      }).then(() => revealRef.current())
+      void fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 }).then(() =>
+        revealRef.current(),
+      )
   }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
   const measured = useNodesInitialized()
   useEffect(() => {
     if (measured) revealRef.current()
   }, [coveredRight, selectedId, measured, layout, width])
   return (
-    <ReactFlow
-      nodes={flow.nodes}
-      edges={flow.edges}
-      nodeTypes={NODE_TYPES}
-      edgeTypes={EDGE_TYPES}
-      fitView={!narrow && !focusCurrent}
-      fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
-      minZoom={MIN_ZOOM}
-      maxZoom={1.6}
-      nodesDraggable={false}
-      nodesConnectable={false}
-      nodesFocusable={false}
-      edgesFocusable={false}
-      elementsSelectable={false}
-      disableKeyboardA11y
-      ariaLabelConfig={QUIET_DESCRIPTIONS}
-      deleteKeyCode={null}
-      selectionKeyCode={null}
-      multiSelectionKeyCode={null}
-      panOnDrag={panOnDrag ?? (focusCurrent || !narrow || overflowing)}
-      panOnScroll={false}
-      zoomOnScroll={false}
-      zoomOnDoubleClick={false}
-      preventScrolling={false}
-      proOptions={{ hideAttribution: true }}
-      onNodeClick={(event, node) => {
-        const target = event.target
-        if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
-        if (target.closest('[data-flow-control]')) return
-        const id = node.type === 'head' ? (node as FlowHead).data.spec.id : node.id
-        if (specs.get(id)?.openable) onOpen?.(id)
-      }}
-      onPaneClick={onBackgroundClick}
-      aria-label={label}
-    >
-      <Controls
-        showInteractive={false}
-        position="bottom-right"
-        style={coveredRight > 0 ? { right: coveredRight } : undefined}
-      />
-    </ReactFlow>
+    <HoverContext.Provider value={hover}>
+      <ReactFlow
+        nodes={flow.nodes}
+        edges={flow.edges}
+        nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
+        fitView={!narrow && !focusCurrent}
+        fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
+        minZoom={MIN_ZOOM}
+        maxZoom={1.6}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        nodesFocusable={false}
+        edgesFocusable={false}
+        elementsSelectable={false}
+        disableKeyboardA11y
+        ariaLabelConfig={QUIET_DESCRIPTIONS}
+        deleteKeyCode={null}
+        selectionKeyCode={null}
+        multiSelectionKeyCode={null}
+        panOnDrag={panOnDrag ?? (focusCurrent || !narrow || overflowing)}
+        panOnScroll={false}
+        zoomOnScroll={false}
+        zoomOnDoubleClick={false}
+        preventScrolling={false}
+        proOptions={{ hideAttribution: true }}
+        onNodeClick={(event, node) => {
+          const target = event.target
+          if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+          if (target.closest('[data-flow-control]')) return
+          if (specs.get(node.id)?.openable) onOpen?.(node.id)
+        }}
+        onPaneClick={onBackgroundClick}
+        aria-label={label}
+      >
+        <Controls
+          showInteractive={false}
+          position="bottom-right"
+          style={coveredRight > 0 ? { right: coveredRight } : undefined}
+        />
+      </ReactFlow>
+    </HoverContext.Provider>
   )
 }
 
 const REVEAL_GAP = 24
 
-const FRAME_VARS = {
-  '--flow-lane-label-w': `${LANE_LABEL_W}px`,
-  '--flow-lane-pad': `${LANE_PAD}px`,
-  '--flow-anchor-size': `${ANCHOR_SIZE}px`,
-} as CSSProperties
-
 function Frame({ children, height }: { children: ReactNode; height: number }) {
   return (
-    <div className="flow-diagram__canvas" style={{ ...FRAME_VARS, height }}>
+    <div className="flow-diagram__canvas" style={{ height }}>
       {children}
+    </div>
+  )
+}
+
+function Legend({ lanes }: { lanes: readonly FlowLane[] }) {
+  const paints = lanePaint(lanes)
+  const shown = lanes.filter((lane) => paints.has(lane.id))
+  if (shown.length === 0) return null
+  return (
+    <div className="flow-diagram__legend" aria-hidden>
+      {shown.map((lane) => (
+        <span key={lane.id} className="flow-diagram__legend-item" style={paints.get(lane.id)}>
+          <span className="flow-diagram__swatch" />
+          {lane.label}
+        </span>
+      ))}
     </div>
   )
 }
@@ -1048,22 +1040,14 @@ function absoluteBox(layout: FlowLayout, id: string): { x: number; width: number
 
 function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
-  const scale = layout.lanes ? Math.max(fit, 0.6) : fit
   return Math.round(
     narrow
       ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), 1600)
       : Math.min(
-          Math.max(260, layout.height * scale + 64),
-          layout.vertical ? 1600 : layout.lanes ? 960 : 640,
+          Math.max(260, layout.height * fit + 64),
+          layout.vertical || layout.wrapped ? 1600 : 640,
         ),
   )
-}
-
-function wantsBands(
-  nodes: readonly FlowNodeSpec[],
-  lanes: readonly FlowLane[] | undefined,
-): boolean {
-  return occupiedLanes(nodes, lanes).size >= 2
 }
 
 function Diagram({
@@ -1071,6 +1055,7 @@ function Diagram({
   nodes,
   edges,
   lanes,
+  wrap = false,
   statuses,
   selectedId,
   focusSelected,
@@ -1102,23 +1087,23 @@ function Diagram({
   const row = useRef<RowMemo | null>(null)
   const tooBig = nodes.filter((node) => node.shape !== 'slot').length > MAX_FLOW_NODES
   const measured = width > 0
-  const key = layoutKey(nodes, edges, lanes)
-  const banded = wantsBands(nodes, lanes)
+  const target = wrap && !narrow && measured ? wrapWidth(width) : undefined
+  const key = `${layoutKey(nodes, edges)}#${target ?? ''}`
   const latest = useRef({ nodes, edges, lanes })
   latest.current = { nodes, edges, lanes }
 
   useEffect(() => {
     if (!measured || tooBig) return
-    const wanted = nextVertical(vertical, width, rowFor(row.current, key), banded)
+    const wanted = nextVertical(vertical, width, rowFor(row.current, key), wrap)
     if (wanted !== vertical) setVertical(wanted)
-  }, [measured, tooBig, width, vertical, key, banded])
+  }, [measured, tooBig, width, vertical, key, wrap])
 
   useEffect(() => {
     if (!measured || tooBig) return
     let stale = false
     setFailed(false)
     const current = latest.current
-    layoutFlow(current.nodes, current.edges, vertical, narrow, current.lanes)
+    layoutFlow(current.nodes, current.edges, vertical, narrow, vertical ? undefined : target)
       .then((next) => {
         if (stale) return
         if (!vertical) row.current = { key, width: next.width }
@@ -1129,7 +1114,7 @@ function Diagram({
           edges: current.edges,
           lanes: current.lanes,
         })
-        const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key), banded)
+        const wanted = nextVertical(vertical, widthRef.current, rowFor(row.current, key), wrap)
         if (wanted !== vertical) setVertical(wanted)
       })
       .catch(() => {
@@ -1138,7 +1123,7 @@ function Diagram({
     return () => {
       stale = true
     }
-  }, [measured, tooBig, key, vertical, narrow, banded])
+  }, [measured, tooBig, key, vertical, narrow, wrap, target])
 
   let content: ReactNode
   let hint = false
@@ -1190,6 +1175,7 @@ function Diagram({
   }
   return (
     <div ref={hostRef} className="flow-diagram" data-narrow={narrow || undefined}>
+      {drawn && !tooBig && !failed ? <Legend lanes={usedLanes(drawn.nodes, lanes)} /> : null}
       {content}
       {hint ? <p className="flow-diagram__hint">Drag to see the whole diagram</p> : null}
     </div>

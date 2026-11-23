@@ -8,10 +8,10 @@ import {
   EDIT_PROBLEMS,
   LANED_NODES,
   LANES,
+  LONG_EDGES,
+  LONG_NODES,
   NODES,
   RUN,
-  SPLIT_EDGES,
-  SPLIT_NODES,
 } from './fixtures/flow'
 
 const meta = {
@@ -37,18 +37,18 @@ export const Narrow: Story = {
   ],
 }
 
-export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES } }
+export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES, wrap: true } }
 
 export const LanesWithRun: Story = {
-  args: { nodes: LANED_NODES, lanes: LANES, statuses: RUN, selectedId: 'ask' },
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, statuses: RUN, selectedId: 'ask' },
 }
 
-export const LanesAcrossBrackets: Story = {
-  args: { nodes: SPLIT_NODES, edges: SPLIT_EDGES, lanes: LANES },
+export const Wrapped: Story = {
+  args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
 }
 
-export const LanesNarrow: Story = {
-  args: { nodes: LANED_NODES, lanes: LANES },
+export const WrappedNarrow: Story = {
+  args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
   decorators: Narrow.decorators,
 }
 
@@ -60,6 +60,7 @@ export const Editable: Story = {
     nodes: EDIT_NODES,
     edges: EDIT_EDGES,
     lanes: LANES,
+    wrap: true,
     selectedId: 'fan',
     onOpen: fn(),
     problems: EDIT_PROBLEMS,
@@ -91,6 +92,7 @@ export const Highlighted: Story = {
     nodes: EDIT_NODES,
     edges: EDIT_EDGES,
     lanes: LANES,
+    wrap: true,
     onOpen: fn(),
     highlighted: new Set(['ask', 'notify']),
   },
