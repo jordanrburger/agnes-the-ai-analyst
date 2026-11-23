@@ -60,11 +60,9 @@ def _decision_url(request_id: str, query: str = "") -> str:
 def _owner_email(
     name: str, email: str, title: str, message: str, request_id: str, review: str, *, quick_share: bool
 ) -> tuple[str, str]:
-    from app.auth.email_templates import Facts, Quote, Text, compose_email
+    from app.auth.email_templates import Quote, Text, compose_email
 
-    blocks: list = [Facts([("From", email)])] if email else []
-    if message:
-        blocks.append(Quote(name, message[:EXCERPT_MAX]))
+    blocks: list = [Quote(name, message[:EXCERPT_MAX], detail=email)]
     if quick_share:
         commenter = _decision_url(request_id, "role=commenter")
         editor = _decision_url(request_id, "role=editor")
@@ -73,8 +71,8 @@ def _owner_email(
             "Nothing changes until you confirm on the request page."
         )
         rich = (
-            f'Or share as <a class="x-link" href="{html.escape(commenter)}" style="color:#4338ca;">Commenter</a>'
-            f' · <a class="x-link" href="{html.escape(editor)}" style="color:#4338ca;">Editor</a>. '
+            f'Or share as <a class="x-link" href="{html.escape(commenter)}" style="color:#0f1115;text-decoration:underline;">Commenter</a>'
+            f' · <a class="x-link" href="{html.escape(editor)}" style="color:#0f1115;text-decoration:underline;">Editor</a>. '
             "Nothing changes until you confirm on the request page."
         )
         blocks.append(Text(plain, rich))

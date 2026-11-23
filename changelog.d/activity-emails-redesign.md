@@ -7,6 +7,15 @@
   says who can use the agent now. A decline quotes the admin's reason. A
   request that closed because access already existed no longer says "was
   declined".
-- **The workflow email footer says where replies go.** It now reads "Sent by a
-  workflow in {instance} on behalf of {name}. Replies go to {name} and to
-  {instance}." Workflow emails stay plain text.
+- **The workflow email footer says where replies go only when replies are
+  read.** It reads "Sent by a workflow in {instance} on behalf of {name}.", and
+  adds "Replies go to {name} and to {instance}." only when the workflow reads
+  replies. Workflow emails stay plain text.
+- **Every email leads with the message and shows what it is about.** The
+  heading comes first, then one compact row with the thing the email is about:
+  a document preview for a shared artifact, the person's avatar, email and
+  message for an access request or ownership offer, a calendar tile for
+  reminders, and the agent's own glass avatar for agent sharing decisions.
+  The main button stays above the fold on a small phone. Buttons stack full
+  width on phones, the inbox preview text is set on purpose, and dark mode
+  covers Apple Mail, iOS and Outlook.com.

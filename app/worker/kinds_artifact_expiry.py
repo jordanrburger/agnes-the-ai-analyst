@@ -155,7 +155,7 @@ def _headline(title: str, phase: str, date: str) -> str:
 
 
 def _expiry_email(title: str, phase: str, expires_at: Any, now: datetime, link: str) -> tuple[str, str, str]:
-    from app.auth.email_templates import Text, compose_email, days_phrase, human_day, human_moment
+    from app.auth.email_templates import Calendar, Text, compose_email, days_phrase, human_day, human_moment
 
     title = " ".join(title.split()) or "Untitled"
     deadline = _utc(expires_at)
@@ -165,20 +165,19 @@ def _expiry_email(title: str, phase: str, expires_at: Any, now: datetime, link: 
     when = human_day(deadline) if whole_day else human_moment(deadline)
     if phase == "expired":
         subject = f"“{title}” expired"
-        badge = (f"Expired {when}", "danger")
+        status = f"Expired {when}"
         note = "Change the expiry date if people still need it."
     else:
         subject = f"“{title}” expires {days_phrase((deadline.date() - now.date()).days)}"
-        badge = (f"Expires {when}", "warn")
+        status = f"Expires {when}"
         until = f"the end of {when}" if whole_day else when
         note = f"It stays available until {until}. Change the date if people still need it."
     text, html_body = compose_email(
         kind="Reminder",
         preheader=note,
         heading=subject,
-        blocks=[Text(note, html.escape(note))],
+        blocks=[Calendar(deadline, title, status), Text(note, html.escape(note))],
         cta=("Change expiry date", link),
-        badge=badge,
         why=f"You're getting this because you own or edit “{title}” and it has an expiry date.",
     )
     return subject, text, html_body
