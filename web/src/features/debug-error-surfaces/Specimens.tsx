@@ -40,14 +40,15 @@ export function TranscriptSpecimens({ brand }: { brand: string }) {
     <>
       {STREAM_CASES.map(([kind, message], index) => {
         const tone = chatErrorTone(message, kind)
+        const text = chatErrorCopy(brand, message, kind)
         return (
           <Specimen key={index} source={`${kind} — ${message}`} tone={tone}>
             <NoticeRow
               notice={{
                 id: `case-${index}`,
                 tone,
-                text: chatErrorCopy(brand, message, kind),
-                details: chatErrorDetail(message, kind) || undefined,
+                text,
+                details: chatErrorDetail(message, kind, text) || undefined,
               }}
               onContinue={null}
               onRetry={null}

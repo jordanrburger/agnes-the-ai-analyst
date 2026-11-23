@@ -21,6 +21,7 @@ import {
   isReadOnlyKind,
   RESTARTING_NOTICE_ID,
   restartedCopy,
+  STALE_PROBLEM_COPY,
 } from './errorCopy'
 import type {
   ApprovalCard,
@@ -264,11 +265,12 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
   if (reason === 'turn_failed') {
     const kind = textField(marker, 'error_kind')
     const message = textField(marker, 'error_message')
+    const text = chatErrorCopy(brand, message, kind)
     return {
       id,
       tone: chatErrorTone(message, kind),
-      text: chatErrorCopy(brand, message, kind),
-      details: chatErrorDetail(message, kind) || undefined,
+      text,
+      details: chatErrorDetail(message, kind, text) || undefined,
       retry: chatErrorRetryable(kind),
     }
   }
@@ -919,8 +921,8 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
         noticeItem({
           id: `notice-${frame.id ?? frame.seq ?? now}`,
           tone: 'info',
-          text: 'A problem was reported. Your saved messages are still available; try continuing here.',
-          details: chatErrorDetail(raw, kind) || undefined,
+          text: STALE_PROBLEM_COPY,
+          details: chatErrorDetail(raw, kind, STALE_PROBLEM_COPY) || undefined,
           retry: false,
         }),
         ...state.items.slice(index),
@@ -957,7 +959,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
-      details: chatErrorDetail(raw, kind) || undefined,
+      details: chatErrorDetail(raw, kind, text) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
