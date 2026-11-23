@@ -379,7 +379,7 @@ def _render(
         actions += (
             f'<p class="x-muted" style="margin:14px 0 0;font-size:12px;line-height:1.5;color:{_MUTED};">'
             f"Button not working? Paste this into your browser:<br>"
-            f'<a href="{url}" style="color:{_MUTED};word-break:break-all;">{url}</a></p>'
+            f'<a class="x-muted" href="{url}" style="color:{_MUTED};word-break:break-all;">{url}</a></p>'
         )
     elif validity_line:
         actions = f'<p class="x-muted" style="margin:12px 0 0;font-size:13px;color:{_MUTED};">{_esc(validity_line)}</p>'
@@ -572,9 +572,9 @@ def reset_email(email: str, link: str, ttl: timedelta, *, reset_by: str | None =
         heading = "Choose a new password"
         preheader = f"{who} sent you a link to choose a new password."
         intro = Text(
-            f"{who} sent a link to choose a new password for {email}. Your current password keeps working until you do.",
+            f"{who} sent a link to choose a new password for {email}. Nothing about how you sign in changes until you do.",
             f"{_strong(who)} sent a link to choose a new password for {_strong(email)}. "
-            "Your current password keeps working until you do.",
+            "Nothing about how you sign in changes until you do.",
         )
         why = f"An admin at {name} asked you to choose a new password. Questions? Ask {who}."
     else:
