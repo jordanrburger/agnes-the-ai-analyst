@@ -13,7 +13,7 @@ concurrency:
 jobs:
   upload:
     name: Archive the iPhone app and upload it to TestFlight
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: ios-testflight
     env:
@@ -59,7 +59,7 @@ jobs:
               ;;
           esac
 
-      - name: Select Xcode 26 or newer
+      - name: Select Xcode 27 or newer
         run: |
           set -euo pipefail
           xcode="$(python3 - <<'PY'
@@ -73,10 +73,10 @@ jobs:
               if not match:
                   continue
               version = tuple(int(part) for part in match.group(1).split("."))
-              if version[0] >= 26 and (best is None or version > best[0]):
+              if version[0] >= 27 and (best is None or version > best[0]):
                   best = (version, path)
           if best is None:
-              sys.exit("No Xcode 26 or newer is installed on this runner; Apple requires it for uploads")
+              sys.exit("No Xcode 27 or newer is installed on this runner; the app needs the iOS 27 SDK to fill the iPhone Duo screen")
           print(best[1])
           PY
           )"
@@ -85,14 +85,14 @@ jobs:
           version_line="$(xcodebuild -version | head -n 1)"
           xcodebuild -version
           major="$(printf '%s' "$version_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
-          if [ "$major" -lt 26 ]; then
-            echo "xcodebuild reports '$version_line'; Xcode 26 or newer is required" >&2
+          if [ "$major" -lt 27 ]; then
+            echo "xcodebuild reports '$version_line'; Xcode 27 or newer is required" >&2
             exit 1
           fi
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "iPhoneOS SDK $sdk"
-          if [ "${sdk%%.*}" -lt 26 ]; then
-            echo "The iOS 26 SDK or newer is required for uploads" >&2
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "The iOS 27 SDK or newer is required for uploads" >&2
             exit 1
           fi
 
