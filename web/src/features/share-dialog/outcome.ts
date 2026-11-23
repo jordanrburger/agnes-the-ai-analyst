@@ -171,7 +171,7 @@ export function savePreview({
   if (refused) return NOT_SAVEABLE
   return [left && !changes ? 'Nothing will be saved yet.' : text, left]
     .filter(Boolean)
-    .join(separator)
+    .join(changes ? separator : ' ')
 }
 
 export function leftOutOf(

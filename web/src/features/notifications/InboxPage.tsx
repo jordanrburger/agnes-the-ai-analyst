@@ -844,7 +844,7 @@ export function InboxPage({
           ) : (inboxNext || decidedOnlyHere(item)) &&
             tab === 'needs_you' &&
             inlineKind(item) === 'access' ? (
-            <div style={{ padding: '0 18px 6px' }}>
+            <div style={{ padding: '0 18px 6px 58px' }}>
               <RequestNotice api={api} item={item} />
             </div>
           ) : null
