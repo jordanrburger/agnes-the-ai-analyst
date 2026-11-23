@@ -78,10 +78,33 @@ export function jobSearchText(row: BuiltInJob): string[] {
   return [row.label, row.name, row.area, row.kind ?? '']
 }
 
-export function jobGroups(rows: BuiltInJob[]): IndexGroup<BuiltInJob>[] {
+export type ServiceOrder = 'name' | 'recent'
+
+export const SERVICE_ORDERS: readonly { value: ServiceOrder; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'recent', label: 'Most recent' },
+]
+
+function lastRun(row: BuiltInJob): number {
+  const at = row.last_run_at ?? row.last_result?.at
+  return at ? Date.parse(at) : 0
+}
+
+export function jobGroups(
+  rows: BuiltInJob[],
+  order: ServiceOrder = 'name',
+): IndexGroup<BuiltInJob>[] {
   const groups = new Map<string, BuiltInJob[]>()
   for (const row of rows) groups.set(row.area, [...(groups.get(row.area) ?? []), row])
-  return [...groups.entries()].map(([area, members]) => ({ key: area, label: area, rows: members }))
+  const compare =
+    order === 'recent'
+      ? (a: BuiltInJob, b: BuiltInJob) => lastRun(b) - lastRun(a)
+      : (a: BuiltInJob, b: BuiltInJob) => a.label.localeCompare(b.label)
+  return [...groups.entries()].map(([area, members]) => ({
+    key: area,
+    label: area,
+    rows: [...members].sort(compare),
+  }))
 }
 
 export function failureText(error: string | null | undefined): string {

@@ -10,9 +10,11 @@ import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
 import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
 import {
   MAINTENANCE,
+  SERVICE_ORDERS,
   jobFailed,
   jobGroups,
   jobSearchText,
+  type ServiceOrder,
 } from '../../features/workflows/builtInJobs'
 import { workflowState } from '../../features/workflows/present'
 import {
@@ -47,6 +49,7 @@ interface WorkflowsSearch {
   area?: string
   result?: string
   sort?: string
+  order?: 'recent'
 }
 
 function text(value: unknown): string | undefined {
@@ -63,6 +66,7 @@ function validateSearch(raw: Record<string, unknown>): WorkflowsSearch {
     ...(text(raw.area) && { area: text(raw.area) }),
     ...(text(raw.result) && { result: text(raw.result) }),
     ...(sort && ORDERINGS.some((o) => o.id === sort) && sort !== 'updated' && { sort }),
+    ...(raw.order === 'recent' && { order: 'recent' as const }),
   }
 }
 
@@ -125,7 +129,8 @@ function WorkflowsRoute() {
     () => workflows.data?.rows.filter((row) => !row.instance),
     [workflows.data],
   )
-  const ordering = ORDERINGS.find((o) => o.id === (search.sort ?? 'updated')) ?? ORDERINGS[0]!
+  const serviceOrder: ServiceOrder = search.order === 'recent' ? 'recent' : 'name'
+  const ordering = ORDERINGS.find((o) => o.id === (serviceOrder === 'recent' ? 'updated' : 'name'))!
   const serviceRows = useMemo(
     () =>
       workflows.data?.rows
@@ -136,8 +141,18 @@ function WorkflowsRoute() {
   const jobRows = jobs.data?.rows
   const [collapsed, setCollapsed] = useState<ReadonlySet<string> | null>(null)
   const [jobsFolded, setJobsFolded] = useState(true)
+  const [foldedWhileNarrowed, setFoldedWhileNarrowed] = useState<string | null>(null)
   const failedJobs = jobRows?.filter(jobFailed).length ?? 0
   const narrowed = Boolean(search.q || search.area || search.result || search.state)
+  const narrowing = JSON.stringify([search.q, search.area, search.result, search.state])
+  const jobsListed = jobs.data?.reported === true && (jobRows?.length ?? 0) > 0
+  const jobsSectionFolded = !jobsListed
+    ? false
+    : narrowed
+      ? foldedWhileNarrowed === narrowing
+      : jobsFolded
+  const foldJobs = (next: boolean) =>
+    narrowed ? setFoldedWhileNarrowed(next ? narrowing : null) : setJobsFolded(next)
   const maintenanceFailed = jobRows?.some((row) => row.area === MAINTENANCE && jobFailed(row))
   const shownCollapsed: ReadonlySet<string> = narrowed
     ? NONE_COLLAPSED
@@ -241,9 +256,9 @@ function WorkflowsRoute() {
           display: workflowsOn ? (
             <DisplayMenu
               ordering={{
-                items: ORDERINGS.map((o) => ({ value: o.id, label: o.label })),
-                value: search.sort ?? 'updated',
-                onChange: (next) => update({ sort: next === 'updated' ? undefined : next }),
+                items: SERVICE_ORDERS,
+                value: serviceOrder,
+                onChange: (next) => update({ order: next === 'recent' ? 'recent' : undefined }),
               }}
             />
           ) : undefined,
@@ -334,8 +349,8 @@ function WorkflowsRoute() {
             <IndexSection
               title="Built-in jobs"
               sectionId="built-in-jobs"
-              folded={narrowed ? false : jobsFolded}
-              onFoldedChange={setJobsFolded}
+              folded={jobsSectionFolded}
+              onFoldedChange={foldJobs}
               actions={
                 failedJobs > 0 ? (
                   <StatusMark tone="failed" label={`${failedJobs} failed`} />
@@ -352,7 +367,7 @@ function WorkflowsRoute() {
               body={{
                 columns: jobColumns,
                 rowKey: (row) => row.name,
-                groups: jobGroups,
+                groups: (rows) => jobGroups(rows, serviceOrder),
                 collapsed: shownCollapsed,
                 onCollapsedChange: setCollapsed,
                 messages: {
