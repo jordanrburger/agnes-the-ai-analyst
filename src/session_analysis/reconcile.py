@@ -33,10 +33,10 @@ from dataclasses import dataclass
 from src.session_analysis.deterministic import DeterministicFacets
 from src.session_analysis.record import STOPPED_RUN_TO_FAILURE, TERMINAL_ERROR_TYPES, ConversationRecord
 
-#: Turn count above which an engaged, non-frustrated conversation is read as
-#: a success even when the model would not commit to one.
 RECONCILE_VERSION = 1
 
+#: Turn count above which an engaged, non-frustrated conversation is read as
+#: a success even when the model would not commit to one.
 _LONG_ENGAGED_TURNS = 15
 _LONG_ENGAGED_MIN_CONFIDENCE = 0.5
 

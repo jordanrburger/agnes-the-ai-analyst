@@ -394,8 +394,7 @@ Two things invalidate the whole cache, not just one conversation:
 ### Verdict provenance
 
 Every write that sets a verdict — a fresh extraction (both corpora and the
-admin re-run), the late-feedback sweep and the correct-refusal pass — also
-stamps two columns, so a change in the success rate can be told apart from a
+admin re-run) and the late-feedback sweep — also stamps two columns, so a change in the success rate can be told apart from a
 change in the rules that produced it:
 
 - `reconcile_version` — `RECONCILE_VERSION` in
@@ -406,9 +405,10 @@ change in the rules that produced it:
 - `agnes_release` — the running package version (`app.version.APP_VERSION`,
   the same build-stamped version the image advertises).
 
-Both are stamped in `SessionFacetsPgRepository` on `upsert`,
-`update_reconciliation` and `mark_correct_refusal`, and travel with the verdict
-when `upsert` keeps a stored verdict. Rows written before the columns existed
+Both are stamped in `SessionFacetsPgRepository` on `upsert` and
+`update_reconciliation`, and travel with the verdict when `upsert` keeps a
+stored verdict. The correct-refusal pass (`mark_correct_refusal`) adds a label
+and leaves the verdict alone, so it leaves both columns as they are. Rows written before the columns existed
 (migration `0635`) hold NULL; they are not backfilled.
 
 ## Probe and test conversations

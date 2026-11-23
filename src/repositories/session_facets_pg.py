@@ -1307,7 +1307,7 @@ class SessionFacetsPgRepository:
                 table.c.success_signal_source == "llm_verdict",
                 _not_private(),
             )
-            .values(correct_refusal=value, **_verdict_provenance())
+            .values(correct_refusal=value)
         )
         with self._engine.begin() as conn:
             return conn.execute(stmt).rowcount > 0
