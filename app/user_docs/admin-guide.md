@@ -537,7 +537,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   `--no-mutating` or `--read-only` here, or on the source's page in
   [MCP sources](/admin/mcp-sources): the **Access** column of **Registered
   tools for this source** shows each passthrough tool as **Writes**,
-  **Read-only** (its server says so, and no admin confirmed it) or
+  **Read-only** (registered as read-only, usually from its server's own hint,
+  and not confirmed by an admin) or
   **Marked read-only**, and **Mark read-only** and
   **Remove read-only mark** in the tool's ⋯ menu set and take back your mark,
   with Undo in the confirmation. The read-only flag a tool gets when it is registered
@@ -731,9 +732,9 @@ their own sign-in. It is off until you do two things in
 
 A listed tool is used only while it is a tool in passthrough mode (called
 live, not materialized into tables), enabled, and recorded
-as read-only on its source's page in [MCP sources](/admin/mcp-sources)
-(**Mark read-only** in **Registered tools for this source**, or
-`agnes admin mcp tool update <tool_id> --read-only`), and only for an
+as not changing data (its **Access** on its source's page in
+[MCP sources](/admin/mcp-sources) is **Read-only** or **Marked read-only**, or
+set with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
 enabled source where each person signs in with their own account. A tool that can change data is
 refused even for admins. Reports that already use a tool stop showing its
 numbers the next time they are opened after you remove it from the list,

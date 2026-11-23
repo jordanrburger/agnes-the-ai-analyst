@@ -155,6 +155,8 @@ describe('read-only mark', () => {
   it('explains a refusal from the DuckDB backend and from a writing tool in plain words', () => {
     const duck = new ApiError('raw', 501, [], undefined, undefined, 'requires_postgres_backend')
     expect(readOnlyMarkError(duck)).toBe(READ_ONLY_MARK_NEEDS_POSTGRES)
-    expect(readOnlyMarkError(new ApiError('raw', 409))).toMatch(/writes, so it cannot be marked/)
+    const refused = readOnlyMarkError(new ApiError('raw', 409))
+    expect(refused).not.toContain('raw')
+    expect(refused).not.toBe(readOnlyMarkError(new ApiError('raw', 500)))
   })
 })

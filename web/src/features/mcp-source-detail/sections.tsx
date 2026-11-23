@@ -649,7 +649,7 @@ function readOnlyMarkItem(
     label: busy ? 'Saving…' : marked ? 'Mark read-only' : 'Remove read-only mark',
     description: marked
       ? 'Workflows may read with it, and it can run in chat without an approval card.'
-      : 'It asks for approval again, and workflows can no longer read with it.',
+      : 'Chat asks for approval again unless another grant allows the call, and workflows can no longer read with it.',
     disabled: ctx.tools.markingToolId !== null,
     disabledReason: busy ? 'Saving the read-only mark.' : 'Another tool is being saved.',
     onSelect: () => ctx.tools.onReadOnlyMark(tool, marked),

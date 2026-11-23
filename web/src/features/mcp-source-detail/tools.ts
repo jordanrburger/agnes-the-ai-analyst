@@ -231,7 +231,7 @@ export const TOOL_ACCESS_TEXT: Record<
   'server-read-only': {
     label: 'Read-only',
     title:
-      'Its own server says it only reads, and no admin confirmed it. It still asks for approval in chat, and workflows cannot read with it.',
+      'Registered as read-only, usually from its server’s own hint, but no admin confirmed it. Chat still asks for approval, and workflows cannot read with it.',
     color: null,
   },
   'admin-read-only': {

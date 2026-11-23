@@ -1547,7 +1547,7 @@ async def get_mcp_source(
     out["tools"] = [_serialize_tool(t) for t in tools]
     from src.repositories import use_pg
 
-    out["read_only_marks_stored"] = use_pg()
+    out["read_only_marks_stored"] = await run_in_threadpool(use_pg)
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
     if connect_error or connected:
         from app.api.mcp_oauth_connect import admin_connect_error_message
