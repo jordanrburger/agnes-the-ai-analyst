@@ -5,6 +5,7 @@ import { humanError } from '../../api/errorMessages'
 import { ListRow, ListSearch, Timestamp } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
+import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
@@ -72,13 +73,17 @@ export function ShareRequests({
       .decideAccessRequest(id, decision, decision === 'approve' && quickShare ? level : undefined)
       .then(
         (result) => {
-          toast.success(
-            result.status === 'resolved'
-              ? `${name} already had access, so nothing was changed`
-              : decision === 'approve'
-                ? `Approved. ${name} can open it as ${requestRoleLabel(result.granted_level ?? level)}`
-                : `Declined ${name}'s request`,
-          )
+          if (result === null) {
+            committed.current.delete(id)
+            toast.info(ACCESS_REQUEST_CLOSED)
+          } else
+            toast.success(
+              result.status === 'resolved'
+                ? `${name} already had access, so nothing was changed`
+                : decision === 'approve'
+                  ? `Approved. ${name} can open it as ${requestRoleLabel(result.granted_level ?? level)}`
+                  : `Declined ${name}'s request`,
+            )
           setHidden((current) => ({ ...current, [id]: true }))
           dropPhase(id)
           void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
@@ -90,7 +95,7 @@ export function ShareRequests({
         (error: unknown) => {
           committed.current.delete(id)
           dropPhase(id)
-          toast.error(`Could not answer ${name}. ${humanError(error)} Try again.`)
+          toast.error(`Could not answer ${name}. ${humanError(error)}`)
           void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
           finish(true)
         },

@@ -943,7 +943,8 @@ request email: **Share as Reader**, **Decline**, and the **Commenter** and
 **Editor** links under them each open the request in {{ brand }} with that choice
 made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
-request was already answered, the page says how. If you change the artifact's sharing so the
+request closes while you are answering it, {{ brand }} refreshes its status
+and removes the decision buttons. If the live-data account cannot serve the requester, Share explains which access needs to change. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
 to everyone or making it public counts too: a request email you received
 earlier then opens a page saying the person already had access. Admins see and can

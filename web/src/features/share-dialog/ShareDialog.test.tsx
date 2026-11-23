@@ -26,6 +26,7 @@ const GROUPS = [
 
 let calls: { method: string; path: string; body: unknown }[]
 let settingsCalls: unknown[]
+let settingsResponse: () => Response
 let readyResponse: () => Response
 let sharedWith: string[]
 let declined: unknown[]
@@ -37,6 +38,7 @@ let anaLevel: string
 beforeEach(() => {
   calls = []
   settingsCalls = []
+  settingsResponse = () => json({ id: 'a3' })
   readyResponse = () => json({ id: 'a3', status: 'ready' })
   sharedWith = []
   declined = []
@@ -63,7 +65,7 @@ beforeEach(() => {
     }
     if (req.method === 'PATCH' && pathname === '/api/artifacts/a3') {
       settingsCalls.push(await req.json())
-      return json({ id: 'a3' })
+      return settingsResponse()
     }
     if (req.method === 'GET' && pathname === '/api/sharing/agent/a3')
       return json({ resource_type: 'agent', resource_id: 'a3', group_ids: sharedWith, declined })
@@ -222,17 +224,35 @@ describe('artifact sharing panels', () => {
     expect(settingsCalls).toHaveLength(0)
   })
 
-  it('keeps link changes unsaved when the people save fails', async () => {
-    shareResponse = () => json({ detail: 'boom' }, 500)
+  it('explains the live-data audience refusal and leaves link changes unsaved', async () => {
+    const message = 'This share would reach people outside the live-data account’s audience.'
+    const hint = 'Remove Finance or ask an admin to widen the service account’s audience.'
+    shareResponse = () => json({ detail: { error: 'audience_exceeded', message, hint } }, 409)
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(await dialog.findByRole('combobox', { name: 'Add people or groups' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     await chooseAccess(dialog, /^Everyone$/)
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls).toHaveLength(1))
-    expect(await dialog.findByRole('alert')).toBeInTheDocument()
+    const alert = await dialog.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(alert).toHaveTextContent(hint)
     expect(settingsCalls).toHaveLength(0)
+  })
+
+  it('keeps General access editable and surfaces the recovery hint when the account cannot cover Everyone', async () => {
+    const hint = 'Choose the Operations group or contact its data admin.'
+    settingsResponse = () => json({ detail: { error: 'audience_exceeded', hint } }, 409)
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await chooseAccess(dialog, /^Everyone$/)
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(settingsCalls).toHaveLength(1))
+    expect(await dialog.findByText(hint, { exact: false })).toBeVisible()
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
   it('keeps its own save for comment rules when the viewer can edit rules but not share', async () => {

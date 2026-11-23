@@ -1,4 +1,4 @@
-import { statusMessage } from '../../api/errorMessages'
+import { audienceExceededMessage, statusMessage } from '../../api/errorMessages'
 import { SHARING_PENDING, SHARING_PENDING_HELP } from '../../patterns/sharing'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { endErrorMessage } from '../artifact-detail/accessEnds'
@@ -705,11 +705,13 @@ export function sharingSaveError(status: number, detail: unknown, agent: boolean
 
 function peopleSaveError(detail: unknown): string | null {
   if (!detail || typeof detail !== 'object') return null
-  const { error, email, message } = detail as {
+  const { error, email, message, hint } = detail as {
     error?: unknown
     email?: unknown
     message?: unknown
+    hint?: unknown
   }
+  if (error === 'audience_exceeded') return audienceExceededMessage({ message, hint })
   if (typeof error === 'string' && END_ERRORS.includes(error)) return endErrorMessage(error)
   if (error === 'service_app_share_admin_only')
     return typeof message === 'string' && message
