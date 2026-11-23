@@ -1,0 +1,2 @@
+### Changed
+- **`better_search` now ranks by meaning on any instance, with no model server.** With `search.embeddings.url` and `.model` empty, artifact search and Nearby artifacts use the embedding model built into the image (`bge-small-en-v1.5`, 384 dimensions, English only, CPU, no re-ranking). Setting both keeps today's endpoint (for example `BAAI/bge-m3` on a GPU) and indexes artifacts again, because the model fingerprint changes. Docs: `docs/CONFIGURATION.md`, `docs/artifacts.md`.

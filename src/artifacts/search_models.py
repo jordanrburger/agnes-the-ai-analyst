@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 SECTION = "search"
 SECRET_NAME = "search/api_key"
+BUILTIN = "builtin"
 PROMPT_TEMPLATES = ("none", "qwen3")
 NEARBY_MIN_SCORE_DEFAULT = 0.65
 TEMPLATE_MIN_ARTIFACTS_DEFAULT = 10
@@ -256,8 +257,13 @@ class EmbeddingsConfig:
     revision: str = ""
 
     @property
+    def builtin(self) -> bool:
+        return not self.url
+
+    @property
     def fingerprint(self) -> str:
-        return "|".join((self.model, str(self.dimensions), normalized_url(self.url), self.revision))
+        where = normalized_url(self.url) if self.url else BUILTIN
+        return "|".join((self.model, str(self.dimensions), where, self.revision))
 
 
 def normalized_url(url: str) -> str:
@@ -295,8 +301,24 @@ def _positive_int(default: int, *keys: str) -> int:
     return value if value > 0 else default
 
 
+def _builtin_config() -> EmbeddingsConfig | None:
+    from src.ingest.embeddings import EMBED_DIM, embedding_extra_installed, embedding_model_name
+
+    if not embedding_extra_installed():
+        return None
+    return EmbeddingsConfig(
+        url="",
+        model=embedding_model_name(),
+        dimensions=EMBED_DIM,
+        timeout_ms=_positive_int(300, "embeddings", "timeout_ms"),
+        batch=_positive_int(32, "embeddings", "batch"),
+    )
+
+
 def embeddings_config() -> EmbeddingsConfig | None:
     url, model = _text("embeddings", "url"), _text("embeddings", "model")
+    if not url and not model:
+        return _builtin_config()
     if not url or not model:
         return None
     return EmbeddingsConfig(
@@ -479,6 +501,15 @@ def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[fl
     return vectors
 
 
+def _builtin_payload(texts: list[str]) -> dict[str, Any]:
+    from src.ingest.embeddings import embed_texts
+
+    vectors = embed_texts(texts)
+    if vectors is None:
+        raise SearchModelError("the built-in embedding model is unavailable")
+    return {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)]}
+
+
 def embed(
     config: EmbeddingsConfig, texts: list[str], *, timeout_s: float | None = None, deadline: float | None = None
 ) -> list[list[float]]:
@@ -486,10 +517,13 @@ def embed(
     budget = config.timeout_ms / 1000 if timeout_s is None else timeout_s
     for start in range(0, len(texts), config.batch):
         batch = texts[start : start + config.batch]
-        end = time.monotonic() + budget
-        payload = _post(
-            config.url, {"model": config.model, "input": batch}, end if deadline is None else min(end, deadline)
-        )
+        if config.builtin:
+            payload = _builtin_payload(batch)
+        else:
+            end = time.monotonic() + budget
+            payload = _post(
+                config.url, {"model": config.model, "input": batch}, end if deadline is None else min(end, deadline)
+            )
         out.extend(_vectors(config, payload, len(batch)))
     return out
 
@@ -512,8 +546,32 @@ class PendingEmbedding:
         return self._call.elapsed_ms
 
 
+def _start_builtin(text: str, deadline: float) -> PendingCall:
+    if deadline - time.monotonic() <= 0:
+        raise SearchModelSkipped("search deadline exhausted")
+    if not _SLOTS.acquire(blocking=False):
+        raise SearchModelSkipped("every search model slot is busy")
+    call = _Call()
+
+    def run() -> dict[str, Any]:
+        try:
+            return _builtin_payload([text])
+        finally:
+            call.finished_at = time.monotonic()
+            _SLOTS.release()
+
+    try:
+        future = _CALLS.submit(run)
+    except BaseException:
+        _SLOTS.release()
+        raise
+    return PendingCall(future, call)
+
+
 def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) -> PendingEmbedding:
     end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
+    if config.builtin:
+        return PendingEmbedding(config, _start_builtin(text, end), end)
     return PendingEmbedding(config, _start(config.url, {"model": config.model, "input": [text]}, end), end)
 
 
