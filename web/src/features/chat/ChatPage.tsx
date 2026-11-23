@@ -1473,7 +1473,7 @@ export const ChatPage = ({
       ]
     : pageMenu
   const menu =
-    contentLoading || titlePending || !chatId
+    contentLoading || titlePending
       ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
       : menuItems
 
