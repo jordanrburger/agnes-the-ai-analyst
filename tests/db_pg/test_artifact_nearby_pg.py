@@ -138,7 +138,7 @@ def test_template_detection_asks_for_more_neighbours_until_it_can_decide():
 
 
 def test_every_source_section_widens_when_its_neighbours_name_too_few_artifacts():
-    from src.artifacts.nearby import NEIGHBOURS_WANTED, POOL_SIZE, widened_sections
+    from src.artifacts.nearby import NEIGHBOURS_WANTED, POOL_SIZE, WIDEN_BELOW_CANDIDATES, widened_sections
 
     def rows(i: int, artifacts: int, per_artifact: int) -> list[dict]:
         return [
@@ -154,6 +154,8 @@ def test_every_source_section_widens_when_its_neighbours_name_too_few_artifacts(
     spread = rows(0, POOL_SIZE, 1) + rows(1, 1, NEIGHBOURS_WANTED) + rows(2, 2, 2)
     assert widened_sections(spread, [0, 1, 2], False, full, 100) == [2]
     assert widened_sections(rows(0, POOL_SIZE, 1), [0], False, full, 100) == []
+    enough = rows(0, WIDEN_BELOW_CANDIDATES, 1) + rows(1, 1, 5)
+    assert widened_sections(enough, [0, 1], False, {0: 100, 1: 100}, 100) == [1]
     exhausted = [row for i in range(32) for row in rows(i, 20, 1)]
     assert widened_sections(exhausted, list(range(32)), False, {i: 20 for i in range(32)}, 100) == []
 

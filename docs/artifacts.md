@@ -2611,7 +2611,7 @@ restricted agent and shared-session scope included, Admin rights never widening 
 head version and Page version, the current model fingerprint and non-trashed artifacts and
 Pages. Only a source section whose first list came back full (100 rows before the access
 and freshness checks) can be asked again, once, with 400; a shorter list means nothing more
-exists for it. When all accepted neighbours together come from fewer than 60 distinct
+exists for it. When all accepted neighbours together come from fewer than 20 distinct
 candidates (artifacts, or `(artifact, Page)` pairs at the Page level), every such section is
 asked again, because a long source's lists can all point at the same few documents;
 otherwise only those left with fewer than 20 accepted neighbours are. There is no full

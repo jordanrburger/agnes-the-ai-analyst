@@ -25,6 +25,7 @@ NEIGHBOURS_WANTED = 20
 ANN_FIRST = 100
 ANN_WIDE = 400
 POOL_SIZE = 60
+WIDEN_BELOW_CANDIDATES = 20
 MAX_PAIRS = 3
 SECTIONS_PER_ARTIFACT = 2
 SNIPPET_CHARS = 240
@@ -359,7 +360,7 @@ def widened_sections(
     if not full:
         return []
     pool, accepted, _ = _pool(rows, page_level)
-    if len(pool) < POOL_SIZE:
+    if len(pool) < WIDEN_BELOW_CANDIDATES:
         return full
     return [i for i in full if accepted.get(i, 0) < NEIGHBOURS_WANTED]
 
