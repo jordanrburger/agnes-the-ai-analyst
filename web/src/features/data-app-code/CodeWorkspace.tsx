@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { AskContext } from '../../patterns/askContext'
 import { ChangesView } from './ChangesView'
-import { CodeView, FIXED_HEIGHT, FRAME } from './CodeView'
+import { CHROME, CodeView, FIXED_HEIGHT, FRAME } from './CodeView'
 import { DraftSwitcher } from './DraftSwitcher'
 import { ConflictPanel, type AskAgnes } from './ConflictPanel'
 import { CloneButton } from './TreeMenus'
@@ -22,10 +22,13 @@ export function CodeFramed({
   return (
     <div
       className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden"
-      style={fixed ? { ...FRAME, ...FIXED_HEIGHT } : FRAME}
+      style={{ ...FRAME, boxShadow: 'var(--ds-shadow-md)', ...(fixed ? FIXED_HEIGHT : {}) }}
     >
       {bar ? (
-        <div className="tw:flex tw:shrink-0 tw:flex-wrap tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
+        <div
+          className="tw:flex tw:shrink-0 tw:flex-wrap tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2"
+          style={CHROME}
+        >
           {bar}
         </div>
       ) : null}
@@ -73,7 +76,7 @@ export function CodeWorkspace({
       <DraftSwitcher session={session} />
       {switcher}
       <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        {session.viewing.kind === 'mine' ? <CloneButton session={session} /> : null}
+        <CloneButton session={session} />
         {actions}
       </div>
     </>

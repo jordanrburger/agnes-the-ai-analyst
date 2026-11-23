@@ -70,8 +70,7 @@ export function useCodePage({
       crumbs: [{ label: app.name, href: appCodeHref(app.slug, '') }],
       title: 'Code',
       marks: session.isDraft && changed > 0 ? <StatusMark tone="unpublished" /> : undefined,
-      secondaryAction:
-        session.viewing.kind === 'mine' ? <CloneButton session={session} /> : undefined,
+      secondaryAction: <CloneButton session={session} />,
       tools: <FullScreenLink slug={app.slug} path={session.openPath} exit />,
       primaryAction: (
         <PublishControl

@@ -15,8 +15,11 @@ export const FIXED_HEIGHT: CSSProperties = { height: 'min(72vh, 760px)', minHeig
 
 export const FRAME: CSSProperties = {
   borderRadius: 'var(--ds-radius-card)',
-  background: 'var(--ds-surface-sunken)',
+  background: 'var(--ds-surface)',
+  border: '1px solid var(--ds-border-strong)',
 }
+
+export const CHROME: CSSProperties = { background: 'var(--ds-surface-sunken)' }
 
 function blockingState(session: CodeSession): ReactNode {
   if (session.gone)
@@ -120,6 +123,7 @@ function CodeFrame({
         {!narrow || showFiles ? (
           <div
             className={`tw:min-h-0 tw:shrink-0 tw:overflow-y-auto tw:p-2${narrow ? ' tw:w-full' : ' tw:w-60 tw:border-r tw:border-border'}`}
+            style={CHROME}
           >
             <CodeTree session={session} onOpened={() => setFilesOpen(false)} />
           </div>

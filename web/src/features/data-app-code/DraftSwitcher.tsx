@@ -64,7 +64,6 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
         ]
       : []),
   ]
-  if (items.length < 2) return null
   const current =
     viewing.kind === 'mine'
       ? `${mineLabel}`
@@ -73,6 +72,7 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
         : viewing.kind === 'live'
           ? 'Live · read-only'
           : 'Main · read-only'
+  if (items.length < 2) return <span className="tw:px-1 tw:text-sm tw:font-medium">{current}</span>
   return (
     <OverflowMenu
       label="Switch between drafts"
