@@ -1,22 +1,41 @@
-# Set up better search on an instance
+# Set up search models on an instance
 
-Better search ranks artifacts by meaning. It needs the `better_search` switch on
-and an embedding model server the instance can call. Nothing here needs a code
-change or a restart: every setting is read on every call. The knobs are listed in
+An instance embeds text with one model at a time. That model serves artifact
+search and document collections. It is either the model built into the image, or a
+model server the instance calls. Notes in the knowledge repository, corporate
+memory and session analysis always use the built-in model in the process, so
+their text never leaves the instance. Nothing here needs a code change or a restart: every setting
+is read on every call. The knobs are listed in
 [`CONFIGURATION.md`](../CONFIGURATION.md) under *Artifact search*.
 
-## What the instance needs
+An agent can run these steps with the `agnes-search-setup` skill.
+
+## Pick a variant
+
+| Variant | Text leaves the instance? | Set |
+|---|---|---|
+| Built-in `bge-m3` (default) | No | Nothing. On a CPU it embeds about 0.6 chunks per second (a 900 character chunk, measured on one machine), and each process that embeds holds about 2.3 GB of memory |
+| Built-in `bge-small` (legacy) | No | `search.embeddings.builtin_model: bge-small`. English only, 384 numbers per text, 15 times faster on a CPU. For an instance that already holds a large embedded collection and must not embed it again |
+| Our GPU, through the model gateway | Yes, to the gateway host | `search.embeddings.url`, `.model`, `.dimensions`, the reranker, the key and the allowlist entry |
+| The customer's own server (vLLM, text-embeddings-inference, another server with the OpenAI embeddings shape) | Only to that server | The same keys as above |
+| A vendor API | Yes, to the vendor | The same keys. Not verified yet; the vendor must answer the OpenAI embeddings shape |
+
+An endpoint serves artifact search and collections at once. There is no separate
+setting for collections.
+
+## What an endpoint needs
 
 | Part | Where it is set | Notes |
 |---|---|---|
 | Model server host on the allowlist | `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, written by the `llm_base_url_host_allowlist` input of the `customer-instance` module | `host:port`. Whoever runs the server sets it, never an admin in the UI. Checked on save and before every call |
-| Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply` |
+| Embeddings address, model, dimensions | `search.embeddings.*` | Editable in `/admin/server-config` (Integrations → Artifact search) or with `agnes admin config apply`. Both url and model: with only one, search uses words only |
 | Optional re-ranking model | `search.reranker.*` | Without it, results are ranked by embeddings and words only |
 | API key of the model server | Vault row `search/api_key` | `agnes admin search-key set --value-stdin`, never part of a config file |
-| The switch | `features.better_search` | Off until the steps below pass |
+| The artifact switch | `features.better_search` | Gates artifact indexing and search only. Collections use the model as soon as it is set |
 
-The `vector` extension is optional. Without it, the section vectors are kept as
-arrays and each app process ranks them in memory, up to `search.memory_max_sections`.
+The `vector` extension is optional. Without it, the artifact section vectors are
+kept as arrays and each app process ranks them in memory, up to
+`search.memory_max_sections`. Collection vectors are plain arrays in every case.
 
 ## Steps
 
@@ -38,23 +57,36 @@ arrays and each app process ranks them in memory, up to `search.memory_max_secti
    `agnes admin config apply search.yaml --dry-run` shows the change, and the same
    command without `--dry-run` saves it. The address must answer the OpenAI shape
    (`POST {model, input: [str]}` answers `data[].embedding`).
-4. Turn on `better_search` in `/admin/server-config`, or with
+4. Check what the server can reach: `agnes admin search-models check`. It calls the
+   embedding model and the re-ranker once, and says `ok`, `slow`, `failed` with the
+   reason, or `off`. It exits 1 unless the models are ready.
+5. Estimate the work before you keep the model: `agnes admin search-models check
+   --throughput` times eight full-size chunks through the model in use and prints
+   how many collection chunks still need a vector, the chunks per second and the
+   hours the rest would take.
+6. For artifact search, turn on `better_search` in `/admin/server-config`, or with
    `features: {better_search: true}` in the same file.
-5. Check: `agnes artifact list "a phrase from one artifact" --json --envelope` carries
+7. Check: `agnes artifact list "a phrase from one artifact" --json --envelope` carries
    `"search_mode": "semantic"`. `degraded` means the models could not be reached and
    the search fell back to words; the log line of the call names the reason.
 
-Artifacts are indexed in the background, so a search finds meaning matches for an
-artifact only after its sections are indexed. `agnes artifact nearby <id>` answers
-`pending` until then.
+Artifacts and collection chunks are embedded in the background. A text matches by
+words only until its vector exists. `agnes artifact nearby <id>` answers `pending`
+until the artifact's sections are indexed.
 
 ## Changing the model later
 
-Changing the model, its address, its revision or its dimensions re-indexes every
-artifact on the instance. Plan it for a quiet hour and run the evaluation again
-before keeping the new model.
+Changing the model, its address, its revision, its dimensions or `builtin_model`
+embeds every stored text again. A collection chunk whose vector has another length
+matches by words only until the background job replaces it; the job stops for
+nothing but a missing model, and an endpoint that does not answer leaves the rest
+for the next run. Run `agnes admin search-models check --throughput` first. An
+instance with millions of chunks needs a model server on a GPU, or stays on the
+model it has. Run the evaluation again before keeping the new model.
 
 ## Turning it off
 
-Turn the switch off. Search goes back to matching words and the index stays
-unused. Clearing `search.embeddings.url` has the same effect while the switch is on.
+Artifact search: turn the switch off. Search goes back to matching words and the
+index stays unused. Everything else: empty `search.embeddings.url` and `.model` to
+use the built-in model again, which embeds the stored texts again, or set
+`builtin_model: bge-small` for the lighter model.
