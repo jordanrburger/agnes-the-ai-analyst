@@ -79,12 +79,15 @@ def _head_summary(artifact: dict) -> str | None:
 
 def _as_recipient_sees(artifact: dict, user: dict) -> dict:
     from app.artifacts.access import effective_level
-    from app.auth.elevation import admin_reach
+    from app.auth.elevation import admin_reach, run_unnarrowed
     from src.artifacts.code_review import as_seen_at
 
-    try:
+    def seen() -> dict:
         viewer = {**user, "is_admin": admin_reach(user)}
         return as_seen_at(artifact, effective_level(viewer, artifact))
+
+    try:
+        return run_unnarrowed(seen)
     except Exception:
         logger.warning("share-notify: could not resolve the version %s sees", user.get("id"), exc_info=True)
         return artifact
