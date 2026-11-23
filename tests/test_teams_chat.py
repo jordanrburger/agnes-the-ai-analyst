@@ -374,9 +374,16 @@ def test_sink_nudges_to_the_web_only_when_unattended(outbox):
         channel = sink_mod.TeamsSinkBridge(service_url=SERVICE_URL, conversation_id="19:c@thread.v2", chat_id="c2")
         await channel.send_json({"type": "confirmation_required"})
         await channel.close()
+        refused = sink_mod.TeamsSinkBridge(
+            service_url=SERVICE_URL, conversation_id="a:1", chat_id="c3", web_base="https://agnes.example.com"
+        )
+        for _ in range(2):
+            await refused.send_json({"type": "error", "kind": "session_plugins_unverifiable", "actions": ["retry"]})
+        await refused.close()
 
     asyncio.run(run())
-    assert len(outbox.sent) == 8
+    assert len(outbox.sent) == 10
+    assert all("https://agnes.example.com/chat?session=c3" in line for line in outbox.sent[8:])
     assert "https://agnes.example.com/chat?session=c1" in outbox.sent[0]
     assert outbox.sent[1] == "(approval closed)"
     assert "rm -rf \\*\\_tmp" in outbox.sent[2] and outbox.sent[3] == "(denied)"
