@@ -12,6 +12,7 @@ PROFILE = "agnes-computer"
 PROXY_VARIABLES = frozenset({"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"})
 RESERVED_LABELS = frozenset({"uid"})
 LABEL_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+BRAND_MAX = 48
 
 
 class Share(BaseModel):
@@ -31,6 +32,12 @@ class ComputerSpec(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     shares: list[Share] = Field(default_factory=list)
     labels: dict[str, str] = Field(default_factory=dict)
+    brand: str = ""
+
+    @field_validator("brand")
+    @classmethod
+    def _brand_one_line(cls, value: str) -> str:
+        return "".join(char for char in value if char.isprintable()).strip()[:BRAND_MAX]
 
     @field_validator("env")
     @classmethod
@@ -65,16 +72,24 @@ def home_volume(name: str) -> str:
 def _user_data(spec: ComputerSpec) -> str:
     lines = [f"COMPUTER_ACCESS_TOKEN={spec.access_token}", f"COMPUTER_UID={spec.uid}"]
     lines += [f"{key}={value}" for key, value in sorted(spec.env.items())]
-    document = {
-        "write_files": [
+    files = [
+        {
+            "path": "/etc/agnes-computer/env",
+            "permissions": "0600",
+            "owner": "root:root",
+            "content": "\n".join(lines) + "\n",
+        }
+    ]
+    if spec.brand:
+        files.append(
             {
-                "path": "/etc/agnes-computer/env",
-                "permissions": "0600",
+                "path": "/etc/agnes-computer/brand",
+                "permissions": "0644",
                 "owner": "root:root",
-                "content": "\n".join(lines) + "\n",
+                "content": spec.brand + "\n",
             }
-        ]
-    }
+        )
+    document = {"write_files": files}
     return "#cloud-config\n" + json.dumps(document)
 
 
