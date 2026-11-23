@@ -1360,16 +1360,10 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
-def get_data_app_in_agnes_view_enabled() -> bool:
+def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("data_app_in_agnes_view"))
-
-
-def get_app_nav_pins_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("app_nav_pins")) and get_data_app_in_agnes_view_enabled()
+    return bool(switch_value("agent_data_app_access"))
 
 
 def get_unsaved_changes_guard_enabled() -> bool:

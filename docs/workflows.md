@@ -249,7 +249,8 @@ calls it; the closed registry above stays for the named contracts, and these two
   references. The author declares the class: `tool.read` or `tool.write`.
 - **Read or write.** A tool is a read only when an admin marked it read-only in the connection's tool registry:
   `PUT /api/admin/mcp-tools/{id}` with `mutating: false` or `admin_read_only: true`
-  (`agnes admin mcp tool update <tool_id> --no-mutating` or `--read-only`) records `tool_registry.admin_read_only`,
+  (`agnes admin mcp tool update <tool_id> --no-mutating` or `--read-only`, or **Mark read-only** in the tool's ⋯ menu in
+  the source's **Registered tools for this source** in the admin UI) records `tool_registry.admin_read_only`,
   and the tool must still be `mutating` false. `admin_read_only: false` (`--no-read-only`) takes the mark back and
   leaves the tool non-mutating; a workflow activated while the tool was marked then stops with `tool_changed` until the tool is marked again. `readOnlyHint` from the
   server is not trusted, and neither is the `mutating` false that registration copies from it. `tool.read` on any

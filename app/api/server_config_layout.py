@@ -3888,25 +3888,8 @@ FIELDS: dict[str, _Field] = {
         "group": "Hosted apps",
         "tier": "advanced",
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
-        "MCP, under the app's data identity. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_in_agnes_view": {
-        "label": "Open apps inside Agnes",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Shows a hosted app inside Agnes with an Ask Agnes bar, so people open it from the app menu "
-        "without leaving the page. Off by default.",
-        "control": "toggle",
-    },
-    "features.app_nav_pins": {
-        "label": "Pin apps to the menu",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets people pin an app, or one page of an app, to the left menu. Needs apps opened inside "
-        "Agnes. Off by default.",
+        "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
+        "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
     "features.data_app_trash_enabled": {
@@ -5499,7 +5482,8 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
+        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
+        "Registered tools for this source, Mark read-only) runs without an "
         "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
         "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
         "Off by default.",
@@ -6857,6 +6841,34 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Longest a search ranked by meaning may take. Past it the search answers with word matching only.",
         "unit": "milliseconds",
+        "control": "number",
+    },
+    "search.nearby_min_score": {
+        "label": "Nearby artifacts minimum score",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lowest score, from 0 to 1, a Nearby artifacts result needs to be shown. Higher shows fewer, "
+        "closer results.",
+        "control": "number",
+    },
+    "search.nearby_template_similarity": {
+        "label": "Template similarity",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How similar, from 0.8 to 0.99, two sections must be to count as copies of the same template "
+        "text. Lower catches more templates.",
+        "control": "number",
+    },
+    "search.nearby_template_min_artifacts": {
+        "label": "Template copies",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A section with a near-identical copy in at least this many other artifacts counts as template "
+        "text, which Nearby artifacts ignores. From 2 to 2000.",
+        "unit": "artifacts",
         "control": "number",
     },
     "search.memory_max_sections": {

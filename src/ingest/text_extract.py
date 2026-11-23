@@ -38,7 +38,7 @@ from src.ingest.convert import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ExtractResult", "UnsupportedDocument", "docling_capability", "extract_text"]
+__all__ = ["ExtractResult", "UnsupportedDocument", "docling_capability", "extract_text", "extract_text_content"]
 
 # Plain-text formats handled by a direct read (no dependency).
 _PLAIN_EXTS = {"txt", "md", "markdown", "rtf", "text", "log"}
@@ -635,6 +635,15 @@ def _try_pdf(path: str) -> str | None:
             f"this '.pdf' could not be parsed ({type(exc).__name__}). The file was stored; the PDF "
             "itself is damaged or encrypted, and no extra or image variant changes this."
         ) from exc
+
+
+def extract_text_content(text: str, file_type: str | None, name: str = "", *, image_count: int = 0) -> ExtractResult:
+    ext = _ext_of(name, file_type)
+    if ext in _PLAIN_EXTS or ext == "":
+        return ExtractResult(full_text=text, image_count=image_count)
+    if ext in _HTML_EXTS:
+        return ExtractResult(full_text=_strip_html(text), image_count=image_count)
+    raise UnsupportedDocument(f"no in-memory text extractor for '.{ext}'")
 
 
 def extract_text(path: str, file_type: str | None = None) -> ExtractResult:

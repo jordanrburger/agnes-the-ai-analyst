@@ -10,10 +10,7 @@ struct AuthSession: Codable, Equatable, Sendable {
 
   var originURL: URL? { URL(string: origin) }
 
-  var displayHost: String {
-    guard let url = originURL, let host = url.host else { return origin }
-    return url.port.map { "\(host):\($0)" } ?? host
-  }
+  var displayHost: String { ServerDisplay.host(origin) }
 }
 
 struct Account: Codable, Equatable, Sendable, Identifiable {
