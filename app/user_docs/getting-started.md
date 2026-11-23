@@ -57,7 +57,7 @@ actually do the thing — you do not need to tick boxes by hand:
 |---|---|
 | Ask your first question | Start a conversation in [chat](/chat). |
 | Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
-| Take {{ brand }} to your tools | Connect an AI tool you already use — see **Set up your tools** on [Home](/home#connect). |
+| Take {{ brand }} to your tools | Connect an AI tool you already use — see [Use {{ brand }} in your AI tool](/connect). |
 
 The row disappears once every step is done, so many people never see it after
 their first days. **Hide getting started** inside the checklist puts it away
@@ -197,7 +197,7 @@ are typing):
 - **How {{ brand }} works** and [Documentation](/documentation) — this
   getting-started guide and the rest of the user guide.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
-  you already use, in **Set up your tools** on [Home](/home#connect).
+  you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
   **News** if your instance has news turned on. When your instance has
   [Agnes features](/features) turned on, Help also

@@ -20,6 +20,11 @@ from urllib.parse import urlsplit
 SECTION = "search"
 SECRET_NAME = "search/api_key"
 PROMPT_TEMPLATES = ("none", "qwen3")
+NEARBY_MIN_SCORE_DEFAULT = 0.65
+TEMPLATE_MIN_ARTIFACTS_DEFAULT = 10
+TEMPLATE_MIN_ARTIFACTS_MAX = 2000
+TEMPLATE_SIMILARITY_DEFAULT = 0.9
+TEMPLATE_SIMILARITY_RANGE = (0.8, 0.99)
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 MODEL_CALL_SLOTS = 8
@@ -321,6 +326,31 @@ def reranker_config() -> RerankerConfig | None:
 
 def deadline_ms() -> int:
     return _positive_int(1500, "deadline_ms")
+
+
+def nearby_min_score() -> float:
+    try:
+        value = float(_value("nearby_min_score"))
+    except (TypeError, ValueError):
+        return NEARBY_MIN_SCORE_DEFAULT
+    return value if 0.0 <= value <= 1.0 else NEARBY_MIN_SCORE_DEFAULT
+
+
+def nearby_template_min_artifacts() -> int:
+    try:
+        value = int(_value("nearby_template_min_artifacts"))
+    except (TypeError, ValueError):
+        return TEMPLATE_MIN_ARTIFACTS_DEFAULT
+    return value if 2 <= value <= TEMPLATE_MIN_ARTIFACTS_MAX else TEMPLATE_MIN_ARTIFACTS_DEFAULT
+
+
+def nearby_template_similarity() -> float:
+    try:
+        value = float(_value("nearby_template_similarity"))
+    except (TypeError, ValueError):
+        return TEMPLATE_SIMILARITY_DEFAULT
+    low, high = TEMPLATE_SIMILARITY_RANGE
+    return value if low <= value <= high else TEMPLATE_SIMILARITY_DEFAULT
 
 
 def memory_max_sections() -> int:

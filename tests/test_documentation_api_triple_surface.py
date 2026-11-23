@@ -474,6 +474,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (GET) and enqueue (POST); `/api/jobs/{job_id}` is the detail view.
     "/api/jobs": ("admin jobs list", "admin_jobs_list"),
     "/api/jobs/{job_id}": ("admin jobs show", "admin_job_get"),
+    "/api/admin/scheduler/jobs": ("admin jobs scheduled", "admin_scheduled_jobs"),
     # DuckLake analytics-backend migration (wave-2G Task 6).
     "/api/admin/analytics/migrate": ("admin analytics migrate", "admin_analytics_migrate"),
     # Knowledge-artifact packaging (K3, #798). TCRD-296 synthesis C.15
@@ -706,6 +707,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
     "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/nearby": ("artifact nearby", "artifact_nearby"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
     "/api/artifacts/{artifact_id}/space-index": ("artifact space index", "artifact_space_index"),
@@ -1766,6 +1768,11 @@ _EXEMPT: dict[str, str] = {
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
         "agent run never holds; the admin tools are `admin_directory_import_plan` and `admin_directory_import_apply`"
+    ),
+    "/api/directory/sources/{source}/absences": (
+        "Absences import job route — CLI-reachable via `agnes directory import-absences`, deliberately never "
+        "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
+        "agent run never holds; the admin tool is `admin_directory_absences_import`"
     ),
     "/api/admin/artifact-guests/challenge-key/rotate": (
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "

@@ -1496,7 +1496,14 @@ manager answers such a request `allow` without a card when its name maps to
 exactly one enabled tool of an enabled source whose registry row has
 `mutating = false` and `admin_read_only = true` — the row an admin set
 read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
-workflows use (`marked_read_only`). A row registered read-only from the
+workflows use (`marked_read_only`). The admin sets the mark with
+`admin_read_only: true` or `mutating: false` and takes it back with
+`admin_read_only: false`, which leaves the tool non-mutating
+(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`, or
+**Mark read-only** / **Remove read-only mark** in the tool's ⋯ menu in the source's
+**Registered tools for this source** in the admin UI); the
+next request for that tool on these two harnesses shows a card again unless
+another grant covers it (the kai engine follows `mutating` only). A row registered read-only from the
 upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
 `admin_read_only` is stored only on the Postgres app-state backend; on the
 legacy DuckDB backend no row is ever marked, so every tool keeps asking.
@@ -1513,6 +1520,15 @@ applies to the next call. The runner gate and the kai engine are unchanged;
 the kai engine already skips the card for a tool with `mutating = false`.
 Only the card is skipped: grants, the agent's connection scope, per-user
 sign-in and `check_mutating` still apply where the call is forwarded.
+
+**Reporting that the agent is stuck.** `report_cant_answer` is not read-only
+(it files a report), but the runner gate lets it through without a card, like
+the posting tools in `_POSTING_TOOLS` (`app/chat/runner.py`), so an agent in a
+run without a person can still tell its people it could not answer. The kai engine answers its approval request `allow` silently through its
+own `_POSTING_TOOLS` in `app/chat/kai_engine_provider.py`. Its fields
+are short and the route has its own rate limit. `report_issue` keeps asking: it
+takes a long body and a screenshot and forwards them to people who may not see
+the conversation.
 
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches

@@ -2276,6 +2276,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("search")
     if not isinstance(section, dict):
         return
+    from src.artifacts.search_models import TEMPLATE_MIN_ARTIFACTS_MAX
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
     for part in ("embeddings", "reranker"):
@@ -2296,6 +2297,34 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
                         "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment."
                     ),
                 },
+            )
+    if "nearby_min_score" in section and section["nearby_min_score"] is not None:
+        try:
+            floor = float(section["nearby_min_score"])
+        except (TypeError, ValueError):
+            floor = -1.0
+        if not 0.0 <= floor <= 1.0:
+            raise HTTPException(status_code=422, detail="search.nearby_min_score must be a number from 0 to 1")
+    if "nearby_template_similarity" in section and section["nearby_template_similarity"] is not None:
+        try:
+            similar = float(section["nearby_template_similarity"])
+        except (TypeError, ValueError):
+            similar = -1.0
+        if isinstance(section["nearby_template_similarity"], bool) or not 0.8 <= similar <= 0.99:
+            raise HTTPException(
+                status_code=422, detail="search.nearby_template_similarity must be a number from 0.8 to 0.99"
+            )
+    if "nearby_template_min_artifacts" in section and section["nearby_template_min_artifacts"] is not None:
+        raw = section["nearby_template_min_artifacts"]
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, int | str)
+            or not str(raw).strip().isdigit()
+            or not 2 <= int(raw) <= TEMPLATE_MIN_ARTIFACTS_MAX
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"search.nearby_template_min_artifacts must be a whole number from 2 to {TEMPLATE_MIN_ARTIFACTS_MAX}",
             )
     reranker = section.get("reranker")
     template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
@@ -7450,6 +7479,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with word matching only. Read on every call."
             ),
         },
+        "nearby_min_score": {
+            "kind": "float",
+            "default": 0.65,
+            "hint": (
+                "Lowest score, 0 to 1, a Nearby artifacts result needs to be shown: the share of the source "
+                "it covers, or a section's similarity when one section is compared. Read on every call."
+            ),
+        },
+        "nearby_template_similarity": {
+            "kind": "float",
+            "default": 0.9,
+            "hint": (
+                "How similar, 0.8 to 0.99, two sections must be to count as copies of the same template text. "
+                "Section text starts with its document's title, so copies rarely reach 0.95. Read on every "
+                "indexing run."
+            ),
+        },
+        "nearby_template_min_artifacts": {
+            "kind": "int",
+            "default": 10,
+            "hint": (
+                "In how many other artifacts a section needs a near-identical copy to count as template text, "
+                "which Nearby artifacts then ignores. From 2 to 2000. Read on every indexing run."
+            ),
+        },
     },
     "capabilities": {
         "help_counts": {
@@ -8338,7 +8392,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 60,
             "hint": (
-                "Minutes since the last successful run of an instance workflow after which admins get a second, "
+                "Minutes since the last successful run of a service workflow after which admins get a second, "
                 "escalation alert while it keeps failing or stays paused. At least 1; default 60. Read on every "
                 "watcher check."
             ),
@@ -8440,7 +8494,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "How many days to keep the detail of finished workflow runs before the daily "
-                "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
+                "retention-prune sweep deletes them. Empty: runs of service workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
                 "0 = keep forever, and a number below 7 counts as 7. Open runs, each workflow's newest 50 runs and "
                 "its newest successful run stay, and every "
@@ -9690,6 +9744,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "kind": "int",
                             "default": _SENSITIVITY_DEFAULTS.http_retries,
                             "hint": "Retries on 429, 5xx and network errors, with backoff. Clamped 0-10.",
+                        },
+                        "gzip": {
+                            "kind": "bool",
+                            "default": _flag_default_path(("session_analysis", "sensitivity", "http", "gzip"), False),
+                            "hint": "Compress each request with gzip (Content-Encoding: gzip). Turn on only when "
+                            "the service accepts it.",
                         },
                     },
                 },
@@ -12026,7 +12086,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Workflows work without being visible: the engine, schedules, actions and signed "
                 "triggers run while agent_workflows is off. Non-admins get 404 on every workflow "
-                "surface; admins see only instance workflows and cannot create one. OFF by default. "
+                "surface; admins see only service workflows and cannot create one. OFF by default. "
                 "Read on every request."
             ),
         },
@@ -12521,6 +12581,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "connect_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "connect_page", False),
+            "hint": (
+                "Shows the Use <brand> in your AI tool page at /connect, points the Help menu, the Getting "
+                "started checklist and a new person's first sign-in at it, and stops the welcome tour starting "
+                "by itself. OFF by default. Takes effect on the next page load."
             ),
         },
         "sharepoint_scope_load": {
@@ -15590,6 +15659,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "workflow_web_reads"): (
         "it is ignored; reading web pages in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "data_app_in_agnes_view"): (
+        "it is ignored; opening an app inside Agnes is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
+    ),
+    ("features", "app_nav_pins"): (
+        "it is ignored; pinning an app to the left menu is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
     ),
     ("features", "workflow_phone_calls"): (
         "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "

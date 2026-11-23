@@ -16,6 +16,40 @@
         "title": "AboutBody",
         "type": "object"
       },
+      "AbsenceOut": {
+        "properties": {
+          "end_date": {
+            "description": "The last day away.",
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "end_half_day": {
+            "default": false,
+            "description": "The absence ends at midday on `end_date`.",
+            "title": "End Half Day",
+            "type": "boolean"
+          },
+          "start_date": {
+            "description": "The first day away.",
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "start_half_day": {
+            "default": false,
+            "description": "The absence starts at midday on `start_date`.",
+            "title": "Start Half Day",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "AbsenceOut",
+        "type": "object"
+      },
       "AbsenceRow": {
         "description": "One approved absence of one person. Any other field of the row is ignored and never stored.",
         "properties": {
@@ -94,14 +128,40 @@
             "title": "Dry Run",
             "type": "boolean"
           },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `to_date`, the range this import covers: only the source's absences that overlap it are replaced, and rows wholly outside it are skipped. Without a range the rows replace every absence the source holds.",
+            "title": "From Date"
+          },
           "rows": {
-            "description": "The source's approved absences. They replace what the source held inside the window; an empty list clears it.",
+            "description": "The source's approved absences, at most 20,000; import a longer history one range at a time.",
             "items": {
               "$ref": "#/components/schemas/AbsenceRow"
             },
             "maxItems": 20000,
             "title": "Rows",
             "type": "array"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of the range this import covers.",
+            "title": "To Date"
           }
         },
         "required": [
@@ -117,17 +177,37 @@
             "type": "boolean"
           },
           "expired": {
-            "description": "Absences of any source that ended before the window, deleted on every import.",
+            "default": 0,
+            "description": "Kept for CLIs from before ranges: always 0, nothing expires.",
             "title": "Expired",
             "type": "integer"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first day of the range the import covered; null for the whole source.",
+            "title": "From Date"
           },
           "not_approved": {
             "description": "Rows with a status other than `approved`, skipped.",
             "title": "Not Approved",
             "type": "integer"
           },
+          "outside_range": {
+            "description": "Rows wholly outside `from_date`\u2013`to_date`, skipped.",
+            "title": "Outside Range",
+            "type": "integer"
+          },
           "outside_window": {
-            "description": "Rows wholly outside the window, dropped.",
+            "default": 0,
+            "description": "Kept for CLIs from before ranges: `outside_range`.",
             "title": "Outside Window",
             "type": "integer"
           },
@@ -137,7 +217,7 @@
             "type": "integer"
           },
           "removed": {
-            "description": "Absences of this source in the window that the import no longer lists, deleted.",
+            "description": "Absences of this source (in the range, if one was given) that the import no longer lists, deleted.",
             "title": "Removed",
             "type": "integer"
           },
@@ -146,9 +226,22 @@
             "type": "string"
           },
           "stored": {
-            "description": "Absences the source holds in the window after the import.",
+            "description": "Absences this import stored for the source.",
             "title": "Stored",
             "type": "integer"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of the range the import covered; null for the whole source.",
+            "title": "To Date"
           },
           "unmatched": {
             "description": "Emails the directory does not know, skipped.",
@@ -164,33 +257,121 @@
             "type": "array"
           },
           "window_end": {
-            "description": "Today plus 30 days: the last day Agnes keeps.",
-            "format": "date",
-            "title": "Window End",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept for CLIs from before ranges: `to_date`.",
+            "title": "Window End"
           },
           "window_start": {
-            "description": "Today minus 30 days: the first day Agnes keeps.",
-            "format": "date",
-            "title": "Window Start",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept for CLIs from before ranges: `from_date`.",
+            "title": "Window Start"
           }
         },
         "required": [
           "source",
           "dry_run",
-          "window_start",
-          "window_end",
+          "from_date",
+          "to_date",
           "received",
           "stored",
-          "outside_window",
+          "outside_range",
           "not_approved",
           "unmatched",
           "unmatched_emails",
-          "removed",
-          "expired"
+          "removed"
         ],
         "title": "AbsencesImportResult",
+        "type": "object"
+      },
+      "AbsencesJobImportResult": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date"
+          },
+          "not_approved": {
+            "title": "Not Approved",
+            "type": "integer"
+          },
+          "outside_range": {
+            "title": "Outside Range",
+            "type": "integer"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "integer"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Date"
+          },
+          "unmatched": {
+            "description": "Emails the directory does not know, skipped; a job's answer never names them.",
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "dry_run",
+          "from_date",
+          "to_date",
+          "received",
+          "stored",
+          "outside_range",
+          "not_approved",
+          "unmatched",
+          "removed"
+        ],
+        "title": "AbsencesJobImportResult",
         "type": "object"
       },
       "AcceptBody": {
@@ -21418,6 +21599,17 @@
             "description": "Only with better search on and a search term ranked by relevance: semantic when the results were ranked by meaning, degraded when the instance fell back to word matching.",
             "title": "Search Mode"
           },
+          "search_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSearchStats"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with search_mode semantic: what this search did, for showing it to the reader."
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -21504,6 +21696,362 @@
           "user_id"
         ],
         "title": "ArtifactMentionablePerson",
+        "type": "object"
+      },
+      "ArtifactNearbyExplanation": {
+        "properties": {
+          "coverage_pct": {
+            "description": "The score as a whole percentage, 0 to 100; at section level the section similarity.",
+            "title": "Coverage Pct",
+            "type": "integer"
+          },
+          "sentence": {
+            "description": "One English sentence built from the three fields above.",
+            "title": "Sentence",
+            "type": "string"
+          },
+          "shared_terms": {
+            "description": "Up to 6 lower-case words or two-word phrases found in both sides of the matched pairs, excluding stopwords, numbers and words of the titles and headings, most frequent first; may be empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Terms",
+            "type": "array"
+          },
+          "top_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactNearbyTopPair"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The strongest matched pair."
+          }
+        },
+        "required": [
+          "coverage_pct",
+          "shared_terms",
+          "sentence"
+        ],
+        "title": "ArtifactNearbyExplanation",
+        "type": "object"
+      },
+      "ArtifactNearbyIndex": {
+        "properties": {
+          "partial": {
+            "description": "Some artifacts you may read were left out because their index is stale or built with another model.",
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "not_configured",
+              "pending",
+              "model_changed",
+              "not_indexable",
+              "deadline",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "partial"
+        ],
+        "title": "ArtifactNearbyIndex",
+        "type": "object"
+      },
+      "ArtifactNearbyItem": {
+        "properties": {
+          "already_linked": {
+            "description": "A reference or related link already joins the two artifacts.",
+            "title": "Already Linked",
+            "type": "boolean"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "explanation": {
+            "$ref": "#/components/schemas/ArtifactNearbyExplanation",
+            "description": "Why the result is close, computed from the matched sections without calling a model."
+          },
+          "matched": {
+            "description": "How many source sections found a close section in the result.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Page compared, at Page and section level.",
+            "title": "Page Id"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Title"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNearbyPair"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "score": {
+            "description": "Share of the source covered by the result, 0 to 1, weighted by section length. Directional, and not a probability of a duplicate.",
+            "title": "Score",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "score",
+          "matched",
+          "already_linked",
+          "pairs",
+          "explanation"
+        ],
+        "title": "ArtifactNearbyItem",
+        "type": "object"
+      },
+      "ArtifactNearbyOpen": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "tool": {
+            "description": "The read tool that opens the matched place: the exact Page section when its id is known, otherwise the Page or the home document, where the snippet says what to look for.",
+            "enum": [
+              "artifact_page_section_read",
+              "artifact_page_read",
+              "artifact_read"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "artifact_id"
+        ],
+        "title": "ArtifactNearbyOpen",
+        "type": "object"
+      },
+      "ArtifactNearbyPair": {
+        "properties": {
+          "heading": {
+            "description": "Heading path of the matched section of the result; empty without one.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ArtifactNearbyOpen"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The result section's Page; null for the home document.",
+            "title": "Page Id"
+          },
+          "snippet": {
+            "description": "The start of the result section as plain text, at most 240 characters.",
+            "title": "Snippet",
+            "type": "string"
+          },
+          "source_heading": {
+            "description": "Heading path of the matched section of the source; empty without one.",
+            "title": "Source Heading",
+            "type": "string"
+          },
+          "source_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source section's Page; null for the home document.",
+            "title": "Source Page Id"
+          }
+        },
+        "required": [
+          "source_heading",
+          "heading",
+          "snippet",
+          "open"
+        ],
+        "title": "ArtifactNearbyPair",
+        "type": "object"
+      },
+      "ArtifactNearbyResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNearbyItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "index": {
+            "$ref": "#/components/schemas/ArtifactNearbyIndex"
+          },
+          "level": {
+            "enum": [
+              "artifact",
+              "page",
+              "section"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ArtifactNearbySource"
+          }
+        },
+        "required": [
+          "level",
+          "source",
+          "index",
+          "data",
+          "has_more"
+        ],
+        "title": "ArtifactNearbyResponse",
+        "type": "object"
+      },
+      "ArtifactNearbySource": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "ArtifactNearbySource",
+        "type": "object"
+      },
+      "ArtifactNearbyTopPair": {
+        "properties": {
+          "heading": {
+            "description": "Last part of the result section's heading path; empty without one.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "source_heading": {
+            "description": "Last part of the source section's heading path; empty without one.",
+            "title": "Source Heading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_heading",
+          "heading"
+        ],
+        "title": "ArtifactNearbyTopPair",
         "type": "object"
       },
       "ArtifactNotice": {
@@ -23658,6 +24206,62 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSearchStats": {
+        "properties": {
+          "candidates": {
+            "description": "Results the meaning and word ranking found together, before paging.",
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "compare_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time that comparison took, with vectors_compared.",
+            "title": "Compare Ms"
+          },
+          "dimensions": {
+            "description": "Numbers in the vector the search turned the query into.",
+            "title": "Dimensions",
+            "type": "integer"
+          },
+          "reread": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Results the re-ranking model reordered; absent when it did not run.",
+            "title": "Reread"
+          },
+          "vectors_compared": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Section vectors of the whole instance the query was compared with, rounded down to two significant digits; absent below 100 vectors and when the instance ranks in its database and does not compare them all.",
+            "title": "Vectors Compared"
+          }
+        },
+        "required": [
+          "dimensions",
+          "candidates"
+        ],
+        "title": "ArtifactSearchStats",
         "type": "object"
       },
       "ArtifactSettingsContext": {
@@ -51614,6 +52218,17 @@
             ],
             "title": "Alerts Available"
           },
+          "can_author": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Author"
+          },
           "can_edit": {
             "title": "Can Edit",
             "type": "boolean"
@@ -52596,7 +53211,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live service workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -52729,7 +53344,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live service workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -58397,7 +59012,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -92047,6 +92662,11 @@
             ],
             "title": "Purchased Access Id"
           },
+          "read_only_marks_stored": {
+            "default": true,
+            "title": "Read Only Marks Stored",
+            "type": "boolean"
+          },
           "scope": {
             "default": "shared",
             "title": "Scope",
@@ -92747,6 +93367,11 @@
       "MCPToolDetail": {
         "description": "``_serialize_tool``'s shape plus the detail-only grant fields \u2014\nused as ``get_mcp_tool``'s ``response_model``.",
         "properties": {
+          "admin_read_only": {
+            "default": false,
+            "title": "Admin Read Only",
+            "type": "boolean"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -93024,6 +93649,11 @@
       "MCPToolSummary": {
         "description": "``_serialize_tool``'s shape \u2014 the tool list and update ``response_model``.",
         "properties": {
+          "admin_read_only": {
+            "default": false,
+            "title": "Admin Read Only",
+            "type": "boolean"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -114613,6 +115243,33 @@
       },
       "PeopleSearchRow": {
         "properties": {
+          "absences": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AbsenceOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `away_from` and `away_to`, the person's approved absences that overlap that range, overlapping and back-to-back ones joined, earliest first and at most 50; an empty list when they have none. Null without a range and on an agent row.",
+            "title": "Absences"
+          },
+          "absences_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `away_from` and `away_to`, true when the person has more than 50 absences in that range and `absences` shows the first 50; ask for a shorter range for the rest. Null without a range.",
+            "title": "Absences Truncated"
+          },
           "accountable": {
             "anyOf": [
               {
@@ -114903,7 +115560,7 @@
           },
           "away": {
             "default": 0,
-            "description": "People who are away today.",
+            "description": "People who are away today; with `away_from` and `away_to`, people away at any time in that range.",
             "title": "Away",
             "type": "integer"
           },
@@ -133390,6 +134047,227 @@
         "title": "ScheduleTermsOut",
         "type": "object"
       },
+      "SchedulerJobRow": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job kind the row starts, when it queues one.",
+            "title": "Kind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scheduler last fired the row.",
+            "title": "Last Run At"
+          },
+          "name": {
+            "description": "The scheduler row's id.",
+            "title": "Name",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open service problem the job reported to the admins, if any."
+          },
+          "schedule": {
+            "description": "The row's schedule as the scheduler reads it; daily times are UTC.",
+            "title": "Schedule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "area",
+          "schedule"
+        ],
+        "title": "SchedulerJobRow",
+        "type": "object"
+      },
+      "SchedulerJobsOut": {
+        "properties": {
+          "reported": {
+            "description": "False until the scheduler has written its status where the app can read it.",
+            "title": "Reported",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulerJobRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scheduler last reported.",
+            "title": "Seen At"
+          },
+          "stale": {
+            "description": "True when the scheduler has not reported for more than 5 minutes.",
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reported",
+          "stale",
+          "rows"
+        ],
+        "title": "SchedulerJobsOut",
+        "type": "object"
+      },
+      "SchedulerProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own open Inbox item, when they have one.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "SchedulerProblem",
+        "type": "object"
+      },
+      "SchedulerResult": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The start of the error; null when the run was ok.",
+            "title": "Error"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "source": {
+            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's.",
+            "enum": [
+              "scheduler",
+              "job"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "description": "off: the job's feature is turned off on this server, as the app answered the scheduler or the job reported; a call that found the previous run still going counts as ok.",
+            "enum": [
+              "ok",
+              "failed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "at",
+          "source"
+        ],
+        "title": "SchedulerResult",
+        "type": "object"
+      },
       "ScimTokenIn": {
         "properties": {
           "expires_in_days": {
@@ -139933,7 +140811,7 @@
           },
           "run_failure": {
             "default": false,
-            "description": "This problem describes this run failing. For a child job of an instance workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "description": "This problem describes this run failing. For a child job of a service workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
             "title": "Run Failure",
             "type": "boolean"
           },
@@ -166045,6 +166923,17 @@
       "UpdateToolRequest": {
         "description": "Partial update \u2014 merge against existing row before re-upsert.",
         "properties": {
+          "admin_read_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Read Only"
+          },
           "description": {
             "anyOf": [
               {
@@ -168645,7 +169534,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -173340,7 +174229,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -175198,6 +176087,12 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "instance": {
+            "default": false,
+            "description": "True for a service workflow, owned by the Agnes identity.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -175295,7 +176190,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as instance workflows for an admin with a stack-surface token; it says why.",
+            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as service workflows for an admin with a stack-surface token; it says why.",
             "title": "Note"
           },
           "truncated": {
@@ -175611,7 +176506,7 @@
                 "type": "null"
               }
             ],
-            "description": "The owner's name; null for an instance workflow or your own.",
+            "description": "The owner's name; null for a service workflow or your own.",
             "title": "Owner Name"
           },
           "refusal": {
@@ -175803,12 +176698,12 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by Agnes, operated by admins.",
+            "description": "A service workflow: owned by Agnes, operated by admins.",
             "title": "Instance",
             "type": "boolean"
           },
           "instance_operations": {
-            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
+            "description": "What the caller may do to a service workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
             "items": {
               "type": "string"
             },
@@ -175824,7 +176719,7 @@
                 "type": "null"
               }
             ],
-            "description": "The one service app job an instance workflow may start; null when none."
+            "description": "The one service app job a service workflow may start; null when none."
           },
           "needs_reactivation": {
             "default": false,
@@ -178804,7 +179699,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.46.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -190147,7 +191042,7 @@
     },
     "/api/admin/directory/sources/{source}/absences": {
       "put": {
-        "description": "Replace the approved absences of `source` inside the window from today minus 30 days to today plus 30 days, so People can show who is away. Each row names a person by `email` (matched case-insensitively against the emails and aliases of the directory, the way an import pairs people), `start_date` and `end_date` (the first and last day), and optionally `start_half_day` (the absence starts at midday) and `end_half_day` (it ends at midday). Agnes stores only the person, the source, the days and the half-day marks: never a reason, a type of leave, a comment or an approval status. Export approved absences only; a row with a `status` other than `approved` is skipped (`not_approved`), and any other field is ignored. Rows wholly outside the window are dropped (`outside_window`), emails the directory does not know are skipped (`unmatched`, listed in `unmatched_emails`), and the source's absences in the window that the rows no longer list are deleted (`removed`); an empty `rows` clears the source. Every import also deletes the absences of every source that ended before the window (`expired`). With `dry_run` it answers the same counts and writes nothing. The names `admin` and `sync:\u2026` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Store the approved absences of `source`, so People can show who is away. Agnes is the store and the source decides how much it sends and how often: a whole history, a plan for the year ahead or a few weeks around today. Without `from_date` and `to_date` the rows replace every absence the source holds; with them only the source's absences that overlap that range are replaced, rows wholly outside it are skipped (`outside_range`), and the rest of the source is left alone, so a nightly job can refresh the weeks around today while an older history stays. Nothing is deleted on its own. Each row names a person by `email` (matched case-insensitively against the emails and aliases of the directory, the way an import pairs people), `start_date` and `end_date` (the first and last day), and optionally `start_half_day` (the absence starts at midday) and `end_half_day` (it ends at midday). Agnes stores only the person, the source, the days and the half-day marks: never a reason, a type of leave, a comment or an approval status. A row with a `status` other than `approved` is skipped (`not_approved`) and any other field is ignored. Emails the directory does not know are skipped (`unmatched`, listed in `unmatched_emails`), and the absences the import replaces but the rows no longer list are deleted (`removed`); an empty `rows` clears the source, or the range. At most 20,000 rows a call; import a longer history one range at a time. With `dry_run` it answers the same counts and writes nothing. The names `admin` and `sync:\u2026` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "import_directory_absences_api_admin_directory_sources__source__absences_put",
         "parameters": [
           {
@@ -206430,6 +207325,62 @@
           }
         },
         "summary": "Run Session Processor",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/scheduler/jobs": {
+      "get": {
+        "description": "Agnes's built-in jobs, one row per scheduler row: its schedule, last run, last result and last failure.",
+        "operationId": "list_scheduler_jobs_api_admin_scheduler_jobs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulerJobsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scheduler Jobs",
         "tags": [
           "admin"
         ]
@@ -228933,7 +229884,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -236525,6 +237476,117 @@
           }
         },
         "summary": "Export Markdown",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/nearby": {
+      "get": {
+        "description": "Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.\n\nComputed from the stored section index, never by calling a model; a ``pending`` or\n``model_changed`` answer queues the normal index job, which does call the embedding model. Without\n``page_id`` or ``heading`` it compares the whole artifact (home document\nfirst, then its Pages); ``page_id`` compares one Page; ``heading`` (a\nheading path such as ``Plan > Risks``, ``\"\"`` for text without a heading;\nthe last part of a path such as ``Risks`` is enough when only one section\npath ends with it) compares one section, of that Page with ``page_id`` or\nof the home document without it. Only artifacts the caller may read are compared, and\nthe source artifact itself is never a result. Each result names up to three\nmatched section pairs with a snippet and the read tool that opens the\nplace. ``index.status`` is ``ok``, ``not_configured``, ``pending``,\n``model_changed``, ``not_indexable``, ``deadline`` or ``unavailable``; any\nstatus but ``ok`` comes with empty ``data`` and a one-sentence ``reason``.\nAnswers ``404 better_search_disabled`` while the ``better_search`` switch is\noff, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages\nare off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown\nPage or heading, ``409 ambiguous_heading`` with ``candidates`` (the full\npaths) when several section paths end with the heading, and\n``422 invalid_page_id`` for an empty ``page_id``.",
+        "operationId": "get_nearby_api_artifacts__artifact_id__nearby_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "heading",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Heading"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 25,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactNearbyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Nearby",
         "tags": [
           "artifacts"
         ]
@@ -258511,7 +259573,7 @@
     },
     "/api/directory/people": {
       "get": {
-        "description": "Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: \"not_in_directory\"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. Each person row also carries `away`: the absence they are away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports (`view=away` keeps the people away today, and `view_counts.away` counts them). It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
+        "description": "Find colleagues by name, email, title, unit or Responsibility. Every word of `q` must appear (case and accents do not matter); people whose Responsibility matched come first, with `matched_responsibility` naming the line. Everyone in the imported directory is listed, plus every active account the directory does not know (`in_directory: false`). `view=my_unit` keeps your unit and the units below it and answers `view_unavailable: \"not_in_directory\"` when the directory does not know you; `view=leads` keeps the people someone reports to; `view=agents` keeps only agents. `view_counts` says how many match in each view. `include_agents=true` adds the agents you may run or own (another person's drafts never), each with the person accountable for it and the agent it sits under; a person's `agent_count` counts only their ready agents you may run; an agent session, which is a restriction of its person, gets no agent rows and `agent_count` 0. Members of the groups named in `people.hidden_groups` are left out. Each person row carries `status` (`active`; `deactivated`: the account is deactivated, shown as No longer active, with no Responsibilities; `not_reported`: the directory sync provider stopped reporting them and no import or admin edit supplies them, with `not_reported_by` and `not_reported_since`); nobody is hidden for it; an agent row has `status` null. Each person row also carries `away`: the absence they are away for today, else the first one that starts within the next 14 days, from the approved absences the directory imports (`view=away` keeps the people away today, and `view_counts.away` counts them). With `away_from` and `away_to` (both, ISO dates, at most 366 days apart) each person row also carries `absences`, their approved absences that overlap that range, overlapping and back-to-back ones joined, and `view=away` and `view_counts.away` then mean away at any time in that range: use it for who is away next week or during a holiday period. A person shows at most 50 absences, earliest first, and `absences_truncated` says when there are more; ask for a shorter range for the rest. One of the two alone, a range that ends before it starts or a longer one answers `422 away_range_invalid`; a value that is not a date gets the usual `422` validation error. It describes the organization and grants nothing. While the People section is switched off it answers `409 people_disabled`.",
         "operationId": "search_people_api_directory_people_get",
         "parameters": [
           {
@@ -258601,6 +259663,44 @@
               ],
               "description": "`next_cursor` of the previous page.",
               "title": "Cursor"
+            }
+          },
+          {
+            "description": "With `away_to`, the first day of a range: each person row carries `absences`.",
+            "in": "query",
+            "name": "away_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `away_to`, the first day of a range: each person row carries `absences`.",
+              "title": "Away From"
+            }
+          },
+          {
+            "description": "With `away_from`, the last day of the range, at most 366 days after it.",
+            "in": "query",
+            "name": "away_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `away_from`, the last day of the range, at most 366 days after it.",
+              "title": "Away To"
             }
           },
           {
@@ -259216,6 +260316,83 @@
           }
         },
         "summary": "Replace Directory Source From Job",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/sources/{source}/absences": {
+      "put": {
+        "description": "Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`, and a token limited to another source or route is `401`. The body is the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored), an optional range `from_date`\u2013`to_date` that limits what the import replaces, and an optional `dry_run`. The body must be `application/json` (`415 unsupported_media_type` otherwise), is read and validated off the event loop and may be at most 8 MiB (`413 payload_too_large`); a malformed body answers `422` with its first 50 errors. The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "import_directory_absences_from_job_api_directory_sources__source__absences_put",
+        "parameters": [
+          {
+            "description": "Name of the directory source the token may refresh.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the directory source the token may refresh.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbsencesImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbsencesJobImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Directory Absences From Job",
         "tags": [
           "directory"
         ]
@@ -321775,13 +322952,13 @@
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
-            "description": "Read it for an instance workflow (admins only).",
+            "description": "Read it for a service workflow (admins only).",
             "in": "query",
             "name": "instance",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Read it for an instance workflow (admins only).",
+              "description": "Read it for a service workflow (admins only).",
               "title": "Instance",
               "type": "boolean"
             }
@@ -323528,7 +324705,7 @@
     },
     "/api/workflows/{artifact_id}/job-grant": {
       "delete": {
-        "description": "Revoke the instance workflow's job grant (admins). New runs can no longer start the job.",
+        "description": "Revoke the service workflow's job grant (admins). New runs can no longer start the job.",
         "operationId": "revoke_job_api_workflows__artifact_id__job_grant_delete",
         "parameters": [
           {
@@ -323584,7 +324761,7 @@
         ]
       },
       "put": {
-        "description": "Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.",
+        "description": "Grant a service workflow the one service app job it may start (admins). Replaces an earlier grant.",
         "operationId": "grant_job_api_workflows__artifact_id__job_grant_put",
         "parameters": [
           {

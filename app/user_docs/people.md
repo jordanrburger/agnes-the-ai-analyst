@@ -517,6 +517,7 @@ agnes directory units
 agnes directory unit "Finance / Treasury"
 agnes directory search --view coverage
 agnes directory search --view away
+agnes directory search --view away --from 2026-12-21 --to 2027-01-03
 agnes directory reporting-lines --highlight operations
 agnes directory person someone@example.com
 agnes directory groups
@@ -535,6 +536,14 @@ agnes directory capabilities "refunds"
 agnes capabilities declare "Refund disputes"
 agnes capabilities confirm KEY
 ```
+
+With `--from` and `--to` (both, at most 366 days apart), the search lists each person's absences in
+that range, and `--view away` keeps the people away at any time in it, so an agent planning on-call or
+a holiday cover sees who is out on which days, including a half day at either end. A person shows at
+most 50 absences in a range, earliest first; when there are more the search says so, and a shorter
+range shows the rest. Without the range,
+`--view away` lists who is away today. A server older than this release would ignore the range, so the
+CLI refuses it there. The MCP tool `directory_search` takes the same range as `away_from` and `away_to`.
 
 The MCP tools are `directory_search`, `directory_units`, `directory_route`, `directory_person`,
 `directory_unit` (pass the unit's name or path as `unit`), `directory_groups`, `directory_group` (the group's id only; find it with `directory_groups`), `directory_reporting_lines` (also takes `access_group`), `directory_resolve`, `directory_changes`, `directory_job_description`, `directory_job_description_set`,

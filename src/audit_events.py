@@ -5267,13 +5267,13 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.job_grant": AuditEvent(
         "workflow.job_grant",
         "mutation",
-        "An admin granted an instance workflow the one service app job it may start, bound to the app's "
+        "An admin granted a service workflow the one service app job it may start, bound to the app's "
         "service account at that moment.",
     ),
     "workflow.job_revoke": AuditEvent(
         "workflow.job_revoke",
         "mutation",
-        "An admin revoked an instance workflow's job grant; new runs can no longer start the job.",
+        "An admin revoked a service workflow's job grant; new runs can no longer start the job.",
     ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
@@ -5704,7 +5704,7 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.absences_import": AuditEvent(
         "directory.absences_import",
         "mutation",
-        "An admin replaced the absences one source holds for the window around today, or counted what that would change.",
+        "An admin or a scheduled job replaced the absences one source holds, in a range or for the whole source, or counted what that would change.",
     ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."

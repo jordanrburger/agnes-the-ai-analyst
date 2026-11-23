@@ -27,8 +27,8 @@ A good description is how people and agents find an app: search in
 [Artifacts](/apps), or ask your agent, which searches names and
 descriptions. Apps live in [Artifacts](/apps) next to your pages:
 choose **Filter → Kind → App** to see only apps, the ones you own and the ones
-shared with you. **Filter → Hosting** separates **Hosted** apps, which {{ brand }} runs,
-from **Linked** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
+shared with you. **Filter → Where it runs** separates apps **In Agnes**, which {{ brand }} runs,
+from **External** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
 Clicking a running app opens it in a new tab. An app that isn't published yet,
 has failed or is stopped opens its detail page instead, and the row's **⋯**
@@ -83,9 +83,14 @@ code, starts the app and shows you a live preview inside the conversation.
 
 You can come back to the same conversation, or a new one, later and ask for
 further changes; the draft-then-publish loop is the same every time. Already
-have an app open? Its detail page offers **Discuss in {{ brand }}**, which
-opens [New chat](/chat) with that app already in hand, so you can skip
-re-describing which one you mean.
+have an app open? Its detail page offers **Discuss in Agnes** in the overflow
+menu, which opens [New chat](/chat) with that app already in hand, named on a
+"Discussing" line above the conversation from the start, so you can skip
+re-describing which one you mean. It is offered to the app's owner, its
+collaborators and an admin whose reach covers the app, and only to people who
+can use chat and hold the **Build apps** permission described in
+[Who can build one](#who-can-build-one). A
+[linked app](#linking-an-app-that-runs-elsewhere) does not offer it, and it appears only where your admin has turned it on.
 
 ## Sharing an app
 
@@ -585,7 +590,7 @@ job is removed from the file, when the app is moved off the account, or when
 the app is deleted. Jobs of other apps do not notify admins; check their runs
 on the app's page.
 
-When an instance workflow starts the job, the workflow reports its failure
+When a service workflow starts the job, the workflow reports its failure
 once instead of sending another App job notification. Its first successful
 run closes the workflow's notification, and the workflow still sends its
 separate freshness escalation if success is overdue. Independent problems
@@ -631,7 +636,7 @@ params, because a scheduled run passes none.
 
 **Run now** on a job with params opens a short form for them, `agnes app jobs
 run <app> <job> --param mode=full --param dry_run=true` passes them from the
-command line, and an [instance workflow](/documentation/admin-instance-workflows)
+command line, and a [service workflow](/documentation/admin-instance-workflows)
 passes them in its `app.run_job` step. A name the job does not declare, a
 missing required param or a value of the wrong type is refused before the run
 starts, and a workflow that passes an undeclared name or a wrong type is

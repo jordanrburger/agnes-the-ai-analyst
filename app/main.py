@@ -825,6 +825,7 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_directory_absences import job_router as directory_absences_job_router
 from app.api.admin_directory_absences import router as admin_directory_absences_router
 from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
@@ -851,6 +852,7 @@ from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
+from app.api.admin_scheduler import router as admin_scheduler_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
@@ -4285,6 +4287,7 @@ def create_app() -> FastAPI:
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)
     app.include_router(admin_directory_absences_router)
+    app.include_router(directory_absences_job_router)
     app.include_router(admin_directory_review_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
@@ -4304,6 +4307,7 @@ def create_app() -> FastAPI:
     app.include_router(scim_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
+    app.include_router(admin_scheduler_router)
     app.include_router(admin_graph_router)
     app.include_router(admin_graph_legacy_router)  # retired /api/admin/facts/* — one release
     app.include_router(source_discovery_admin_router)

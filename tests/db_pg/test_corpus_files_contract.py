@@ -1445,3 +1445,20 @@ def test_subfolders_honor_the_scope(repo):
     _seed_tree(repo)
     assert repo.subfolders(CORPUS_ID, scope=collection_scope(["col_other"])) == []
     assert len(repo.subfolders(CORPUS_ID, scope=collection_scope([CORPUS_ID]))) == 1
+
+
+def test_has_files_outside_sharepoint_ignores_sharepoint_files(repo):
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is False
+    repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is (type(repo).__name__ == "CorpusFilesRepository")
+    repo.add(corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None)
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is True
+    assert repo.has_files_outside_sharepoint("col_nonexistent") is False

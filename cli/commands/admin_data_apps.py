@@ -78,6 +78,13 @@ def transfer(
             typer.echo(f"Failed: {detail.get('message')}", err=True)
             typer.echo("Resend with --confirm-owner-data-access to transfer anyway.", err=True)
             raise typer.Exit(1)
+    if resp.status_code == 503:
+        typer.echo(
+            "Failed: an app credential could not be revoked. The owner is unchanged and the app may already be "
+            "stopped; run the same command again to finish.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

@@ -150,8 +150,8 @@ export const chatErrorCopy = (
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
-      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and added to your stack — ` +
-      'a chat already open will not see one saved since it started, so start a new chat after adding it.'
+      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and turned on for you — ` +
+      'a chat already open will not see one saved since it started, so start a new chat after turning it on.'
     )
   }
   if (/^server_restarting$/i.test(k)) return words.restarting

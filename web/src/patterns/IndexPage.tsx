@@ -338,22 +338,28 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   )
 }
 
-function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
+function SharedToolbarRow({ toolbar, slices }: { toolbar: SharedToolbar; slices?: ReactNode }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
   const lookNext = useLookNext()
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
-  if (!search && !facets && !display && !flat) return null
+  const sliceRow = slices ? (
+    <div className="index-toolbar" data-slices="">
+      {slices}
+    </div>
+  ) : null
+  if (!search && !facets && !display && !flat) return sliceRow
   const nothingAtAll = sections.every(
     (s) => !s.isPending && !s.isError && (s.rows?.length ?? 0) === 0,
   )
-  if (nothingAtAll && !search?.value && appliedCount(facets?.selection ?? {}) === 0) return null
+  if (nothingAtAll && !search?.value && appliedCount(facets?.selection ?? {}) === 0) return sliceRow
   const selection = facets?.selection ?? {}
   const shared = facets && { ...facets, list: merged.list }
   return (
     <>
-      <div className="index-toolbar">
+      <div className="index-toolbar" data-slices={slices ? '' : undefined}>
+        {slices}
         {search && (
           <SearchInput
             type="search"
@@ -428,7 +434,16 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     onDockedChange?.(docked)
   }, [docked, onDockedChange])
   const single = 'sections' in props ? undefined : (props as IndexPageSingle<T>)
-  const slicesInToolbar = lookNext && Boolean(single) && Boolean(viewsModel || views)
+  const sharedToolbar = 'sections' in props ? (props as IndexPageSections).sharedToolbar : undefined
+  const slicesInToolbar =
+    lookNext && Boolean(single || sharedToolbar) && Boolean(viewsModel || views)
+  const slices = slicesInToolbar ? (
+    viewsModel ? (
+      <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+    ) : (
+      views
+    )
+  ) : undefined
   const model = single ? computeSingle(single) : undefined
   const heading = viewsModel ? viewsHeading(viewsModel) : undefined
   const title = header.title
@@ -495,15 +510,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
           }}
           menu={menu}
           searchRef={shortcuts && !drawn ? searchRef : undefined}
-          slices={
-            slicesInToolbar ? (
-              viewsModel ? (
-                <IndexViewTabs model={viewsModel} setEditor={setEditor} />
-              ) : (
-                views
-              )
-            ) : undefined
-          }
+          slices={slices}
           pagePrimary={
             header.primaryAction ??
             (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
@@ -511,7 +518,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         />
       ) : (
         'sections' in props && (
-          <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} />
+          <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} slices={slices} />
         )
       )}
     </div>
@@ -569,7 +576,15 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
 
 const ASIDE_DOCK_MIN = 1100
 
-function SectionsBody({ sections, toolbar }: { sections: ReactNode; toolbar?: SharedToolbar }) {
+function SectionsBody({
+  sections,
+  toolbar,
+  slices,
+}: {
+  sections: ReactNode
+  toolbar?: SharedToolbar
+  slices?: ReactNode
+}) {
   if (!toolbar) return <>{sections}</>
   const { flat } = toolbar
   const { picked, isDefault } = orderingCompare(flat)
@@ -582,7 +597,7 @@ function SectionsBody({ sections, toolbar }: { sections: ReactNode; toolbar?: Sh
   const byKind = isKindGrouping(flat, flat?.grouping)
   return (
     <SharedToolbarProvider value={state}>
-      <SharedToolbarRow toolbar={toolbar} />
+      <SharedToolbarRow toolbar={toolbar} slices={slices} />
       {byKind || !flat ? sections : <FlatBody flat={flat} state={state} />}
     </SharedToolbarProvider>
   )

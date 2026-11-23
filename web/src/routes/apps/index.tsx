@@ -28,6 +28,7 @@ import {
   appDetailsHref,
   appMatches,
   appToRow,
+  HOSTING,
   hostingOf,
 } from '../../features/artifacts-filters/appRows'
 import { AppPreview } from '../../features/artifacts-filters/AppPreview'
@@ -36,6 +37,7 @@ import { DEFAULT_DISPLAY, shows } from '../../features/artifacts-filters/Display
 import { SearchBox } from '../../features/artifacts-filters/SearchBox'
 import type { ArtifactRowData } from '../../features/artifacts-filters/types'
 import { CollaboratorsEditor } from '../../features/data-app-detail/collaborators'
+import { HOSTING_LABEL, hostingWord } from '../../features/data-apps-index/state'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { copyTitledLink } from '../../patterns/useCopy'
 import { toast } from '../../patterns/toast'
@@ -254,8 +256,10 @@ function AppsIndexRoute() {
         list: [
           {
             key: 'hosting',
-            label: 'Hosting',
+            label: HOSTING_LABEL,
             values: (row: ArtifactRowData) => [hostingOf(appOf(row))],
+            display: hostingWord,
+            order: HOSTING,
           },
           {
             key: 'state',

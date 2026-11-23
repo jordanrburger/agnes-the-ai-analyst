@@ -39,6 +39,9 @@ import {
   parentScopeProposalOn,
   parentScopeProposals,
   PEM_ACCEPT,
+  checkSpIdentity,
+  completeSpIdentity,
+  hasSpIdentity,
   pemCheck,
   anonymizationText,
   scopeBody,
@@ -69,16 +72,56 @@ const NEW_CONNECTION = '__new__'
 
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+function IdentityFields({
+  form,
+  set,
+}: {
+  form: SpForm
+  set: (key: 'tenantId' | 'clientId') => (value: string) => void
+}) {
+  return (
+    <>
+      <FormGroup>
+        <Label htmlFor="sp-tenant">Tenant ID</Label>
+        <TextInput
+          id="sp-tenant"
+          value={form.tenantId}
+          onValueChange={set('tenantId')}
+          placeholder="11111111-1111-1111-1111-111111111111"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+        <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="sp-client">Client (application) ID</Label>
+        <TextInput
+          id="sp-client"
+          value={form.clientId}
+          onValueChange={set('clientId')}
+          placeholder="App registration client ID"
+          autoComplete="off"
+          spellCheck={false}
+          required
+        />
+      </FormGroup>
+    </>
+  )
+}
+
 function ConnectBody({
   form,
   onForm,
   existing,
+  needsIdentity,
   chosen,
   onChosen,
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
   existing: { id: string; name: string }[]
+  needsIdentity: boolean
   chosen: string
   onChosen: (id: string) => void
 }) {
@@ -102,6 +145,15 @@ function ConnectBody({
           />
         </FormGroup>
       )}
+      {needsIdentity && (
+        <>
+          <Note tone="warn">
+            This connection has no tenant ID or client ID yet. Enter them to continue; the stored
+            credential is kept.
+          </Note>
+          <IdentityFields form={form} set={set} />
+        </>
+      )}
       {chosen === NEW_CONNECTION && (
         <>
           <FormGroup>
@@ -114,31 +166,7 @@ function ConnectBody({
               autoComplete="off"
             />
           </FormGroup>
-          <FormGroup>
-            <Label htmlFor="sp-tenant">Tenant ID</Label>
-            <TextInput
-              id="sp-tenant"
-              value={form.tenantId}
-              onValueChange={set('tenantId')}
-              placeholder="11111111-1111-1111-1111-111111111111"
-              autoComplete="off"
-              spellCheck={false}
-              required
-            />
-            <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
-          </FormGroup>
-          <FormGroup>
-            <Label htmlFor="sp-client">Client (application) ID</Label>
-            <TextInput
-              id="sp-client"
-              value={form.clientId}
-              onValueChange={set('clientId')}
-              placeholder="App registration client ID"
-              autoComplete="off"
-              spellCheck={false}
-              required
-            />
-          </FormGroup>
+          <IdentityFields form={form} set={set} />
           <FormGroup>
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
@@ -325,6 +353,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     enabled: open,
   })
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
+  const picked = connections.data?.find((c) => c.id === chosen)
+  const needsIdentity = picked !== undefined && !hasSpIdentity(picked)
   const row = connections.data?.find((c) => c.id === connectionId)
 
   const scopesKey = ['admin-data-sources', 'sp-scopes', connectionId] as const
@@ -344,6 +374,17 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
 
   const connect = async (): Promise<string | null> => {
     if (chosen !== NEW_CONNECTION) {
+      if (needsIdentity) {
+        const invalid = checkSpIdentity(form)
+        if (invalid) return invalid
+        try {
+          await completeSpIdentity(client, chosen, form)
+        } catch (error) {
+          return detailOf(error)
+        } finally {
+          void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+        }
+      }
       setConnectionId(chosen)
       return null
     }
@@ -653,8 +694,12 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         form={form}
         onForm={setForm}
         existing={existing}
+        needsIdentity={needsIdentity}
         chosen={chosen}
-        onChosen={setChosen}
+        onChosen={(id) => {
+          setChosen(id)
+          setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
+        }}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
