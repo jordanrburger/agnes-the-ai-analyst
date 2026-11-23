@@ -75,8 +75,6 @@ admin_search_models_app = typer.Typer(
     no_args_is_help=True,
 )
 
-_MARK = {"ok": "ok", "slow": "slow", "off": "not set", "failed": "FAILED"}
-
 
 @admin_search_models_app.command("check")
 def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
@@ -88,8 +86,7 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
     """
     resp = api_get("/api/admin/search/check")
     if resp.status_code != 200:
-        typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
-        raise typer.Exit(1)
+        _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
@@ -98,7 +95,7 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
             row = body[part]
             took = f" ({row['ms']} ms)" if "ms" in row else ""
             model = f" {row['model']}" if row.get("model") else ""
-            typer.echo(f"{part}: {_MARK.get(row['state'], row['state'])}{model}{took}")
+            typer.echo(f"{part}: {row['state']}{model}{took}")
             typer.echo(f"  {row['detail']}")
         typer.echo("ready: yes" if body["ready"] else "ready: no")
     if not body["ready"]:

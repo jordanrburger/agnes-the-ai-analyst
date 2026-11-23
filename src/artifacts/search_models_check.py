@@ -10,69 +10,65 @@ QUERY = "How do I reset my password?"
 DOCUMENTS = ["Steps to reset a forgotten password from the sign-in page.", "Quarterly revenue by region."]
 
 
-def _result(state: str, detail: str, started: float | None = None, **extra: Any) -> dict[str, Any]:
-    out: dict[str, Any] = {"state": state, "detail": detail, **extra}
-    if started is not None:
-        out["ms"] = round((time.monotonic() - started) * 1000)
-    return out
+def _verdict(state: str, detail: str, **extra: Any) -> dict[str, Any]:
+    return {"state": state, "detail": detail, **extra}
+
+
+def _timed(call: Any) -> tuple[Any, int]:
+    started = time.monotonic()
+    try:
+        return call(), round((time.monotonic() - started) * 1000)
+    except models.SearchModelError as exc:
+        return exc, round((time.monotonic() - started) * 1000)
 
 
 def check_embeddings() -> dict[str, Any]:
     config = models.embeddings_config()
     if config is None:
-        return _result(
+        return _verdict(
             "off", "No embedding model: set search.embeddings.url and .model, or use an image with the built-in model."
         )
-    source = "built-in" if config.builtin else "endpoint"
-    started = time.monotonic()
-    try:
-        returned = len(models.probe_embedding(config, QUERY, timeout_s=PROBE_TIMEOUT_S))
-    except models.SearchModelError as exc:
-        return _result("failed", str(exc), started, source=source, model=config.model)
-    ms = round((time.monotonic() - started) * 1000)
-    common = {"source": source, "model": config.model, "returned_dimensions": returned}
-    if returned != config.dimensions:
-        return _result(
+    vector, ms = _timed(lambda: models.probe_embedding(config, QUERY, timeout_s=PROBE_TIMEOUT_S))
+    common = {"source": models.BUILTIN if config.builtin else "endpoint", "model": config.model, "ms": ms}
+    if isinstance(vector, models.SearchModelError):
+        return _verdict("failed", str(vector), **common)
+    common["returned_dimensions"] = len(vector)
+    if len(vector) != config.dimensions:
+        return _verdict(
             "failed",
-            f"The model returns {returned} numbers per text; set search.embeddings.dimensions to {returned}.",
-            started,
+            f"The model returns {len(vector)} numbers per text; set search.embeddings.dimensions to {len(vector)}.",
             **common,
         )
     if ms > config.timeout_ms and not config.builtin:
-        return _result(
+        return _verdict(
             "slow",
             f"Answered in {ms} ms; a search waits {config.timeout_ms} ms (search.embeddings.timeout_ms) and then uses words only.",
-            started,
             **common,
         )
-    return _result("ok", "The embedding model answers.", started, **common)
+    return _verdict("ok", "The embedding model answers.", **common)
 
 
 def check_reranker() -> dict[str, Any]:
     config = models.reranker_config()
     if config is None:
-        return _result("off", "No re-ranking model; results are ranked by meaning and words only.")
-    started = time.monotonic()
-    try:
-        scores = models.rerank(config, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S)
-    except models.SearchModelError as exc:
-        return _result("failed", str(exc), started, model=config.model)
+        return _verdict("off", "No re-ranking model; results are ranked by meaning and words only.")
+    scores, ms = _timed(lambda: models.rerank(config, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S))
+    common = {"model": config.model, "ms": ms}
+    if isinstance(scores, models.SearchModelError):
+        return _verdict("failed", str(scores), **common)
     if scores[0] <= scores[1]:
-        return _result(
+        return _verdict(
             "failed",
             "The re-ranker scored an unrelated text above a matching one; check search.reranker.model and prompt_template.",
-            started,
-            model=config.model,
+            **common,
         )
-    ms = round((time.monotonic() - started) * 1000)
     if ms > config.timeout_ms:
-        return _result(
+        return _verdict(
             "slow",
             f"Answered in {ms} ms; a search waits {config.timeout_ms} ms (search.reranker.timeout_ms) and then skips re-ranking.",
-            started,
-            model=config.model,
+            **common,
         )
-    return _result("ok", "The re-ranking model answers and orders a matching text first.", started, model=config.model)
+    return _verdict("ok", "The re-ranking model answers and orders a matching text first.", **common)
 
 
 def check() -> dict[str, Any]:

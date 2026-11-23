@@ -7,6 +7,7 @@ from app.auth.access import require_admin
 from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.artifacts.search_models import SECRET_NAME
+from src.artifacts.search_models_check import check
 from src.repositories import system_secrets_repo
 
 router = APIRouter(prefix="/api/admin/search", tags=["admin-search"])
@@ -32,8 +33,6 @@ class SearchKeyStatus(BaseModel):
 @router.get("/check")
 def check_search_models(_admin: dict = Depends(require_admin)) -> dict:
     """Call the saved embedding and re-ranking models once with a fixed sample text and report what answered."""
-    from src.artifacts.search_models_check import check
-
     return check()
 
 
