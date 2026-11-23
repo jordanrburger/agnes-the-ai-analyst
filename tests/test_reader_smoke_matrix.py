@@ -36,13 +36,8 @@ READER_COMMANDS = [
 
 
 @pytest.fixture(scope="module")
-def _module_dir(tmp_path_factory):
-    return tmp_path_factory.mktemp("reader_smoke")
-
-
-@pytest.fixture(scope="module")
-def module_server(_module_dir):
-    with start_test_server(_module_dir) as handle:
+def module_server(tmp_path_factory):
+    with start_test_server(tmp_path_factory.mktemp("reader_smoke")) as handle:
         yield handle
 
 
