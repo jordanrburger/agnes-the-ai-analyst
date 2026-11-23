@@ -25,6 +25,8 @@ export const ThreadHeader = ({
   secondaryAction,
   panelToggle,
   onOpenAgent,
+  agentHref,
+  askedIn,
   titleOpensAgent = false,
   showChip = true,
   status,
@@ -40,6 +42,8 @@ export const ThreadHeader = ({
   secondaryAction?: ReactNode
   panelToggle?: ReactNode
   onOpenAgent?: (() => void) | null
+  agentHref?: string | null
+  askedIn?: { title: string; href: string } | null
   titleOpensAgent?: boolean
   showChip?: boolean
   status?: ReactNode
@@ -57,7 +61,10 @@ export const ThreadHeader = ({
         <ChatAgentChip
           agent={agent}
           onOpen={onOpenAgent ?? undefined}
-          openLabel={`Open the ${agent.label} agent panel`}
+          href={agentHref ?? undefined}
+          openLabel={
+            agentHref ? `Open the ${agent.label} agent` : `Open the ${agent.label} agent panel`
+          }
         />
       )
     }
@@ -68,6 +75,11 @@ export const ThreadHeader = ({
             <NotebookIcon />
             {MEMORY_OFF_LABEL}
           </Badge>
+        )}
+        {askedIn && (
+          <AppLink href={askedIn.href} className="chat-asked-in" externalMark={false}>
+            <Badge color="gray-inverse">{`Asked in ${askedIn.title}`}</Badge>
+          </AppLink>
         )}
         {presence}
       </>
