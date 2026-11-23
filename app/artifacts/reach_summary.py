@@ -65,21 +65,6 @@ def compose_reach_summary(
     people: list[dict] | None = None,
     uncovered_people_names: list[str] | None = None,
 ) -> dict[str, Any]:
-    """The card's text. ``checks`` is a list of ``{"tone", "text"}`` with
-    tone ``ok`` / ``warn`` / ``danger``; ``ok`` is ``None`` when the viewer
-    is not shown the check at all (a plain reader: the service account and
-    its audience are the managers' business).
-
-    ``people`` is the artifact's direct (per-user) grants, resolved to
-    ``{"name": ..., "level": ...}`` next to ``shared_with``'s groups — kept
-    as its own list rather than folded into "Only people in: ..." so a
-    person is always named as a person, never mistaken for a group name. A
-    person with ``level == "manage"`` is named in the "can manage" detail
-    line alongside any managing groups.
-
-    People are NAMED only to the owner or an admin — the viewers the page
-    shows its People list to. Any other viewer (a Reader, an Editor) gets a
-    count ("2 people shared directly") in every sentence, never a name."""
     people = people or []
     uncovered_people_names = uncovered_people_names or []
     can_manage = viewer_level in _MANAGE_LEVELS
