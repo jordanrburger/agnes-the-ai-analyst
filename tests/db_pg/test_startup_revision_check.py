@@ -444,6 +444,40 @@ def test_ensure_repairs_a_database_stranded_by_the_0077_renumbering(pg_under_app
     assert stamped == head, "must fall through to the real chain head, not stop at the repair's stamp id"
 
 
+@pytest.mark.parametrize(
+    ("old_id", "applied"),
+    [
+        ("0635_outline_source_kind", ("0636_outline_source_kind",)),
+        ("0636_search_section_origin", ("0636_outline_source_kind", "0637_search_section_origin")),
+    ],
+)
+def test_ensure_repairs_a_database_that_applied_a_renumbered_section_revision(pg_under_app, old_id, applied):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0634_artifact_section_templates")
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            for revision in applied:
+                script.get_revision(revision).module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+
+    ensure_pg_at_head()
+
+    columns = {column["name"] for column in sa.inspect(pg_under_app).get_columns("session_facets")}
+    assert {"reconcile_version", "agnes_release"} <= columns
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
 def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_under_app):
     """A crash between the repair's DDL and its re-stamp (or a manual
     operator fix applying the same DDL by hand) leaves ``ontology_drafts``
