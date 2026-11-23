@@ -51,6 +51,7 @@ DEADLINE_REASON = "The comparison ran out of time; try again, or narrow it to a 
 PAGES_OFF_REASON = "Pages are not compared while artifact Pages are off."
 OVERSIZED_REASON = "The section vectors exceed the memory ceiling of this instance."
 NOTHING_CLOSE_REASON = "Nothing close enough to show."
+TOO_LITTLE_TEXT_REASON = "Too little text to compare."
 
 _SLOTS = threading.BoundedSemaphore(MAX_COMPUTATIONS)
 
@@ -296,7 +297,9 @@ def select_sources(
         picked.append((row, len(body)))
     if level != SECTION:
         long = [p for p in picked if p[1] >= SHORT_SECTION_CHARS]
-        picked = long or [p for p in picked if p[1] > 0]
+        if not long and any(p[1] > 0 for p in picked):
+            raise _Stop(NOT_INDEXABLE, TOO_LITTLE_TEXT_REASON)
+        picked = long
     return [
         SourceSection(
             index=index,

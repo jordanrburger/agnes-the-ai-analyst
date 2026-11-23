@@ -375,10 +375,6 @@ def test_short_sections_still_count_and_a_heading_resolves_by_its_last_part():
         }
 
     short = [row("Doc > A", "tiny", 0), row("Doc > B", "small", 1), row("Doc > C", "", 2)]
-    assert [s.heading for s in select_sources(short, level="artifact", title="", heading=None)] == [
-        "Doc > A",
-        "Doc > B",
-    ]
     long = [*short, row("Doc > D", "x" * 300, 3)]
     assert [s.heading for s in select_sources(long, level="page", title="", heading=None)] == ["Doc > D"]
     assert select_sources([row("Doc > C", "", 0)], level="artifact", title="", heading=None) == []
@@ -403,6 +399,39 @@ def test_short_sections_still_count_and_a_heading_resolves_by_its_last_part():
         heading="Root cause",
     )
     assert [s.heading for s in picked] == ["Doc > Root cause", "Doc > Root cause"]
+
+
+def test_an_artifact_or_page_with_too_little_text_is_not_compared():
+    from src.artifacts.nearby import NOT_INDEXABLE, SECTION, TOO_LITTLE_TEXT_REASON, _Stop, select_sources
+
+    def row(heading: str, chars: int, ordinal: int, page: str = "", template: bool = False) -> dict:
+        return {
+            "page_id": page,
+            "ordinal": ordinal,
+            "heading_path": heading,
+            "text": "x" * chars,
+            "page_title": None,
+            "embedding": [1.0, 0.0],
+            "template": template,
+        }
+
+    def too_little(rows: list[dict], level: str) -> None:
+        with pytest.raises(_Stop) as stop:
+            select_sources(rows, level=level, title="", heading=None)
+        assert (stop.value.status, stop.value.reason) == (NOT_INDEXABLE, TOO_LITTLE_TEXT_REASON)
+
+    too_little([row("Doc > Stub", 150, 0)], "artifact")
+    too_little([row("Doc > Done", 500, 0, template=True), row("Doc > Note", 100, 1)], "artifact")
+    too_little([row("Short page", 100, 0, page="pg_b")], "page")
+
+    title_only_home = [row("Writers", 0, 0), row("Long page", 800, 0, page="pg_a")]
+    picked = select_sources(title_only_home, level="artifact", title="", heading=None)
+    assert [(s.page_id, s.heading) for s in picked] == [("pg_a", "Long page")]
+
+    asked = select_sources([row("Doc > Tiny", 80, 0)], level=SECTION, title="", heading="Tiny")
+    assert [(s.heading, s.chars) for s in asked] == [("Doc > Tiny", 80)]
+
+    assert select_sources([], level="artifact", title="", heading=None) == []
 
 
 def test_coverage_counts_overlapping_windows_once_and_pairs_sections_one_to_one():
@@ -546,9 +575,14 @@ def test_nearby_off_paths_and_statuses(state_backend, seeded_app_both, memory_in
     memory_index()
 
     assert _nearby(c, me, source).json()["index"]["status"] == "ok"
+    from src.artifacts.nearby import TOO_LITTLE_TEXT_REASON
+
     only_short = _nearby(c, me, short).json()
-    assert only_short["index"]["status"] == "ok" and source in [i["artifact_id"] for i in only_short["data"]]
-    assert _nearby(c, me, empty).json()["index"]["status"] == "not_indexable"
+    assert only_short["index"] == {"status": "not_indexable", "reason": TOO_LITTLE_TEXT_REASON, "partial": False}
+    assert only_short["data"] == []
+    empty_index = _nearby(c, me, empty).json()["index"]
+    assert empty_index["status"] == "not_indexable"
+    assert empty_index["reason"] != TOO_LITTLE_TEXT_REASON
     ambiguous = _nearby(c, me, twice, heading="Risks")
     assert ambiguous.status_code == 409
     assert ambiguous.json()["detail"]["error"] == "ambiguous_heading"
