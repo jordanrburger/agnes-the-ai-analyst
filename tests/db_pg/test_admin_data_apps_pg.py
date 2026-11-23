@@ -170,7 +170,7 @@ def test_a_cancelled_deploy_frees_its_lease(env, monkeypatch):
                 )
 
             tg.start_soon(call)
-            await anyio.to_thread.run_sync(started.wait, 10)
+            assert await anyio.to_thread.run_sync(started.wait, 10)
             tg.cancel_scope.cancel()
             proceed.set()
 
