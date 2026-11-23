@@ -10,6 +10,7 @@ import {
   LANES,
   LONG_EDGES,
   LONG_NODES,
+  LONG_RUN,
   NODES,
   RUN,
 } from './fixtures/flow'
@@ -45,6 +46,17 @@ export const LanesWithRun: Story = {
 
 export const Wrapped: Story = {
   args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
+}
+
+export const WrappedWithRun: Story = {
+  args: {
+    nodes: LONG_NODES,
+    edges: LONG_EDGES,
+    lanes: LANES,
+    wrap: true,
+    statuses: LONG_RUN,
+    selectedId: 's6',
+  },
 }
 
 export const WrappedNarrow: Story = {

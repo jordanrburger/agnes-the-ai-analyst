@@ -109,7 +109,8 @@ a.flow-diagram__node:focus-visible {
   color: var(--lane-ink-dark);
 }
 
-.flow-diagram__node[data-selected] {
+.flow-diagram__node[data-selected],
+:root[data-theme='dark'] .flow-diagram__node[data-lane][data-selected] {
   border-color: var(--ds-state-selected-line);
   background: var(--ds-state-selected-bg);
 }
@@ -315,8 +316,10 @@ a.flow-diagram__node:focus-visible {
   box-shadow: inset 4px 0 0 var(--lane-main);
 }
 
-.flow-diagram__node[data-lane][data-skipped] {
+.flow-diagram__node[data-lane][data-skipped],
+:root[data-theme='dark'] .flow-diagram__node[data-lane][data-skipped] {
   border-color: var(--ds-border-strong);
+  background: var(--ds-surface);
 }
 
 .flow-diagram__edge-label {

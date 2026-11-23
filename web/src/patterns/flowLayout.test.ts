@@ -17,7 +17,7 @@ import {
   readElkResult,
   roundedPath,
   usedLanes,
-  wrapAspect,
+  foldRows,
   wrapWidth,
   type FlowEdgeSpec,
   type FlowNodeSpec,
@@ -320,27 +320,27 @@ describe('lanes', () => {
 })
 
 describe('wrapping into rows', () => {
-  it('asks for rows only when the row is wider than the room, sized to fill the width', () => {
-    expect(wrapAspect({ width: 800, height: 100 }, 1000)).toBeNull()
-    expect(wrapAspect({ width: 3000, height: 100 }, undefined)).toBeNull()
-    expect(wrapAspect({ width: 3000, height: 100 }, 1000)).toBeCloseTo(1000 ** 2 / 300000, 5)
+  it('works out the row width from the canvas, in steps so a small resize keeps the layout', () => {
     expect(wrapWidth(1400)).toBe(1216)
     expect(wrapWidth(1430)).toBe(1216)
-    expect(buildElkGraph(NODES, EDGES, false, false, 2).layoutOptions).toMatchObject({
-      'elk.layered.wrapping.strategy': 'MULTI_EDGE',
-      'elk.aspectRatio': '2.000',
-    })
+    expect(wrapWidth(300)).toBe(192)
   })
 
-  it('wraps a long chain of steps into rows no wider than the room', async () => {
+  it('folds a long chain into rows no wider than the room, left to right like text', async () => {
     const nodes = Array.from({ length: 12 }, (_, i) => card(`s${i}`, { kindLabel: 'Agent' }))
     const edges = nodes.slice(1).map((node, i) => ({ from: `s${i}`, to: node.id }))
     const row = await layoutFlow(nodes, edges, false, false)
     const wrapped = await layoutFlow(nodes, edges, false, false, 900)
     expect(row.wrapped).toBe(false)
     expect(wrapped.wrapped).toBe(true)
-    expect(wrapped.width).toBeLessThanOrEqual(900 * 1.12)
-    expect(new Set(wrapped.nodes.map((n) => Math.round(n.y))).size).toBeGreaterThan(1)
+    expect(wrapped.width).toBeLessThanOrEqual(900)
+    const rows = [...new Set(wrapped.nodes.map((n) => Math.round(n.y)))]
+    expect(rows.length).toBeGreaterThan(2)
+    const first = wrapped.nodes.filter((n) => Math.round(n.y) === rows[0])
+    expect(first.map((n) => n.id)).toEqual(['s0', 's1', 's2'])
+    const across = wrapped.edges.find((e) => e.from === 's2')!
+    expect(across.points[0]!.y).toBeLessThan(across.points[across.points.length - 1]!.y)
+    expect(foldRows(row, row.width + 10)).toBe(row)
   })
 })
 

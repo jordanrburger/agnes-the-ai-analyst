@@ -224,3 +224,14 @@ export const LONG_EDGES: FlowEdgeSpec[] = LONG_NODES.slice(1).map((node, index) 
   from: (LONG_NODES[index] as FlowNodeSpec).id,
   to: node.id,
 }))
+
+export const LONG_RUN: Record<string, FlowStatus> = {
+  start: { tone: 'stopped', label: 'Finished', finished: true },
+  s0: { tone: 'stopped', label: 'Finished', finished: true },
+  s1: { tone: 'stopped', label: 'Finished', finished: true },
+  s2: { tone: 'stopped', label: 'Finished', finished: true },
+  s3: { tone: 'stopped', label: 'Finished', finished: true },
+  s4: { tone: 'stopped', label: 'Finished', finished: true },
+  s5: { tone: 'stopped', label: 'Finished', finished: true },
+  s6: { tone: 'running', label: 'Running' },
+}
