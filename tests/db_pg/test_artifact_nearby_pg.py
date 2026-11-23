@@ -900,3 +900,39 @@ def test_nearby_over_the_vector_index_skips_the_sources_own_sections_before_the_
     assert body["index"]["status"] == "ok"
     assert [item["artifact_id"] for item in body["data"]] == [target]
     assert body["data"][0]["matched"] == 6
+
+
+def test_template_detection_over_the_vector_index_flags_the_same_sections(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import templates
+    from src.repositories import artifact_search_sections_repo, artifacts_repo
+
+    sections = artifact_search_sections_repo()
+    if not sections.enable_vector():
+        pytest.skip("pgvector is not installed on the test Postgres server")
+    config = _config()
+    _model(monkeypatch, config)
+    _switches_on(monkeypatch, "better_search")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _create(c, me, "Field guide", f"Topic|alpha{FILLER}", f"Done|omega{FILLER}")
+    copies = [_create(c, me, f"Component {n}", f"Done|omega{FILLER}", f"Other|plain{FILLER}") for n in "ABC"]
+    near_misses = [_create(c, me, f"Draft {n}", f"Shared|gamma{FILLER}") for n in "DEF"]
+    pure = _create(c, me, "Checklist", f"Done|omega{FILLER}")
+    _indexed(source, pure, *copies, *near_misses)
+    assert sections.ensure_vector_index(config.dimensions)
+    monkeypatch.setattr(templates, "nearby_template_min_artifacts", lambda: 3)
+
+    assert templates.detect(config)["status"] == "done"
+
+    with artifacts_repo().engine.connect() as conn:
+        flagged = {
+            (r[0], r[1])
+            for r in conn.execute(
+                sa.text("SELECT artifact_id, heading_path FROM artifact_search_sections WHERE template")
+            ).all()
+        }
+    omega = {(a, f"{t} > Done") for a, t in [(source, "Field guide"), (pure, "Checklist")]}
+    omega |= {(a, f"Component {n} > Done") for a, n in zip(copies, "ABC", strict=True)}
+    assert flagged == omega
