@@ -545,7 +545,12 @@ def test_span_section_ids_go_to_an_editor_and_never_to_a_reader(state_backend, s
     from src.repositories import users_repo
 
     real = switches.switch_value
-    on = {"artifact_content_and_design_separation", "artifact_knowledge_spaces"}
+    on = {
+        "artifact_content_and_design_separation",
+        "artifact_knowledge_spaces",
+        "artifact_agnes_panel",
+        "artifact_viewer",
+    }
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = _create(c, tok)
@@ -566,3 +571,13 @@ def test_span_section_ids_go_to_an_editor_and_never_to_a_reader(state_backend, s
     assert owner.status_code == 200 and read.status_code == 200, read.text
     assert [span["section_id"] for span in owner.json()["data"]] == [sections[0]["id"], sections[0]["id"]]
     assert [span["section_id"] for span in read.json()["data"]] == [None, None]
+
+    edited = c.post(
+        f"/api/artifacts/{aid}/edits",
+        json={"base_version": 1, "to": "working_copy", "ops": EDIT, "idempotency_key": "wc-sections"},
+        headers=tok,
+    )
+    assert edited.status_code == 200, edited.text
+    draft = c.get(url, params={"working_copy": True}, headers=tok)
+    assert draft.status_code == 200, draft.text
+    assert [span["section_id"] for span in draft.json()["data"]] == [sections[0]["id"], sections[0]["id"]]
