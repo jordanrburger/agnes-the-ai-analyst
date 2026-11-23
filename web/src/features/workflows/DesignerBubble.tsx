@@ -15,6 +15,11 @@ import { FramedPage } from '../notifications/FramedPage'
 
 export type DesignerView = 'closed' | 'open' | 'minimized'
 
+export interface DesignerDock {
+  left: number
+  right: number
+}
+
 export interface DesignerQuestion {
   text: string
   seq: number
@@ -26,7 +31,13 @@ const SURFACE =
 const FRAME = 'tw:fixed tw:z-50 tw:flex tw:flex-col tw:justify-end tw:pointer-events-none'
 const PHONE_SIZE = 'tw:w-full tw:h-150'
 const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
-const INSET = 24
+const DOCK =
+  'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-start tw:pb-4 tw:pointer-events-none'
+const DOCK_SIZE = 'tw:w-full tw:h-96'
+export const DESIGNER_DOCK_ROOM = {
+  open: 'tw:h-96 tw:shrink-0',
+  closed: 'tw:h-16 tw:shrink-0',
+} as const
 
 export function DesignerBubble({
   artifactId,
@@ -38,7 +49,7 @@ export function DesignerBubble({
   onMinimize,
   onClose,
   onMessage,
-  clearRight = 0,
+  dock = null,
 }: {
   artifactId: string
   view: DesignerView
@@ -49,7 +60,7 @@ export function DesignerBubble({
   onMinimize: () => void
   onClose: () => void
   onMessage: (message: Record<string, unknown>, source: MessageEventSource | null) => void
-  clearRight?: number
+  dock?: DesignerDock | null
 }) {
   const panelId = useId()
   const titleId = useId()
@@ -124,20 +135,32 @@ export function DesignerBubble({
   )
   const mounted = view !== 'closed'
   const open = view === 'open'
-  const docked = phone && open
+  const fullScreen = phone && open
+  const anchored = !phone && dock !== null
+  const dockLeft = anchored ? dock.left : null
+  const dockRight = anchored ? dock.right : null
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const element = box.current
     if (!element) return
-    if (docked || clearRight <= 0) element.style.removeProperty('right')
-    else element.style.right = `${Math.max(0, clearRight - INSET)}px`
-  }, [docked, clearRight])
+    if (dockLeft === null || dockRight === null) {
+      element.style.removeProperty('left')
+      element.style.removeProperty('right')
+      return
+    }
+    element.style.left = `${dockLeft}px`
+    element.style.right = `${dockRight}px`
+  }, [dockLeft, dockRight])
   useToastsAtTop(open)
   return (
     <div
       ref={box}
       className={
-        docked ? `${FRAME} tw:inset-0` : `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
+        fullScreen
+          ? `${FRAME} tw:inset-0`
+          : anchored
+            ? DOCK
+            : `${FRAME} tw:inset-y-0 tw:right-0 tw:items-end tw:p-6`
       }
     >
       {mounted && (
@@ -148,7 +171,7 @@ export function DesignerBubble({
           aria-labelledby={titleId}
           tabIndex={-1}
           hidden={!open}
-          className={`${SURFACE} tw:pointer-events-auto ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : WIDE_SIZE}`}
+          className={`${SURFACE} tw:pointer-events-auto ${open ? 'tw:flex' : 'tw:hidden'} ${phone ? PHONE_SIZE : anchored ? DOCK_SIZE : WIDE_SIZE}`}
           onKeyDown={onKeyDown}
         >
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border tw:py-2 tw:pr-2 tw:pl-4">
@@ -236,7 +259,7 @@ export function DesignerBubble({
           </div>
         </section>
       )}
-      {!open && clearRight === 0 && (
+      {!open && (
         <div className="tw:pointer-events-auto tw:p-1 tw:rounded-popover tw:border tw:border-solid tw:border-border tw:bg-popover tw:shadow-lg">
           <Button
             ref={bubble}

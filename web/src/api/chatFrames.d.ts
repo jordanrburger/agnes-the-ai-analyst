@@ -504,6 +504,7 @@ export interface components {
         WorkingCopy: {
             artifact_id: string;
             base_version: number;
+            selected_step?: string;
             yaml: string;
         };
     };

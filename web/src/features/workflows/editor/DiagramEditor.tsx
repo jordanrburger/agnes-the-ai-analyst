@@ -28,6 +28,7 @@ import { useElementWidth } from '../../../patterns/useElementWidth'
 import { workflowsApi } from '../api'
 import { refusalOf, savedText, type EditStart } from '../DefinitionEditor'
 import { definitionProblems, staleBaseHead } from '../definitionCheck'
+import type { DesignerDock } from '../DesignerBubble'
 import { diagramModel, WORKFLOW_LANES, type ActionInfo } from '../diagram'
 import { workflowError } from '../errors'
 import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
@@ -55,7 +56,6 @@ const WIDE_MIN = 900
 const FULL_ROW_MIN = 560
 const SHORT_ROW_MIN = 360
 const PANEL_COVER = 416
-const PANEL_GAP = 16
 const CANVAS_MIN = 520
 
 function foldAt(width: number): EditBarFold {
@@ -91,7 +91,7 @@ export interface DiagramEditorView {
   dialogs: ReactNode
   restart: (start: EditorStart) => void
   onDesignerMessage: DesignerBridge['onMessage']
-  clearRight: number
+  dock: DesignerDock | null
   actions: ReadonlyMap<string, ActionInfo>
 }
 
@@ -140,22 +140,25 @@ export function useDiagramEditor({
   const panelBox = useRef<HTMLDivElement | null>(null)
   const [paneHost, setPaneHost] = useState<HTMLDivElement | null>(null)
   const host = useMemo(() => ({ element: paneHost }), [paneHost])
-  const [clearRight, setClearRight] = useState(0)
+  const [dock, setDock] = useState<DesignerDock | null>(null)
   const opened = target ? targetKey(target) : null
   const overlaid = !stacked && opened !== null
   useEffect(() => {
-    if (!overlaid || !paneHost) {
-      setClearRight(0)
+    if (!frame) {
+      setDock(null)
       return
     }
-    const measure = () =>
-      setClearRight(
-        window.innerWidth - paneHost.getBoundingClientRect().right + PANEL_COVER + PANEL_GAP,
+    const measure = () => {
+      const box = frame.getBoundingClientRect()
+      const next = { left: Math.round(box.left), right: Math.round(window.innerWidth - box.right) }
+      setDock((prev) =>
+        prev && prev.left === next.left && prev.right === next.right ? prev : next,
       )
+    }
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [overlaid, paneHost, width])
+  }, [frame, width])
   useEffect(() => {
     if (!stacked || opened === null) return
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
@@ -193,6 +196,7 @@ export function useDiagramEditor({
     artifactId: id,
     editor,
     headYaml,
+    selectedStep: target?.kind === 'step' ? target.name : null,
     onProposed: onDesignerProposed,
     onSaved: onDesignerSaved,
   })
@@ -630,7 +634,7 @@ export function useDiagramEditor({
     dialogs,
     restart,
     onDesignerMessage: bridge.onMessage,
-    clearRight,
+    dock,
     actions,
   }
 }

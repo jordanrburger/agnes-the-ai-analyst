@@ -16,6 +16,14 @@
   `brief` and `contracts`), builds a workflow of your own, never tries a
   service workflow's instance mode from a chat, never uses the Computer browser
   to design one, and says a refusal in one plain sentence.
+- **The designer stays docked at the bottom of the workflow page and knows
+  where you are.** Opening a step's panel no longer moves or hides it. Each
+  message you send carries your unsaved changes and the step you have open, so
+  "this step" means that step; opening a step never makes the designer change
+  anything by itself.
+- **Open app settings from a step that runs an app job.** In a service
+  workflow, the step's panel links to the app's variables and secrets, in a new
+  tab, for an app you may see.
 - **An admin can build a service workflow with the designer.** The designer
   in the diagram proposes changes to a service workflow, and the page checks
   and applies them with the admin's own sign-in, as for a hand edit. The chat

@@ -8,7 +8,12 @@ import type { ApiClient } from '../../api/client'
 import { workflowsApi } from './api'
 import { diagramModel, stepAnchor } from './diagram'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
-import { DesignerBubble, type DesignerQuestion, type DesignerView } from './DesignerBubble'
+import {
+  DESIGNER_DOCK_ROOM,
+  DesignerBubble,
+  type DesignerQuestion,
+  type DesignerView,
+} from './DesignerBubble'
 import { stepAsk } from './designer'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from './keys'
 import { versionChoices } from './runVersion'
@@ -300,7 +305,7 @@ export function DiagramTab({
       onMinimize={minimizeDesigner}
       onClose={closeDesigner}
       onMessage={surface.onDesignerMessage}
-      clearRight={surface.clearRight}
+      dock={surface.dock}
     />
   ) : null
   if (wanted === null) {
@@ -499,6 +504,12 @@ export function DiagramTab({
           step={previewing}
           version={version?.version_number ?? null}
           onClose={() => setPreviewing(null)}
+        />
+      ) : null}
+      {designable && !narrow && surface.dock ? (
+        <div
+          aria-hidden
+          className={designer.view === 'open' ? DESIGNER_DOCK_ROOM.open : DESIGNER_DOCK_ROOM.closed}
         />
       ) : null}
       {bubble}
