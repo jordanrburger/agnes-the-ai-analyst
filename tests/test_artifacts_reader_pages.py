@@ -1483,6 +1483,40 @@ def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
     assert "data-manage" not in artifacts_reader._menu_tail(view_as_manager, _chat_request()).decode()
 
 
+def test_menu_tail_offers_sharing_only_to_an_owner(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "owner")
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    owner = ReaderContext(artifact=pub, actor={"id": "owner", "level": "owner"}, level="owner", user={"id": "owner"})
+    tag = artifacts_reader._menu_tail(owner, _chat_request()).decode()
+    assert f'data-sharing="{origin}/artifacts/pub_1#access-requests"' in tag
+    assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
+
+    manager = ReaderContext(artifact=pub, actor={"id": "m", "level": "manage"}, level="manage", user={"id": "m"})
+    assert "data-sharing" not in artifacts_reader._menu_tail(manager, _chat_request()).decode()
+
+    view_as_owner = ReaderContext(artifact=pub, actor=owner.actor, level="owner", user=owner.user, read_only=True)
+    assert "data-sharing" not in artifacts_reader._menu_tail(view_as_owner, _chat_request()).decode()
+
+
+def test_menu_sharing_url_has_an_http_s_only_guard():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'sharingUrl.indexOf("https:") !== 0 && sharingUrl.indexOf("http:") !== 0' in js
+
+
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):
     """A reader whose Google Workspace groups just changed sees a first
     `can_access` miss — `user_may_start_chat` must retry after a resync, the

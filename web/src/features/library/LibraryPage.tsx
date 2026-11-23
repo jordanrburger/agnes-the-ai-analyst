@@ -1053,6 +1053,7 @@ export function useLibraryPage({
       {explorer}
       <LibraryDialogs
         api={api}
+        brand={brand}
         client={client}
         isAdmin={user.isAdmin}
         dialog={dialog}

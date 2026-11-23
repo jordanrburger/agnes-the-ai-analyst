@@ -1,6 +1,7 @@
 import { toast } from '../../patterns/toast'
 import { useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
+import { StoreUploadDialog } from '../chat/StoreUploadDialog'
 import { BulkBar, ConfirmAction } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import type { Dialog } from './addMenu'
@@ -14,6 +15,7 @@ import type { LibraryActions } from './useLibraryActions'
 
 export interface LibraryDialogsProps {
   api: ApiClient
+  brand: string
   client: LibraryClient
   isAdmin: boolean
   dialog: Dialog | null
@@ -31,6 +33,7 @@ export interface LibraryDialogsProps {
 
 export function LibraryDialogs({
   api,
+  brand,
   client,
   isAdmin,
   dialog,
@@ -111,6 +114,14 @@ export function LibraryDialogs({
         }}
         onNewFolder={(files) => openDialog({ type: 'pair', seeds: files })}
       />
+      {dialog?.type === 'package' && (
+        <StoreUploadDialog
+          api={api}
+          brand={brand}
+          onClose={close}
+          onSaved={() => void queryClient.invalidateQueries({ queryKey: KEYS.all })}
+        />
+      )}
       {shareEntry && shareEntry.page.share_type && (
         <ShareDialog
           api={api}

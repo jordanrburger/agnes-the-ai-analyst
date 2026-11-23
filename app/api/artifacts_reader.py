@@ -2127,6 +2127,7 @@ def _menu_tail(
     # the status bar's own "may_finalize" resolves through -- and never for
     # a view-as (read-only) session, same as Discuss/Ask above.
     manage_url: str | None = None
+    sharing_url: str | None = None
     edit_url: str | None = None
     edit_label: str | None = None
     if ctx.actor is not None and not ctx.read_only:
@@ -2164,6 +2165,8 @@ def _menu_tail(
             manage_query["page_version" if page is not None else "version"] = str(int(number))
         if manage_query:
             manage_url += "?" + urlencode(manage_query)
+        if at_least(ctx.level, "owner"):
+            sharing_url = manage_url + "#access-requests"
         manage_url += "#pd-sheet"
     if copy_path is None:
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
@@ -2195,6 +2198,7 @@ def _menu_tail(
         version=number if number is not None else pub.get("head_version"),
         hidden=hidden,
         manage_url=manage_url,
+        sharing_url=sharing_url,
         edit_url=edit_url,
         edit_label=edit_label,
         brand=get_instance_brand_short(),
