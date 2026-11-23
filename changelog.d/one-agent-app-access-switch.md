@@ -1,0 +1,2 @@
+### Changed
+- Opening a data app inside Agnes and pinning an app or a tab to the left menu now follow the same switch as agent access to data apps, `agent_data_app_access`. The separate `data_app_in_agnes_view` and `app_nav_pins` switches are retired: a leftover key is ignored and hidden from the server config, and the pin routes answer `404 agent_data_app_access_disabled` while the switch is off.

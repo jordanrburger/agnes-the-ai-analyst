@@ -237,7 +237,7 @@ def _check_instance(gate: _Gate, contract: Any, owner: str | None) -> None:
 
     if exposure.is_instance_owner(owner) and contract.name not in INSTANCE_ACTIONS:
         gate.refuse(
-            "instance_action_refused", f"an instance workflow may only start its granted job, not {contract.name}"
+            "instance_action_refused", f"a service workflow may only start its granted job, not {contract.name}"
         )
 
 

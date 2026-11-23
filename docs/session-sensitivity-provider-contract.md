@@ -36,17 +36,27 @@ same contract inside Agnes.
 | Address | `session_analysis.sensitivity.http.url`, an `http` or `https` URL |
 | Timeout per attempt | `session_analysis.sensitivity.http.timeout_s` (default 120, 1 to 600) |
 | Retries | `session_analysis.sensitivity.http.retries` (default 5, 0 to 10) |
+| Compressed requests | `session_analysis.sensitivity.http.gzip` (default `false`); on, each request body is gzip-compressed and sent with `Content-Encoding: gzip` |
 | Bearer token | the vault row `session_analysis/sensitivity/provider_token`, written with `agnes admin sensitivity-key set` (`PUT /api/admin/session-analysis/sensitivity/provider-key`) |
 | Host allowed to receive session text | the provider's host must be on the LLM egress allowlist, `AGNES_LLM_BASE_URL_HOST_ALLOWLIST` (the same list that gates `ai.base_url`); an empty list refuses every host |
 
-All of it is read on every call, so a change applies to the next rating
-without a restart. The feature itself needs the `session_analysis` and
+The `session_analysis.sensitivity` settings are read when a rating run
+starts, so a change applies from the next run without a restart. The bearer
+token and the allowlist are read for each request. The feature itself needs the `session_analysis` and
 `session_sensitivity` switches on and the Postgres app-state backend.
 
 ## The request
 
 Agnes sends one `POST` per rating round, with `Content-Type:
 application/json` and `Authorization: Bearer <token>`.
+
+The request carries the whole session each round: every event, and for an
+uploaded Claude Code session every original transcript line, so it grows with
+the session. With `http.gzip` on, Agnes compresses the body with gzip and adds
+`Content-Encoding: gzip`; session text usually shrinks to a fifth of its size
+or less. The service must then decompress the body before it parses the JSON.
+Turn it on only once the service accepts it: a service that cannot read it
+answers an error, and the round counts as failed.
 
 ```json
 {
@@ -174,6 +184,8 @@ hidden.
   lower `concurrency`: a `429` is retried as above, but every retry takes
   time from the same run.
 - The answer body may be at most 5 MB; a larger one is an error.
+- The request body is JSON, gzip-compressed with `Content-Encoding: gzip` when
+  `http.gzip` is on.
 
 ## When Agnes calls
 

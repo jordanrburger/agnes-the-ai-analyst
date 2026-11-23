@@ -945,6 +945,7 @@ class MCPSourceDetail(MCPSourceSummary):
     the OAuth client registration and the source-level grants."""
 
     tools: list[MCPToolSummary] = []
+    read_only_marks_stored: bool = True
     per_user_secrets: list[PerUserSecretCoverage] = []
     oauth_client: MCPOAuthClient | None = None
     grants: list[str] = []
@@ -1544,6 +1545,9 @@ async def get_mcp_source(
         health=mcp_source_health.health_fields([source_id])[source_id],
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
+    from src.repositories import use_pg
+
+    out["read_only_marks_stored"] = await run_in_threadpool(use_pg)
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
     if connect_error or connected:
         from app.api.mcp_oauth_connect import admin_connect_error_message
