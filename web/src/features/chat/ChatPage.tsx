@@ -144,7 +144,7 @@ import { ToolsNote } from './ToolsNote'
 import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
-import { lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -1243,7 +1243,7 @@ export const ChatPage = ({
   } | null>(null)
   const nudge = useNotifyNudge({
     chatId,
-    turnInFlight: session.state.turnInFlight,
+    turnInFlight: answerStarted(session.state),
     client: lifecycle,
   })
   const questionOffer = useQuestionOffer({

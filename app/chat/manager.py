@@ -1017,6 +1017,10 @@ class UserMessagePersistedButUndelivered(Exception):
         self.message_id = message_id
         self.client_msg_id = client_msg_id
 
+    @property
+    def reason(self) -> str | None:
+        return "concurrency_cap" if isinstance(self.__cause__, ConcurrencyCapHit) else None
+
 
 class ChatShuttingDown(Exception):
     """Raised once :meth:`ChatManager.shutdown` has begun draining.

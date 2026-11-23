@@ -501,7 +501,10 @@ time. Only conversations that are genuinely doing something count against
 it — one that has finished, or is waiting on your answer to a question,
 does not hold a slot even if you leave it open in a tab. If you reach the
 limit, {{ brand }} tells you and lets you either wait for one of your running
-conversations to finish or delete one to free a slot.
+conversations to finish or delete one to free a slot. If the limit is reached
+just as you send a message, the message stays in the conversation and
+{{ brand }} says it was not sent; once one of your other conversations finishes,
+or you stop it, **Ask again** sends it again.
 
 The limit is yours, not the conversation's: web chat, Slack, `agnes chat`,
 `agnes agent ask` and the agent API all count against the same number, so a
