@@ -34,7 +34,7 @@ const WIDE_SIZE = 'tw:w-96 tw:max-w-[calc(100vw-1rem)] tw:h-150'
 const DOCK =
   'tw:fixed tw:bottom-0 tw:z-50 tw:flex tw:flex-col tw:items-start tw:pb-4 tw:pointer-events-none'
 const DOCK_SIZE = 'tw:w-full'
-const DOCK_HEIGHT = 'min(448px, calc(100dvh - 1rem))'
+const DOCK_HEIGHT = 'min(448px, max(45dvh, calc(100dvh - 280px)))'
 export const DESIGNER_DOCK_ROOM = { open: DOCK_HEIGHT, closed: '4rem' } as const
 
 export function DesignerBubble({
