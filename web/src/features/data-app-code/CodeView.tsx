@@ -43,6 +43,18 @@ function blockingState(session: CodeSession): ReactNode {
     )
   if (session.tree.isPending)
     return <StateView state="loading" size="inline" message="Loading the files" />
+  if (session.noCode)
+    return (
+      <StateView
+        state="empty"
+        size="inline"
+        message={
+          session.canEdit
+            ? 'No code yet. Push the first version of the app from your computer; Clone… gives the address.'
+            : "No code yet. The app's owner pushes the first version from their computer."
+        }
+      />
+    )
   if (session.tree.isError)
     return (
       <StateView
