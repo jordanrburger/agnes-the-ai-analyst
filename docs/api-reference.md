@@ -5365,7 +5365,7 @@ host not allowlisted, no answer, a malformed answer, a vector length other than
 a matching one) or `off`. `embeddings` also carries `source` (`builtin` or
 `endpoint`) and `returned_dimensions`. Works with the `better_search` switch
 off, so a setup is checked before it is switched on. CLI:
-`agnes admin search-models check [--json]`, exit 1 when not `ready` (embeddings `ok` and the re-ranker `ok` or `off`). The two probes run side by side, at most 15 s each. Deliberately
+`agnes admin search-models check [--json]`, exit 1 when not `ready` (embeddings `ok` and the re-ranker `ok` or `off`). The probes run one after the other, as a search does (embeddings, then the re-ranker), at most 15 s each for an endpoint; the CLI waits up to 45 s. The built-in model has no probe limit: the first call loads it. Deliberately
 not MCP-exposed. Audit posture `exempt:health`.
 
 - /api/admin/search/check

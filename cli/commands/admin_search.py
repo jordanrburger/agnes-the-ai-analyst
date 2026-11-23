@@ -13,6 +13,7 @@ admin_search_key_app = typer.Typer(
 )
 
 _API = "/api/admin/search/api-key"
+CHECK_TIMEOUT_S = 45.0
 
 
 def _fail(resp) -> None:
@@ -81,7 +82,7 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
     tests what a search will use. Works before the better_search switch is
     on, which is the point: check, then switch on.
     """
-    resp = api_get("/api/admin/search/check")
+    resp = api_get("/api/admin/search/check", timeout=CHECK_TIMEOUT_S)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
