@@ -597,7 +597,7 @@ export function RunDetail({
   const deputyOnly = show.viewer_is_deputy === true && show.can_manage !== true
   const mayRunFromStep = canStartRuns && show.active_version != null && isSettled(run)
   const sameActivation = show.active_activation_id === run.activation_id
-  const canRerun = mayRunFromStep && sameActivation
+  const canRerun = mayRunFromStep && sameActivation && !show.paused
   const canReplay =
     isOwner &&
     show.active_version != null &&

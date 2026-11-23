@@ -145,7 +145,8 @@ the browser has the narrower surface and is refused.
 way. Without a job grant, or with one for another job, starting a run is refused
 with the reason, before anything runs. On the workflow's page under **Workflows** an admin has the same
 controls: **Activate**, **Run now**, **Start test run** on the Runs tab and
-**Run from this step** in a finished run,
+**Run from this step** in a finished run (a test run from that step, offered
+while the workflow is not paused),
 **Pause** and **Deactivate** in the header menu, **Resume** on a paused
 workflow, and **Grant job**, **Change job** and **Revoke** under
 **Settings → Job grant**. With the `agent_workflows_engine` switch off the
