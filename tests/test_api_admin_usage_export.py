@@ -194,6 +194,7 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
 
     monkeypatch.setattr(ddb, "connect", _refuse)
     monkeypatch.setattr(admin_usage, "_PARQUET_ROW_GROUP_ROWS", 2)
+    monkeypatch.setattr(admin_usage, "_PARQUET_CONVERT_ROWS", 1)
     cols = ["a", "b", "tags", "meta"]
     rows = [
         (1, None, [], {"z": 1, "flag": True}),

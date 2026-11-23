@@ -71,7 +71,7 @@ def write_ipc_capped(
     written to `sink` from its position at the call.
 
     Reading stops at the cap, so a streaming source (the BigQuery download
-    behind `/api/v2/scan`) is never pulled past it. `close()` does not stop
+    behind `/api/v2/scan`) is pulled at most one batch past it. `close()` does not stop
     that download by itself — pyarrow keeps the Python iterator until the
     reader is released — so a caller must not hold the reader afterwards.
     """
@@ -99,9 +99,15 @@ def write_ipc_capped(
                     break
                 writer.write_batch(batch)
                 rows += batch.num_rows
-    finally:
+    except BaseException:
         if is_reader:
-            source.close()
+            try:
+                source.close()
+            except Exception:
+                logger.warning("closing a failed Arrow reader raised", exc_info=True)
+        raise
+    if is_reader:
+        source.close()
     return truncated, rows
 
 

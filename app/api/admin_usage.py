@@ -228,9 +228,9 @@ def _merged_type(left, right):
         return right
     if pa.types.is_null(right):
         return left
-    scalar = (pa.types.is_boolean, pa.types.is_integer, pa.types.is_floating)
-    if any(check(left) for check in scalar) and any(check(right) for check in scalar):
-        return pa.float64() if pa.types.is_floating(left) or pa.types.is_floating(right) else pa.int64()
+    numeric = (pa.types.is_boolean, pa.types.is_integer, pa.types.is_floating)
+    if any(check(left) for check in numeric) and any(check(right) for check in numeric):
+        return pa.int64() if pa.types.is_integer(left) and pa.types.is_integer(right) else pa.float64()
     if pa.types.is_list(left) and pa.types.is_list(right):
         return pa.list_(_merged_type(left.value_type, right.value_type))
     if pa.types.is_struct(left) and pa.types.is_struct(right):
@@ -250,12 +250,20 @@ def _conformed(table, schema):
 
     if table.schema.equals(schema):
         return table
-    return pa.concat_tables(
-        [
-            pa.Table.from_pylist(batch.to_pylist(), schema=schema)
-            for batch in table.to_batches(max_chunksize=_PARQUET_CONVERT_ROWS)
-        ]
-    )
+    return pa.Table.from_pylist(table.to_pylist(), schema=schema)
+
+
+def _row_groups(segments):
+    group: list[tuple[int, int, int]] = []
+    rows = 0
+    for segment in segments:
+        group.append(segment)
+        rows += segment[2]
+        if rows >= _PARQUET_ROW_GROUP_ROWS:
+            yield group
+            group, rows = [], 0
+    if group:
+        yield group
 
 
 def _merged_schema(schemas):
@@ -272,17 +280,17 @@ def _spool_parquet(cols, rows, sink) -> int:
     import pyarrow.parquet as pq
 
     staging = new_spool()
-    staging_sink = SpoolSink(staging)
     try:
-        segments: list[tuple[int, int]] = []
+        staging_sink = SpoolSink(staging)
+        segments: list[tuple[int, int, int]] = []
         schemas: list[pa.Schema] = []
         row_count = 0
-        for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
+        for chunk in _chunks(rows, _PARQUET_CONVERT_ROWS):
             table = pa.Table.from_pylist([dict(zip(cols, row)) for row in chunk])
             start = staging_sink.tell()
             with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
                 writer.write_table(table)
-            segments.append((start, staging_sink.tell() - start))
+            segments.append((start, staging_sink.tell() - start, table.num_rows))
             schemas.append(table.schema)
             row_count += table.num_rows
         if not segments:
@@ -292,9 +300,15 @@ def _spool_parquet(cols, rows, sink) -> int:
             return 0
         schema = _merged_schema(schemas)
         with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
-            for start, length in segments:
-                staged = pa.ipc.open_stream(read_spool(staging, start, length)).read_all()
-                parquet.write_table(_conformed(staged, schema))
+            for group in _row_groups(segments):
+                parquet.write_table(
+                    pa.concat_tables(
+                        [
+                            _conformed(pa.ipc.open_stream(read_spool(staging, start, length)).read_all(), schema)
+                            for start, length, _ in group
+                        ]
+                    )
+                )
         return row_count
     finally:
         discard_spool(staging)
