@@ -452,7 +452,6 @@ def test_quick_share_owner_email_links_each_role_and_decline(env, monkeypatch):
 
     access_request_notify._notify_owner(rid)
     [(text, body)] = sent
-    for query in ("role=reader", "decision=decline"):
+    for query in ("role=reader", "role=commenter", "role=editor", "decision=decline"):
         assert f"/artifacts/access-requests/{rid}?{query}" in body and f"?{query}" in text
-    assert f"/artifacts/{env['pid']}#pd-access" in body and "Commenter or Editor" in text
     assert "<b>hi</b>" not in body and "&lt;b&gt;hi&lt;/b&gt;" in body
