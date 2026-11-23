@@ -810,6 +810,19 @@ def _earlier_web_conversations(repo: Any, user: dict, agent_id: str) -> list[Any
     return [s for s in _plain_web_conversations(listed) if s.message_count and not s.archived]
 
 
+def _app_ask_conversations(repo: Any, user: dict, agent_id: str) -> list[Any]:
+    asked = [
+        s
+        for s in repo.list_agent_sessions(user["email"], agent_id)
+        if s.profile == DATA_APP_ASK_SLUG and s.message_count and not s.archived and s.surface == Surface.WEB
+    ]
+    for s in asked:
+        app_slug = getattr(s, "profile_subject_id", None)
+        if app_slug:
+            s.title = f"{s.title or 'Question'} · asked in {app_slug}"
+    return asked
+
+
 def _live_conversation(rows: list[Any]) -> Any | None:
     live = [s for s in rows if not s.archived]
     return next((s for s in live if s.message_count), live[0] if live else None)
@@ -985,7 +998,8 @@ async def list_agent_conversations(
     live = _live_conversation(rows)
     live_id = live.id if live is not None else None
     earlier = await asyncio.to_thread(_earlier_web_conversations, repo, user, str(agent["id"]))
-    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier], live_id)}
+    asked = await asyncio.to_thread(_app_ask_conversations, repo, user, str(agent["id"]))
+    return {"live_session_id": live_id, "items": _conversation_items([*rows, *earlier, *asked], live_id)}
 
 
 def _owned_agent_runs(agent: dict, user: dict) -> bool:

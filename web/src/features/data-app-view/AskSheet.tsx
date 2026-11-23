@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react'
+import { MessageSquare, Plus, X } from 'lucide-react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
@@ -11,12 +11,13 @@ export interface AskSheetProps {
   chatId: string | null
   chats: AskChat[]
   onSelect: (id: string | null, agentId?: string | null) => void
+  onForget: (id: string) => void
   onClose: () => void
   share: number
   footer: ReactNode
 }
 
-export function AskSheet({ brand, session, chatId, chats, onSelect, onClose, share, footer }: AskSheetProps) {
+export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, onClose, share, footer }: AskSheetProps) {
   return (
     <section
       aria-label={`${brand} conversation`}
@@ -27,34 +28,46 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onClose, sha
         <div
           role="tablist"
           aria-label="Conversations about this app"
-          className="tw:flex tw:min-w-0 tw:flex-1 tw:gap-1 tw:overflow-x-auto"
+          className="tw:flex tw:min-w-0 tw:flex-1 tw:gap-1.5 tw:overflow-x-auto tw:py-1.5 tw:pr-1"
         >
           {chatId === null && (
-            <button
-              type="button"
+            <span
               role="tab"
               aria-selected
-              className="tw:shrink-0 tw:rounded-md tw:border-0 tw:bg-muted tw:px-3 tw:py-1 tw:text-sm tw:font-medium"
+              aria-label="New conversation"
+              title="New conversation"
+              className="tw:inline-flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted"
             >
-              New conversation
-            </button>
+              <MessageSquare aria-hidden size={14} />
+            </span>
           )}
           {chats.map((chat) => (
-            <button
-              key={chat.id}
-              type="button"
-              role="tab"
-              aria-selected={chat.id === chatId}
-              title={chat.title}
-              onClick={() => onSelect(chat.id, chat.agentId)}
-              className={`tw:max-w-48 tw:shrink-0 tw:truncate tw:rounded-md tw:border-0 tw:px-3 tw:py-1 tw:text-sm ${
-                chat.id === chatId
-                  ? 'tw:bg-muted tw:font-medium'
-                  : 'tw:bg-transparent tw:text-muted-foreground hover:tw:bg-muted'
-              }`}
-            >
-              {chat.title}
-            </button>
+            <span key={chat.id} className="tw:group tw:relative tw:inline-flex tw:shrink-0">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={chat.id === chatId}
+                aria-label={chat.title}
+                title={chat.title}
+                onClick={() => onSelect(chat.id, chat.agentId)}
+                className={`tw:inline-flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:border-0 ${
+                  chat.id === chatId
+                    ? 'tw:bg-muted tw:text-foreground'
+                    : 'tw:bg-transparent tw:text-muted-foreground hover:tw:bg-muted'
+                }`}
+              >
+                <MessageSquare aria-hidden size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label={`Forget ${chat.title}`}
+                title="Forget conversation"
+                onClick={() => onForget(chat.id)}
+                className="tw:absolute tw:-right-1 tw:-top-1 tw:inline-flex tw:size-4 tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:bg-background tw:p-0 tw:text-muted-foreground tw:opacity-0 tw:shadow-sm focus-visible:tw:opacity-100 tw:group-hover:tw:opacity-100 tw:group-focus-within:tw:opacity-100"
+              >
+                <X aria-hidden size={10} />
+              </button>
+            </span>
           ))}
         </div>
         <IconButton label="New conversation" variant="invisible" size="icon-sm" onClick={() => onSelect(null)}>

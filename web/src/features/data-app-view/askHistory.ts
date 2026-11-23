@@ -43,3 +43,13 @@ export function rememberAskChat(
   }
   return next
 }
+
+export function forgetAskChat(slug: string, chats: AskChat[], id: string): AskChat[] {
+  const next = chats.filter((chat) => chat.id !== id)
+  try {
+    window.localStorage.setItem(storageKey(slug), JSON.stringify(next))
+  } catch {
+    return next
+  }
+  return next
+}

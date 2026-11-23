@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { readAskChats, rememberAskChat } from './askHistory'
+import { forgetAskChat, readAskChats, rememberAskChat } from './askHistory'
 
 describe('askHistory', () => {
   beforeEach(() => window.localStorage.clear())
@@ -15,5 +15,13 @@ describe('askHistory', () => {
     expect(chats[0]?.title).toHaveLength(60)
     expect(readAskChats('app')).toEqual(chats)
     expect(readAskChats('other')).toEqual([])
+  })
+
+  it('forgets one chat and keeps the rest', () => {
+    let chats = rememberAskChat('app', [], 'a', 'one')
+    chats = rememberAskChat('app', chats, 'b', 'two')
+    chats = forgetAskChat('app', chats, 'a')
+    expect(chats.map((chat) => chat.id)).toEqual(['b'])
+    expect(readAskChats('app').map((chat) => chat.id)).toEqual(['b'])
   })
 })

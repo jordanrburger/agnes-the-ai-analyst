@@ -14,7 +14,7 @@ import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
-import { readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
+import { forgetAskChat, readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
@@ -274,6 +274,10 @@ function DataAppViewRoute() {
                     chatId={ask.chatId}
                     chats={chats}
                     onSelect={ask.openChat}
+                    onForget={(id) => {
+                      setChats((known) => forgetAskChat(slug, known, id))
+                      if (id === ask.chatId) ask.openChat(null)
+                    }}
                     onClose={() => setPanel(null)}
                     share={share}
                     footer={askBar}
