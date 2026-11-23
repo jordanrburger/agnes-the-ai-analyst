@@ -139,23 +139,27 @@ them, while the browser pages still show an admin everything.
 Taking over SharePoint's own permissions, so that people see in {{ brand }}
 what they can open in SharePoint, is the *Document* read model. {{ brand }}
 only reads the permissions; it never changes them in SharePoint. All of the
-following must hold, and a missing item hides documents instead of exposing
-them.
+following must hold. With the *Document* model on, a missing item (3 to 6)
+hides documents instead of exposing them. Left at *Collection* (2), permissions
+are read but not used, and everyone who can read a collection reads all of its
+documents.
 
 | # | What | Why | Set up or check |
 |---|---|---|---|
 | 1 | **Postgres app-state database** | SharePoint permissions and memberships are stored there. On any other backend, saving the *Document* model is refused with `requires_postgres_backend`. | Ask whoever runs the instance. |
 | 2 | **Read model set to *Document*** | The default *Collection* model reads permissions but does not use them. | **How SharePoint access is decided** in [Instance settings](/admin/server-config) → Privacy. |
-| 3 | **An app with a certificate and read access** | Reading permissions and group members. Needs Microsoft Graph `Sites.Selected` and SharePoint `Sites.Selected` (site role `read`), `User.Read.All`, and `GroupMember.Read.All` for group changes within minutes. | [What to ask your IT for](#what-to-ask-your-it-for); `agnes admin sharepoint access consent-check <connection-id>`. |
-| 4 | **Microsoft sign-in, and every reader signed in once** | A person is matched to SharePoint through their linked Microsoft account. Someone who has not signed in with Microsoft, or signs in another way, reads no SharePoint document. | Set up Microsoft sign-in for the same tenant; ask each person to sign in once. |
-| 5 | **A permission walk of every connection** | It loads who may open each folder and file. A library that was never walked is hidden from everyone. Nothing is walked until you start it. | `agnes admin sharepoint access walk <connection-id>`, or *Read permissions now* on the connection's card. |
-| 6 | **Change notifications** | They make permission and group changes arrive within about a minute or two. They need a public HTTPS address for the instance, and the connection's webhook secret and subscriptions. Without them, changes still arrive, but only with a 5-minute check. | [Keeping it current](#keeping-it-current); `agnes admin sharepoint access status <connection-id>`. |
+| 3 | **An app with a certificate and read access** | Reading permissions and group members. Needs Microsoft Graph `Sites.Selected` and SharePoint `Sites.Selected` (site role `read`), `User.Read.All`, and `GroupMember.Read.All` for group changes within minutes. {{ brand }} cannot read whether the sites use *Restricted site access*, *Restricted content discovery* or permission levels without "Open Items", so IT confirms they do not. | [What to ask your IT for](#what-to-ask-your-it-for), points 3 and 4; `agnes admin sharepoint access consent-check <connection-id>`. |
+| 4 | **Microsoft sign-in, and every reader signed in once** | A person is matched to SharePoint through the Microsoft account linked to their account, which is linked at their first Microsoft sign-in. Someone who never signed in with Microsoft has no link and reads no SharePoint document. | Set up Microsoft sign-in for the same tenant; ask each person to sign in once. |
+| 5 | **A permission walk of every connection** | It loads who may open each folder and file. A library that was never walked is hidden from everyone. Nothing is walked until you start it. | Start the first walk of a connection with `agnes admin sharepoint access walk <connection-id>`; once a walk has started, *Read permissions now* on the connection's card does the same. |
+| 6 | **Change notifications** | They make permission and group changes arrive within about a minute or two. They need a public HTTPS address for the instance, and the connection's webhook secret and subscriptions. Without them, changes still arrive, but later: a file or folder permission change and an Entra group change within about 5 minutes, a SharePoint site group change within 15 minutes, and an Entra group change without `GroupMember.Read.All` within about two hours. | [Keeping it current](#keeping-it-current); `agnes admin sharepoint access status <connection-id>`. |
 | 7 | **The collection shared with *Everyone*** | A person must also be allowed to read the collection. *Everyone* means "SharePoint decides"; a narrower group limits it further. | **Edit sharing** on the source card. |
 
 `agnes admin sharepoint access status <connection-id>` shows for each library
-whether it is ready, how many people have no usable membership snapshot, and
-the state of change tracking. How each change travels, and what hides a document,
-is in [SharePoint document permissions](#sharepoint-document-permissions).
+whether it is ready, the existing membership snapshots that are stale, never
+completed or disabled, and the state of change tracking. A person who never
+signed in with Microsoft has no snapshot and is not counted there. How each
+change travels, and what hides a document, is in
+[SharePoint document permissions](#sharepoint-document-permissions).
 
 ## Connect step by step
 
