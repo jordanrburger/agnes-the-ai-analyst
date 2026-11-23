@@ -946,44 +946,49 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
         )
 
 
-_PLUGIN_CHECK_CAUSES: dict[str, tuple[str, str, str]] = {
+_CONTINUE_OR_RETRY = ("continue_without_plugins", "retry")
+_RETRY_ONLY = ("retry",)
+_CONTINUE_OR_RETRY_COPY = "You can continue now without plugins, or try again once it's fixed."
+
+_PLUGIN_CHECK_CAUSES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "conversation_user_unavailable": (
-        "the account this conversation runs as is deactivated or no longer exists",
+        "This conversation's plugins can't be checked because the account this conversation runs as is "
+        "deactivated or no longer exists.",
         "admin",
-        "An admin can reactivate the account.",
+        f"An admin can reactivate the account. {_CONTINUE_OR_RETRY_COPY}",
+        _CONTINUE_OR_RETRY,
     ),
     "agent_unavailable": (
-        "its agent no longer exists",
+        "This conversation's plugins can't be checked because its agent no longer exists.",
         "admin",
-        "An admin can tell you what replaced the agent.",
+        f"An admin can tell you what replaced the agent. {_CONTINUE_OR_RETRY_COPY}",
+        _CONTINUE_OR_RETRY,
     ),
     "agent_owner_unavailable": (
-        "the agent's owner's account is deactivated",
+        "This conversation's agent is paused because its owner's account is deactivated.",
         "admin",
-        "An admin can reactivate the owner's account or move the agent to a new owner.",
+        "An admin can reactivate the owner's account or move the agent to a new owner. Try again once that's done.",
+        _RETRY_ONLY,
     ),
     "check_failed": (
-        "the plugin check did not finish",
+        "This conversation's plugins can't be checked because the plugin check did not finish.",
         "admin",
-        "Try again in a moment. If it keeps failing, an admin can check the server logs.",
+        "Try again in a moment. If it keeps failing, an admin can check the server logs. " + _CONTINUE_OR_RETRY_COPY,
+        _CONTINUE_OR_RETRY,
     ),
 }
 
 
 class SessionPluginsUnverifiable(SessionPluginsChanged):
     code = "session_plugins_unverifiable"
-    actions = ("continue_without_plugins", "retry")
 
     def __init__(self, chat_id: str, cause: str) -> None:
-        reason, fixed_by, fix = _PLUGIN_CHECK_CAUSES.get(cause, _PLUGIN_CHECK_CAUSES["check_failed"])
-        self.chat_id = chat_id
         self.cause = cause if cause in _PLUGIN_CHECK_CAUSES else "check_failed"
+        reason, fixed_by, fix, actions = _PLUGIN_CHECK_CAUSES[self.cause]
+        self.chat_id = chat_id
         self.fixed_by = fixed_by
-        SessionRuntimeUnavailable.__init__(
-            self,
-            f"This conversation's plugins can't be checked because {reason}. {fix} "
-            "You can continue now without plugins, or try again once it's fixed.",
-        )
+        self.actions = actions
+        SessionRuntimeUnavailable.__init__(self, f"{reason} {fix}")
 
     def detail(self) -> dict[str, Any]:
         return {
@@ -999,7 +1004,7 @@ def session_refusal_detail(exc: SessionRuntimeUnavailable) -> dict[str, Any]:
 
 
 def channel_refusal_text(exc: SessionRuntimeUnavailable) -> str:
-    if not isinstance(exc, SessionPluginsUnverifiable):
+    if not isinstance(exc, SessionPluginsUnverifiable) or "continue_without_plugins" not in exc.actions:
         return str(exc)
     return (
         f"{exc} To continue without plugins, open this conversation in the web app and choose "

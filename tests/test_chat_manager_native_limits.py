@@ -693,6 +693,7 @@ def test_a_paused_chat_whose_plugins_cannot_be_checked_continues_without_plugins
                 await manager._resume_live(live)
             assert caught.value.code == "session_plugins_unverifiable"
             assert caught.value.detail()["actions"] == ["continue_without_plugins", "retry"]
+            assert SessionPluginsUnverifiable(session.id, "agent_owner_unavailable").detail()["actions"] == ["retry"]
             assert "start a new conversation" not in str(caught.value)
             manager._provider.destroy.assert_not_awaited()
             assert live.state.value == "PAUSED"

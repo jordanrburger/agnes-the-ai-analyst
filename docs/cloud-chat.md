@@ -1813,12 +1813,18 @@ all deliberate:
   the agent's owner deactivated or gone, the agent deleted, or the check itself
   failing), the check raises `MarketplaceIdentityUnavailable` with that cause
   and the manager refuses with `session_plugins_unverifiable`, a recoverable
-  refusal carrying `cause`, `fixed_by` and `actions`
-  (`continue_without_plugins`, `retry`) on the WebSocket error frame and the
-  409 bodies. A co-session in that state keeps `session_plugins_changed`.
+  refusal carrying `cause`, `fixed_by` and `actions` on the WebSocket error
+  frame and the 409 bodies. `actions` comes from the cause
+  (`_PLUGIN_CHECK_CAUSES`): `continue_without_plugins` and `retry`, except
+  `agent_owner_unavailable`, which offers only `retry`, because the agent
+  stays paused (`agent_run_block` → `agent_owner_deactivated`) and its next
+  turn would be refused anyway. Every surface (web notice, Slack/Teams reply,
+  CLI hint) offers continue-without-plugins only when `actions` lists it. A co-session in that state keeps `session_plugins_changed`.
   `POST /api/chat/sessions/{id}/continue-without-plugins` (CLI
   `agnes chat sessions continue-without-plugins`, MCP
-  `chat_continue_without_plugins`) writes `native_runtime/<chat_id>.without-plugins`.
+  `chat_continue_without_plugins`) writes `native_runtime/<chat_id>.without-plugins`,
+  or answers 409 `agent_owner_deactivated` without writing it when the
+  conversation's agent is paused for its owner.
   While it exists and the identity is unresolved, a runner launched with an
   empty marketplace (snapshot fingerprint `""`) passes, a paused runner with
   plugins is replaced through the stale branch, and an idle live runner with

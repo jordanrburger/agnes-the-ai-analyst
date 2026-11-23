@@ -3635,6 +3635,7 @@ async def prepare_session(
 @router.post(
     "/sessions/{chat_id}/continue-without-plugins",
     response_model=WithoutPluginsSet,
+    responses={409: {"description": "agent_owner_deactivated: the conversation's agent is paused"}},
 )
 async def continue_session_without_plugins(
     chat_id: str,
@@ -3648,11 +3649,24 @@ async def continue_session_without_plugins(
     plugin check can run again, when the plugins come back on the next
     sandbox. Only the conversation's own user can choose it; the choice only
     takes plugins away. Reconnect or send the message again afterwards.
+    A conversation whose agent is paused because its owner's account is
+    deactivated answers 409 ``agent_owner_deactivated``: without plugins its
+    next turn is still refused, so only a retry after the fix helps.
     """
+    from app.auth.run_identity import OWNER_DEACTIVATED
     from app.chat.workdir import continue_without_plugins
 
     _reject_restricted_principal(user, "continue a conversation without plugins")
     await asyncio.to_thread(_require_own_session, request, chat_id, user["email"])
+    if await asyncio.to_thread(_session_agent_owner_block, request, chat_id, user["email"]) == OWNER_DEACTIVATED:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "kind": OWNER_DEACTIVATED,
+                "message": "This agent is paused: its owner's account is deactivated. An admin can reactivate "
+                "the owner's account or move the agent to a new owner.",
+            },
+        )
     await asyncio.to_thread(continue_without_plugins, request.app.state.chat_data_dir, chat_id)
     return {"without_plugins": True}
 
@@ -4755,6 +4769,10 @@ def _session_agent_block(repo: Any, chat_id: str, sender_email: str) -> tuple[st
     except Exception:
         logger.warning("chat: could not check whether the agent of %s is paused", chat_id, exc_info=True)
         return None, None
+
+
+def _session_agent_owner_block(request: Request, chat_id: str, user_email: str) -> str | None:
+    return _session_agent_block(_get_repo(request), chat_id, user_email)[0]
 
 
 _PAUSE_RECHECK_S = 30.0

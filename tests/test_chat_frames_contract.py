@@ -242,7 +242,7 @@ def test_a_session_plugins_changed_refusal_matches_the_protocol():
             "persisted": False,
             "cause": "agent_owner_unavailable",
             "fixed_by": "admin",
-            "actions": ["continue_without_plugins", "retry"],
+            "actions": ["retry"],
         },
     ]
 

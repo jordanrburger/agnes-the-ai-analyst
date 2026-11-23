@@ -3007,3 +3007,25 @@ def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(a
                 pass
     finally:
         release.set()
+
+
+def test_continue_without_plugins_is_refused_while_the_agent_is_paused_for_its_owner(
+    api_client: TestClient, logged_in_user
+):
+    import uuid
+
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, users_repo
+
+    owner_id = f"left_{uuid.uuid4().hex[:8]}"
+    users_repo().create(id=owner_id, email=f"{owner_id}@test.com", name="Owner Who Left")
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(id=agent_id, owner_user_id=owner_id, name="Left Behind", slug=f"left-{owner_id}")
+    users_repo().update(owner_id, active=False)
+    chat_id = api_client.app.state.chat_repo.create_session(
+        user_email=TEST_USER["email"], surface=Surface.WEB, agent_id=agent_id
+    ).id
+
+    r = api_client.post(f"/api/chat/sessions/{chat_id}/continue-without-plugins")
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["kind"] == "agent_owner_deactivated"

@@ -414,14 +414,18 @@ installed again. The same happens when an agent moved to a new owner: the
 conversation continues with the plugins of the agent's new owner.
 
 Sometimes {{ brand }} can't check which plugins a conversation may use, for
-example because the agent's owner's account is deactivated. The conversation
-then pauses and says why, who can fix it (usually an admin), and offers two
-choices:
+example because its agent was deleted. The conversation then pauses and says
+why, who can fix it (usually an admin), and offers two choices:
 
 - **Continue without plugins** starts the conversation again with no plugins.
   It stays that way until the check works again; then the plugins come back
   on their own.
 - **Retry** runs the check again, for example after an admin fixed the cause.
+
+When the agent's owner's account is deactivated, the agent itself is paused,
+so the conversation offers only **Retry**: an admin can reactivate the owner's
+account or move the agent to a new owner, and then you try again. Continuing
+without plugins would not help, because a paused agent answers no messages.
 
 Outside the web chat the refusal is `session_plugins_unverifiable`. From the
 command line, `agnes chat sessions continue-without-plugins <conversation>`

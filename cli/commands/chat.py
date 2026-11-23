@@ -2043,7 +2043,12 @@ def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> 
                 "\n  A previous turn on this session is still running — "
                 "wait for it to finish before sending another message."
             )
-        if status == 409 and isinstance(detail, dict) and detail.get("code") == "session_plugins_unverifiable":
+        if (
+            status == 409
+            and isinstance(detail, dict)
+            and detail.get("code") == "session_plugins_unverifiable"
+            and "continue_without_plugins" in (detail.get("actions") or [])
+        ):
             msg += _plugins_unverifiable_hint(session_id)
         typer.echo(msg, err=True)
     elif result.cancelled:

@@ -20,6 +20,7 @@ import {
   chatErrorTone,
   isReadOnlyKind,
   PLUGINS_UNVERIFIABLE,
+  CONTINUE_WITHOUT_PLUGINS,
   RESTARTING_NOTICE_ID,
   restartedCopy,
 } from './errorCopy'
@@ -962,7 +963,13 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
-      ...(kind === PLUGINS_UNVERIFIABLE ? { pluginsCheck: true } : {}),
+      ...(kind === PLUGINS_UNVERIFIABLE
+        ? {
+            pluginsCheck: {
+              withoutPlugins: !!frame.actions?.includes(CONTINUE_WITHOUT_PLUGINS),
+            },
+          }
+        : {}),
     },
   )
   return {

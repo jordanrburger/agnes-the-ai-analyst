@@ -60,6 +60,8 @@ const say = (brand: string) => ({
 
 export const PLUGINS_UNVERIFIABLE = 'session_plugins_unverifiable'
 
+export const CONTINUE_WITHOUT_PLUGINS = 'continue_without_plugins'
+
 export const PLUGINS_UNVERIFIABLE_COPY =
   "This conversation's plugins can't be checked right now. You can continue without plugins, or try again later."
 

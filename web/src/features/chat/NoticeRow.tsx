@@ -27,8 +27,9 @@ export const NoticeRow = ({
   pluginCheck?: PluginCheckActions | null
   inline?: boolean
 }) => {
-  if (notice.pluginsCheck && pluginCheck)
-    return (
+  if (notice.pluginsCheck && pluginCheck) {
+    const retry = { label: 'Retry', onClick: () => pluginCheck.retry(notice) }
+    return notice.pluginsCheck.withoutPlugins ? (
       <ChatInlineNotice
         tone={notice.tone}
         details={notice.details}
@@ -36,11 +37,16 @@ export const NoticeRow = ({
           label: 'Continue without plugins',
           onClick: () => pluginCheck.continueWithoutPlugins(notice),
         }}
-        secondaryAction={{ label: 'Retry', onClick: () => pluginCheck.retry(notice) }}
+        secondaryAction={retry}
       >
         {notice.text}
       </ChatInlineNotice>
+    ) : (
+      <ChatInlineNotice tone={notice.tone} details={notice.details} action={retry}>
+        {notice.text}
+      </ChatInlineNotice>
     )
+  }
   if (inline && isStoppedNotice(notice))
     return (
       <ChatInlineNotice
