@@ -666,3 +666,22 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
     assert undone.status_code == 200, undone.text
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
+
+
+def test_the_monthly_default_falls_back_to_the_2nd_where_the_1st_is_another_utc_month(settings_world):
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+
+    def monthly(cron: str):
+        routine = {"name": "Monthly", "schedule_local": cron, "prompt": "Report.", "enabled": True}
+        patch = {"timezone": "Pacific/Auckland", "schedules": [routine]}
+        return _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
+
+    refused = monthly("cron 0 9 1 * *")
+    assert refused.status_code == 400 and refused.json()["detail"]["code"] == "invalid_schedule", refused.text
+    stored = monthly("cron 0 9 2 * *")
+    assert stored.status_code in (200, 201) and stored.json()["status"] == "applied", stored.text
+    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
+    assert row["schedule"].split()[3] == "1"
