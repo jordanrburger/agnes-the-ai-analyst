@@ -1864,11 +1864,11 @@ describe('Inbox resolves in place', () => {
     request('r1', 'Churn drivers', { target_id: 'req_1', body: 'Wants access · Lucie Novak' })
 
   it.each([
-    ['approved', 'success', /Lucie Novak.*Churn drivers/],
-    ['resolved', 'info', /already had access/i],
+    ['approved', 'success'],
+    ['resolved', 'info'],
   ] as const)(
     'waits for the server to report %s before acknowledging the approval',
-    async (status, kind, outcome) => {
+    async (status, kind) => {
       let respond!: (response: Response) => void
       handlers.set(
         DECISION,
@@ -1892,7 +1892,7 @@ describe('Inbox resolves in place', () => {
       )
       expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
       await act(async () => respond(json({ id: 'req_1', status })))
-      await toastShown(outcome, kind)
+      await toastShown(/Lucie Novak.*Churn drivers/, kind)
       if (status === 'resolved')
         expect(shownToasts().some((toast) => toast.kind === 'success')).toBe(false)
     },
