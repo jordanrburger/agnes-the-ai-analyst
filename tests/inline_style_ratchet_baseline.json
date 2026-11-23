@@ -52,6 +52,7 @@
  "web/src/features/chat/ArtifactCard.tsx": 1,
  "web/src/features/chat/ArtifactPreviewFrame.tsx": 1,
  "web/src/features/chat/ChannelScreen.tsx": 1,
+ "web/src/features/chat/ChatPage.tsx": 1,
  "web/src/features/chat/CitationBody.tsx": 1,
  "web/src/features/chat/DesignerLanding.tsx": 1,
  "web/src/features/chat/FilePreviewBody.tsx": 3,
