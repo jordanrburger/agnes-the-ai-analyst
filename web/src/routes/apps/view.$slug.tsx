@@ -51,11 +51,12 @@ function DataAppViewRoute() {
   const { slug } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const client = dataAppDetailApi(api)
-  const on = bootstrap.switches?.agent_data_app_access === true
+  const on = bootstrap.switches?.data_app_viewer === true
+  const agentAccessOn = bootstrap.switches?.agent_data_app_access === true
   const search = Route.useSearch()
-  const pinsOn = on
+  const pinsOn = agentAccessOn
   const brand = bootstrap.instance.brand_short || 'Agnes'
-  const canChat = on && bootstrap.user.can_chat === true
+  const canChat = agentAccessOn && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
 
   const query = useQuery({

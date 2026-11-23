@@ -2239,6 +2239,7 @@ def build_bootstrap(
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "agent_data_app_access": get_agent_data_app_access_enabled() and use_pg(),
+        "data_app_viewer": get_agent_data_app_access_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "semantic_ossie_0_3": _ossie_0_3_available(),
         "data_app_trash": get_data_app_trash_enabled() and use_pg(),

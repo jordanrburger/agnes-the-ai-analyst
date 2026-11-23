@@ -93,7 +93,7 @@ function DataAppDetailRoute() {
     canDiscuss,
     trashEnabled,
     bootstrap.artifacts?.viewer === true,
-    bootstrap.switches?.agent_data_app_access === true,
+    bootstrap.switches?.data_app_viewer === true,
   )
   const fromList = returnTo()
   const back = fromList
