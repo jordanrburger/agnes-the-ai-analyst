@@ -52,7 +52,7 @@ class WorkflowRunCardOut(BaseModel):
     artifact_id: str
     title: str
     owner_name: str | None = Field(
-        default=None, description="The owner's name; null for an instance workflow or your own."
+        default=None, description="The owner's name; null for a service workflow or your own."
     )
     yours: bool = Field(default=False, description="True when the person behind the chat owns the workflow.")
     instance: bool = False

@@ -1244,7 +1244,7 @@ describe('Workflow detail', () => {
     ).toBeInTheDocument()
   })
 
-  it('gives an admin the operator controls of an instance workflow the server allows', async () => {
+  it('gives an admin the operator controls of a service workflow the server allows', async () => {
     const instance = (operations: string[]) => () =>
       json({ ...SHOW, owner_user_id: 'agnes', instance: true, instance_operations: operations })
     const admin = { id: 'u-admin', email: 'admin@example.com' }

@@ -1888,6 +1888,7 @@ READ_POSTURE: dict[str, str] = {
     # Request history + this process's roles: ids, targets and timestamps,
     # no data content.
     "GET /api/admin/processes/restarts": "exempt:ui_support",
+    "GET /api/admin/scheduler/jobs": "exempt:ui_support",
     # The scheduler's once-per-tick poll for a newer restart request.
     "GET /api/admin/processes/restart-signal": "exempt:noise",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
@@ -3868,6 +3869,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "my_secret_test": "mcp_user_secret.test",
     "admin_jobs_list": "exempt:noise",
     "admin_job_get": "exempt:noise",
+    "admin_scheduled_jobs": "exempt:ui_support",
     "admin_job_enqueue": "job.enqueue",
     "activity": "activity.read",
     "admin_knowledge_packaging_run": "run_knowledge_packaging",

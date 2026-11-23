@@ -573,7 +573,7 @@ job is removed from the file, when the app is moved off the account, or when
 the app is deleted. Jobs of other apps do not notify admins; check their runs
 on the app's page.
 
-When an instance workflow starts the job, the workflow reports its failure
+When a service workflow starts the job, the workflow reports its failure
 once instead of sending another App job notification. Its first successful
 run closes the workflow's notification, and the workflow still sends its
 separate freshness escalation if success is overdue. Independent problems
@@ -619,7 +619,7 @@ params, because a scheduled run passes none.
 
 **Run now** on a job with params opens a short form for them, `agnes app jobs
 run <app> <job> --param mode=full --param dry_run=true` passes them from the
-command line, and an [instance workflow](/documentation/admin-instance-workflows)
+command line, and a [service workflow](/documentation/admin-instance-workflows)
 passes them in its `app.run_job` step. A name the job does not declare, a
 missing required param or a value of the wrong type is refused before the run
 starts, and a workflow that passes an undeclared name or a wrong type is
