@@ -1784,29 +1784,26 @@ all deliberate:
   broker tickets revoked, and a fresh one starts with the
   current plugins and the restored transcript; the conversation stays writable.
   A Computer's `HOME`, where `claude plugin install --scope user` records installs,
-  survives a respawn. So when the old runner is on a Computer and the agent's
-  Computer is still that one, the Computer's plugin installs are cleared first
+  survives a respawn, and one Computer is shared by all of a person's agents. So
+  when the conversation will respawn on a Computer (the one its agent works on now,
+  wherever the old runner ran), that Computer's plugin installs are cleared first
   (`ComputerSandboxProvider.clear_plugin_installs`, run as the `agent` user: it
   removes every `@agnes` install and the `agnes` marketplace from
   `~/.claude/plugins` (`installed_plugins.json`, `known_marketplaces.json`, the
   `agnes` cache) and from `~/.claude/settings.json`, keeps plugins the person
   installed from other marketplaces, then re-reads every file and prints a
-  confirmation). The clearing runs after the lease renewal, is capped at half the
-  lease, and the lease is renewed again before the old runner is stopped. An
-  interrupted recovery leaves the conversation stale, and the next resume clears
-  again. Only a confirmed clearing respawns the conversation on that Computer, which
-  installs the current set and records a new snapshot. Anything else (the clearing
-  failed or printed no confirmation, the agent now has another Computer or none, the
-  Computer is gone) replaces it on a Docker sandbox instead, pinned there. A
-  conversation whose old runner was on Docker is pinned too, even when the agent
-  now has a Computer. The pin is a `native_runtime/<chat_id>.docker-only` marker that records
-  a placement requirement, not a confirmed stop: it is written once retirement
-  returns (ordinary Docker retirement requests removal and only logs a failure;
-  verified retirement confirms termination; a refused retirement writes none), read by
-  `_computer_for_session` (so composer preparation honours it too) and kept from
-  then on, so a failed replacement,
-  a gateway restart or a later respawn of that conversation stays on Docker, where
-  it already ran. The live verdict is taken after the companion check; the lease is
+  confirmation). Other conversations running on the same Computer lose those
+  installs until their next respawn; that is accepted. The clearing runs after the
+  lease renewal, is capped at half the lease, and the lease is renewed again before
+  the old runner is stopped. Only a confirmed clearing lets the conversation respawn
+  on the Computer, which installs the current set and records a new snapshot. When
+  the clearing fails, prints no confirmation or the Computer cannot be looked up, the
+  turn fails with `ComputerStartFailed` (`computer_plugins_not_cleared` or the
+  lookup's reason) before the old runner is stopped, so the conversation stays stale
+  and the next attempt clears again; there is no Docker fallback. A conversation
+  whose agent has no Computer respawns on a fresh Docker sandbox, whose `HOME` holds
+  no earlier installs.
+  The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on
   the row left after ownership preparation, and the generation `prepare` returned is
   renewed (`renew_prepared`) after every verdict, before any branch that stops the

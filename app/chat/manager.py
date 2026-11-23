@@ -6357,20 +6357,18 @@ class ChatManager:
             raise SessionPluginsChanged(session.id)
         return True
 
-    async def _computer_plugins_cleared(self, session: ChatSession) -> bool:
-        from app.chat.computer_provider import parse_sandbox_id
+    async def _clear_computer_plugins_for_respawn(self, session: ChatSession) -> bool:
+        from src.computers.errors import ComputerError
 
-        if self._computer_provider is None or not self._is_computer_session(None, session):
+        if self._computer_provider is None:
             return False
         try:
-            computer_id, _ = parse_sandbox_id(str(session.sandbox_id))
-        except ValueError:
-            return False
-        target = await self._computer_for_session(session)
-        if target is None or str(target.get("id")) != computer_id:
-            logger.warning(
-                "session plugins: %s would not respawn on computer %s; replacing it on docker", session.id, computer_id
+            target = await self._with_runner_retries(
+                session, lambda: self._computer_for_session(session, raise_resolver_errors=True)
             )
+        except ComputerError as exc:
+            raise await self._computer_start_failed(session, None, exc.code) from exc
+        if target is None:
             return False
         from app.chat.durable_turns import owner_lease_seconds
 
@@ -6382,14 +6380,9 @@ class ChatManager:
         except TimeoutError:
             cleared = False
         if not cleared:
-            logger.warning(
-                "session plugins: plugin installs on computer %s not cleared for %s; replacing it on docker",
-                computer_id,
-                session.id,
-            )
-            return False
+            raise await self._computer_start_failed(session, str(target.get("id")), "computer_plugins_not_cleared")
         logger.info(
-            "session plugins: cleared plugin installs on computer %s for %s; respawning there", computer_id, session.id
+            "session plugins: cleared plugin installs on computer %s for %s; respawning there", target.get("id"), session.id
         )
         return True
 
@@ -6476,15 +6469,12 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
-                    stays_on_computer = plugins_stale and await self._computer_plugins_cleared(session)
-                    if plugins_stale and self._is_computer_session(None, session):
+                    if plugins_stale and await self._clear_computer_plugins_for_respawn(session):
                         await self._durable.renew_for_resume(live)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
-                    if plugins_stale and not stays_on_computer:
-                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
@@ -6877,12 +6867,9 @@ class ChatManager:
         if plugins_stale:
             from app.chat.critical_threads import critical_thread
 
-            stays_on_computer = await self._computer_plugins_cleared(session)
-            if self._is_computer_session(None, session):
+            if await self._clear_computer_plugins_for_respawn(session):
                 await self._durable.renew_prepared(session.id, prepared)
             refs_cleared = await self._destroy_old_sandbox(session)
-            if not stays_on_computer:
-                await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             if not refs_cleared:
                 await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
@@ -8018,8 +8005,6 @@ class ChatManager:
             or is_action_mode_session(session)
             or self._current_runtime() != "docker"
         ):
-            return None
-        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
             return None
         from src.computers import service as computers_service
         from src.computers.errors import ComputerError
