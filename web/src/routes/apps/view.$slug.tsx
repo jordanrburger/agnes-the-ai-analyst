@@ -14,7 +14,7 @@ import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
-import { askAvailability } from '../../features/data-app-view/askModel'
+import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
   ROOT_TAB,
   FRAME_THEME_TYPE,
@@ -244,6 +244,18 @@ function DataAppViewRoute() {
                 onChange={ask.setValue}
                 busy={ask.session.state.turnInFlight}
                 onStop={ask.session.stop}
+                joined={panel === ASK_PANEL}
+                suggestion={
+                  panel === ASK_PANEL && ask.started && !ask.session.state.turnInFlight
+                    ? followUpSuggestion(
+                        ask.session.state.items.filter(
+                          (item) => item.kind === 'message' && item.message.role === 'assistant',
+                        ).length,
+                      )
+                    : null
+                }
+                responder={panel === ASK_PANEL && ask.started ? brand : null}
+                fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
                 onSubmit={(text) => {
                   ask.setValue('')
                   submit(text)

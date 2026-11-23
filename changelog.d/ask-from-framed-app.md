@@ -13,6 +13,6 @@
 - **The conversation opens below the app.** In an app opened with **Open in
   Agnes**, the answer now appears in the lower half of the page, above the Ask
   bar, instead of a side panel that squeezed the app sideways, so the app keeps
-  its width and stays visible. The sheet has a
-  menu of your earlier conversations about the app, a button for a new one and a
-  close button; **Show conversation** brings it back.
+  its width and stays visible. The
+  conversation has a row of tabs for your earlier conversations about the app, a
+  button for a new one and a close button; **Show conversation** brings it back.
