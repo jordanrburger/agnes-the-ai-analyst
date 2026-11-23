@@ -162,17 +162,12 @@ def test_unauthenticated_rejected(data_dir: Path, session_dir: Path) -> None:
 def test_restricted_principal_403(data_dir: Path, session_dir: Path) -> None:
     from app.api.chat_session_files import require_chat_access
     from app.api.chat_session_files import router as files_router
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     app = FastAPI()
     app.include_router(files_router)
     app.state.chat_repo = _FakeChatRepo({CHAT_ID: TEST_USER["email"]})
-    principal = SessionPrincipal(
-        session_id=CHAT_ID,
-        participant_user_ids=[TEST_USER["id"]],
-        participant_emails=[TEST_USER["email"]],
-        intersection={},
-    )
+    principal = AgentPrincipal(session_id=CHAT_ID, agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
     app.dependency_overrides[require_chat_access] = lambda: principal
     client = TestClient(app)
     assert client.get(f"/api/chat/sessions/{CHAT_ID}/files").status_code == 403

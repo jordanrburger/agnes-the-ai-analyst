@@ -480,8 +480,8 @@ def _allowed_ids_for_user(
     reports only what was explicitly granted to a group the user belongs
     to. (There is no internal-table carve-out left to skip either: those
     tables are ordinary members of the ``agnes-usage`` package.) This is the single
-    no-short-circuit grant primitive that both ``can_access`` (union/admin
-    path) and ``compute_grant_intersection`` build on, so an admin-leak
+    no-short-circuit grant primitive that ``can_access`` (union/admin
+    path) builds on, so an admin-leak
     cannot reappear by drift.
 
     Routes through the repository factory (same split as ``can_access``) so
@@ -651,8 +651,8 @@ def can_access_session(
 ) -> bool:
     """Restricted-principal access: membership in the live intersection.
 
-    Must NOT call is_user_admin / can_access (PR checklist item) — both a
-    ``SessionPrincipal``'s and an ``AgentPrincipal``'s ``intersection`` were
+    Must NOT call is_user_admin / can_access (PR checklist item) — an
+    ``AgentPrincipal``'s ``intersection`` was
     already built without the admin short-circuit, so consulting either here
     would re-introduce god-mode through the back door.
 
@@ -709,8 +709,7 @@ def require_admin(
     convention as before — endpoints write ``Depends(require_admin)`` (no
     parens) and receive the user dict.
 
-    Any restricted principal (``SessionPrincipal`` co-session runner token,
-    ``AgentPrincipal`` agent-session sandbox token) is HARD-DENIED before any
+    Any restricted principal (``AgentPrincipal`` agent-session sandbox token) is HARD-DENIED before any
     ``is_user_admin`` check. This ordering is load-bearing: an
     ``AgentPrincipal`` carries its owner's user id, so a lookup that ran
     first would return True for an admin-owned agent and hand the sandbox
@@ -1236,7 +1235,7 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     every collection (admin). The list-surface counterpart to
     :func:`can_access_collection` (My Stack uploads, /library, search).
 
-    A restricted ``Principal`` (co-session or agent-session) has no
+    A restricted ``Principal`` (agent-session) has no
     ``created_by`` identity to union in — its authority is the live
     intersection ``get_accessible_ids`` already returned, full stop.
     Consulting ownership here would either crash (``AgentPrincipal`` is a
@@ -1293,7 +1292,7 @@ def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
     NOT unioned in here — only ownership. Wider sharing of a data app's
     tables goes through the existing data-package path instead.
 
-    A restricted ``Principal`` (co-session or agent-session) has no
+    A restricted ``Principal`` (agent-session) has no
     ``created_by`` identity to resolve ownership against, so it gets an
     empty set rather than crashing or inheriting its owner's apps.
     """
@@ -1443,7 +1442,7 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
     the ``sub`` claim), so ``sub`` MUST be the user's UUID — not the email.
 
     Encoded with the canonical auth secret (app/auth/jwt) so verify_token
-    decodes it in every env — same contract as ``mint_co_session_jwt``. Not a
+    decodes it in every env — same contract as the other runner tokens. Not a
     bare ``JWT_SECRET_KEY`` env read: that skips the fail-closed resolver,
     signs with the committed dev constant when the var is unset, and under
     local dev misses the auto-generated key (never exported to the env) that
@@ -1473,30 +1472,6 @@ def mint_session_jwt(user_email: str, chat_id: str, *, ttl_seconds: int = 3600) 
     return jwt.encode(payload, get_signing_secret(), algorithm=ALGORITHM)
 
 
-def mint_co_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
-    """Mint a co-session runner token. Carries ONLY chat_session_id +
-    typ='co_session' + a synthetic sub (never a user UUID). No participant
-    email list is baked in (SR-4) — the resolver reads chat_session_participants
-    live as the sole source of truth, eliminating the stale-grant replay window.
-
-    Encoded with the canonical auth secret (app/auth/jwt) so verify_token
-    decodes it in every env.
-    """
-    from datetime import timedelta
-    from app.auth.jwt import create_access_token
-
-    return create_access_token(
-        user_id=f"session:{session_id}",
-        email="",  # no real identity; resolver never reads this
-        expires_delta=timedelta(seconds=ttl),
-        typ="co_session",
-        # scope="chat" triggers the per-session BigQuery budget stash
-        # (`_stash_chat_session_id_from_token`), same as the solo path — a
-        # co-session is a chat session and must be capped too. (#849)
-        extra_claims={"scope": "chat", "chat_session_id": session_id},
-    )
-
-
 def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl: int = 900) -> str:
     from datetime import timedelta
 
@@ -1519,8 +1494,7 @@ def mint_channel_session_jwt(session_id: str, turn_id: str, attempt: int, *, ttl
 def mint_agent_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
     """Mint an agent-scoped session runner token (V1d). Carries ONLY
     chat_session_id + typ='agent_session' + a synthetic sub (never a user
-    UUID or the agent_id) — the same no-baked-in-authority contract as
-    ``mint_co_session_jwt``: no grants, no real user id, no agent identity.
+    UUID or the agent_id) — the no-baked-in-authority contract: no grants, no real user id, no agent identity.
 
     The resolver (``app.auth.pat_resolver``) rebuilds the agent's resolved
     authority live per request

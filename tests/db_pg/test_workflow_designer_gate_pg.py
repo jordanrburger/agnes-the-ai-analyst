@@ -253,10 +253,6 @@ def test_the_session_routes_gate_the_designer_and_never_cross_users(state_backen
         found = c.get(f"/api/chat/sessions?profile=workflow-designer&subject={wf}").json()
         assert [row["id"] for row in found] == [again.json()["id"], made.json()["id"]]
         assert repo.get_session(made.json()["id"]).archived is False
-
-        switch["on"] = False
-        invite = c.post(f"/api/chat/{made.json()['id']}/invite", json={"invitee_email": "other@test.com"})
-        assert (invite.status_code, invite.json()["detail"]["error"]) == (409, "companion_session")
     finally:
         app_obj.dependency_overrides.pop(require_chat_access, None)
 

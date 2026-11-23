@@ -298,16 +298,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
-        SessionParticipant: {
-            email: string;
-        };
-        SessionParticipantsFrame: {
-            id?: string | null;
-            participants: components["schemas"]["SessionParticipant"][];
-            seq?: number | null;
-            type: "session_participants";
-        };
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
         SessionRenamedFrame: {
             chat_id: string;
             id?: string | null;
@@ -549,8 +540,6 @@ export type QuestionResolvedFrame = components['schemas']['QuestionResolvedFrame
 export type ReadyFrame = components['schemas']['ReadyFrame'];
 export type RunnerReadyFrame = components['schemas']['RunnerReadyFrame'];
 export type ServerFrame = components['schemas']['ServerFrame'];
-export type SessionParticipant = components['schemas']['SessionParticipant'];
-export type SessionParticipantsFrame = components['schemas']['SessionParticipantsFrame'];
 export type SessionRenamedFrame = components['schemas']['SessionRenamedFrame'];
 export type SessionStatusFrame = components['schemas']['SessionStatusFrame'];
 export type SourceClaim = components['schemas']['SourceClaim'];

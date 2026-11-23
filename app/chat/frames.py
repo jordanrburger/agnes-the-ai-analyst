@@ -67,15 +67,6 @@ class SessionRenamedFrame(_Stamped):
     title: str
 
 
-class SessionParticipant(_Frame):
-    email: str
-
-
-class SessionParticipantsFrame(_Stamped):
-    type: Literal["session_participants"]
-    participants: list[SessionParticipant]
-
-
 class HistoryMessageFrame(_Stamped):
     """A persisted user message replayed to a sink that attached with history."""
 
@@ -419,7 +410,6 @@ ServerFrame = Annotated[
     | PongFrame
     | FullRefreshFrame
     | SessionRenamedFrame
-    | SessionParticipantsFrame
     | HistoryMessageFrame
     | UserMessageAckFrame
     | UserMessageNackFrame

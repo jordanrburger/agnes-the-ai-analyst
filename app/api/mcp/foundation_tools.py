@@ -5885,7 +5885,7 @@ def register_foundation_tools(
 
         In your reply, refer to the agent only through `link` (its name linking to its conversation),
         in one short sentence. Never show its id, slug, `conversation_id` or a bare URL. This creates no
-        schedule or unattended approvals. Scheduled, delegated, co-session and non-human turns are
+        schedule or unattended approvals. Scheduled, delegated and non-human turns are
         refused. `name_from_purpose_required` means the person stated a purpose: call again with a name
         from it.
 
@@ -8381,7 +8381,7 @@ def register_foundation_tools(
             execute. Never silently falls back to the unfiltered table —
             tell the caller the count is unavailable, not zero.
           - ``identity_unresolvable``: no single identity to bind the policy
-            to (e.g. a shared/co-drive session) — a solo session would
+            to (e.g. an agent session) — a solo session would
             resolve it.
         - ``note``: extra human-readable context for the ``reason`` above
           (e.g. the mapping table's name and last-sync time).
@@ -14146,7 +14146,7 @@ def register_foundation_tools(
         the patch after sanitizing, ``slots`` what the draft still needs.
         Mirrors ``POST /api/agents/{agent_id}/builder/engine-reply`` (web
         builder only; there is no CLI form because the draft lives on the
-        page). Refused for an agent-run or co-session principal and while
+        page). Refused for an agent-run principal and while
         viewing as another user; only the agent's owner may use it.
         """
         async with _self_call_client() as c:

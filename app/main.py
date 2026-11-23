@@ -982,7 +982,6 @@ from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
 from app.api.chat_citation import router as chat_citation_router
-from app.api.chat_copresence import router as chat_copresence_router
 from app.api.chat_session_files import router as chat_session_files_router
 from app.api.chat_uploads import router as chat_uploads_router
 from app.api.claude_md import router as claude_md_router
@@ -4533,7 +4532,6 @@ def create_app() -> FastAPI:
     app.include_router(chat_uploads_router)
     app.include_router(chat_session_files_router)
     app.include_router(chat_citation_router)
-    app.include_router(chat_copresence_router)
     app.include_router(slack_router)
     app.include_router(teams_router)
     app.include_router(admin_chat_router)

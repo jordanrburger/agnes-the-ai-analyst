@@ -20,7 +20,6 @@ export const ThreadHeader = ({
   shared,
   unavailableTools,
   memoryOff,
-  presence,
   menu,
   secondaryAction,
   panelToggle,
@@ -35,7 +34,6 @@ export const ThreadHeader = ({
   shared: SharedLine | null
   unavailableTools?: string | null
   memoryOff: boolean
-  presence?: ReactNode
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
   panelToggle?: ReactNode
@@ -69,7 +67,6 @@ export const ThreadHeader = ({
             {MEMORY_OFF_LABEL}
           </Badge>
         )}
-        {presence}
       </>
     }
     sub={

@@ -213,25 +213,6 @@ class TestEffectiveSchemaResolver:
         assert names.count("cost_center") == 1
         assert "email" in names
 
-    def test_co_drive_session_propagates_identity_unresolvable(self, policied_invoices):
-        """``effective_schema`` never catches ``policied_relation``'s own
-        exceptions -- it resolves first thing and only proceeds once it
-        knows ``.policied`` is True, so a co-drive session's ``§12``
-        refusal surfaces unchanged, for ``/api/v2/schema``'s except-clause
-        (same 403 ``policy_identity_unresolvable`` shape Task 7/8 already
-        give every other surface) to translate."""
-        from app.auth.session_principal import SessionPrincipal
-        from src.access_policy import PolicyIdentityUnresolvable, effective_schema
-
-        session = SessionPrincipal(
-            session_id="sess-1",
-            participant_user_ids=["u_finance", "u_other"],
-            participant_emails=["finance@example.com", "other@example.com"],
-            intersection={},
-        )
-        with pytest.raises(PolicyIdentityUnresolvable):
-            effective_schema("invoices", session)
-
 
 # ── GET /api/v2/schema/{table_id} wiring ────────────────────────────────
 

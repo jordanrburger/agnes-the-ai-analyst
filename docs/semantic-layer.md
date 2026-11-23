@@ -1277,7 +1277,7 @@ artifact entry's own `reader_filters`, which filters readers may apply to a repo
 The tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET
 /api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
-approve; a restricted principal (co-session or agent token) may not.
+approve; a restricted principal (an agent token) may not.
 
 ## Commands
 

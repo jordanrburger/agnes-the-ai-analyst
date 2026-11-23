@@ -40,7 +40,6 @@ def _shared_or_memory_off(thread_id: str) -> bool:
     return (
         session is None
         or bool(session.memory_off)
-        or bool(session.is_co_session)
         or memory_audience_is_public(session)
     )
 

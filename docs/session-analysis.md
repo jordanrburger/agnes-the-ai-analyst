@@ -2426,7 +2426,7 @@ workspace prompt, and not a deleted one. Design: spec
 
 - **Which conversations.** Placed, non-probe conversations in the window, with
   the agent each session ran as (`session_facets.agent_id`). Private
-  sessions, co-sessions, memory-off sessions, Slack channel threads, builder
+  sessions, memory-off sessions, Slack channel threads, builder
   sessions and analyst sessions marked private are left out at read time,
   even when an older facet row survived the session being made private.
 - **Agent low success** (`agent_low_success`). The agent's success rate sits

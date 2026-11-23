@@ -244,18 +244,14 @@ def test_an_expired_card_leaves_the_list_and_every_count_and_is_not_an_unread_up
     assert _counts(env) == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
 
 
-def test_no_item_for_a_channel_seat_an_unattributed_co_session_turn_or_the_api_surface(env):
-    from app.chat.manager import ChatManager
-
+def test_no_item_for_a_channel_seat_or_the_api_surface(env):
     inbox = ChatCardInbox()
     seat = _live(_session(), channel_seat=True)
     api = _live(_session(), "appr-3", surface=Surface.API.value)
-    shared = _live(_session(), "appr-4", participant_emails=["admin@test.com"], user_email=ANALYST)
     _drive(
         inbox,
         lambda: inbox.card_pending(seat, seat.frame, ANALYST),
         lambda: inbox.card_pending(api, api.frame, ANALYST),
-        lambda: inbox.card_pending(shared, shared.frame, ChatManager._turn_actor_email(shared, None)),
     )
     assert _rows() == []
 

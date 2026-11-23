@@ -120,7 +120,7 @@ def consumer_texts(world: MemoryWorld, user_id: str) -> dict[str, str]:
     sandbox = render_memory_rule_files(email) or {}
     owner = world.add_user(user_id)
     session = SimpleNamespace(
-        id=f"chat-{user_id}", user_email=email, agent_id=None, is_co_session=False, started_at=None
+        id=f"chat-{user_id}", user_email=email, agent_id=None, started_at=None
     )
     engine = _session_memory_members(session, None, owner)
     bodies = []

@@ -672,9 +672,9 @@ def test_callback_unreachable_as_redirects_with_unreachable_error(seeded_app, mo
 def test_callback_deny_principal_for_restricted_token(seeded_app):
     """A co-session/agent-session token must never redeem a connect flow."""
     from app.auth.dependencies import get_optional_user as get_current_user
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal(session_id="s1", participant_user_ids=[], participant_emails=[], intersection={})
+    principal = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email='u1@example.com', intersection={})
     app = seeded_app["client"].app
     app.dependency_overrides[get_current_user] = lambda: principal
     try:

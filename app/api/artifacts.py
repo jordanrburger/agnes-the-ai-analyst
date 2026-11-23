@@ -14,7 +14,7 @@ Gates (spec §7 table, ``app.artifacts.access``):
 - ``GET/POST /api/artifacts`` — any signed-in caller. A restricted
   ``AgentPrincipal`` may publish (``human_id()`` makes its person the owner,
   ``created_by_agent_id`` records the agent, and that agent alone then owns
-  it); a co-session or data-app viewer credential may not. A restricted
+  it); a data-app viewer credential may not. A restricted
   principal's list is narrowed to its live intersection plus what it
   published (``app.artifacts.access.restricted_principal_scope``).
 - Everything under ``/{artifact_id}`` — ``require_artifact_level(...)``,
@@ -162,7 +162,7 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
     service skip a second group/grant lookup — see
     ``ArtifactsService._level``.
 
-    A restricted principal (agent / co-session / data-app viewer) also
+    A restricted principal (agent / data-app viewer) also
     carries ``principal`` — the principal itself. The service then never
     applies the PERSON's authorship exceptions (their own hidden comments,
     their own version's summary) to it, and derives a missing ``level`` from
