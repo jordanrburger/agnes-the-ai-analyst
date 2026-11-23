@@ -554,6 +554,52 @@ def test_the_level_under_the_row_lock_equals_effective_level(env):
     }
 
 
+def test_the_level_under_the_row_lock_follows_sharing_with_everyone_trash_and_import_state(env):
+    from datetime import datetime, timedelta, timezone
+
+    from app.artifacts import access
+    from src.repositories import artifact_access_ends_repo, artifacts_repo, users_repo
+
+    users_repo().create(id="stranger2", email="stranger2@test.com", name="Stranger")
+    variants = {name: _create(env, f"Variant {name}") for name in ("private", "live", "ended", "trashed")}
+    for name in ("live", "ended"):
+        _sql(
+            "UPDATE artifacts SET visibility = 'instance', instance_audience = 'everyone' WHERE id = :a",
+            a=variants[name],
+        )
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    artifact_access_ends_repo().set(variants["ended"], "everyone", "", past)
+    _sql("UPDATE artifacts SET status = 'trashed' WHERE id = :a", a=variants["trashed"])
+    callers = {
+        "owner": {"id": "analyst1", "email": "analyst@test.com", "is_admin": False},
+        "admin": {"id": "admin1", "email": "admin@test.com", "is_admin": True},
+        "stranger": {"id": "stranger2", "email": "stranger2@test.com", "is_admin": False},
+        "agent": _agent(set(variants.values())),
+    }
+    repo = artifacts_repo()
+    readers = {name: access.locked_level_reader(user) for name, user in callers.items()}
+    got: dict[str, dict[str, str | None]] = {}
+    expected: dict[str, dict[str, str | None]] = {}
+    for variant, artifact_id in variants.items():
+        expected[variant] = {
+            name: access.effective_level(user, repo.get(artifact_id)) for name, user in callers.items()
+        }
+        with repo.engine.begin() as conn:
+            locked = repo.get_in(conn, artifact_id, for_update=True)
+            got[variant] = {name: read(locked, conn) for name, read in readers.items()}
+    assert got == expected
+    assert expected["live"]["stranger"] == "read"
+    assert expected["ended"]["stranger"] is None
+    assert expected["private"]["stranger"] is None
+    assert expected["trashed"] == {"owner": "owner", "admin": "admin", "stranger": None, "agent": None}
+    importing = {**repo.get(variants["private"]), "import_state": "importing"}
+    with repo.engine.begin() as conn:
+        assert {name: read(importing, conn) for name, read in readers.items()} == {
+            name: access.effective_level(user, importing) for name, user in callers.items()
+        }
+        assert set(read(importing, conn) for read in readers.values()) == {None}
+
+
 def test_retry_and_revocation_answer_by_current_visibility(env):
     owned = _create(env, "Owner retries")
     assert _trash(env, [owned])[owned]["result"] == "trashed"
