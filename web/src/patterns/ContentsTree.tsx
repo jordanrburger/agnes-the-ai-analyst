@@ -154,7 +154,11 @@ function Row({
     if (self.current?.querySelector(`${ITEM}[tabindex="0"]`)) focus.setActive(item.id)
     setOpen(false)
   }
-  const toggle = () => (open ? collapse() : setOpen(true))
+  const toggle = () => {
+    self.current?.focus({ preventScroll: true })
+    if (open) collapse()
+    else setOpen(true)
+  }
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.target !== event.currentTarget) return
     const row = event.currentTarget
