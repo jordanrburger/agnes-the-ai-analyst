@@ -391,9 +391,13 @@ describe('wrapping what does not fold', () => {
       ]
     })
     expect(layout.wrapped).toBe(true)
-    expect(
-      layout.edges.filter((edge) => edge.label && edge.points.length === 6).length,
-    ).toBeGreaterThan(1)
+    const at = new Map(layout.nodes.map((node) => [node.id, node]))
+    const crossing = layout.edges.filter((edge) => {
+      const from = at.get(edge.from)
+      const to = at.get(edge.to)
+      return edge.label && from && to && to.y >= from.y + from.height
+    })
+    expect(crossing.length).toBeGreaterThan(1)
     expect(labels).toHaveLength(3)
     for (const [i, p] of labels.entries())
       for (const q of labels.slice(i + 1))

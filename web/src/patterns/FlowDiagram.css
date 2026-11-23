@@ -416,6 +416,13 @@ a.flow-diagram__node:focus-visible {
   outline-offset: var(--ds-focus-outline-offset);
 }
 
+@media (forced-colors: active) {
+  .flow-diagram__node[data-highlighted],
+  .flow-diagram__group[data-highlighted] {
+    outline-style: dashed;
+  }
+}
+
 .flow-diagram__slot {
   display: flex;
   width: 100%;

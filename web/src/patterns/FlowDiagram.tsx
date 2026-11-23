@@ -68,6 +68,7 @@ import { StatusMark } from './StatusMark'
 import {
   FIT_PADDING,
   MAX_FLOW_NODES,
+  MAX_FRAME,
   NARROW_PX,
   absolutize,
   cardTypeVars,
@@ -1045,10 +1046,10 @@ function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
   return Math.round(
     narrow
-      ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), 1600)
+      ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)
       : Math.min(
           Math.max(260, layout.height * fit + 64),
-          layout.vertical || layout.wrapped ? 1600 : 640,
+          layout.vertical || layout.wrapped ? MAX_FRAME : 640,
         ),
   )
 }

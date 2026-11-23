@@ -264,3 +264,60 @@ export const LONG_TEXT_EDGES: FlowEdgeSpec[] = [
   { from: 'fits', to: 'long-kind' },
   { from: 'long-kind', to: 'one-word' },
 ]
+
+export const DECISION_NODES: FlowNodeSpec[] = [
+  {
+    id: 'start',
+    shape: 'card',
+    tone: 'trigger',
+    glyph: 'schedule',
+    kindLabel: 'Starts',
+    title: 'Every Monday',
+  },
+  query('read', { title: 'Read open invoices', lane: 'actions' }),
+  {
+    id: 'judge',
+    shape: 'card',
+    tone: 'agent',
+    glyph: 'agent',
+    kindLabel: 'Agent',
+    title: 'Rate each account',
+    lane: 'agents',
+  },
+  {
+    id: 'route',
+    shape: 'pill',
+    tone: 'flow',
+    glyph: 'decision',
+    title: 'How many open invoices?',
+    lane: 'checks',
+  },
+  {
+    id: 'many',
+    shape: 'card',
+    tone: 'person',
+    glyph: 'person',
+    kindLabel: 'Person step',
+    title: 'Call the account owner',
+    lane: 'people',
+  },
+  {
+    id: 'few',
+    shape: 'card',
+    tone: 'action',
+    glyph: 'message',
+    kindLabel: 'Slack',
+    title: 'Post a reminder',
+    lane: 'actions',
+  },
+  { id: 'end', shape: 'end', tone: 'flow', glyph: 'end', title: 'End' },
+]
+
+export const DECISION_EDGES: FlowEdgeSpec[] = [
+  { from: 'start', to: 'read' },
+  { from: 'read', to: 'judge' },
+  { from: 'judge', to: 'route' },
+  { from: 'route', to: 'many', label: 'Account: open invoice count is more than 10' },
+  { from: 'route', to: 'few', label: 'Account: open invoice count is less than 10' },
+  { from: 'route', to: 'end', label: 'otherwise' },
+]

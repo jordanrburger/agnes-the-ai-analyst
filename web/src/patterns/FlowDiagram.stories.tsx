@@ -2,6 +2,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 import { FlowDiagram } from './FlowDiagram'
 import {
+  DECISION_EDGES,
+  DECISION_NODES,
   EDGES,
   EDIT_EDGES,
   EDIT_NODES,
@@ -70,6 +72,17 @@ export const LongText: Story = {
     onOpen: fn(),
     cardMenu: () => [{ label: 'Delete', danger: true, onSelect: picked }],
   },
+}
+
+export const WrappedDecision: Story = {
+  args: { nodes: DECISION_NODES, edges: DECISION_EDGES, lanes: LANES, wrap: true },
+  decorators: [
+    (Story) => (
+      <div style={{ maxWidth: 760 }}>
+        <Story />
+      </div>
+    ),
+  ],
 }
 
 export const WrappedNarrow: Story = {

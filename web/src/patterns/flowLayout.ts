@@ -123,6 +123,7 @@ export const MAX_FLOW_NODES = 402
 export const SLOT_SIZE = 32
 export const WRAP_STEP = 64
 export const FIT_PADDING = 0.1
+export const MAX_FRAME = 1600
 const INSERT_CLEAR = 14
 const FOLD_MARGIN = 12
 const ROW_GAP = 48
@@ -369,8 +370,13 @@ export async function layoutFlow(
   if (vertical || width === undefined) return row
   const folded = foldRows(row, width)
   if (folded.width <= width * FOLD_SLACK) return folded
-  const stacked = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
-  return readElkResult(stacked, nodes, edges, true, narrow)
+  const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
+  const stacked = readElkResult(tall, nodes, edges, true, narrow)
+  return fitScale(stacked, width) > fitScale(folded, width) ? stacked : folded
+}
+
+export function fitScale(layout: Pick<FlowLayout, 'width' | 'height'>, width: number): number {
+  return Math.min(1, width / Math.max(layout.width, 1), MAX_FRAME / Math.max(layout.height, 1))
 }
 
 interface Band {
