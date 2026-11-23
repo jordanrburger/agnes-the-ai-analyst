@@ -72,6 +72,7 @@ export interface ApprovalState {
   refusal?: string
   warning?: string
   failed?: boolean
+  checking?: boolean
 }
 
 const CHECKING_REQUEST = 'Checking whether this request can be approved…'
@@ -85,7 +86,7 @@ export function approvalState(
   requestId: string | null | undefined,
 ): ApprovalState {
   if (failed) return { refusal: CHECK_FAILED, failed }
-  if (!rows) return { refusal: CHECKING_REQUEST }
+  if (!rows) return { refusal: CHECKING_REQUEST, checking: true }
   const row = rows.find((r) => r.id === requestId)
   if (rows.some((r) => r.data_outcome === undefined)) return {}
   if (!row) return { refusal: REQUEST_GONE }

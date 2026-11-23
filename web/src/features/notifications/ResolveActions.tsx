@@ -44,7 +44,7 @@ export function RequestNotice({ api, item }: { api: ApiClient; item: Notificatio
         </Button>
       </span>
     )
-  const text = approval.warning ?? (approval.refusal?.startsWith('Needs') ? approval.refusal : null)
+  const text = approval.warning ?? (approval.checking ? null : approval.refusal)
   return text ? <OutcomeText line={{ text, attention: true }} /> : null
 }
 
