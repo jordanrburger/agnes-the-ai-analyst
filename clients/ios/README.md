@@ -24,7 +24,7 @@ instance at `/documentation/iphone-app`.
 
 ## Build
 
-Requirements: Xcode 16 or later (Xcode 26 or later to upload to TestFlight) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+Requirements: Xcode 16 or later (Xcode 27 or later to upload to TestFlight) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 **2.46.0** (the version CI installs, pinned by checksum in
 `.github/workflows/ios-app.yml`; `project.yml` refuses older versions).
 
@@ -564,7 +564,7 @@ Actions, **iOS TestFlight**, **Run workflow**, branch `main` (or a `v*` tag).
 Or `gh workflow run ios-testflight.yml --ref main`. The version is the
 `pyproject.toml` version; the build number is
 `<run id / 1000000>.<run id % 1000000>.<attempt>`, so a re-run is a new build.
-The workflow needs a macOS runner with Xcode 26 or later and the iOS 26 SDK
+The workflow needs a macOS runner with Xcode 27 or later and the iOS 27 SDK
 (an Apple requirement for uploads); the app itself still targets iOS 17.
 
 The job is done when the upload is accepted. App Store Connect then processes
