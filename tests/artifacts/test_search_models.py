@@ -162,10 +162,26 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
     )
 
 
-def test_the_built_in_model_embeds_for_indexing_and_for_a_query_and_refuses_a_wrong_size(monkeypatch):
-    monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: [[0.5] * 384 for _ in texts])
+class _Model:
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def encode(self, texts, **kwargs):
+        return [[0.5] * self.size for _ in texts]
+
+
+@pytest.fixture
+def built_in(monkeypatch):
+    import src.ingest.embeddings as local
+
+    monkeypatch.setattr(local, "_model", _Model(384))
     monkeypatch.setattr(search_models, "_WARM", threading.Event())
-    config = search_models.EmbeddingsConfig(url="", model="m", dimensions=384, timeout_ms=300, batch=2)
+    monkeypatch.setattr(search_models, "_FAILED", threading.Event())
+    return local, search_models.EmbeddingsConfig(url="", model="m", dimensions=384, timeout_ms=300, batch=2)
+
+
+def test_the_built_in_model_embeds_for_indexing_and_for_a_query_and_refuses_a_wrong_size(built_in):
+    local, config = built_in
 
     assert [len(v) for v in search_models.embed(config, ["a", "b", "c"])] == [384, 384, 384]
 
@@ -177,20 +193,17 @@ def test_the_built_in_model_embeds_for_indexing_and_for_a_query_and_refuses_a_wr
     _wait_until(lambda: _free_slots() == search_models.MODEL_CALL_SLOTS)
     assert _free_slots() == search_models.MODEL_CALL_SLOTS
 
-    monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: [[0.5] * 3 for _ in texts])
-    with pytest.raises(search_models.SearchModelError):
-        search_models.embed(config, ["a"])
-    monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: None)
+    local._model = _Model(3)
     with pytest.raises(search_models.SearchModelError):
         search_models.embed(config, ["a"])
 
 
-def test_a_built_in_model_that_cannot_load_is_reported_as_an_error_not_as_loading(monkeypatch):
-    monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: None)
-    monkeypatch.setattr(search_models, "_WARM", threading.Event())
-    monkeypatch.setattr(search_models, "_FAILED", threading.Event())
-    config = search_models.EmbeddingsConfig(url="", model="m", dimensions=384, timeout_ms=300, batch=2)
+def test_a_built_in_model_that_cannot_load_is_reported_as_an_error_not_as_loading(built_in):
+    local, config = built_in
+    local._model = False
 
+    with pytest.raises(search_models.SearchModelError):
+        search_models.embed(config, ["a"])
     with pytest.raises(search_models.SearchModelSkipped):
         search_models.start_query_embedding(config, "q", time.monotonic() + 5)
     _wait_until(search_models._FAILED.is_set)
