@@ -13,6 +13,7 @@ import { appState } from '../../features/data-app-detail/present'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
+import { SplitHandle, readWidth } from '../../features/data-app-view/SplitHandle'
 import { readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
@@ -118,6 +119,8 @@ function DataAppViewRoute() {
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
   const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug))
   const lastQuestion = useRef('')
+  const [width, setWidth] = useState(readWidth)
+  const splitArea = useRef<HTMLDivElement | null>(null)
   const askChatId = ask.chatId
   useEffect(() => {
     if (askChatId) setChats((known) => rememberAskChat(slug, known, askChatId, lastQuestion.current))
@@ -212,55 +215,64 @@ function DataAppViewRoute() {
             />
           )
         }
+        const askBar = (
+          <AskAppBar
+            brand={brand}
+            availability={availability}
+            value={ask.value}
+            onChange={ask.setValue}
+            busy={ask.session.state.turnInFlight}
+            onStop={ask.session.stop}
+            suggestion={
+              panel === ASK_PANEL && ask.started && !ask.session.state.turnInFlight
+                ? followUpSuggestion(
+                    ask.session.state.items.filter(
+                      (item) => item.kind === 'message' && item.message.role === 'assistant',
+                    ).length,
+                  )
+                : null
+            }
+            responder={panel === ASK_PANEL && ask.started ? brand : null}
+            fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
+            onSubmit={(text) => {
+              ask.setValue('')
+              submit(text)
+            }}
+          />
+        )
         const withAsk = (content: ReactNode) =>
           canAsk ? (
-            <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
-                {content}
-                {panel !== ASK_PANEL && ask.started && (
-                  <button
-                    type="button"
-                    onClick={() => setPanel(ASK_PANEL)}
-                    className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border tw:bg-background tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
-                  >
-                    Show conversation
-                  </button>
-                )}
+            <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1">
+              <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+                <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
+                  {content}
+                  {panel !== ASK_PANEL && ask.started && (
+                    <button
+                      type="button"
+                      onClick={() => setPanel(ASK_PANEL)}
+                      className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border-0 tw:bg-muted tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
+                    >
+                      Show conversation
+                    </button>
+                  )}
+                </div>
+                {panel !== ASK_PANEL && askBar}
               </div>
               {panel === ASK_PANEL && (
-                <AskSheet
-                  brand={brand}
-                  session={ask.session}
-                  chatId={ask.chatId}
-                  chats={chats}
-                  onSelect={ask.openChat}
-                  onClose={() => setPanel(null)}
-                />
+                <>
+                  <SplitHandle width={width} onChange={setWidth} area={() => splitArea.current} />
+                  <AskSheet
+                    brand={brand}
+                    session={ask.session}
+                    chatId={ask.chatId}
+                    chats={chats}
+                    onSelect={ask.openChat}
+                    onClose={() => setPanel(null)}
+                    width={width}
+                    footer={askBar}
+                  />
+                </>
               )}
-              <AskAppBar
-                brand={brand}
-                availability={availability}
-                value={ask.value}
-                onChange={ask.setValue}
-                busy={ask.session.state.turnInFlight}
-                onStop={ask.session.stop}
-                joined={panel === ASK_PANEL}
-                suggestion={
-                  panel === ASK_PANEL && ask.started && !ask.session.state.turnInFlight
-                    ? followUpSuggestion(
-                        ask.session.state.items.filter(
-                          (item) => item.kind === 'message' && item.message.role === 'assistant',
-                        ).length,
-                      )
-                    : null
-                }
-                responder={panel === ASK_PANEL && ask.started ? brand : null}
-                fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
-                onSubmit={(text) => {
-                  ask.setValue('')
-                  submit(text)
-                }}
-              />
               <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
             </div>
           ) : (

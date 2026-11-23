@@ -340,12 +340,14 @@ owner, so **Open in Agnes** is not offered to anyone else.
 
 An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
 the page, when you can use chat. Type a question about what the app shows and
-send it. The answer is written in the lower half of the page, below the app,
-which stays visible above it, and you can keep asking there. The conversation
+send it. The answer is written in a narrow panel on the right, beside the app, and
+you can keep asking in the bar under it. The conversation
 has a row of tabs for your earlier conversations about this app, a button for
 a new one and a close button. Next to the send arrow, an icon opens the
 conversation in the full chat; **Show
-conversation** opens it again. The chat knows which app, and which tab, you were on
+conversation** opens it again. Drag the edge between the app and the
+panel to make it wider or narrower, or double-click it for the default width; the
+width is remembered. The chat knows which app, and which tab, you were on
 when you asked, and reads the app through the views its owner declared for
 agents (see **Letting an agent read what your app shows**). It reads them as you,
 or as the identity the app is set to run as, and says which one it used. Rows
