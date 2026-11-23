@@ -5524,8 +5524,6 @@ class ChatManager:
             # Broker: push the session's initial main+mcp tickets before the
             # session is considered ready to serve messages.
             await self._push_ticket_frame(live)
-            if agent_row is not None:
-                await asyncio.to_thread(agent_profile.record_snapshot, chat_id, agent_row, session.user_email)
             pump_task = asyncio.create_task(self._pump_subprocess_to_ws(live))
             wait_task = asyncio.create_task(self._wait_for_exit_and_respawn(live, session_dir))
             live.tasks = [pump_task, wait_task]
@@ -5535,6 +5533,10 @@ class ChatManager:
             # for the LiveSession object's whole lifetime — see LiveSession.
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
+            if agent_row is not None:
+                self._spawn_background(
+                    asyncio.to_thread(agent_profile.record_snapshot, chat_id, agent_row, session.user_email)
+                )
             return live
         except BaseException:
             contract = getattr(self, "_copilot_contracts", {}).get(chat_id)
