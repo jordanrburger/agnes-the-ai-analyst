@@ -146,6 +146,7 @@ export function IndexSection<T>({
         open: !folded,
         onToggle: () => setFolded(!folded),
         end: actions,
+        section: true,
       }
     : undefined
   const footerNode = belowTable ? (

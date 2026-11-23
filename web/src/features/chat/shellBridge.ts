@@ -35,6 +35,8 @@ export const WELCOME_TOUR = 'welcome'
 
 export const onboardingEnabled = () => shellValue('_agOnboardingEnabled') !== false
 
+export const connectPageOn = () => shellValue('_agConnectPage') === true
+
 export const telegramBot = () => shellText('_agTelegramBot')
 
 export const loadTour = async (): Promise<Tour | null> => {

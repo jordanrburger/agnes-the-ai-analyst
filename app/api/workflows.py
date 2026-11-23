@@ -69,9 +69,9 @@ def _require_authoring(user: Any, *, instance: bool) -> None:
         if refusal is not None:
             raise HTTPException(status_code=403, detail=refusal)
         if instance and exposure.visible():
-            message = "only an admin creates an instance workflow"
+            message = "only an admin creates a service workflow"
             if not exposure.instance_ops_on() and exposure.is_instance_admin(user, stopping=True):
-                message = "instance workflows are off on this server: an admin turns on agent_workflows_engine first"
+                message = "service workflows are off on this server: an admin turns on agent_workflows_engine first"
             raise HTTPException(status_code=403, detail={"error": "not_eligible", "message": message})
         raise _feature_disabled()
     pub_access.ensure_artifacts_enabled()
@@ -85,7 +85,7 @@ def _require_instance_admin_for(user: Any, artifact_id: str) -> None:
         if refusal is not None:
             raise HTTPException(status_code=403, detail=refusal)
         raise HTTPException(
-            status_code=403, detail={"error": "not_eligible", "message": "only an admin operates an instance workflow"}
+            status_code=403, detail={"error": "not_eligible", "message": "only an admin operates a service workflow"}
         )
 
 
@@ -126,7 +126,7 @@ class DefinitionBody(BaseModel):
     )
     instance: bool = Field(
         default=False,
-        description="An instance workflow: owned by the Agnes identity, operated by admins, it may only start "
+        description="A service workflow: owned by the Agnes identity, operated by admins, it may only start "
         "its one granted service app job. Admins only.",
     )
 
@@ -182,6 +182,7 @@ class WorkflowListItem(BaseModel):
     active_version: int | None = None
     paused_reason: str | None = None
     updated_at: datetime
+    instance: bool = Field(default=False, description="True for a service workflow, owned by the Agnes identity.")
 
 
 class WorkflowListResponse(BaseModel):
@@ -192,7 +193,7 @@ class WorkflowListResponse(BaseModel):
     note: str | None = Field(
         default=None,
         description="Set when the caller's credential leaves workflows out that they could see with another one, "
-        "such as instance workflows for an admin with a stack-surface token; it says why.",
+        "such as service workflows for an admin with a stack-surface token; it says why.",
     )
 
 
@@ -282,14 +283,14 @@ class WorkflowShow(BaseModel):
         default=None, description='The version the head\'s "Back to version" goes to; null when there is none.'
     )
     version: WorkflowVersionOut | None = None
-    instance: bool = Field(default=False, description="An instance workflow: owned by Agnes, operated by admins.")
+    instance: bool = Field(default=False, description="A service workflow: owned by Agnes, operated by admins.")
     job_grant: WorkflowJobGrantShown | None = Field(
-        default=None, description="The one service app job an instance workflow may start; null when none."
+        default=None, description="The one service app job a service workflow may start; null when none."
     )
     instance_operations: list[str] = Field(
         default_factory=list,
         description=(
-            "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, "
+            "What the caller may do to a service workflow as an admin (activate, deactivate, pause, resume, "
             "start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only "
             "the stopping ones; empty otherwise."
         ),
@@ -469,7 +470,7 @@ def _not_a_workflow() -> HTTPException:
 
 @router.get("/dsl", response_model=DslOut)
 def get_dsl(
-    instance: bool = Query(default=False, description="Read it for an instance workflow (admins only)."),
+    instance: bool = Query(default=False, description="Read it for a service workflow (admins only)."),
     user: Any = Depends(get_current_user),
 ) -> dict:
     """The workflow language: its JSON Schema, the action contracts a call step may use and the diagram editor's field catalogue."""
@@ -551,15 +552,17 @@ def list_workflows(
         user, limit, query=q, active=active, owner_user_id=human_id(user) if mine else None
     )
     people = people_info([row["owner_user_id"] for row in rows])
-    refusal = _own_credential_refusal(user) if exposure.instance_owner_id() is not None else None
+    instance_owner = exposure.instance_owner_id()
+    refusal = _own_credential_refusal(user) if instance_owner is not None else None
     return {
         "truncated": truncated,
-        "note": f"Instance workflows are left out. {refusal['message']}" if refusal else None,
+        "note": f"Service workflows are left out. {refusal['message']}" if refusal else None,
         "data": [
             {
                 **row,
                 "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
                 "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
+                "instance": instance_owner is not None and row["owner_user_id"] == instance_owner,
             }
             for row in rows
         ],

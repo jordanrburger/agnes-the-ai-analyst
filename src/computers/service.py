@@ -252,28 +252,24 @@ def _check_limit(owner_user_id: str) -> None:
         raise _limit_error()
 
 
-FALLBACK_SANDBOX = "so this conversation runs in a temporary sandbox without the computer's files"
-
-
-def fallback_message(code: str) -> str:
+def start_failure_message(code: str) -> str:
     if code == "computer_capacity":
         return (
-            f"The host that runs computers is already running as many as it allows, {FALLBACK_SANDBOX}. "
-            "Start a new conversation once one of them has gone to sleep, or ask an admin to raise the limit."
+            "Your computer could not start: the host that runs computers is already running as many as it allows. "
+            "Try again once one of them has gone to sleep, or ask an admin to raise the limit."
         )
     if code == "computers_runner_unavailable":
         return (
-            f"The host that runs computers is not reachable right now, {FALLBACK_SANDBOX}. "
-            "Start a new conversation in a few minutes, and tell an admin if it keeps happening."
+            "Your computer could not start: the host that runs computers is not reachable right now. "
+            "Try again in a few minutes, and tell an admin if it keeps happening."
         )
     if code == "computer_not_ready":
-        return (
-            f"Your computer did not get ready in time, {FALLBACK_SANDBOX}. "
-            "Start a new conversation in a minute to use it."
-        )
+        return "Your computer did not get ready in time. Try again in a minute."
+    if code == "computer_limit_per_owner":
+        return f"Your computer could not start: {_limit_error().message}"
     return (
-        f"Your computer could not start, {FALLBACK_SANDBOX}. "
-        "Open it on the Computers page to check it, then start a new conversation; tell an admin if it keeps failing."
+        "Your computer could not start. Open it on the Computers page to check it, then try again; "
+        "tell an admin if it keeps failing."
     )
 
 

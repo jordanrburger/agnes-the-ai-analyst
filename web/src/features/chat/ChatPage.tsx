@@ -167,6 +167,7 @@ import { useIdlePrefetch } from './useIdlePrefetch'
 import { useLanding } from './useLanding'
 import { useRailSync } from './useRailSync'
 import { useNotifyNudge } from './useNotifyNudge'
+import { greetingFor } from './welcomeGreeting'
 import { useWelcomeTour } from './useWelcomeTour'
 import { NotifyOfferCard } from './NotifyOfferCard'
 import { QuestionOfferCard } from './QuestionOfferCard'
@@ -307,9 +308,6 @@ export const usePaneMainConversation = ({
   }, [looking, conversations, agentRef, client, profilePending, profile])
   return looking
 }
-
-const greetingFor = (brand: string) =>
-  `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
@@ -1335,7 +1333,7 @@ export const ChatPage = ({
       picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
     )
     if (!results.some((result) => result.status === 'fulfilled')) {
-      toast.error("Couldn't add those packages to your Stack. Try again.")
+      toast.error("Couldn't add those packages. Try again.")
       return false
     }
     await stack.markStackSetup()

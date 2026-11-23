@@ -986,7 +986,6 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
 
 const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
   'runner_ready',
-  'computer_fallback',
   'token',
   'activity',
   'tool_call',
@@ -1211,15 +1210,6 @@ const onFrame = (
       return onError(state, frame, now, brand)
     case 'context_cleared':
       return onContextCleared(state, frame)
-    case 'computer_fallback':
-      return {
-        ...state,
-        items: notice(state, {
-          id: `computer-fallback-${frame.id ?? frame.seq ?? now}`,
-          tone: 'warn',
-          text: frame.message,
-        }),
-      }
     case 'steer_result': {
       const clientMsgId = `steer:${frame.client_msg_id}`
       const items = setDelivery(state.items, clientMsgId, undefined, frame.message_id)

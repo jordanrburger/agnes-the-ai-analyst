@@ -53,6 +53,10 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+export const Collapsed: Story = {
+  args: { collapsed: true },
+}
+
 export const InASpace: Story = {
   args: { link: { label: 'Open map', onSelect: () => undefined } },
 }

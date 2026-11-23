@@ -7726,8 +7726,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0,
             "hint": (
                 "Host-safety cap: computers running at once on the instance, counted over everyone; 0 means no cap. "
-                "A start beyond it is refused, and a conversation that needed it runs in a temporary sandbox and "
-                "says why. Read on every call."
+                "A start beyond it is refused, and a conversation that needed it tells the person its computer "
+                "could not start. Read on every call."
             ),
         },
         "max_per_owner": {
@@ -8392,7 +8392,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 60,
             "hint": (
-                "Minutes since the last successful run of an instance workflow after which admins get a second, "
+                "Minutes since the last successful run of a service workflow after which admins get a second, "
                 "escalation alert while it keeps failing or stays paused. At least 1; default 60. Read on every "
                 "watcher check."
             ),
@@ -8494,7 +8494,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "How many days to keep the detail of finished workflow runs before the daily "
-                "retention-prune sweep deletes them. Empty: runs of instance workflows are kept "
+                "retention-prune sweep deletes them. Empty: runs of service workflows are kept "
                 "30 days and people's workflows forever. A number applies to every workflow; "
                 "0 = keep forever, and a number below 7 counts as 7. Open runs, each workflow's newest 50 runs and "
                 "its newest successful run stay, and every "
@@ -9744,6 +9744,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                             "kind": "int",
                             "default": _SENSITIVITY_DEFAULTS.http_retries,
                             "hint": "Retries on 429, 5xx and network errors, with backoff. Clamped 0-10.",
+                        },
+                        "gzip": {
+                            "kind": "bool",
+                            "default": _flag_default_path(("session_analysis", "sensitivity", "http", "gzip"), False),
+                            "hint": "Compress each request with gzip (Content-Encoding: gzip). Turn on only when "
+                            "the service accepts it.",
                         },
                     },
                 },
@@ -12080,7 +12086,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Workflows work without being visible: the engine, schedules, actions and signed "
                 "triggers run while agent_workflows is off. Non-admins get 404 on every workflow "
-                "surface; admins see only instance workflows and cannot create one. OFF by default. "
+                "surface; admins see only service workflows and cannot create one. OFF by default. "
                 "Read on every request."
             ),
         },
@@ -12575,6 +12581,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Semantic layer Health lists the uncovered tables the auto-draft sweep cannot read and lets an "
                 "admin grant the drafter their Data Package. OFF by default. Takes effect on the next page load."
+            ),
+        },
+        "connect_page": {
+            "kind": "bool",
+            "default": _flag_default("features", "connect_page", False),
+            "hint": (
+                "Shows the Use <brand> in your AI tool page at /connect, points the Help menu, the Getting "
+                "started checklist and a new person's first sign-in at it, and stops the welcome tour starting "
+                "by itself. OFF by default. Takes effect on the next page load."
             ),
         },
         "sharepoint_scope_load": {
@@ -15644,6 +15659,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("features", "workflow_web_reads"): (
         "it is ignored; reading web pages in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
+    ),
+    ("features", "data_app_in_agnes_view"): (
+        "it is ignored; opening an app inside Agnes is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
+    ),
+    ("features", "app_nav_pins"): (
+        "it is ignored; pinning an app to the left menu is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
     ),
     ("features", "workflow_phone_calls"): (
         "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "

@@ -465,6 +465,7 @@ final class ConversationModelTests: XCTestCase {
   func testACloseOnlyRefusalUsesItsReason() async {
     let cases: [(String, Bool)] = [
       ("session_plugins_changed", true), ("session_awaiting_import", true), ("session_runtime_unavailable", false),
+      ("computer_start_failed", false),
     ]
     for (kind, permanent) in cases {
       for delivery in [ScriptedTransport.Delivery.receiveError, .delegateFirst, .delegateLater] {

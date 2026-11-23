@@ -34,7 +34,7 @@ def _patch(monkeypatch, *, row=None, view_on=True, access_on=True, feature=True,
     the_row = row if row is not None else _row()
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: feature)
     monkeypatch.setattr("app.api.data_apps.data_apps_repo", lambda: _Repo(the_row))
-    monkeypatch.setattr("app.instance_config.get_data_app_in_agnes_view_enabled", lambda: view_on)
+    monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: view_on and access_on)
     monkeypatch.setattr("src.data_apps.views_service.switch_enabled", lambda: access_on)
     monkeypatch.setattr("app.auth.data_app_viewer.can_view_data_app", lambda uid, r: can_view)
 

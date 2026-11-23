@@ -25,7 +25,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
   private static let cardResolutionTypes: Set<String> = ["approval_resolved", "question_resolved"]
   static let sessionRefusalKinds: Set<String> = [
     "session_runtime_unavailable", "session_plugins_changed", "session_plugins_unverifiable",
-    "session_awaiting_import",
+    "session_awaiting_import", "computer_start_failed",
   ]
 
   private(set) var lastSeq = 0

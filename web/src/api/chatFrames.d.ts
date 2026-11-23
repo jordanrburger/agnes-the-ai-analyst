@@ -124,13 +124,6 @@ export interface components {
             text: string;
         };
         ClientFrame: components["schemas"]["UserMsgFrame"] | components["schemas"]["CancelFrame"] | components["schemas"]["SteerFrame"] | components["schemas"]["ApprovalDecisionFrame"] | components["schemas"]["QuestionAnswerFrame"] | components["schemas"]["PingFrame"];
-        ComputerFallbackFrame: {
-            id?: string | null;
-            message: string;
-            reason: string;
-            seq?: number | null;
-            type: "computer_fallback";
-        };
         ConfirmationRequiredFrame: {
             attended?: boolean | null;
             budget: number;
@@ -308,7 +301,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"] | components["schemas"]["ComputerFallbackFrame"];
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
         SessionParticipant: {
             email: string;
         };
@@ -533,7 +526,6 @@ export type CancelledFrame = components['schemas']['CancelledFrame'];
 export type CantHelp = components['schemas']['CantHelp'];
 export type CardFilter = components['schemas']['CardFilter'];
 export type ClientFrame = components['schemas']['ClientFrame'];
-export type ComputerFallbackFrame = components['schemas']['ComputerFallbackFrame'];
 export type ConfirmationRequiredFrame = components['schemas']['ConfirmationRequiredFrame'];
 export type ContextClearedFrame = components['schemas']['ContextClearedFrame'];
 export type ConversationArtifact = components['schemas']['ConversationArtifact'];

@@ -117,7 +117,7 @@ from app.chat.agent_use import AgentUnavailable
 from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
-from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager, is_blank_message
+from app.chat.manager import ComputerStartFailed, ConcurrencyCapHit, get_current_chat_manager, is_blank_message
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -1067,6 +1067,9 @@ async def _create_agent_response_impl(
                 if exc.code != RUN_CANCELLED:
                     raise _run_record_unavailable(exc.code) from None
                 refused = exc
+            except ComputerStartFailed as exc:
+                await asyncio.to_thread(_abandon_run, run_id, exc.code, str(exc))
+                raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same

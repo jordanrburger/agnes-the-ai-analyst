@@ -5272,13 +5272,13 @@ CATALOG: dict[str, AuditEvent] = {
     "workflow.job_grant": AuditEvent(
         "workflow.job_grant",
         "mutation",
-        "An admin granted an instance workflow the one service app job it may start, bound to the app's "
+        "An admin granted a service workflow the one service app job it may start, bound to the app's "
         "service account at that moment.",
     ),
     "workflow.job_revoke": AuditEvent(
         "workflow.job_revoke",
         "mutation",
-        "An admin revoked an instance workflow's job grant; new runs can no longer start the job.",
+        "An admin revoked a service workflow's job grant; new runs can no longer start the job.",
     ),
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
@@ -6136,6 +6136,11 @@ CATALOG: dict[str, AuditEvent] = {
         "computer.fallback",
         "mutation",
         "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
+    ),
+    "computer.start_failed": AuditEvent(
+        "computer.start_failed",
+        "mutation",
+        "A conversation's turn could not run because the owner's computer could not be used.",
     ),
     "user.lookup": AuditEvent(
         "user.lookup",
