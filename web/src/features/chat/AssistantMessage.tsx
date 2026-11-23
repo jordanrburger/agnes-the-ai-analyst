@@ -297,9 +297,7 @@ export const AssistantMessage = ({
             : suggest.onPick(text, message.turnId ?? null)
         }
         onEdit={
-          suggest.onSendAction
-            ? (text) => suggest.onPick(text, message.turnId ?? null)
-            : undefined
+          suggest.onSendAction ? (text) => suggest.onPick(text, message.turnId ?? null) : undefined
         }
       />
     ) : null
