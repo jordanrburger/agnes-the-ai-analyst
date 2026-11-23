@@ -61,13 +61,14 @@ def world(seeded_app_both, state_backend, monkeypatch):
     _register(TOOL_ID, "src_crm", "Keboola_CRM")
     headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
 
-    def mark(mutating: bool, tool_id: str = TOOL_ID) -> None:
-        response = seeded_app_both["client"].put(
-            f"/api/admin/mcp-tools/{tool_id}", json={"mutating": mutating}, headers=headers
-        )
+    def put(body: dict, tool_id: str = TOOL_ID) -> None:
+        response = seeded_app_both["client"].put(f"/api/admin/mcp-tools/{tool_id}", json=body, headers=headers)
         assert response.status_code == 200, response.text
 
-    return {"flags": flags, "mark": mark}
+    def mark(mutating: bool, tool_id: str = TOOL_ID) -> None:
+        put({"mutating": mutating}, tool_id)
+
+    return {"flags": flags, "mark": mark, "put": put}
 
 
 def _auto_allowed_grants() -> list[str]:
@@ -124,6 +125,7 @@ def _second_source_marked(world) -> None:
         (lambda w: w["mark"](False), "mcp__plugin_crm__Keboola_CRM.crm_query"),
         (lambda w: (w["mark"](False), w["flags"].update({SWITCH: False})), QUALIFIED),
         (_share_named_tool_marked, "mcp__agnes__Keboola_CRM.sharepoint_search"),
+        (lambda w: (w["mark"](False), w["put"]({"admin_read_only": False})), QUALIFIED),
     ],
     ids=[
         "mutating",
@@ -134,6 +136,7 @@ def _second_source_marked(world) -> None:
         "same-name-on-a-plugin-server",
         "switch-off",
         "name-that-always-counts-as-sharing",
+        "mark-taken-back-tool-still-non-mutating",
     ],
 )
 def test_anything_but_one_admin_marked_tool_keeps_the_card(manager, world, setup, tool):
