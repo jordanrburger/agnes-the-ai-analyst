@@ -1,3 +1,6 @@
+import httpx
+
+
 def _config(monkeypatch, values):
     import app.instance_config as cfg
 
@@ -85,17 +88,49 @@ def test_retention_days_stays_off_without_scoring_or_pending_rows(monkeypatch):
     assert purge.retention_days() == 7
 
 
-def test_http_gzip_is_off_by_default_and_reaches_the_provider(monkeypatch):
+def _saved_config(monkeypatch, values):
+    import app.instance_config as cfg
+
+    def read(*keys, default=None):
+        return values.get(keys, default)
+
+    values = {("session_analysis", "sensitivity", "enabled"): True, **values}
+    monkeypatch.setattr(cfg, "get_session_analysis_config", lambda: {"enabled": True})
+    monkeypatch.setattr(cfg, "get_value", read)
+    monkeypatch.setattr(cfg, "get_value_with_legacy", read)
+    return cfg.get_session_sensitivity_config()
+
+
+def _sent_headers(monkeypatch, config) -> httpx.Headers:
+    from src.session_sensitivity.events import SessionEvent
     from src.session_sensitivity.policy import provider_for
 
-    assert _config(monkeypatch, {}).http_gzip is False
-    config = _config(
-        monkeypatch,
-        {
-            ("session_analysis", "sensitivity", "provider"): "http",
-            ("session_analysis", "sensitivity", "http", "url"): "https://rater.example.com/rate",
-            ("session_analysis", "sensitivity", "http", "gzip"): "true",
-        },
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"status": "ok", "covered_through_position": 0, "categories": {}})
+
+    monkeypatch.setattr("src.session_sensitivity.http_provider.vault_token", lambda: "token-value")
+    monkeypatch.setattr("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", lambda url: True)
+    monkeypatch.setattr(
+        "src.net.ssrf_safe_client.build_client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handler))
     )
-    assert config.http_gzip is True
-    assert provider_for(config)._compress is True
+    events = [SessionEvent("k0", "user", "hello", None, "h0")]
+    rating = provider_for(config).rate(content_id="c1", source="analyst", events=events, raw_lines=[], previous=[])
+    assert rating.status == "ok"
+    assert len(seen) == 1
+    return seen[0].headers
+
+
+def test_saved_http_gzip_setting_reaches_the_rating_request(monkeypatch):
+    http = {
+        ("session_analysis", "sensitivity", "provider"): "http",
+        ("session_analysis", "sensitivity", "http", "url"): "https://rater.example.com/rate",
+    }
+    off = _saved_config(monkeypatch, http)
+    assert off.http_gzip is False
+    assert "content-encoding" not in _sent_headers(monkeypatch, off)
+    on = _saved_config(monkeypatch, {**http, ("session_analysis", "sensitivity", "http", "gzip"): True})
+    assert on.http_gzip is True
+    assert _sent_headers(monkeypatch, on)["content-encoding"] == "gzip"

@@ -163,7 +163,7 @@ class HttpProvider:
         return one_call(lambda: self._call(body, headers, events))
 
     def _encode(self, body: dict, headers: dict) -> bytes:
-        data = json.dumps(body, separators=(",", ":")).encode("ascii")
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         if not self._compress:
             return data
         headers["Content-Encoding"] = "gzip"

@@ -9693,7 +9693,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         },
                         "gzip": {
                             "kind": "bool",
-                            "default": _SENSITIVITY_DEFAULTS.http_gzip,
+                            "default": _flag_default_path(("session_analysis", "sensitivity", "http", "gzip"), False),
                             "hint": "Compress each request with gzip (Content-Encoding: gzip). Turn on only when "
                             "the service accepts it.",
                         },

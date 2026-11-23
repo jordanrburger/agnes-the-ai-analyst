@@ -4563,10 +4563,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
             hi=timeout_hi,
         ),
         http_retries=_sensitivity_int("http", "retries"),
-        http_gzip=coerce_flag_value(
-            get_value("session_analysis", "sensitivity", "http", "gzip", default=_SENSITIVITY_DEFAULTS.http_gzip),
-            _SENSITIVITY_DEFAULTS.http_gzip,
-        ),
+        http_gzip=bool(switch_value("session_sensitivity_http_gzip")),
         actions=_sensitivity_actions(),
         erase_hold_days=get_session_sensitivity_hold_days(),
         owner_reads_restricted=coerce_flag_value(
