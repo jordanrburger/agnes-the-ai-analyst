@@ -5,7 +5,7 @@ import { ApiError } from '../../api/errors'
 import { sessionFetch } from '../../api/sessionExpiry'
 import { Segmented, StateView } from '../../patterns'
 import { computerKey, screenProbeKey, useStartComputer } from './api'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   COMPUTER_WORDS,
   OWN_ASLEEP_LINE,
@@ -74,15 +74,39 @@ export function ComputerScreen({
     ? screenSrc({ id: computer.id, view_path: shown.view_path }, false)
     : screenSrc(computer, Boolean(computer.held))
   const serving = useScreenServing(computer, src, reachable)
+  useEffect(() => {
+    if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })
+  }, [reachable, client, computer.id])
+  const box = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   useEffect(() => {
     if (!full) return
     const leave = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setFull(false)
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setFull(false)
     }
-    document.addEventListener('keydown', leave)
-    return () => document.removeEventListener('keydown', leave)
+    window.addEventListener('keydown', leave, true)
+    box.current?.querySelector<HTMLElement>('[data-enlarge] button')?.focus()
+    return () => window.removeEventListener('keydown', leave, true)
   }, [full])
+  const keepFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!full || event.key !== 'Tab' || !box.current) return
+    const stops = [
+      ...box.current.querySelectorAll<HTMLElement>('button, [role="radio"], iframe'),
+    ].filter((el) => el.tabIndex >= 0 && !el.hasAttribute('disabled'))
+    const first = stops[0]
+    const last = stops.at(-1)
+    if (!first || !last) return
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
   const startButton = (label: string) => (
     <Button variant="primary" disabled={start.isPending} onClick={() => start.mutate(computer)}>
       {start.isPending ? 'Starting…' : label}
@@ -125,6 +149,11 @@ export function ComputerScreen({
   const waiting = status.label === COMPUTER_WORDS.starting || serving.isPending
   return (
     <div
+      ref={box}
+      role={full ? 'dialog' : undefined}
+      aria-modal={full ? true : undefined}
+      aria-label={full ? `Screen of ${computer.name}` : undefined}
+      onKeyDown={keepFocus}
       style={
         full
           ? {
@@ -160,7 +189,7 @@ export function ComputerScreen({
           </Segmented>
         ) : null}
         {full || (!waiting && !serving.isError) ? (
-          <span style={{ marginLeft: 'auto' }}>
+          <span data-enlarge style={{ marginLeft: 'auto' }}>
             <Button size="small" onClick={() => setFull(!full)}>
               {full ? 'Back to the page' : 'Enlarge'}
             </Button>
