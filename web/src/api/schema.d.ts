@@ -49198,7 +49198,7 @@ export interface components {
             [key: string]: unknown;
         };
         SessionRuntimeUnavailableDetail: {
-            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_awaiting_import";
+            error: "session_runtime_unavailable" | "session_plugins_changed" | "session_awaiting_import" | "computer_start_failed";
             message: string;
         };
         SessionRuntimeUnavailableError: {

@@ -373,12 +373,14 @@ class PrepareStarted(BaseModel):
 
 
 class SessionRuntimeUnavailableDetail(BaseModel):
-    error: Literal["session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import"]
+    error: Literal[
+        "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import", "computer_start_failed"
+    ]
     message: str
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet, ``computer_start_failed`` that the computer its agent works on could not start (``message`` says why and what to do)."""
 
     detail: SessionRuntimeUnavailableDetail
 

@@ -170,6 +170,7 @@ export const chatErrorCopy = (
   if (/^artifact/i.test(k) && msg) return msg
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^computer_start_failed$/i.test(k) && msg) return msg
   if (/^context_clear_refused$/i.test(k) && msg) return msg
   if (/^context_exhausted$/i.test(k)) return words.contextExhausted
   if (/^message_(too_long|empty)$/i.test(k)) return msg || words.messageTooLong

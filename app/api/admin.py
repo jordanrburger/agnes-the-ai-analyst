@@ -7726,8 +7726,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0,
             "hint": (
                 "Host-safety cap: computers running at once on the instance, counted over everyone; 0 means no cap. "
-                "A start beyond it is refused, and a conversation that needed it runs in a temporary sandbox and "
-                "says why. Read on every call."
+                "A start beyond it is refused, and a conversation that needed it tells the person its computer "
+                "could not start. Read on every call."
             ),
         },
         "max_per_owner": {
