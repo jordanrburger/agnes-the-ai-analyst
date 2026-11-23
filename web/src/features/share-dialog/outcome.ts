@@ -14,7 +14,8 @@ export type ShareOutcome = components['schemas']['ShareOutcomeResponse']
 export type PersonOutcome = components['schemas']['SharePersonOutcome']
 export type DataBlocker = components['schemas']['ShareDataBlocker']
 
-export const MAX_CHECKED_PEOPLE = 200
+export type CheckBody = components['schemas']['ShareOutcomeRequest']
+
 export const CHECKING = 'Checking live data access…'
 export const APPROVAL_STEP =
   "Ask an admin to add them to a group the live data's service account may serve."
@@ -47,11 +48,12 @@ export function outcomeLine(outcome: PersonOutcome, isNew: boolean): OutcomeLine
         attention: true,
       }
     case 'not_possible':
-      return { text: 'Cannot be added: no active account with this email', attention: true }
-    case 'blocked':
-      return outcome.reason === 'access_ended' || !isNew
-        ? null
-        : { text: 'Data is blocked for everyone', attention: true }
+      return {
+        text: outcome.user_id
+          ? 'Cannot open it: this account is deactivated'
+          : 'Cannot be added: no active account with this email. Remove them to save.',
+        attention: true,
+      }
     default:
       return null
   }
@@ -75,15 +77,19 @@ export function blockersText(blockers: readonly DataBlocker[], refused = false):
   return `The live data is blocked for everyone, because its service account may not serve ${joinNames(shown)}. Remove that access, or ask an admin to let the account serve it.`
 }
 
-export function checkBody(m: Model): {
-  users?: { email: string; level: string; ends_at?: string | null }[]
-  group_ids?: string[]
-  levels?: Record<string, string>
-  group_ends_at?: Record<string, string | null>
-} | null {
-  const { users, ...rest } = shareBody(m, false)
-  if (!users) return rest
-  return users.length > MAX_CHECKED_PEOPLE ? null : { users, ...rest }
+export function personOutcomes(
+  outcome: ShareOutcome | undefined,
+): (person: { id: string; email?: string | null }) => PersonOutcome | undefined {
+  const people = outcome?.people ?? []
+  const byId = new Map(people.filter((p) => p.user_id).map((p) => [p.user_id, p]))
+  const byEmail = new Map(people.map((p) => [(p.email ?? '').trim().toLowerCase(), p]))
+  return (person) =>
+    byId.get(person.id) ??
+    (person.email ? byEmail.get(person.email.trim().toLowerCase()) : undefined)
+}
+
+export function checkBody(m: Model): CheckBody {
+  return shareBody(m, false)
 }
 
 export function shareBody(m: Model, groupsAlways = true) {
@@ -107,12 +113,16 @@ export function shareBody(m: Model, groupsAlways = true) {
   }
 }
 
-export function withoutSkipped(m: Model, outcome: ShareOutcome | undefined): Model {
-  const skipped = new Set(
+export function skippedIds(outcome: ShareOutcome | undefined): Set<string> {
+  return new Set(
     (outcome?.people ?? []).flatMap((p) =>
       p.disposition === 'skip' && p.user_id ? [p.user_id] : [],
     ),
   )
+}
+
+export function withoutSkipped(m: Model, outcome: ShareOutcome | undefined): Model {
+  const skipped = skippedIds(outcome)
   if (skipped.size === 0) return m
   return {
     ...m,
@@ -122,13 +132,25 @@ export function withoutSkipped(m: Model, outcome: ShareOutcome | undefined): Mod
   }
 }
 
-export function leftOutText(m: Model, outcome: ShareOutcome | undefined): string {
-  const count = (outcome?.people ?? []).filter(
-    (p) => p.disposition === 'skip' && p.user_id && m.people.some((x) => x.id === p.user_id),
-  ).length
+export function leftOutText(outcome: ShareOutcome | undefined): string {
+  const count = skippedIds(outcome).size
   return count
     ? `${pluralize(count, 'person needs', 'people need')} data approval and will be left out.`
     : ''
+}
+
+export function saveRefusal(
+  check: { fresh: boolean; data: ShareOutcome | undefined },
+  { changes, refusalHolds = true }: { changes: boolean; refusalHolds?: boolean },
+): string | undefined {
+  if (!check.fresh || !check.data) return undefined
+  if (check.data.refused === 'unknown_user')
+    return 'Remove the people who cannot be added, then save.'
+  if (check.data.refused && refusalHolds)
+    return blockersText(check.data.blockers ?? [], true) ?? 'This sharing cannot be saved.'
+  if (!changes && skippedIds(check.data).size > 0)
+    return 'Everyone changed here needs data approval, so there is nothing to save yet.'
+  return undefined
 }
 
 export function leftOutOf(

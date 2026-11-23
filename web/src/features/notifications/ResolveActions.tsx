@@ -1,20 +1,31 @@
 import { Button } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { AppLink } from '../../patterns'
 import { FixButton, isOneClick } from '../agent-fixes/FixButton'
+import { artifactDetailApi } from '../artifact-detail/api'
 import type { AgentFix } from '../agent-fixes/model'
 import type { NotificationItem } from './api'
-import { inlineKind, type InboxResolve } from './useInboxResolve'
+import { inlineKind, REQUEST_OUTCOMES, requestRefusal, type InboxResolve } from './useInboxResolve'
 
 export function NotificationResolve({
+  api,
   item,
   resolve,
 }: {
+  api: ApiClient
   item: NotificationItem
   resolve: InboxResolve
 }) {
   const kind = inlineKind(item)
   const busy = resolve.busy.has(item.id)
+  const outcomes = useQuery({
+    queryKey: REQUEST_OUTCOMES,
+    queryFn: () => artifactDetailApi(api).pendingAccessRequests(),
+    enabled: kind === 'access' && item.kind === 'artifact_access_request',
+    retry: false,
+    staleTime: 30_000,
+  })
   if (kind === 'access')
     return (
       <span className="tw:inline-flex tw:gap-1">
@@ -24,6 +35,7 @@ export function NotificationResolve({
           size="small"
           aria-label={`Approve: ${item.title}`}
           aria-keyshortcuts="a"
+          disabledReason={requestRefusal(outcomes.data, item)}
           onClick={() => resolve.decide(item, 'approve')}
         >
           Approve

@@ -5,6 +5,8 @@ import { apiErrorCode, humanError } from '../../api/errorMessages'
 import { RESOLVE_LEAVE_MS } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentFixApi, refreshAgentData } from '../agent-fixes/actions'
+import type { AccessRequestItem } from '../artifact-detail/api'
+import { outcomeRefusal } from '../artifact-detail/requestOutcome'
 import { ACCESS_REQUEST_CLOSED, decideArtifactAccess } from '../artifact-access/api'
 import { decisionsApi } from '../decisions/api'
 import { failureText } from '../user-memory/format'
@@ -14,6 +16,7 @@ import { UNDO_MS } from './rowActions'
 import { isHandled } from './state'
 
 export type AccessDecision = 'approve' | 'decline'
+export const REQUEST_OUTCOMES = ['artifact-access-requests', 'outcomes'] as const
 const CONNECTION_ACCESS = 'connection_access_request'
 export type InlineKind = 'access' | 'answer' | 'retry_task' | 'confirm'
 
@@ -63,6 +66,13 @@ interface Pending {
 }
 
 type Commit = (options: { keepalive?: boolean }) => Promise<unknown>
+
+export function requestRefusal(
+  rows: AccessRequestItem[] | undefined,
+  item: NotificationItem,
+): string | undefined {
+  return outcomeRefusal(rows?.find((row) => row.id === item.target_id)?.data_outcome)
+}
 
 export interface InboxResolveOptions {
   api: ApiClient
@@ -184,6 +194,14 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
         )
         return
       }
+      const refusal =
+        decision === 'approve'
+          ? requestRefusal(queryClient.getQueryData<AccessRequestItem[]>(REQUEST_OUTCOMES), item)
+          : undefined
+      if (refusal) {
+        toast.info(refusal)
+        return
+      }
       const pending = decision === 'approve' ? 'Approval' : 'Decline'
       defer(
         item.id,
@@ -209,7 +227,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
         'info',
       )
     },
-    [api, client, defer],
+    [api, client, defer, queryClient],
   )
 
   const confirmDecision = useCallback(

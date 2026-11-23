@@ -2,14 +2,15 @@ import { Button, Select } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ListRow, ListSearch, Timestamp } from '../../patterns'
+import { ListRow, ListSearch } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
-import { approveRefusal, requestNote } from './requestOutcome'
+import { approveRefusal, requestWarning } from './requestOutcome'
+import { RequestSub, RequestWarning } from './RequestText'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -227,15 +228,10 @@ export function ShareRequests({
               key={request.id}
               interactive={false}
               title={name}
-              sub={
-                <>
-                  {request.requester.name && request.requester.email
-                    ? `${request.requester.email} · `
-                    : ''}
-                  <Timestamp value={request.created_at} />
-                </>
-              }
-              note={requestNote(request)}
+              sub={<RequestSub request={request} />}
+              clamp={8}
+              note={requestWarning(request) ? <RequestWarning request={request} /> : undefined}
+              noteTone="warning"
               action={
                 <div className="tw:flex tw:items-center tw:gap-1">
                   {quickShare && (

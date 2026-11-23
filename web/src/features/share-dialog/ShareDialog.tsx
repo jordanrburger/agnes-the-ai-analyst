@@ -1,6 +1,6 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
 import { Calendar, Link as LinkIcon, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
   useEffect,
@@ -54,21 +54,22 @@ import {
   type Tone,
 } from './model'
 import {
-  APPROVAL_STEP,
-  blockersText,
   checkBody,
   CHECKING,
   leftOutOf,
   leftOutText,
   outcomeLine,
   partialToast,
+  personOutcomes,
+  saveRefusal,
   shareBody,
   withoutSkipped,
   type LeftOut,
   type OutcomeLine,
   type PersonOutcome,
-  type ShareOutcome,
 } from './outcome'
+import { BlockedNote, CheckFailedNote, LeftOutNote } from './OutcomeNotes'
+import { postShareCheck, useShareCheck } from './useShareCheck'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
@@ -112,6 +113,7 @@ const TILE: Record<Tone, { background: string; color: string }> = {
 export interface SavedResult {
   state: ShareState
   queued: boolean
+  leftOut?: boolean
 }
 
 export interface ExtraSave {
@@ -245,34 +247,25 @@ export function ShareDialog({
   const leadSaving = leadHolds > 0 || merged < mergeNeeded
 
   const wanted = useMemo(() => (model?.artifact ? checkBody(model) : null), [model])
-  const wantedKey = wanted ? JSON.stringify([model?.generation ?? null, wanted]) : null
-  const [checkKey, setCheckKey] = useState<string | null>(null)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setCheckKey(wantedKey), 350)
-    return () => window.clearTimeout(timer)
-  }, [wantedKey])
-  const check = useQuery({
-    queryKey: ['share-dialog', 'outcome', id, checkKey],
-    queryFn: async (): Promise<ShareOutcome> => {
-      const { data, response } = await api.POST('/api/sharing/artifact/{artifact_id}/outcome', {
-        params: { path: { artifact_id: id } },
-        body: wanted ?? {},
-      })
-      if (!data) throw new Error(String(response.status))
-      return data
-    },
-    enabled: checkKey !== null && checkKey === wantedKey,
-    placeholderData: keepPreviousData,
-    retry: false,
-    gcTime: 0,
+  const check = useShareCheck({
+    id,
+    body: wanted,
+    revision: model?.generation ?? null,
+    post: (artifactId, body) => postShareCheck(api, artifactId, body),
   })
-  const outcomes = useMemo(
-    () => new Map((check.data?.people ?? []).map((p) => [p.user_id ?? '', p])),
-    [check.data],
-  )
-  const checking = check.isFetching || checkKey !== wantedKey
-  const recheck = check.refetch
+  const recheck = check.retry
   const [leftOut, setLeftOut] = useState<LeftOut[]>([])
+  useEffect(() => {
+    if (!model) return
+    const touched = (key: string) => {
+      const now = model.people.find((p) => p.id === key)
+      const before = model.peopleAtOpen.find((p) => p.id === key)
+      return Boolean(now) && (now?.level !== before?.level || now?.endsAt !== before?.endsAt)
+    }
+    setLeftOut((current) =>
+      current.some((p) => touched(p.key)) ? current.filter((p) => !touched(p.key)) : current,
+    )
+  }, [model])
 
   const [query, setQuery] = useState('')
   const [dating, setDating] = useState<string | null>(null)
@@ -331,7 +324,7 @@ export function ShareDialog({
   const dirty = Boolean(summary?.dirty) || extraDirty
   const unsaved = dirty || Boolean(draftNote)
   useDiscardGuard({ open: true, dirty: unsaved })
-  const left = model && !checking ? leftOutText(model, check.data) : ''
+  const left = model && check.fresh ? leftOutText(check.data) : ''
   const effective = model && left ? changeSummary(withoutSkipped(model, check.data)) : summary
   const summaryText = [
     left && !effective?.dirty ? 'Nothing will be saved yet.' : (effective?.text ?? ''),
@@ -339,6 +332,9 @@ export function ShareDialog({
   ]
     .filter(Boolean)
     .join(' ')
+  const refusal = model?.artifact
+    ? saveRefusal(check, { changes: Boolean(effective?.dirty) || extraDirty })
+    : undefined
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summaryText} Link changes save too.`
@@ -482,12 +478,12 @@ export function ShareDialog({
     if (!result.data || result.isError) return false
     const saved = result.data
     setModel((current) => (current ? withArrivals(current, saved) : current))
-    if (wantedKey) void recheck()
+    recheck()
     return true
   }
 
   const save = async (confirmBroadShare = false) => {
-    if (!model || leadSaving) return
+    if (!model || leadSaving || refusal) return
     if (!checkExtras()) return
     const hadExtras = extraDirty
     if (!needsSharingSave(model)) {
@@ -495,6 +491,7 @@ export function ShareDialog({
       setError(null)
       const cleared = clearedDeclines(model).length
       const ok = (await saveExtras()) && (await clearDeclines(model))
+      if (model.artifact && hadExtras) await reload()
       setBusy(false)
       if (!ok) return
       setSavedAll(true)
@@ -624,7 +621,7 @@ export function ShareDialog({
       })
       setLeftOut(left)
       if (left.length === 0 || !unchanged || hadExtras)
-        onSaved({ state: data, queued: res.status === 202 })
+        onSaved({ state: data, queued: res.status === 202, leftOut: left.length > 0 })
       if (model.artifact && hadExtras) await reload()
     } catch {
       await undoReady()
@@ -645,18 +642,20 @@ export function ShareDialog({
     !r.removing &&
     (r.kind === 'granted' || r.kind === 'added') &&
     !(model && isEveryoneId(model, r.id) && model.audience === 'everyone')
+  const outcomeOf = personOutcomes(check.data)
   const personLine = (personId: string): OutcomeLine | null => {
     const isNew = !model?.peopleAtOpen.some((p) => p.id === personId)
-    const outcome = outcomes.get(personId)
+    const person = model?.people.find((p) => p.id === personId)
+    const outcome = person ? outcomeOf(person) : undefined
     if (outcome) return outcomeLine(outcome, isNew)
-    return isNew && checking && !check.isError && check.data?.shared_data
+    return isNew && check.checking && check.data?.shared_data
       ? { text: CHECKING, attention: false }
       : null
   }
-  const blocked = check.data
-    ? blockersText(check.data.blockers ?? [], check.data.refused === 'audience_exceeded')
-    : null
-  const checkFailed = check.isError && check.error.message !== '404'
+  const notesStyle =
+    leftOut.length > 0 || check.failed || (check.data?.blockers ?? []).length > 0
+      ? { marginBottom: 16 }
+      : undefined
   const editor: PeopleEditor = {
     people: model?.people ?? [],
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
@@ -733,41 +732,16 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
-                {leftOut.length > 0 && (
-                  <div className="tw:mb-4">
-                    <Note tone="warn" role="status" heading="Not everyone was changed">
-                      <ul className="tw:m-0 tw:list-none tw:p-0">
-                        {leftOut.map((p) => (
-                          <li key={p.key}>
-                            {p.role
-                              ? `${p.name} stays ${p.role}, needs data approval`
-                              : `${p.name} was not added, needs data approval`}
-                          </li>
-                        ))}
-                      </ul>
-                      {APPROVAL_STEP} Then add them here again.
-                    </Note>
-                  </div>
-                )}
-                {blocked && (
-                  <div className="tw:mb-4">
-                    <Note tone="warn" role="status">
-                      {blocked}
-                      {extraDirty &&
-                        ' Link changes you have not saved yet are not part of this check.'}
-                    </Note>
-                  </div>
-                )}
-                {checkFailed && (
-                  <p
-                    role="status"
-                    className="tw:text-xs"
-                    style={{ color: C.textSecondary, margin: '0 0 16px' }}
-                  >
-                    We couldn't check who will see the live data. Saving checks it and tells you who
-                    was left out.
-                  </p>
-                )}
+                <div className="tw:flex tw:flex-col tw:gap-2" style={notesStyle}>
+                  <LeftOutNote
+                    people={leftOut}
+                    onDismiss={(key) =>
+                      setLeftOut((current) => current.filter((p) => p.key !== key))
+                    }
+                  />
+                  <BlockedNote check={check} linkPending={extraDirty} />
+                  <CheckFailedNote check={check} />
+                </div>
                 {(findPeople || !noGroups) && (
                   <label
                     htmlFor="share-dialog-search"
@@ -1090,7 +1064,7 @@ export function ShareDialog({
                     type="button"
                     variant="primary"
                     disabled={busy || leadSaving}
-                    disabledReason={leadSaving ? LEAD_SAVING : undefined}
+                    disabledReason={leadSaving ? LEAD_SAVING : refusal}
                     onClick={() => void save()}
                   >
                     {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}

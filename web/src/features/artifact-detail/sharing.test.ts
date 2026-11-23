@@ -10,7 +10,10 @@ import {
   readSharing,
   reconcileSharing,
   saveSharing,
+  draftWithoutSkipped,
   endSummary,
+  sharingCheckBody,
+  sharingDirty,
   sharingDraft,
   sharingSummary,
 } from './sharing'
@@ -98,6 +101,7 @@ it('adds one person without changing audience or existing foreign and Everyone g
         levels: { everyone: 'read', finance: 'manage' },
         remove_group_ids: [],
         users: [{ email: 'p@example.test', level: 'read' }],
+        skip_uncovered: true,
         confirm_broad_share: false,
       },
     },
@@ -471,4 +475,59 @@ it('says in the preview when the public link or Everyone end is cleared or chang
   expect(
     audienceEndChanges(saved, { ...saved, audience: 'everyone', everyoneEndsAt: null }),
   ).toEqual(['Everyone: No end date'])
+})
+
+it('saves with the generation it read after its own link change and returns who was left out', async () => {
+  const { client, state, writes } = server()
+  Object.assign(state, { share_generation: 4 })
+  const left = { user_id: 'p', disposition: 'skip', data: 'needs_data_approval' }
+  vi.spyOn(client, 'updateSettings').mockImplementation(async () => {
+    Object.assign(state, { share_generation: 5 })
+    return {} as never
+  })
+  const put = vi.spyOn(client, 'setSharing').mockResolvedValue({ outcomes: [left] } as never)
+  const baseline = await readSharing(client, 'a')
+  const draft = sharingDraft(baseline)
+  draft.audience = 'private'
+  draft.grants.push({
+    key: 'person:p',
+    kind: 'person',
+    id: 'p',
+    name: 'Person',
+    email: 'p@example.test',
+    level: 'read',
+    isEveryone: false,
+    locked: false,
+    foreign: false,
+    removed: false,
+  })
+  const audienceOnly = { ...baseline, state: { ...baseline.state, group_ids: ['finance'] } }
+  state.group_ids = ['finance']
+  draft.grants = draft.grants.filter((g) => g.id !== 'everyone')
+  const saved = await saveSharing(client, audienceOnly, draft)
+  expect(put.mock.calls[0]?.[1]).toMatchObject({
+    skip_uncovered: true,
+    expected_share_generation: 5,
+  })
+  expect(saved.outcomes).toEqual([left])
+  expect(writes).toEqual([])
+})
+
+it('keeps the stored role of a left-out person and drops a new one from the effective draft', async () => {
+  const { client, state } = server()
+  Object.assign(state, {
+    users: [{ user_id: 'u1', email: 'u1@example.test', name: 'U One', level: 'read' }],
+  })
+  const saved = sharingDraft(await readSharing(client, 'a'))
+  const draft = {
+    ...saved,
+    grants: [
+      ...saved.grants.map((g) => (g.id === 'u1' ? { ...g, level: 'manage' as const } : g)),
+      { ...saved.grants.find((g) => g.id === 'u1')!, key: 'person:u2', id: 'u2' },
+    ],
+  }
+  const effective = draftWithoutSkipped(saved, draft, new Set(['u1', 'u2']))
+  expect(sharingDirty(effective, saved)).toBe(false)
+  expect(sharingCheckBody(saved, draft).users).toHaveLength(2)
+  expect(sharingCheckBody(saved, saved)).toEqual({})
 })

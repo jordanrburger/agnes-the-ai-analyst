@@ -10,6 +10,7 @@ import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext 
 import type { Reach } from './access'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { GuestsSection } from './GuestsSection'
+import { BlockedNote, CheckFailedNote, LeftOutNote } from '../share-dialog/OutcomeNotes'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import { useArtifactSharing } from './useArtifactSharing'
 
@@ -119,6 +120,11 @@ export function ArtifactShareDialog({
           />
         </div>
       )}
+      <>
+        <LeftOutNote people={sharing.leftOut} onDismiss={sharing.dismissLeftOut} />
+        <BlockedNote check={sharing.check} linkPending={sharing.linkPending} linkFirst />
+        <CheckFailedNote check={sharing.check} />
+      </>
       <Combobox<ShareTargetOption>
         key={pickerKey}
         aria-label="Add people and groups"
@@ -200,7 +206,12 @@ export function ArtifactShareDialog({
                 <User size={16} aria-hidden />
               )
             }
-            note={grant.removed ? 'Loses this role when you save.' : undefined}
+            note={
+              grant.removed ? 'Loses this role when you save.' : sharing.outcomeLineOf(grant)?.text
+            }
+            noteTone={
+              !grant.removed && sharing.outcomeLineOf(grant)?.attention ? 'warning' : undefined
+            }
             action={
               grant.removed ? (
                 <Button
@@ -278,6 +289,7 @@ export function ArtifactShareDialog({
       {sharing.dirty && (
         <p role="status" className="tw:m-0">
           <strong>After saving:</strong> {sharing.proposedSummary}
+          {sharing.leftOutSummary && ` · ${sharing.leftOutSummary}`}
         </p>
       )}
       {sharing.feedback && (
@@ -325,7 +337,11 @@ export function ArtifactShareDialog({
             More options
           </Button>
           {sharing.dirty ? (
-            <Button disabled={sharing.busy} onClick={() => void sharing.save()}>
+            <Button
+              disabled={sharing.busy}
+              disabledReason={sharing.refusal}
+              onClick={() => void sharing.save()}
+            >
               {sharing.busy ? 'Saving…' : 'Save'}
             </Button>
           ) : (

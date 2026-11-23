@@ -1,0 +1,83 @@
+import { Note } from '../../patterns'
+import { APPROVAL_STEP, blockersText, type LeftOut, type OutcomeLine } from './outcome'
+import type { ShareCheck } from './useShareCheck'
+
+export function LeftOutNote({
+  people,
+  onDismiss,
+}: {
+  people: readonly LeftOut[]
+  onDismiss: (key: string) => void
+}) {
+  if (people.length === 0) return null
+  return (
+    <Note
+      role="status"
+      heading={
+        people.some((p) => p.role)
+          ? "Some people's access was not changed"
+          : 'Some people were not added'
+      }
+      items={people.map((p) => ({
+        id: p.key,
+        tone: 'warn',
+        title: p.role
+          ? `${p.name} stays ${p.role}, needs data approval`
+          : `${p.name} was not added, needs data approval`,
+        detail: APPROVAL_STEP,
+        onDismiss: () => onDismiss(p.key),
+        dismissLabel: `Dismiss the note about ${p.name}`,
+      }))}
+    />
+  )
+}
+
+export function BlockedNote({
+  check,
+  linkPending,
+  linkFirst = false,
+}: {
+  check: ShareCheck
+  linkPending: boolean
+  linkFirst?: boolean
+}) {
+  const text = check.data
+    ? blockersText(
+        check.data.blockers ?? [],
+        check.data.refused === 'audience_exceeded' && !(linkFirst && linkPending),
+      )
+    : null
+  if (!text) return null
+  return (
+    <Note tone="warn" role="status">
+      {text}
+      {linkPending && ' Link changes you have not saved yet are not part of this check.'}
+    </Note>
+  )
+}
+
+export function CheckFailedNote({ check }: { check: ShareCheck }) {
+  if (!check.failed) return null
+  return (
+    <Note
+      tone="neutral"
+      icon="warn"
+      role="status"
+      actions={[{ label: 'Try again', onClick: check.retry }]}
+    >
+      We couldn't check who will see the live data. You can still save: saving checks it and tells
+      you who was left out.
+    </Note>
+  )
+}
+
+export function OutcomeText({ line }: { line: OutcomeLine }) {
+  return (
+    <span
+      className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
+      style={line.attention ? { color: 'var(--ds-accent-warn-ink)' } : undefined}
+    >
+      {line.text}
+    </span>
+  )
+}

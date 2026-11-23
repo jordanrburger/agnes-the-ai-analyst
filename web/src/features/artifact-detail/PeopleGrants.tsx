@@ -8,6 +8,7 @@ import {
   StateView,
   matchesAllTerms,
 } from '../../patterns'
+import { OutcomeText } from '../share-dialog/OutcomeNotes'
 import type { OutcomeLine } from '../share-dialog/outcome'
 import type { PeopleEditor, ShareOwnership } from '../share-dialog/ShareDialog'
 import { ROLE_ITEMS } from './access'
@@ -57,15 +58,15 @@ export function PeopleRows({
             return (
               <div
                 key={person.id}
-                className="share-row tw:grid tw:items-center tw:gap-x-3 tw:py-2.5"
-                style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto', rowGap: 6 }}
+                className="share-row tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:py-2.5"
+                style={{ rowGap: 6 }}
               >
                 <PersonAvatar
                   user={{ name: person.name, email: person.email }}
                   size={32}
                   aria-hidden
                 />
-                <span className="tw:flex tw:min-w-0 tw:flex-col">
+                <span className="tw:flex tw:min-w-0 tw:flex-col" style={{ flex: '1 1 160px' }}>
                   <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
                     <span
                       className="tw:truncate tw:text-sm tw:font-semibold"
@@ -88,6 +89,7 @@ export function PeopleRows({
                       {person.email}
                     </span>
                   )}
+                  {line && <OutcomeText line={line} />}
                   {offered && ownership && (
                     <span className="tw:flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
                       Ownership offered
@@ -109,7 +111,7 @@ export function PeopleRows({
                     </span>
                   )}
                 </span>
-                <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
+                <span className="tw:flex tw:items-center tw:gap-1" style={{ marginLeft: 'auto' }}>
                   {!ended && !person.endsAt && (
                     <Button
                       type="button"
@@ -145,19 +147,8 @@ export function PeopleRows({
                     </IconButton>
                   </span>
                 </span>
-                {line && (
-                  <span
-                    className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
-                    style={{
-                      gridColumn: '2 / -1',
-                      ...(line.attention ? { color: 'var(--ds-accent-warn-ink)' } : {}),
-                    }}
-                  >
-                    {line.text}
-                  </span>
-                )}
                 {showEnd && (
-                  <div style={{ gridColumn: '2 / -1' }}>
+                  <div style={{ flex: '1 0 100%', paddingLeft: 44 }}>
                     <AccessEndField
                       target={person.name}
                       endsAt={person.endsAt ?? null}

@@ -12,6 +12,7 @@ import { Globe, Lock, Search, User, Users } from '@keboola/design/icons'
 import { useId, useState } from 'react'
 import { ListRow, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
+import { BlockedNote, CheckFailedNote, LeftOutNote } from '../share-dialog/OutcomeNotes'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
@@ -63,6 +64,11 @@ export function SharingEditor({
   return (
     <div className="tw:flex tw:flex-col tw:gap-6 tw:text-sm">
       {summaryInEditor && <SharingSummary sharing={sharing} />}
+      <>
+        <LeftOutNote people={sharing.leftOut} onDismiss={sharing.dismissLeftOut} />
+        <BlockedNote check={sharing.check} linkPending={sharing.linkPending} linkFirst />
+        <CheckFailedNote check={sharing.check} />
+      </>
       {!sharing.canShare && (
         <p className="tw:m-0 tw:text-muted-foreground">
           You cannot change sharing for this artifact.
@@ -229,16 +235,21 @@ export function SharingEditor({
             }
             sub={grant.kind === 'group' ? 'Group' : grant.email}
             muted={grant.removed || endedAccess(grantEnds(grant))}
+            noteTone={
+              !grant.removed && sharing.outcomeLineOf(grant)?.attention ? 'warning' : undefined
+            }
             note={
               grant.removed
                 ? draft.audience !== 'private'
                   ? 'Role will be removed after saving. The broader audience still gives access.'
                   : 'Role will be removed after saving. Access through another group may remain.'
-                : grant.foreign
-                  ? 'Shared by an administrator or a previous owner. You can lower this role, end its access earlier or remove it.'
-                  : grant.locked && grant.kind === 'person'
-                    ? 'An access end date cannot be set: this account cannot be resolved.'
-                    : undefined
+                : sharing.outcomeLineOf(grant)
+                  ? sharing.outcomeLineOf(grant)?.text
+                  : grant.foreign
+                    ? 'Shared by an administrator or a previous owner. You can lower this role, end its access earlier or remove it.'
+                    : grant.locked && grant.kind === 'person'
+                      ? 'An access end date cannot be set: this account cannot be resolved.'
+                      : undefined
             }
             action={
               grant.removed ? (
@@ -330,6 +341,7 @@ export function SharingEditor({
       {sharing.dirty && (
         <p role="status" className="tw:m-0">
           <strong>After saving:</strong> {sharing.proposedSummary}
+          {sharing.leftOutSummary && ` · ${sharing.leftOutSummary}`}
         </p>
       )}
       {sharing.feedback && (
@@ -342,7 +354,7 @@ export function SharingEditor({
           <Button
             variant="primary"
             disabled={sharing.busy}
-            disabledReason={sharing.dirty ? undefined : 'Nothing to save yet.'}
+            disabledReason={sharing.dirty ? sharing.refusal : 'Nothing to save yet.'}
             onClick={() => void sharing.save()}
           >
             {sharing.busy ? 'Saving…' : 'Save sharing'}

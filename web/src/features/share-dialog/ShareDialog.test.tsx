@@ -231,16 +231,93 @@ describe('who will see the live data', () => {
     const dialog = within(await screen.findByRole('dialog'))
     await pickBo(dialog)
     expect(await dialog.findByText('Needs data approval')).toBeVisible()
-    expect(dialog.queryByText('Will see the data')).toBeNull()
     expect(
       dialog.getByText(
         'Nothing will be saved yet. 1 person needs data approval and will be left out.',
       ),
     ).toBeVisible()
+    expect(dialog.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(dialog.getByRole('combobox', { name: 'Role for Ann' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Commenter' }))
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: 'Save' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     expect(await dialog.findByText('Bo was not added, needs data approval')).toBeVisible()
+    expect(dialog.getByText('Some people were not added')).toBeVisible()
     expect(dialog.getByText(/Ask an admin to add them to a group/)).toBeVisible()
     expect(calls[0]?.body).toMatchObject({ skip_uncovered: true, expected_share_generation: 1 })
+    await userEvent.click(dialog.getByRole('button', { name: 'Dismiss the note about Bo' }))
+    expect(dialog.queryByText('Bo was not added, needs data approval')).toBeNull()
+  })
+
+  it('says why a person cannot be added and saves once they are removed', async () => {
+    outcomeResponse = (body) =>
+      (body as { users?: unknown[] }).users
+        ? json({
+            share_generation: 1,
+            shared_data: true,
+            refused: 'unknown_user',
+            blockers: [],
+            people: [
+              {
+                user_id: null,
+                email: 'BO@example.test',
+                disposition: 'skip',
+                data: 'not_possible',
+                reason: 'unknown_user',
+              },
+            ],
+          })
+        : answer([])
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await pickBo(dialog)
+    expect(await dialog.findByText(/Cannot be added: no active account/)).toBeVisible()
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true'),
+    )
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove Bo' }))
+    expect(dialog.queryByText(/Cannot be added/)).toBeNull()
+    expect(dialog.getByRole('button', { name: 'Done' })).toBeEnabled()
+  })
+
+  it('offers Try again and still lets you save when the check fails', async () => {
+    let failing = true
+    outcomeResponse = () =>
+      failing
+        ? json({ detail: { error: 'sharing_check_unavailable' } }, 503)
+        : answer([person('u2', 'apply', 'will_see_data', 'read')])
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await pickBo(dialog)
+    expect(await dialog.findByText(/couldn't check who will see the live data/)).toBeVisible()
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeEnabled()
+    failing = false
+    await userEvent.click(dialog.getByRole('button', { name: 'Try again' }))
+    expect(await dialog.findByText('Will see the data')).toBeVisible()
+  })
+
+  it('reloads after a link-only save so the next save does not conflict with itself', async () => {
+    settingsResponse = () => {
+      generation = 3
+      return json({ id: 'a3' })
+    }
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await chooseAccess(dialog, /^Everyone$/)
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(settingsCalls).toHaveLength(1))
+    await pickBo(dialog)
+    await userEvent.click(await dialog.findByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toMatchObject({ expected_share_generation: 3 })
   })
 
   it('names what blocks the data for everyone once, above the list', async () => {

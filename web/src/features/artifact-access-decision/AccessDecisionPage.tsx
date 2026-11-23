@@ -15,7 +15,7 @@ import {
 import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import { artifactDetailApi, KEYS, type AccessRequestDetail } from '../artifact-detail/api'
-import { approveRefusal, blockedWarning } from '../artifact-detail/requestOutcome'
+import { approveRefusal, requestWarning } from '../artifact-detail/requestOutcome'
 import { REQUEST_ROLES, requestRoleLabel, SHARING_ROLES } from '../artifact-detail/shareTargets'
 import type { SharingRole } from '../artifact-detail/sharing'
 
@@ -129,7 +129,7 @@ export function useAccessDecisionPage({
     }),
     notes: (request) => {
       if (request.status !== 'pending') return null
-      const warning = approveRefusal(request) ?? blockedWarning(request)
+      const warning = requestWarning(request)
       return (
         <>
           {decide.error && (

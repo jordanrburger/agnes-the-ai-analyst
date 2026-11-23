@@ -90,7 +90,12 @@ describe('ShareRequests', () => {
   })
 
   it('disables Approve with the reason when the requester needs data approval', async () => {
-    dataOutcome = { data: 'needs_data_approval', reason: 'not_covered', blockers: [] }
+    dataOutcome = {
+      data: 'needs_data_approval',
+      reason: 'not_covered',
+      approvable: false,
+      blockers: [],
+    }
     setup()
     const approve = await screen.findByRole('button', { name: "Approve Ana Novak's request" })
     expect(approve).toHaveAttribute('aria-disabled', 'true')
@@ -107,6 +112,7 @@ describe('ShareRequests', () => {
     dataOutcome = {
       data: 'blocked',
       reason: 'artifact_blocked',
+      approvable: true,
       blockers: [{ kind: 'group', id: 'g1', name: 'Operations' }],
     }
     setup()

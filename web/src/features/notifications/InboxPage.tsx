@@ -828,7 +828,7 @@ export function InboxPage({
         leaving={resolve.leaving}
         rowAction={(item) =>
           (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
-            <NotificationResolve item={item} resolve={resolve} />
+            <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : undefined
         }
         rowBelow={(item) =>
