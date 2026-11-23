@@ -318,6 +318,15 @@ def test_pdf_without_a_text_layer_is_empty_not_an_error(tmp_path):
     assert result == ConvertResult(markdown="", engine="empty")
 
 
+def test_many_blank_pages_do_not_pass_the_text_threshold_on_separators_alone(tmp_path):
+    path = tmp_path / "scan_many_pages.pdf"
+    path.write_bytes(_build_pdf([[]] * 8))
+
+    result = convert_to_markdown(path, "application/pdf")
+
+    assert result == ConvertResult(markdown="", engine="empty")
+
+
 # --------------------------------------------------------------- markitdown
 
 

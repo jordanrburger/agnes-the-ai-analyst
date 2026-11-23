@@ -1748,8 +1748,10 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
             error_class=ERROR_CLASS_PDFIUM_ERROR,
         ) from exc
 
-    if len(structured) >= MIN_PDF_TEXT_CHARS:
+    text_chars = _text_char_count(structured)
+    if text_chars >= MIN_PDF_TEXT_CHARS:
         return structured, ENGINE_PYPDFIUM2
+    logger.info("PDF %s has no usable text layer (%d text chars); scan OCR is the only route", filename, text_chars)
 
     # Near-empty means no usable text layer — a scan, or pure vector art.
     # OFF by default (`extraction.scan_ocr.enabled`, a COST switch: ~$0.2-0.5
@@ -1861,6 +1863,11 @@ def _file_size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
+
+
+def _text_char_count(markdown: str) -> int:
+    separator = PAGE_BREAK.strip()
+    return sum(len("".join(line.split())) for line in markdown.splitlines() if line.strip() != separator)
 
 
 def _normalize_newlines(text: str) -> str:
