@@ -9,7 +9,7 @@ import {
 import { runStatus, sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
 import { ownerOf } from '../data-apps-index/types'
-import { hostingWord, LINKED } from '../data-apps-index/state'
+import { HOSTED, HOSTING_LABEL, hostingWord, LINKED } from '../data-apps-index/state'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
@@ -63,6 +63,10 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
   const facts: PageHeaderFact[] = [
     owner ? { label: 'Owner', value: owner } : { label: 'Source', value: 'Keboola' },
   ]
+  facts.push({
+    label: HOSTING_LABEL,
+    value: hostingWord(app.kind === 'linked' ? LINKED : HOSTED),
+  })
   if (app.data_package_ids.length > 0) {
     facts.push({
       label: 'Data packages',

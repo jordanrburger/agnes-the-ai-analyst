@@ -219,7 +219,9 @@ function trustText(entry: Entry, showUnverified: boolean): string {
   return ''
 }
 
-const isConnected = (entry: Entry) => entry.connection?.state === 'connected'
+const isConnected = (entry: Entry) =>
+  entry.connection?.state === 'connected' ||
+  (!!entry.connection && entry.connection.scope !== 'per_user')
 
 const statusText = (entry: Entry) =>
   entry.page.status_label || (isConnected(entry) ? SIGN_IN_WORDS.connected : '')
