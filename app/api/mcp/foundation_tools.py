@@ -18779,7 +18779,9 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts/review", params=params, headers=headers_fn(), timeout=60)
             _raise_for_status_with_detail(r)
-            return {**r.json(), "source": "server"}
+            from src.artifacts.agent_access import fence_review
+
+            return {**fence_review(r.json()), "source": "server"}
 
     @tool(read_only=True, title="Get Artifact Knowledge")
     async def artifact_knowledge(artifact_id: str, max_chars: int = 30000) -> dict:
@@ -21612,7 +21614,9 @@ def register_foundation_tools(
                 timeout=120,
             )
             _raise_for_status_with_detail(r)
-            return {**r.json(), "source": "server"}
+            from src.artifacts.agent_access import fence_review_trash
+
+            return {**fence_review_trash(r.json()), "source": "server"}
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Cover Image")
     async def artifact_set_cover(artifact_id: str, image: str, mime: str | None = None) -> dict:

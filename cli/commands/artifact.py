@@ -2899,9 +2899,11 @@ def review(
     resp = api_get(f"{_BASE}/review", params=params, timeout=60.0)
     if resp.status_code != 200:
         _fail(resp)
+    from src.artifacts.agent_access import fence_review
+
     body = resp.json()
     if as_json:
-        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        typer.echo(json.dumps({**fence_review(body), "source": "server"}, indent=2, default=str))
         return
     summary = body.get("summary") or {}
     typer.echo(
@@ -2914,7 +2916,7 @@ def review(
         typer.echo("No artifacts match.")
     for row in rows:
         owner = row.get("owner") or {}
-        who = (owner.get("name") or owner.get("id") or "") + ("" if owner.get("active") else " (inactive)")
+        who = _printable(owner.get("name") or owner.get("id") or "") + ("" if owner.get("active") else " (inactive)")
         opens = row.get("opens_180d")
         seen = f"{opens['total']} opens" if opens else "opens hidden"
         same = (row.get("same_title") or {}).get("count") or 0
@@ -2922,7 +2924,7 @@ def review(
         trash = "" if row.get("can_trash") else "  (cannot trash)"
         typer.echo(
             f"{row.get('id', ''):<24} {_review_age(row):<10} {row.get('origin', ''):<10} "
-            f"in:{row.get('inbound_references', 0):<3} {seen:<14} {row.get('title', '')}  [{who}]{flags}{trash}"
+            f"in:{row.get('inbound_references', 0):<3} {seen:<14} {_printable(row.get('title'))}  [{who}]{flags}{trash}"
         )
     if body.get("has_more") and body.get("next_cursor"):
         shown = (body.get("offset") or 0) + len(rows)
@@ -2956,7 +2958,9 @@ def review_trash(
         if item.get("linked_from_error"):
             typer.echo("      warning: links could not be checked; other artifacts may link here")
         for link in item.get("linked_from") or []:
-            typer.echo(f"      linked from {link.get('id', '')} {link.get('title', '')} ({link.get('kind', '')})")
+            typer.echo(
+                f"      linked from {link.get('id', '')} {_printable(link.get('title'))} ({link.get('kind', '')})"
+            )
         if item.get("linked_from_truncated"):
             typer.echo("      and more")
     counts = body.get("counts") or {}

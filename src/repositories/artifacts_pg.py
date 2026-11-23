@@ -2529,7 +2529,7 @@ class ArtifactsPgRepository:
             ),
             opens AS (
               SELECT rd.artifact_id AS id, COUNT(*) AS total,
-                     COUNT(DISTINCT rd.user_id) FILTER (WHERE NOT rd.anonymous) AS uniq
+                     COUNT(DISTINCT COALESCE('u:' || rd.user_id, 'g:' || rd.guest_id)) FILTER (WHERE NOT rd.anonymous) AS uniq
                 FROM artifact_reads rd
                 JOIN cand c ON c.id = rd.artifact_id
                WHERE rd.read_at >= now() - interval '180 days'
@@ -3947,13 +3947,14 @@ class ArtifactsPgRepository:
             sa.text(
                 "WITH member AS (SELECT group_id FROM user_group_members WHERE user_id = :uid) "
                 "SELECT ARRAY(SELECT g.level FROM artifact_grants g JOIN member m ON m.group_id = g.group_id "
-                "WHERE g.artifact_id = :pid) AS group_levels, "
+                f"WHERE g.artifact_id = :pid AND {_ends.group_live('g.artifact_id', 'g.group_id')}) AS group_levels, "
                 "EXISTS (SELECT 1 FROM resource_grants r WHERE r.resource_type = 'artifact' AND r.resource_id = :pid "
-                "AND r.group_id IN (SELECT group_id FROM member) AND r.scope IS DISTINCT FROM 'everyone') "
-                "AS read_by_group, "
+                "AND r.group_id IN (SELECT group_id FROM member) AND r.scope IS DISTINCT FROM 'everyone' "
+                f"AND {_ends.group_live('r.resource_id', 'r.group_id')}) AS read_by_group, "
                 "EXISTS (SELECT 1 FROM resource_grants r WHERE r.resource_type = 'artifact' AND r.resource_id = :pid "
-                "AND r.scope = 'everyone') AS read_by_everyone, "
-                "(SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid) AS user_level, "
+                f"AND r.scope = 'everyone' AND {_ends.everyone_live('r.resource_id')}) AS read_by_everyone, "
+                "(SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid "
+                f"AND {_ends.user_live('artifact_user_grants.artifact_id', 'artifact_user_grants.user_id')}) AS user_level, "
                 "(SELECT jsonb_build_object('email', u.email, 'kind', u.kind) FROM users u WHERE u.id = :uid) "
                 "AS user_row"
             ),

@@ -44,7 +44,9 @@ the list shows:
 
 Above the list is a summary of everything that matches, not only the page
 you see: how many artifacts in total, per origin, per age group, with an
-inactive owner, with no links to them, with a namesake, and per Space.
+inactive owner, with no links to them, with a namesake, and per Space. The
+terminal list prints the totals; `agnes artifact review --json` and the
+`artifact_review` tool carry the split per origin, age group and Space.
 
 The list holds the artifacts you own and those shared with you, the same ones
 your artifacts list shows. It is not every artifact on the instance, also for
