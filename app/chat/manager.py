@@ -1021,11 +1021,12 @@ class ComputerStartFailed(SessionRuntimeUnavailable):
         super().__init__(message)
 
 
-def _forwarded_refusal_frame(exc: SessionRuntimeUnavailable, entry: dict, message: str | None = None) -> dict:
+def _forwarded_refusal_frame(exc: SessionRuntimeUnavailable, entry: dict) -> dict:
+    from_channel = entry.get("slack") or entry.get("reply_origin")
     return {
         "type": "error",
         "kind": exc.code,
-        "message": str(exc) if message is None else message,
+        "message": channel_refusal_text(exc) if from_channel else str(exc),
         **session_refusal_detail(exc),
         "turn_id": entry.get("turn_id"),
         "persisted": True,
@@ -13269,12 +13270,7 @@ class ChatManager:
                             ),
                         )
                     except SessionRuntimeUnavailable as exc:
-                        await self._broadcast(
-                            live,
-                            _forwarded_refusal_frame(
-                                exc, entry, channel_refusal_text(exc) if slack_origin or reply_origin else None
-                            ),
-                        )
+                        await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
                         # _ensure_slack_sink withheld a pending

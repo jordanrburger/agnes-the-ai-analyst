@@ -29212,6 +29212,13 @@ export interface components {
             paused_at?: string | null;
             paused_by_user_id?: string | null;
         };
+        AgentPausedDetail: {
+            kind: "agent_owner_deactivated";
+            message: string;
+        };
+        AgentPausedError: {
+            detail: components["schemas"]["AgentPausedDetail"];
+        };
         AgentPostBody: {
             final: boolean;
             key?: string | null;
@@ -95737,7 +95744,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AgentPausedError"];
+                };
             };
             422: {
                 headers: {

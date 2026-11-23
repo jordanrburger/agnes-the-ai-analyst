@@ -43,6 +43,7 @@ from app.api.chat_models import (
     PrepareStarted,
     SessionModelResponse,
     SessionRuntimeUnavailableError,
+    AgentPausedError,
     WithoutPluginsSet,
     StatusStreamTicket,
 )
@@ -3576,7 +3577,7 @@ async def prepare_session(
 @router.post(
     "/sessions/{chat_id}/continue-without-plugins",
     response_model=WithoutPluginsSet,
-    responses={409: {"description": "agent_owner_deactivated: the conversation's agent is paused"}},
+    responses={409: {"model": AgentPausedError}},
 )
 async def continue_session_without_plugins(
     chat_id: str,
