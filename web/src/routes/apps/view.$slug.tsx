@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { AgnesSparkle, ViewerPage } from '../../patterns'
@@ -16,6 +16,8 @@ import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { askAvailability } from '../../features/data-app-view/askModel'
 import {
   ROOT_TAB,
+  askFromFrame,
+  frameOrigin,
   frameTarget,
   isIsolatedOrigin,
   pinnableTabs,
@@ -110,6 +112,24 @@ function DataAppViewRoute() {
     tab: activeAskTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
+  const sendAsk = useRef(ask.ask)
+  useEffect(() => {
+    sendAsk.current = ask.ask
+  })
+  const appUrl = app?.url
+  useEffect(() => {
+    if (!canAsk || !running || appUrl === undefined) return
+    const origin = frameOrigin(appUrl, window.location.origin)
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== origin) return
+      const question = askFromFrame(event.data)
+      if (question === null) return
+      sendAsk.current(question)
+      setPanel(ASK_PANEL)
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [canAsk, running, appUrl])
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,

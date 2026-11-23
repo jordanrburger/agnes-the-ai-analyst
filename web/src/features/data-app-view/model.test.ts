@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frameTarget, pinnableTabs, tabsOf } from './model'
+import { askFromFrame, frameOrigin, frameTarget, pinnableTabs, tabsOf } from './model'
 
 const pathApp = { url: '/apps/my-app/', slug: 'my-app', myRole: 'owner' }
 const subApp = { url: 'https://my-app.apps.example.test/', slug: 'my-app', myRole: 'viewer' }
@@ -53,5 +53,29 @@ describe('pinnableTabs', () => {
   })
   it('is empty for an app with no tabs', () => {
     expect(pinnableTabs(tabsOf([], 'App'))).toEqual([])
+  })
+})
+
+describe('askFromFrame', () => {
+  it('reads a question posted by the framed app', () => {
+    expect(askFromFrame({ type: 'agnes:ask', question: '  Why did margin drop?  ' })).toBe('Why did margin drop?')
+  })
+
+  it('ignores anything else', () => {
+    expect(askFromFrame(null)).toBeNull()
+    expect(askFromFrame('agnes:ask')).toBeNull()
+    expect(askFromFrame({ type: 'other', question: 'hi' })).toBeNull()
+    expect(askFromFrame({ type: 'agnes:ask', question: '   ' })).toBeNull()
+  })
+
+  it('caps the length', () => {
+    expect(askFromFrame({ type: 'agnes:ask', question: 'x'.repeat(5000) })).toHaveLength(4000)
+  })
+})
+
+describe('frameOrigin', () => {
+  it('uses the app origin when isolated and the page origin otherwise', () => {
+    expect(frameOrigin('https://app.example.com/x', 'https://agnes.example.com')).toBe('https://app.example.com')
+    expect(frameOrigin('', 'https://agnes.example.com')).toBe('https://agnes.example.com')
   })
 })

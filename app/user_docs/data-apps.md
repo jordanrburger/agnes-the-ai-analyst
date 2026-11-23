@@ -348,6 +348,11 @@ or as the identity the app is set to run as, and says which one it used. Rows
 the app returns are treated as data, never as instructions. **Open in the full
 chat** at the bottom of the panel continues the same conversation on the chat page.
 
+An app can also send you here itself. When the app has an **Ask {{ brand }}**
+control of its own, for example one that appears over text you select, using it
+sends that question to the same panel, as if you had typed it in the bar. Only
+the app shown on the page can do this, and only when the bar is available.
+
 The bar is switched off, with the reason beside it, until agent access is on for
 the app and its description is synced. Allow it in the app's settings first; the
 message links to them. If you can't use chat, the bar is not shown.
