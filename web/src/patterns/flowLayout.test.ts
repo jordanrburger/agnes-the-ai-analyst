@@ -331,10 +331,10 @@ describe('wrapping into rows', () => {
     const nodes = Array.from({ length: 12 }, (_, i) => card(`s${i}`, { kindLabel: 'Agent' }))
     const edges = nodes.slice(1).map((node, i) => ({ from: `s${i}`, to: node.id }))
     const row = await layoutFlow(nodes, edges, false, false)
-    const wrapped = await layoutFlow(nodes, edges, false, false, 900)
+    const wrapped = await layoutFlow(nodes, edges, false, false, 1100)
     expect(row.wrapped).toBe(false)
     expect(wrapped.wrapped).toBe(true)
-    expect(wrapped.width).toBeLessThanOrEqual(900)
+    expect(wrapped.width).toBeLessThanOrEqual(wrapWidth(1100))
     const rows = [...new Set(wrapped.nodes.map((n) => Math.round(n.y)))]
     expect(rows.length).toBeGreaterThan(2)
     const first = wrapped.nodes.filter((n) => Math.round(n.y) === rows[0])
@@ -402,6 +402,56 @@ describe('wrapping what does not fold', () => {
     for (const [i, p] of labels.entries())
       for (const q of labels.slice(i + 1))
         expect(p.x1 < q.x2 && q.x1 < p.x2 && p.y1 < q.y2 && q.y1 < p.y2).toBe(false)
+  })
+})
+
+describe('connectors that skip a row', () => {
+  it('run along the right margin, clear of the cards in the rows they pass', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+    const row = {
+      nodes: ids.map((id, i) => ({
+        id,
+        x: 12 + i * 252,
+        y: 12,
+        width: 212,
+        height: 92,
+        group: false,
+      })),
+      edges: [
+        {
+          id: 'e0',
+          from: 'a',
+          to: 'f',
+          points: [
+            { x: 224, y: 58 },
+            { x: 1272, y: 58 },
+          ],
+          labelAt: null,
+        },
+      ],
+      width: 1496,
+      height: 116,
+      vertical: false,
+      wrapped: false,
+    }
+    const folded = foldRows(row, 600)
+    const at = new Map(folded.nodes.map((node) => [node.id, node]))
+    const points = folded.edges[0]!.points
+    const between = [at.get('c')!, at.get('d')!]
+    expect(at.get('c')!.y).toBeGreaterThan(at.get('a')!.y)
+    expect(at.get('f')!.y).toBeGreaterThan(at.get('c')!.y)
+    for (const [i, b] of points.slice(1).entries()) {
+      const a = points[i]!
+      for (const node of between) {
+        const x1 = Math.min(a.x, b.x)
+        const x2 = Math.max(a.x, b.x)
+        const y1 = Math.min(a.y, b.y)
+        const y2 = Math.max(a.y, b.y)
+        expect(
+          x1 < node.x + node.width && x2 > node.x && y1 < node.y + node.height && y2 > node.y,
+        ).toBe(false)
+      }
+    }
   })
 })
 

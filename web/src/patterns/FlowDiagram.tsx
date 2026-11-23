@@ -68,17 +68,16 @@ import { StatusMark } from './StatusMark'
 import {
   FIT_PADDING,
   MAX_FLOW_NODES,
-  MAX_FRAME,
   NARROW_PX,
   absolutize,
   cardTypeVars,
+  frameHeight,
   edgeTitles,
   insertPoint,
   layoutFlow,
   layoutKey,
   marksStatus,
   narrowViewport,
-  narrowZoom,
   overflowsNarrow,
   nextVertical,
   readingOrder,
@@ -1042,18 +1041,6 @@ function absoluteBox(layout: FlowLayout, id: string): { x: number; width: number
   return { x, width: node.width }
 }
 
-function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
-  const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
-  return Math.round(
-    narrow
-      ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)
-      : Math.min(
-          Math.max(260, layout.height * fit + 64),
-          layout.vertical || layout.wrapped ? MAX_FRAME : 640,
-        ),
-  )
-}
-
 function Diagram({
   label,
   nodes,
@@ -1107,7 +1094,13 @@ function Diagram({
     let stale = false
     setFailed(false)
     const current = latest.current
-    layoutFlow(current.nodes, current.edges, vertical, narrow, vertical ? undefined : target)
+    layoutFlow(
+      current.nodes,
+      current.edges,
+      vertical,
+      narrow,
+      vertical || target === undefined ? undefined : widthRef.current,
+    )
       .then((next) => {
         if (stale) return
         if (!vertical) row.current = { key, width: next.width }

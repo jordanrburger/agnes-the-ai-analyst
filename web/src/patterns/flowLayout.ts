@@ -362,21 +362,39 @@ export async function layoutFlow(
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
-  width?: number,
+  available?: number,
 ): Promise<FlowLayout> {
   const elk = await engine()
   const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
-  if (vertical || width === undefined) return row
-  const folded = foldRows(row, width)
-  if (folded.width <= width * FOLD_SLACK) return folded
+  if (vertical || available === undefined) return row
+  const target = wrapWidth(available)
+  const folded = foldRows(row, target)
+  if (folded.width <= target * FOLD_SLACK) return folded
   const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
   const stacked = readElkResult(tall, nodes, edges, true, narrow)
-  return fitScale(stacked, width) > fitScale(folded, width) ? stacked : folded
+  return viewScale(stacked, available) > viewScale(folded, available) ? stacked : folded
 }
 
-export function fitScale(layout: Pick<FlowLayout, 'width' | 'height'>, width: number): number {
-  return Math.min(1, width / Math.max(layout.width, 1), MAX_FRAME / Math.max(layout.height, 1))
+export function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
+  const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
+  return Math.round(
+    narrow
+      ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)
+      : Math.min(
+          Math.max(260, layout.height * fit + 64),
+          layout.vertical || layout.wrapped ? MAX_FRAME : 640,
+        ),
+  )
+}
+
+export function viewScale(layout: FlowLayout, width: number): number {
+  const pad = 1 + FIT_PADDING
+  return Math.min(
+    1,
+    width / (Math.max(layout.width, 1) * pad),
+    frameHeight(layout, width, false) / (Math.max(layout.height, 1) * pad),
+  )
 }
 
 interface Band {
@@ -433,16 +451,21 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
     for (const point of edge.points) grow(a, point.y, point.y)
     return false
   })
-  const gapOf = (edge: PlacedEdge) => Math.max(0, (bandOf.get(edge.to) as number) - 1)
+  const gapsOf = (edge: PlacedEdge): number[] => {
+    const from = bandOf.get(edge.from) as number
+    const to = bandOf.get(edge.to) as number
+    return to > from + 1 ? [from, to - 1] : [Math.max(0, to - 1)]
+  }
   const tracks = new Map<number, PlacedEdge[]>()
-  for (const edge of crossing) tracks.set(gapOf(edge), [...(tracks.get(gapOf(edge)) ?? []), edge])
-  const offset = new Map<PlacedEdge, number>()
+  for (const edge of crossing)
+    for (const gap of gapsOf(edge)) tracks.set(gap, [...(tracks.get(gap) ?? []), edge])
+  const offset = new Map<string, number>()
   const spread = new Map<number, number>()
   for (const [gap, lane] of tracks) {
     let at = 0
     lane.forEach((edge, i) => {
       if (i > 0) at += edge.label || lane[i - 1]?.label ? LABEL_TRACK : TRACK
-      offset.set(edge, at)
+      offset.set(`${gap}:${edge.id}`, at)
     })
     spread.set(gap, at)
   }
@@ -457,6 +480,13 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
     const band = bands[index] as Band
     return { x: point.x - band.left + FOLD_EDGE, y: point.y + band.dy }
   }
+  const trackY = (gap: number, edge: PlacedEdge): number => {
+    const over = bands[gap] as Band
+    const middle = over.bottom + over.dy + gapHeight(gap) / 2
+    return middle - (spread.get(gap) ?? 0) / 2 + (offset.get(`${gap}:${edge.id}`) ?? 0)
+  }
+  const span = Math.max(...bands.map((band) => band.right - band.left))
+  const rails = crossing.filter((edge) => gapsOf(edge).length > 1)
   const nodes = row.nodes.map((node) => {
     const index = bandOf.get(node.id)
     return index === undefined ? node : { ...node, ...shift(index, node) }
@@ -469,34 +499,38 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
       const points = edge.points.map((point) => shift(a, point))
       return { ...edge, points, labelAt: edge.labelAt ? shift(a, edge.labelAt) : null }
     }
-    const gap = gapOf(edge)
-    const lane = tracks.get(gap) as PlacedEdge[]
-    const over = bands[gap] as Band
-    const y =
-      over.bottom +
-      over.dy +
-      gapHeight(gap) / 2 -
-      (spread.get(gap) ?? 0) / 2 +
-      (offset.get(edge) ?? 0)
+    const gaps = gapsOf(edge)
+    const last = gaps[gaps.length - 1] as number
+    const lane = tracks.get(last) as PlacedEdge[]
+    const y = trackY(last, edge)
     const start = shift(a, edge.points[0] as Point)
     const end = shift(b, edge.points[edge.points.length - 1] as Point)
     const step = JOG + Math.min(lane.indexOf(edge), 1) * TRACK
     const out = start.x + step
     const into = end.x - step
+    const rail = FOLD_EDGE + span + JOG + rails.indexOf(edge) * TRACK
+    const from = gaps.length > 1 ? rail : out
+    const lead =
+      gaps.length > 1
+        ? [
+            { x: out, y: trackY(gaps[0] as number, edge) },
+            { x: rail, y: trackY(gaps[0] as number, edge) },
+            { x: rail, y },
+          ]
+        : [{ x: out, y }]
     const points = [
       start,
       { x: out, y: start.y },
-      { x: out, y },
+      ...lead,
       { x: into, y },
       { x: into, y: end.y },
       end,
     ]
     const labelled = lane.filter((other) => other.label)
     const share = (labelled.indexOf(edge) + 1) / (labelled.length + 1)
-    const labelAt = { x: Math.min(out, into) + Math.abs(out - into) * share, y }
+    const labelAt = { x: Math.min(from, into) + Math.abs(from - into) * share, y }
     return { ...edge, points, labelAt: edge.label ? labelAt : null }
   })
-  const span = Math.max(...bands.map((band) => band.right - band.left))
   return { nodes, edges, width: span + 2 * FOLD_EDGE, height, vertical: false, wrapped: true }
 }
 
