@@ -68,6 +68,7 @@ PENDING_REFUSAL_REASONS = frozenset(
         "agent_access_revoked",
         "companion_access_revoked",
         "session_plugins_changed",
+        "session_plugins_unverifiable",
         "topic_closed",
         "actor_access_revoked",
         "job_session_busy",

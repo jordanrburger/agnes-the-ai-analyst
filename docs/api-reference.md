@@ -9135,6 +9135,7 @@ field ever being non-empty.
   proceeds; a forward that cannot be published, or an owner that does not
   answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
+- /api/chat/sessions/{chat_id}/continue-without-plugins
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/status — `GET`, a best-effort answer to "is an
   answer still being written": `{state, last_assistant_message_id}` with `state`

@@ -785,6 +785,7 @@ POSTURE: dict[str, str] = {
     # cannot derive from the path).
     "POST /api/chat/sessions/{chat_id}/open-in-full-chat": "chat.session.open_in_full_chat",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
+    "POST /api/chat/sessions/{chat_id}/continue-without-plugins": "chat.session.without_plugins",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/sessions/{chat_id}/turns/cancel": "chat.turn.cancel",
     "POST /api/chat/status/ticket": "chat.status.ticket",

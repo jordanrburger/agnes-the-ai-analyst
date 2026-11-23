@@ -393,6 +393,7 @@ _UNPERSISTED_TURN_ERRORS = frozenset(
         "companion_access",
         "job_session_busy",
         "session_plugins_changed",
+        "session_plugins_unverifiable",
         "session_awaiting_import",
     }
 )
@@ -949,6 +950,58 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
             "This conversation can't continue because its plugins could not be matched to your current plugin access. "
             "Its history and saved files remain readable; start a new conversation to keep working."
         )
+
+
+_PLUGIN_CHECK_CAUSES: dict[str, tuple[str, str, str]] = {
+    "conversation_user_unavailable": (
+        "the account this conversation runs as is deactivated or no longer exists",
+        "admin",
+        "An admin can reactivate the account.",
+    ),
+    "agent_unavailable": (
+        "its agent no longer exists",
+        "admin",
+        "An admin can tell you what replaced the agent.",
+    ),
+    "agent_owner_unavailable": (
+        "the agent's owner's account is deactivated",
+        "admin",
+        "An admin can reactivate the owner's account or move the agent to a new owner.",
+    ),
+    "check_failed": (
+        "the plugin check did not finish",
+        "admin",
+        "Try again in a moment. If it keeps failing, an admin can check the server logs.",
+    ),
+}
+
+
+class SessionPluginsUnverifiable(SessionPluginsChanged):
+    code = "session_plugins_unverifiable"
+    actions = ("continue_without_plugins", "retry")
+
+    def __init__(self, chat_id: str, cause: str) -> None:
+        reason, fixed_by, fix = _PLUGIN_CHECK_CAUSES.get(cause, _PLUGIN_CHECK_CAUSES["check_failed"])
+        self.chat_id = chat_id
+        self.cause = cause if cause in _PLUGIN_CHECK_CAUSES else "check_failed"
+        self.fixed_by = fixed_by
+        SessionRuntimeUnavailable.__init__(
+            self,
+            f"This conversation's plugins can't be checked because {reason}. {fix} "
+            "You can continue now without plugins, or try again once it's fixed.",
+        )
+
+    def detail(self) -> dict[str, Any]:
+        return {
+            "cause": self.cause,
+            "fixed_by": self.fixed_by,
+            "actions": list(self.actions),
+        }
+
+
+def session_refusal_detail(exc: SessionRuntimeUnavailable) -> dict[str, Any]:
+    detail = getattr(exc, "detail", None)
+    return detail() if callable(detail) else {}
 
 
 class SessionAwaitingImport(SessionRuntimeUnavailable):
@@ -6322,17 +6375,27 @@ class ChatManager:
         return session.relay_protocol_version in (RELAY_PROTOCOL_VERSION, COPILOT_ROUTING_PROTOCOL_VERSION)
 
     async def _marketplace_snapshot_stale(self, session: ChatSession, sandbox_id: str | None) -> bool:
-        from app.chat.workdir import MarketplaceSnapshotStale
+        from app.chat.workdir import MarketplaceIdentityUnavailable, MarketplaceSnapshotStale
 
         try:
             await asyncio.to_thread(self._workdir_mgr.require_session_marketplace_snapshot, session, sandbox_id)
         except MarketplaceSnapshotStale as exc:
             logger.info("session plugins: %s for %s; replacing its sandbox", exc, session.id)
             return True
+        except MarketplaceIdentityUnavailable as exc:
+            raise self._plugins_unverifiable(session, exc) from exc
         except Exception as exc:
             logger.warning("session plugins: snapshot check refused %s: %s", session.id, exc)
             raise SessionPluginsChanged(session.id) from exc
         return False
+
+    def _plugins_unverifiable(self, session: Any, exc: Exception) -> SessionPluginsChanged:
+        cause = getattr(exc, "cause", "check_failed")
+        if getattr(session, "is_co_session", False):
+            logger.warning("session plugins: co-session %s has no identity (%s); refusing", session.id, cause)
+            return SessionPluginsChanged(session.id)
+        logger.warning("session plugins: identity of %s unresolved (%s); asking the user", session.id, cause)
+        return SessionPluginsUnverifiable(session.id, cause)
 
     async def _retained_marketplace_snapshot_stale(self, session: ChatSession | None) -> bool:
         if (
@@ -7616,7 +7679,9 @@ class ChatManager:
             raise SessionRuntimeUnavailable("Conversation preparation is no longer eligible")
 
         marketplace_fingerprint = None
+        marketplace_identity = None
         if self._is_kai_session(session) is not True and not is_action_mode_session(session):
+            marketplace_identity = await asyncio.to_thread(self._workdir_mgr.session_marketplace_identity_key, session)
             marketplace_fingerprint = await asyncio.to_thread(
                 self._workdir_mgr.refresh_session_marketplace, session, session_dir
             )
@@ -7884,6 +7949,7 @@ class ChatManager:
                     session.id,
                     handle.sandbox_id,
                     marketplace_fingerprint,
+                    marketplace_identity,
                 )
             early_admission.mark_startup("boot_files_begin")
             if wheel_artifact is None:
@@ -10392,22 +10458,45 @@ class ChatManager:
             return None
         return plugin_command_prompt(None, user, text)
 
-    async def _require_current_session_plugins(self, live: LiveSession) -> None:
+    async def _require_current_session_plugins(self, live: LiveSession, *, may_replace: bool = False) -> None:
+        from app.chat.workdir import MarketplaceIdentityUnavailable, MarketplaceSnapshotStale
+
         if self._is_kai_session(live) is True:
             return
         session = self._repo.get_session(live.chat_id)
         if session is not None and is_action_mode_session(session):
             return
         handle = live.handle
+        own_home = session is None or session.is_co_session or self._is_computer_session(live, session)
         try:
             if session is None or handle is None:
                 raise ValueError("session runtime unavailable")
             await asyncio.to_thread(
-                self._workdir_mgr.require_session_marketplace_snapshot, session, getattr(handle, "sandbox_id", None)
+                functools.partial(
+                    self._workdir_mgr.require_session_marketplace_snapshot,
+                    session,
+                    getattr(handle, "sandbox_id", None),
+                    plugin_free_runner_ok=not own_home,
+                )
             )
             if live.handle is not handle:
                 raise ValueError("session runtime changed during verification")
+        except MarketplaceIdentityUnavailable as exc:
+            raise self._plugins_unverifiable(session, exc) from exc
         except Exception as exc:
+            if (
+                may_replace
+                and isinstance(exc, MarketplaceSnapshotStale)
+                and session is not None
+                and not own_home
+                and not live.turns_undone
+                and await asyncio.to_thread(self._workdir_mgr.session_runs_without_plugins, live.chat_id)
+            ):
+                logger.info("session plugins: replacing the idle runner of %s with one without plugins", live.chat_id)
+                async with live.native_profile_lock:
+                    await self._respawn_native_runner_for_profile_change(live)
+                await self._require_current_session_plugins(live)
+                return
             logger.warning("session plugins: snapshot check refused %s: %s", live.chat_id, exc)
             raise SessionPluginsChanged(live.chat_id) from exc
 
@@ -10479,7 +10568,7 @@ class ChatManager:
                 timing_points.append((stage, time.monotonic_ns()))
 
         mark_delivery("delivery_enter")
-        await self._require_current_session_plugins(live)
+        await self._require_current_session_plugins(live, may_replace=True)
         await self._enforce_companion_turn(live, sender_email)
         await self._leave_fast_conversation_for_fixed_model(live)
         if live.expected_runner_protocol in (4, 5):
@@ -13468,8 +13557,8 @@ class ChatManager:
                 return
             except TimeoutError:
                 await self._settle_pending_refusal(chat_id, row, "runner_not_ready")
-            except SessionPluginsChanged:
-                await self._settle_pending_refusal(chat_id, row, "session_plugins_changed")
+            except SessionPluginsChanged as exc:
+                await self._settle_pending_refusal(chat_id, row, exc.code)
             except CompanionTurnRefused:
                 await self._settle_pending_refusal(chat_id, row, "companion_access_revoked")
             except Exception:
@@ -13686,7 +13775,7 @@ class ChatManager:
         # for (Devin review follow-up: "Concurrent resumes exceed
         # conversation cap" — see _enforce_concurrency_cap_on_resume).
         try:
-            await self._require_current_session_plugins(live)
+            await self._require_current_session_plugins(live, may_replace=True)
             if _turn_gated(live):
                 # B5a: a companion turn is refused BEFORE it is persisted when
                 # the reader may no longer hold it (access, switch, chat_enabled,

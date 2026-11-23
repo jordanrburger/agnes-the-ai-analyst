@@ -372,13 +372,27 @@ class PrepareStarted(BaseModel):
     started: bool
 
 
+class WithoutPluginsSet(BaseModel):
+    """The conversation continues without plugins until its plugin check can run again."""
+
+    without_plugins: bool
+
+
 class SessionRuntimeUnavailableDetail(BaseModel):
-    error: Literal["session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import"]
+    error: Literal[
+        "session_runtime_unavailable",
+        "session_plugins_changed",
+        "session_plugins_unverifiable",
+        "session_awaiting_import",
+    ]
     message: str
+    cause: str | None = None
+    fixed_by: str | None = None
+    actions: list[str] | None = None
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_plugins_unverifiable`` that they cannot be checked now (``cause`` says why, ``fixed_by`` who can fix it, ``actions`` lists ``continue_without_plugins`` and ``retry``), ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
 
     detail: SessionRuntimeUnavailableDetail
 
