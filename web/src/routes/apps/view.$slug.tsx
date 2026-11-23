@@ -76,7 +76,7 @@ function DataAppViewRoute() {
   const access = useQuery({
     queryKey: AGENT_ACCESS_QUERY_KEY(slug),
     queryFn: () => client.agentAccess(slug),
-    enabled: running,
+    enabled: running && agentAccessOn,
     retry: false,
   })
 
@@ -128,7 +128,9 @@ function DataAppViewRoute() {
           lead: <KindTile kind="app" size={20} />,
           title: entity.name,
           marks: <StatusMark tone={state.tone} label={state.label} quiet />,
-          panelEntry: { tab: ASK_PANEL, text: brand, icon: <AgnesSparkle /> },
+          panelEntry: agentAccessOn
+            ? { tab: ASK_PANEL, text: brand, icon: <AgnesSparkle /> }
+            : undefined,
           menu: [
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
@@ -195,13 +197,17 @@ function DataAppViewRoute() {
         if (!activeTab) return withAsk(open('', entity.name))
         return withAsk(open(activeTab.path, `${entity.name} — ${activeTab.label}`))
       }}
-      panels={() => [
-        {
-          value: ASK_PANEL,
-          label: brand,
-          body: <AppAskThread session={ask.session} chatId={ask.chatId} brand={brand} />,
-        },
-      ]}
+      panels={() =>
+        agentAccessOn
+          ? [
+              {
+                value: ASK_PANEL,
+                label: brand,
+                body: <AppAskThread session={ask.session} chatId={ask.chatId} brand={brand} />,
+              },
+            ]
+          : []
+      }
       panel={panel}
       onPanelChange={setPanel}
       loading="Loading app…"
