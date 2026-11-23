@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from src.artifacts import search_models as models
@@ -84,6 +85,8 @@ def check_reranker() -> dict[str, Any]:
 
 
 def check() -> dict[str, Any]:
-    embeddings, reranker = check_embeddings(), check_reranker()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        waiting = pool.submit(check_embeddings), pool.submit(check_reranker)
+        embeddings, reranker = (probe.result() for probe in waiting)
     ready = embeddings["state"] == "ok" and reranker["state"] in ("ok", "off")
     return {"ready": ready, "embeddings": embeddings, "reranker": reranker}

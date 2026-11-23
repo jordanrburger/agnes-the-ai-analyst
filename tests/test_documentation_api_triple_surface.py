@@ -3555,9 +3555,10 @@ _EXEMPT: dict[str, str] = {
         "one (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/search/check": (
-        "a read-only diagnostic of the saved search models (one call each with a fixed sample text); "
-        "CLI-reachable via `agnes admin search-models check`, deliberately never MCP-exposed - the "
-        "'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md"
+        "an admin setup diagnostic of the saved search models: one call to each configured model host "
+        "with a fixed sample text and the stored API key. CLI-reachable via `agnes admin search-models "
+        "check`, deliberately never MCP-exposed - an agent-invokable probe would make the instance "
+        "send its key to a configured host on demand, and setting models up is an operator task"
     ),
     "/api/admin/kai/e2b-key": (
         "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
