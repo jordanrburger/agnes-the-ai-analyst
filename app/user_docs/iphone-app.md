@@ -62,8 +62,10 @@ server** asks for the address of another server and signs you in the same
 way as the first time; signing in again to a server you already use
 replaces that sign-in.
 
-Notifications arrive from every server you are signed in to. Tapping one
-switches to its server and opens the conversation. The number on the app
+Notifications arrive from every server you are signed in to. Each one shows
+under its title which server it came from - the server's name, or its address
+when the server does not send a name; with a single server this line is left
+out. Tapping one switches to its server and opens the conversation. The number on the app
 icon adds up the new items of all your servers; the number on the **Needs
 you** tab counts only the server on screen. The icon stays current while
 the app is closed: each notification brings its server's latest number, and

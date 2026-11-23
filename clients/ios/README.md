@@ -136,7 +136,7 @@ App/
       Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
   Resources/
     pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
-NotificationService/                the notification service extension: applies agnes_badge to the badge store
+NotificationService/                the notification service extension: applies agnes_badge to the badge store, adds the server label
 Shared/                             compiled into the app and the extension: SQLite badge store, push badge parsing
 Entitlements/                       aps-environment: development (Debug), production (Release); App Group on the app and the extension
 Tests/                              AgnesPhoneTests
@@ -305,7 +305,13 @@ not apply anything but still sets the badge to the current sum, so a late push
 of a signed-out server cannot put its own `aps.badge` on the icon. Only when
 the store cannot be opened or written, or the extension runs out of time
 (`serviceExtensionTimeWillExpire`), does the original content go through and
-iOS shows that server's `aps.badge`. The app activates a binding in the store
+iOS shows that server's `aps.badge`. When the store holds active bindings of
+two or more accounts, the extension also sets the alert's subtitle to the
+server it came from: the payload's top-level `agnes_instance_name` when it is
+non-empty, otherwise the host of the binding's account origin. With one
+account, or for an unknown or tombstoned binding, the subtitle stays as it
+arrived. Foreground alerts are system banners of the same extension-modified
+content, so they carry the same label. The app activates a binding in the store
 when a push registration succeeds, seeding the count from its latest reading
 of that server (with its `as_of`) and tombstoning the older bindings of the
 same account; a binding loaded from the Keychain at launch is added if it is
