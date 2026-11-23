@@ -85,7 +85,7 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from src.db_pg import exceeded_statement_bound
-from src.ingest.embeddings import embed_query, embedding_capability
+from src.ingest.embeddings import default_min_cosine, embed_query, embedding_capability
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.source_links import source_urls_for_files
 
@@ -127,7 +127,6 @@ def _max_candidate_chunks() -> int:
 
 
 _DEFAULT_MIN_LEXICAL = 0.3
-_DEFAULT_MIN_COSINE = 0.58
 
 
 def _float_setting(key: str, default: float) -> float:
@@ -492,7 +491,7 @@ def rank_chunks(
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
-        min_cosine = _float_setting("min_cosine", _DEFAULT_MIN_COSINE)
+        min_cosine = _float_setting("min_cosine", default_min_cosine())
         if q_vec is None:
             relevant = [lex_content[i] > 0 for i in range(len(chunks))]
         else:

@@ -1190,10 +1190,10 @@ status. The endpoint requires admin auth (the sidecar's
 ## The `-rich` image variant (office documents)
 
 The standard image ships the `embeddings` extra: CPU-only `torch`,
-sentence-transformers and scikit-learn, plus the bge-small weights, baked
+sentence-transformers and scikit-learn, plus the bge-m3 and bge-small weights, baked
 in under `HF_HOME=/opt/agnes-models/huggingface`. That gives hybrid
 (semantic + lexical) Collections retrieval and session-analysis topic
-clustering on every instance. It costs about 1 to 1.2 GB of image. The process
+clustering on every instance. It costs about 3.5 GB of image (bge-m3 weights are about 2.2 GB). The process
 that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 

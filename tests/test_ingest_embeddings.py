@@ -87,11 +87,11 @@ def test_embed_texts_success_path_unaffected(monkeypatch):
 
     class _OkModel:
         def encode(self, texts, normalize_embeddings=True, show_progress_bar=None):
-            return [[float(i)] * embeddings.EMBED_DIM for i, _ in enumerate(texts)]
+            return [[float(i)] * embeddings.embedding_dimension() for i, _ in enumerate(texts)]
 
     monkeypatch.setattr(embeddings, "_model", _OkModel())
     out = embeddings.embed_texts(["a", "b"])
-    assert out == [[0.0] * embeddings.EMBED_DIM, [1.0] * embeddings.EMBED_DIM]
+    assert out == [[0.0] * embeddings.embedding_dimension(), [1.0] * embeddings.embedding_dimension()]
     assert embeddings.embedding_capability() is True
 
 
@@ -105,7 +105,7 @@ def test_the_model_is_built_once_under_the_load_lock(monkeypatch):
 
     held = []
 
-    def construct(_cls):
+    def construct(_cls, _hf_id):
         held.append(embeddings._model_lock.locked())
         return object()
 
@@ -152,3 +152,53 @@ def test_encode_threads_take_half_the_container_cpus_up_to_four(tmp_path, monkey
     monkeypatch.setattr(embeddings, "_CGROUP_CPU_MAX", cpu_file)
     monkeypatch.setattr(embeddings.os, "cpu_count", lambda: cpu_count)
     assert embeddings.encode_threads() == threads
+
+
+@pytest.mark.parametrize(
+    ("configured", "postgres", "key", "dimension", "min_cosine"),
+    [
+        (None, True, "bge-m3", 1024, 0.5),
+        (" BGE-M3 ", True, "bge-m3", 1024, 0.5),
+        ("bge-small", True, "bge-small", 384, 0.58),
+        ("not-a-model", True, "bge-m3", 1024, 0.5),
+        ("bge-m3", False, "bge-small", 384, 0.58),
+    ],
+)
+def test_the_built_in_model_follows_the_setting(monkeypatch, configured, postgres, key, dimension, min_cosine):
+    import src.ingest.embeddings as embeddings
+
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: configured)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: postgres)
+
+    assert embeddings.builtin_model_key() == key
+    assert embeddings.embedding_dimension() == dimension
+    assert embeddings.default_min_cosine() == min_cosine
+
+
+def test_changing_the_setting_loads_the_other_model(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import src.ingest.embeddings as embeddings
+
+    built = []
+
+    class _Transformer:
+        def __init__(self, hf_id, **_kwargs):
+            built.append(hf_id)
+            self.max_seq_length = 8192
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=_Transformer))
+    monkeypatch.setattr(embeddings, "_model", None)
+    monkeypatch.setattr(embeddings, "_model_name", None)
+    active = {"key": "bge-small"}
+    monkeypatch.setattr(embeddings, "builtin_model_key", lambda: active["key"])
+
+    small = embeddings._load_model()
+    assert embeddings._load_model() is small
+    active["key"] = "bge-m3"
+    m3 = embeddings._load_model()
+
+    assert built == ["BAAI/bge-small-en-v1.5", "BAAI/bge-m3"]
+    assert m3 is not small
+    assert m3.max_seq_length == embeddings.MAX_SEQ_LENGTH

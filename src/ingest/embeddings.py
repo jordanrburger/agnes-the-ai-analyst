@@ -4,8 +4,11 @@ Self-hosted, OPTIONAL: when the model isn't importable, ``embed_texts``
 returns ``None`` and retrieval falls back to lexical (BM25/term) search only.
 Install with ``agnes[embeddings]`` to enable semantic search.
 
-Dimension is fixed at 384 (``bge-small-en-v1.5``) — the ``corpus_chunks.embedding``
-column is ``FLOAT[384]`` on DuckDB; the PG side validates length at write time.
+One built-in model is active per instance, chosen by ``search.embeddings.builtin_model``
+(``bge-m3``, 1024 dimensions, or the legacy ``bge-small``, 384 dimensions). The PG
+``embedding`` columns are unbounded ``real[]``; callers validate the length against
+``embedding_dimension()`` and ignore stored vectors of another length. The frozen
+DuckDB backend keeps ``FLOAT[384]`` columns and so always uses ``bge-small``.
 """
 
 from __future__ import annotations
@@ -19,49 +22,92 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-EMBED_DIM = 384
-_MODEL_NAME = os.environ.get("AGNES_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+BUILTIN_MODELS = {
+    "bge-m3": ("BAAI/bge-m3", 1024),
+    "bge-small": ("BAAI/bge-small-en-v1.5", 384),
+}
+DEFAULT_BUILTIN = "bge-m3"
+MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
+LEGACY_BUILTIN = "bge-small"
+MAX_SEQ_LENGTH = 1024
 _MAX_ENCODE_THREADS = 4
 _CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
 
 _model = None  # lazily loaded SentenceTransformer (or False once known-absent)
+_model_name = None
 _model_lock = threading.Lock()
 _mps_encode_lock = threading.Lock()
 
 
+def builtin_model_key() -> str:
+    """The active built-in model key (``bge-m3`` or ``bge-small``)."""
+    from app.instance_config import get_value
+
+    raw = get_value("search", "embeddings", "builtin_model", default=None)
+    key = str(raw).strip().lower() if raw is not None else ""
+    if key not in BUILTIN_MODELS:
+        key = DEFAULT_BUILTIN
+    if key != LEGACY_BUILTIN:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return LEGACY_BUILTIN
+    return key
+
+
+def default_min_cosine() -> float:
+    return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
+def embedding_dimension() -> int:
+    return BUILTIN_MODELS[builtin_model_key()][1]
+
+
+def _loaded_for_other_model(key: str) -> bool:
+    return _model_name is not None and _model_name != key
+
+
 def _load_model():
     """Return a cached embedding model, or None if the extra isn't installed."""
-    if _model is not None:
+    key = builtin_model_key()
+    if _model is not None and not _loaded_for_other_model(key):
         return _model or None
     with _model_lock:
-        return _load_model_once()
+        return _load_model_once(key)
 
 
-def _load_model_once():
-    global _model
-    if _model is not None:
+def _load_model_once(key: str):
+    global _model, _model_name
+    if _model is not None and not _loaded_for_other_model(key):
         return _model or None
+    _model = None
     try:
         from sentence_transformers import SentenceTransformer  # type: ignore
     except Exception:
         logger.info("embeddings: sentence-transformers not installed — lexical-only retrieval")
         _model = False
+        _model_name = key
         return None
+    hf_id = BUILTIN_MODELS[key][0]
     try:
-        _model = _construct_model(SentenceTransformer)
+        _model = _construct_model(SentenceTransformer, hf_id)
+        _model_name = key
         _apply_encode_threads()
         return _model
     except Exception as exc:  # pragma: no cover - model-download/runtime issues
-        logger.warning("embeddings: failed to load model %s: %s", _MODEL_NAME, exc)
+        logger.warning("embeddings: failed to load model %s: %s", hf_id, exc)
         _model = False
+        _model_name = key
         return None
 
 
-def _construct_model(sentence_transformer):
+def _construct_model(sentence_transformer, hf_id: str):
     try:
-        return sentence_transformer(_MODEL_NAME, local_files_only=True)
+        model = sentence_transformer(hf_id, local_files_only=True)
     except Exception:
-        return sentence_transformer(_MODEL_NAME)
+        model = sentence_transformer(hf_id)
+    model.max_seq_length = min(getattr(model, "max_seq_length", MAX_SEQ_LENGTH) or MAX_SEQ_LENGTH, MAX_SEQ_LENGTH)
+    return model
 
 
 def _cgroup_cpus() -> float | None:
@@ -133,11 +179,11 @@ def embedding_model_name() -> str:
     Recorded on every topic run so a later reader can tell which model's
     vector space that run's centroids live in.
     """
-    return _MODEL_NAME
+    return BUILTIN_MODELS[builtin_model_key()][0]
 
 
 def embed_texts(texts: list[str]) -> list[list[float]] | None:
-    """Embed texts → list of 384-float vectors, or None when unavailable.
+    """Embed texts → list of ``embedding_dimension()``-float vectors, or None when unavailable.
 
     Returning None (not raising) is deliberate: callers treat "no embeddings"
     as "lexical-only", never as an error.

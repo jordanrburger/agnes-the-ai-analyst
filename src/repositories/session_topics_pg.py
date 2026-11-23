@@ -20,18 +20,11 @@ from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.db_transient import is_transient_db_error
+from src.ingest.embeddings import embedding_dimension
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
 from src.repositories.session_taxonomy_pg import apply_fit_match, not_private_sql
 from src.session_analysis.taxonomy import ClusterLink, MatchPolicy
-
-# Same 384-dim bge-small space as SessionFacetEmbedding.embedding (see
-# session_facet_embeddings_pg.py's own ``_EMBED_DIM``, itself mirroring
-# corpus_chunks_pg.py) — duplicated per-module rather than cross-imported, by
-# the same convention. ``SessionTopic.centroid``'s docstring claims it is
-# "length-validated on the same rule" as the embedding column; this constant
-# and the check in ``complete_run`` are what make that claim true.
-_EMBED_DIM = 384
 
 # Bounded retry for the SERIALIZABLE conflict ``complete_run`` deliberately
 # invites (see its docstring). Short and local like the equivalent retry in
@@ -150,10 +143,11 @@ class SessionTopicsPgRepository:
         stale fit's, so the stale fit is recorded as superseded instead of
         activated.
         """
+        dim = embedding_dimension()
         for t in topics:
             centroid = t.get("centroid")
-            if centroid is not None and len(centroid) != _EMBED_DIM:
-                raise ValueError(f"centroid must be {_EMBED_DIM}-dim, got {len(centroid)}")
+            if centroid is not None and len(centroid) != dim:
+                raise ValueError(f"centroid must be {dim}-dim, got {len(centroid)}")
         attempt = 0
         while True:
             attempt += 1

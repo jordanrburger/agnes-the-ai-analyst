@@ -23,17 +23,9 @@ from typing import Any
 from sqlalchemy import Engine, delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from src.ingest.embeddings import embedding_dimension
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionFacetEmbedding
-
-# Mirrors src/repositories/corpus_chunks_pg.py's ``_EMBED_DIM`` — same 384-dim
-# bge-small space (src/ingest/embeddings.py::EMBED_DIM), duplicated per-module
-# rather than cross-imported from a sibling repo's private constant (see that
-# module's own comment on the same choice). ``src/models/session_topics.py``
-# claims this is validated "on the same rule" as corpus_chunks; this constant
-# and the check below are what make that claim true rather than a comment
-# that lies.
-_EMBED_DIM = 384
 
 
 class SessionFacetEmbeddingsPgRepository:
@@ -69,10 +61,11 @@ class SessionFacetEmbeddingsPgRepository:
         """
         if not rows:
             return 0
+        dim = embedding_dimension()
         for row in rows:
             embedding = row.get("embedding")
-            if embedding is not None and len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if embedding is not None and len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         table = SessionFacetEmbedding.__table__
         stmt = pg_insert(table).values(rows)
         update_cols = {c.name: stmt.excluded[c.name] for c in table.columns if c.name not in ("source", "thread_id")}

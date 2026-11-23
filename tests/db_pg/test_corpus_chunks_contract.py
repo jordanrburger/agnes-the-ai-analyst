@@ -283,6 +283,22 @@ def test_embedding_round_trips(repo):
     assert abs(stored[1] - 0.01) < 1e-6
 
 
+def test_a_model_change_re_embeds_vectors_of_the_old_length(pg_repo, monkeypatch):
+    old = [0.01] * 384
+    pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "old", "embedding": old}])
+    assert pg_repo.list_missing_embeddings(after_id=None, limit=10) == []
+
+    monkeypatch.setattr("src.ingest.embeddings.DEFAULT_BUILTIN", "bge-m3")
+    with pytest.raises(ValueError, match="1024"):
+        pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "x", "embedding": old}])
+    stale = pg_repo.list_missing_embeddings(after_id=None, limit=10)
+    assert [r["text"] for r in stale] == ["old"]
+
+    assert pg_repo.set_missing_embeddings({stale[0]["id"]: [0.02] * 1024}) == 1
+    assert len(pg_repo.list_for_file(FILE_ID)[0]["embedding"]) == 1024
+    assert pg_repo.list_missing_embeddings(after_id=None, limit=10) == []
+
+
 def test_missing_embeddings_are_listed_in_id_order_and_filled_once(repo):
     vec = [0.01 * i for i in range(384)]
     repo.add_many(
