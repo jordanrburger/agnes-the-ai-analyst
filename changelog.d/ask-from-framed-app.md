@@ -23,3 +23,5 @@
   limited to a chosen few under **Only some agents**, a question asked in the app
   goes to the one of them whose description fits it best, and the conversation
   says which agent responded. With no list, the default agent answers as before.
+- **Pinned can be folded away like Chats.** The Pinned heading in the left menu
+  is a button that collapses and expands the list, and Agnes remembers it.
