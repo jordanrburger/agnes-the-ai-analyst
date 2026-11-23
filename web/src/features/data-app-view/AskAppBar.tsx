@@ -1,4 +1,4 @@
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, Sparkles } from 'lucide-react'
 import { AppLink, Composer } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { askPlaceholder, type AskAvailability } from './askModel'
@@ -64,19 +64,27 @@ export function AskAppBar({
           onStop={onStop}
           disabled={!enabled}
           maxRows={4}
-        />
-        {(fullChatHref || responder) && (
-          <div className="tw:flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
-            {fullChatHref && (
+          tools={
+            responder ? (
+              <span
+                title={`Responded by ${responder}`}
+                className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:rounded-md tw:bg-muted tw:px-1.5 tw:py-0.5 tw:text-xs tw:text-muted-foreground"
+              >
+                <Sparkles aria-hidden size={12} />
+                {responder}
+              </span>
+            ) : undefined
+          }
+          actions={
+            fullChatHref ? (
               <IconButton asChild label={`Open in ${brand} chat`} variant="invisible" size="icon-sm">
                 <AppLink href={fullChatHref}>
-                  <ExternalLink aria-hidden size={14} />
+                  <ExternalLink aria-hidden size={16} />
                 </AppLink>
               </IconButton>
-            )}
-            {responder && <span>Responded by {responder}</span>}
-          </div>
-        )}
+            ) : undefined
+          }
+        />
       </div>
     </div>
   )

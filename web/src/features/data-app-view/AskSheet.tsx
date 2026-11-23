@@ -1,4 +1,4 @@
-import { MessageSquare, Plus, X } from 'lucide-react'
+import { MessageSquare, Plus, Trash2, X } from 'lucide-react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
@@ -42,7 +42,7 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
             </span>
           )}
           {chats.map((chat) => (
-            <span key={chat.id} className="tw:group tw:relative tw:inline-flex tw:shrink-0">
+            <span key={chat.id} className="tw:group tw:inline-flex tw:shrink-0 tw:items-center">
               <button
                 type="button"
                 role="tab"
@@ -53,19 +53,19 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
                 className={`tw:inline-flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:border-0 ${
                   chat.id === chatId
                     ? 'tw:bg-muted tw:text-foreground'
-                    : 'tw:bg-transparent tw:text-muted-foreground hover:tw:bg-muted'
+                    : 'tw:bg-transparent tw:text-muted-foreground tw:hover:bg-muted'
                 }`}
               >
                 <MessageSquare aria-hidden size={14} />
               </button>
               <button
                 type="button"
-                aria-label={`Forget ${chat.title}`}
-                title="Forget conversation"
+                aria-label={`Delete ${chat.title}`}
+                title="Delete conversation"
                 onClick={() => onForget(chat.id)}
-                className="tw:absolute tw:-right-1 tw:-top-1 tw:inline-flex tw:size-4 tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:bg-background tw:p-0 tw:text-muted-foreground tw:opacity-0 tw:shadow-sm focus-visible:tw:opacity-100 tw:group-hover:tw:opacity-100 tw:group-focus-within:tw:opacity-100"
+                className="tw:hidden tw:size-6 tw:items-center tw:justify-center tw:rounded-md tw:border-0 tw:bg-transparent tw:p-0 tw:text-destructive tw:hover:bg-muted tw:group-hover:inline-flex tw:group-focus-within:inline-flex"
               >
-                <X aria-hidden size={10} />
+                <Trash2 aria-hidden size={14} />
               </button>
             </span>
           ))}

@@ -343,9 +343,10 @@ the page, when you can use chat. Type a question about what the app shows and
 send it. The answer is written in a panel under the app, which stays visible above it,
 and you can keep asking in the bar at the foot of the panel. The conversation
 has a row of small chat icons for your earlier conversations about this app
-(hover one for its title, and for a cross that forgets it), a button for a new
-one and a close button. Under the bar, an icon opens the conversation in the
-full chat, followed by which agent responded; **Show
+(hover one for its title and a trash icon that deletes it), a button for a
+new one and a close button. In the bar, a
+small chip names the agent that responded, and an icon after the send arrow
+opens the conversation in the full chat; **Show
 conversation** opens it again. Drag the edge between the app and the
 panel to make it taller or shorter, or double-click it for the default height; the
 height is remembered. The chat knows which app, and which tab, you were on
@@ -368,7 +369,7 @@ the app shown on the page can do this, and only when the bar is available.
 When the app's agents are limited to a chosen few (see **Only some agents**),
 those are the app's own agents: a question asked in the app goes to the one whose
 description fits it best, a model picks it and, if no model is available, the
-words of the description do, and the bar says **Responded by** that agent. Give
+words of the description do, and the bar shows that agent as a chip, with **Responded by** on hover. Give
 each agent a description of what it is good at; that is what the choice rests on.
 
 Once an answer has finished, the bar offers a follow-up question in grey, with

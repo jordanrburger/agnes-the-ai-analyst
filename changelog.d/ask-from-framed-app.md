@@ -15,7 +15,7 @@
   its foot, so the bar reads as part of the conversation, without divider
   lines. The
   conversation has a row of small chat icons for your earlier conversations about
-  the app (a cross on hover or focus forgets one), a button for a new one and a
+  the app (a trash icon on hover or focus deletes one), a button for a new one and a
   close button; **Show conversation** brings it back.
 - **The panel can be made taller or shorter.** Drag the edge between the app and
   the panel, use the up and down arrow keys on it, or double-click it to go back
@@ -23,7 +23,7 @@
 - **An app's own agents answer questions asked in it.** When an app's agents are
   limited to a chosen few under **Only some agents**, a question asked in the app
   goes to the one of them whose description fits it best, and the conversation
-  says which agent responded. With no list, the default agent answers as before.
+  shows which agent responded as a chip in the bar. With no list, the default agent answers as before.
 - **Pinned can be folded away like Chats.** The Pinned heading in the left menu
   is a button that collapses and expands the list, and Agnes remembers it.
 - **The follow-up question in the Ask bar comes from the answer.** After an
