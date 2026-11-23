@@ -859,7 +859,7 @@ class HtmlWorkingCopies:
     def outline(self, *, actor: Any, artifact_id: str, cursor: str | None = None, limit: int = 200) -> dict:
         from src.artifacts import text_edit
         from src.artifacts.composed_publish import ComposedArtifacts
-        from src.artifacts.sections import COMPOSED_READING, HTML_COMPANION
+        from src.artifacts.sections import HTML_COMPANION
         from src.artifacts.span_sections import section_rows
 
         if not 1 <= limit <= editing.MAX_OUTLINE_LIMIT:
@@ -882,9 +882,8 @@ class HtmlWorkingCopies:
         )
         base = int(copy["base_version"])
         if copy["kind"] == "composed":
-            rows = section_rows(self.artifacts, actor, artifact, base, COMPOSED_READING)
             result = ComposedArtifacts(self.artifacts).outline(
-                artifact_id, revision, self._loaded(copy, row), row["html_sha256"], cursor, limit, rows
+                artifact_id, revision, self._loaded(copy, row), row["html_sha256"], cursor, limit
             )
             result["version"] = base
         else:
