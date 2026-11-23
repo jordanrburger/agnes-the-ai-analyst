@@ -197,7 +197,6 @@ export function ComputerScreen({
               onClick={() => setFull(!full)}
               aria-label={full ? 'Back to the page' : 'Enlarge the screen'}
               title={full ? 'Back to the page' : 'Enlarge the screen'}
-              aria-pressed={full}
             >
               {full ? (
                 <Minimize2Icon aria-hidden size={16} />
