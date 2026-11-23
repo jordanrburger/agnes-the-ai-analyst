@@ -6,6 +6,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 PROMPT_FREE_TOOLS = frozenset({"artifact_create", "artifact_update"})
+AGENT_HANDOFF_TOOL = "agent_ask"
 
 
 def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
@@ -59,4 +60,23 @@ def _shared_with_anyone(artifact_id: str) -> bool:
     return any(g.get("resource_id") == artifact_id for g in resource_grants_repo().list_all(resource_type="artifact"))
 
 
-__all__ = ["PROMPT_FREE_TOOLS", "skips_prompt"]
+def agent_handoff_apps(tool: str | None, arguments: dict | None, user: Any, source_agent_id: str | None) -> list[str]:
+    if tool != AGENT_HANDOFF_TOOL or not isinstance(arguments, dict) or not isinstance(user, dict):
+        return []
+    target_ref = arguments.get("slug")
+    if not source_agent_id or not isinstance(target_ref, str) or not target_ref.strip():
+        return []
+    try:
+        from src.data_apps import views_service
+        from src.repositories import agents_repo
+
+        target = agents_repo().get_runnable_by_slug(str(user["id"]), target_ref.strip())
+        if not target or target.get("deleted_at") is not None:
+            return []
+        return views_service.handoff_apps_for(user, source_agent_id, str(target["id"]))
+    except Exception:
+        logger.debug("agent handoff policy lookup failed; keeping the approval card", exc_info=True)
+        return []
+
+
+__all__ = ["AGENT_HANDOFF_TOOL", "PROMPT_FREE_TOOLS", "agent_handoff_apps", "skips_prompt"]

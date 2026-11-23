@@ -264,6 +264,66 @@ class TestAgentAllowlist:
         assert not views_service.agent_is_allowed(row, "ag1")
 
 
+class TestAgentHandoffApproval:
+    ROW = {"id": "a1", "slug": "demo"}
+
+    def _wire(self, monkeypatch, store, reach=True):
+        from src import repositories
+
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
+        monkeypatch.setattr(repositories, "data_apps_repo", lambda: SimpleNamespace(get=lambda i: dict(self.ROW)))
+        monkeypatch.setattr(views_service, "caller_can_reach_app", lambda user, row: reach)
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
+
+    def test_approval_needs_a_list_of_agents(self, monkeypatch):
+        self._wire(monkeypatch, {"a1": {"enabled": True, "allowed_agent_ids": None}})
+        with pytest.raises(views_service.ViewAccessError) as exc:
+            views_service.set_agent_access(self.ROW, None, "u1", handoffs_approved=True)
+        assert exc.value.status == 422 and exc.value.code == "agent_list_required"
+
+    def test_letting_every_agent_read_turns_the_approval_off(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"], "handoffs_approved": True}}
+        self._wire(monkeypatch, store)
+        state = views_service.set_agent_access(self.ROW, None, "u1", agents=None)
+        assert state["handoffs_approved"] is False and store["a1"]["handoffs_approved"] is False
+
+    def test_only_agents_on_the_list_skip_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"], "handoffs_approved": True}}
+        self._wire(monkeypatch, store)
+        user = {"id": "u1"}
+        assert views_service.handoff_apps_for(user, "ag1", "ag2") == ["demo"]
+        assert views_service.handoff_apps_for(user, "ag1", "ag3") == []
+        assert views_service.handoff_apps_for(user, "ag3", "ag2") == []
+        assert views_service.handoff_apps_for(user, "ag1", "ag1") == []
+
+    def test_a_caller_who_cannot_reach_the_app_or_a_switch_that_is_off_keeps_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"], "handoffs_approved": True}}
+        self._wire(monkeypatch, store, reach=False)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2") == []
+        self._wire(monkeypatch, store, reach=True)
+        store["a1"]["handoffs_approved"] = False
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2") == []
+        store["a1"].update(handoffs_approved=True, enabled=False)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2") == []
+
+    def test_the_policy_only_covers_a_named_agent_ask(self, monkeypatch):
+        from app.chat import approval_policy
+        from src import repositories
+
+        monkeypatch.setattr(
+            repositories,
+            "agents_repo",
+            lambda: SimpleNamespace(get_runnable_by_slug=lambda uid, slug: {"id": "ag2", "slug": slug}),
+        )
+        monkeypatch.setattr(views_service, "handoff_apps_for", lambda user, src, tgt: ["demo"])
+        user = {"id": "u1"}
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo", "prompt": "q"}, user, "ag1") == ["demo"]
+        assert approval_policy.agent_handoff_apps("agent_ask", {"prompt": "q"}, user, "ag1") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, None) == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, None, "ag1") == []
+        assert approval_policy.agent_handoff_apps("data_app_delete", {"slug": "cfo"}, user, "ag1") == []
+
+
 class TestBinding:
     def _view(self):
         return parse_views_file(
@@ -444,6 +504,16 @@ class _FakeAccessRepo:
 
     def set_allowed_agents(self, app_id, agent_ids, updated_by):
         self.store.setdefault(app_id, {"enabled": False})["allowed_agent_ids"] = agent_ids
+
+    def set_handoffs_approved(self, app_id, approved, updated_by):
+        self.store.setdefault(app_id, {"enabled": False})["handoffs_approved"] = approved
+
+    def list_handoff_approved(self):
+        return [
+            {"app_id": k, "allowed_agent_ids": v.get("allowed_agent_ids")}
+            for k, v in self.store.items()
+            if v.get("handoffs_approved") and v.get("enabled") and v.get("allowed_agent_ids") is not None
+        ]
 
     def mark_synced(self, app_id, manifest_sha, synced_by):
         entry = self.store.setdefault(app_id, {"enabled": False})
@@ -714,6 +784,7 @@ class TestAgentAccessRoutes:
             "tabs",
             "actions",
             "allowed_agents",
+            "handoffs_approved",
         }
 
     def test_agent_list_is_set_by_the_owner_and_defaults_to_every_agent(self, api, monkeypatch):

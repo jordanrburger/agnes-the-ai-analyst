@@ -12039,8 +12039,10 @@ class ChatManager:
         engine = self._is_kai_session(live) is True
         api = live.surface == Surface.API.value
         if grant_key is None:
-            grant_key = (None if api else await self._private_artifact_grant(live, frame, engine)) or (
-                await self._live_level_grant(live, frame, engine)
+            grant_key = (
+                (None if api else await self._private_artifact_grant(live, frame, engine))
+                or (None if api else await self._app_agent_handoff_grant(live, frame, engine))
+                or (await self._live_level_grant(live, frame, engine))
             )
         if grant_key is None:
             grant_key = await self._read_only_tool_grant(live, frame)
@@ -12108,6 +12110,28 @@ class ChatManager:
             logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
             return None
         return "private_artifact" if allowed else None
+
+    async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool != approval_policy.AGENT_HANDOFF_TOOL or not live.agent_id:
+            return None
+        if str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        try:
+            principal = await asyncio.to_thread(
+                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+            )
+            apps = await asyncio.to_thread(
+                approval_policy.agent_handoff_apps,
+                tool,
+                approval_level.frame_arguments(frame),
+                principal,
+                live.agent_id,
+            )
+        except Exception:
+            logger.warning("app agent handoff check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return f"app_agent_handoff:{apps[0]}" if apps else None
 
     async def _live_level_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         if not approval_level.enabled() or str(frame.get("request_id") or "") in live.critical_approvals:

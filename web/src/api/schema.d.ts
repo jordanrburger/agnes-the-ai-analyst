@@ -28942,6 +28942,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             enabled: boolean;
+            handoffs_approved?: boolean | null;
             metrics?: {
                 [key: string]: unknown;
             }[];
@@ -54226,6 +54227,7 @@ export interface components {
         _AgentAccessBody: {
             allowed_agents?: string[] | null;
             enabled?: boolean | null;
+            handoffs_approved?: boolean | null;
         };
         _AppendRowsBody: {
             idempotency_key?: string | null;

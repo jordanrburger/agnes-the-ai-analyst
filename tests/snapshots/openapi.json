@@ -6461,6 +6461,18 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "handoffs_approved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the agents in `allowed_agents` may hand questions to each other without a further approval, for its owner and admins.",
+            "title": "Handoffs Approved"
+          },
           "metrics": {
             "items": {
               "additionalProperties": true,
@@ -178218,6 +178230,18 @@
               }
             ],
             "title": "Enabled"
+          },
+          "handoffs_approved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Let the agents in `allowed_agents` hand questions to each other without a further approval. Needs a list of agents; omit to leave it unchanged.",
+            "title": "Handoffs Approved"
           }
         },
         "title": "_AgentAccessBody",

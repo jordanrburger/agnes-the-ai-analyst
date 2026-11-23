@@ -469,6 +469,13 @@ the `/agents` builder as clients, and run one-shot with
   `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
   task in the chain. A question to one of your own agents is a handoff whose result is the
   answer; a question to someone else's agent is an Agent Exchange.
+  The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
+  as `app_agent_handoff:<slug>`, when the calling session's agent and the named agent are
+  both in the `allowed_agent_ids` of a data app whose owner set `handoffs_approved` (a
+  per-app Postgres flag on `data_app_agent_access`, set with `PUT
+  /api/data-apps/{slug}/agent-access`), agent access is on, and the person can open the
+  app (`approval_policy.agent_handoff_apps`). Only the card is skipped: the target runs
+  under the same caller, access and approvals as before.
 
 ## Inbound triggers
 
