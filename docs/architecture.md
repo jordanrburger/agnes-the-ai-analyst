@@ -1844,9 +1844,9 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
   Every read and call is audited without rows, parameters or answers.
 
-An app opens inside Agnes at `/apps/view/{slug}` (switch `data_app_in_agnes_view`), where an
+An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
 Ask bar answers a question from a chat that reads the app through these views, and a person
-can pin an app or a tab to the left menu (switch `app_nav_pins`).
+can pin an app or a tab to the left menu.
 
 ### App-owned files
 

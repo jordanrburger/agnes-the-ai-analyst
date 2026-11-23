@@ -142,7 +142,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   useRailUnread(can.can_notifications === true)
   const navPinsOn = useRouteContext({
     from: '__root__',
-    select: (context) => context.bootstrap?.switches?.app_nav_pins === true,
+    select: (context) => context.bootstrap?.switches?.agent_data_app_access === true,
   })
   const navPins = useNavPins(navPinsOn)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)

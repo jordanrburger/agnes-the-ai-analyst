@@ -443,8 +443,6 @@ SWEEP: dict[str, SweptFlag] = {
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
-    "data_app_in_agnes_view": SweptFlag(("features", "data_app_in_agnes_view")),
-    "app_nav_pins": SweptFlag(("features", "app_nav_pins")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),

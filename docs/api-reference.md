@@ -11708,7 +11708,7 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 
 ### `/api/nav-pins` — apps and tabs pinned to the left menu
 
-Behind the `app_nav_pins` switch (default off), which also needs `data_app_in_agnes_view`: every route answers `404 app_nav_pins_disabled` while either is off. A person's own session or personal token only; an agent credential is refused. Postgres app-state only. Everything is scoped to the caller.
+Behind the `agent_data_app_access` switch (default off): every route answers `404 agent_data_app_access_disabled` while it is off. A person's own session or personal token only; an agent credential is refused. Postgres app-state only. Everything is scoped to the caller.
 
 `GET /api/nav-pins` — `200 {pins, limit}`: the caller's pins in order, at most `limit` (12). Each pin is `{id, kind, app_slug, app_name, tab_id, tab_label, href}`; `kind` is `app` or `app_tab`, `href` is `/apps/view/<slug>` or `/apps/view/<slug>?tab=<tab id>`, and `tab_label` is the label the app declares for the tab (the tab id when it no longer declares it). A pin whose app the caller can no longer open, or that is in the trash, is left out and its app is never named; a pin whose app was deleted is removed on this read.
 

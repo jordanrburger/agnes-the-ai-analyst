@@ -15645,6 +15645,14 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it is ignored; reading web pages in a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
     ),
+    ("features", "data_app_in_agnes_view"): (
+        "it is ignored; opening an app inside Agnes is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
+    ),
+    ("features", "app_nav_pins"): (
+        "it is ignored; pinning an app to the left menu is part of agent access to data apps and on wherever "
+        "features.agent_data_app_access is on. Send null to remove a leftover value."
+    ),
     ("features", "workflow_phone_calls"): (
         "it is ignored; a phone call from a workflow is part of agentic workflows and on wherever features.agent_workflows is on. "
         "Send null to remove a leftover value."
