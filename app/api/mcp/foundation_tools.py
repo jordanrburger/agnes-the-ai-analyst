@@ -78,12 +78,14 @@ def _self_call_tls() -> ssl.SSLContext:
 async def _route_gateway_paths(request: httpx.Request) -> None:
     from app.roles import gateway_origin, is_gateway_path
 
-    if not is_gateway_path(request.url.path):
+    raw_path = request.url.raw_path.decode("ascii")
+    path = raw_path.split("?", 1)[0]
+    if not is_gateway_path(path):
         return
-    origin = gateway_origin()
+    origin = await asyncio.to_thread(gateway_origin, path)
     if origin is None:
         return
-    request.url = httpx.URL(origin + request.url.raw_path.decode("ascii"))
+    request.url = httpx.URL(origin + raw_path)
     request.headers["Host"] = request.url.netloc.decode("ascii")
 
 

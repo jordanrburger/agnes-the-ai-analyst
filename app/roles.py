@@ -7,8 +7,8 @@ Spec: docs/superpowers/specs/2026-07-16-three-plane-scalable-architecture.md §3
 """
 
 import os
+import re
 from enum import StrEnum
-from fnmatch import fnmatchcase
 from functools import lru_cache
 from urllib.parse import urlsplit
 
@@ -76,16 +76,28 @@ def is_all_in_one() -> bool:
     return active_roles() == _ALL
 
 
+def _caddy_pattern(pattern: str) -> re.Pattern[str]:
+    head, tail = (pattern[:-1], ".*") if pattern.endswith("*") else (pattern, "")
+    return re.compile("".join("[^/]*" if c == "*" else re.escape(c) for c in head) + tail, re.IGNORECASE)
+
+
+_GATEWAY_MATCHERS = tuple(_caddy_pattern(p) for p in GATEWAY_PATHS)
+_LOCAL_FAILURE_MATCHERS = (_caddy_pattern("/api/v1/agents/*/responses"),)
+
+
 def is_gateway_path(path: str) -> bool:
-    return any(fnmatchcase(path, pattern) for pattern in GATEWAY_PATHS)
+    return any(m.fullmatch(path) for m in _GATEWAY_MATCHERS)
 
 
-def gateway_origin() -> str | None:
-    if role_enabled(Role.GATEWAY):
+def gateway_origin(path: str) -> str | None:
+    if role_enabled(Role.GATEWAY) or not is_gateway_path(path):
         return None
     from app.instance_config import get_public_url, get_value
 
-    return _bare_origin(get_value("server", "gateway_url", default="")) or _bare_origin(get_public_url())
+    configured = _bare_origin(get_value("server", "gateway_url", default=""))
+    if configured or not any(m.fullmatch(path) for m in _LOCAL_FAILURE_MATCHERS):
+        return configured
+    return _bare_origin(get_public_url())
 
 
 def _bare_origin(raw: object) -> str | None:
