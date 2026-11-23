@@ -124,7 +124,13 @@ function ConnectorsMock({ brand }: { brand: string }) {
         action="Connect"
         rows={[
           { id: 'drive', icon: <PlugIcon size={14} />, label: 'Google Drive', status: 'Connected' },
-          { id: 'brand', icon: <SparklesIcon size={14} />, label: brand, status: '', highlight: true },
+          {
+            id: 'brand',
+            icon: <SparklesIcon size={14} />,
+            label: brand,
+            status: '',
+            highlight: true,
+          },
           { id: 'calendar', icon: <PlugIcon size={14} />, label: 'Calendar', status: 'Connected' },
         ]}
       />
