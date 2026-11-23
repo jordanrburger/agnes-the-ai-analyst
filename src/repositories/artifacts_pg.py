@@ -375,6 +375,12 @@ _MEMORY_SIMS = (
 )
 
 
+_WINDOW_COLUMNS = "s.page_version, s.origin, s.section_id, s.section_sha256, s.parser_version"
+_WINDOW_RESULT = "r.ordinal, r.page_version, r.origin, r.section_id, r.section_sha256, r.parser_version"
+CANDIDATE_WINDOWS = 2
+MAX_CANDIDATE_WINDOWS = 8
+
+
 def _page_rows_sql(pages: bool) -> str:
     return (
         "(s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL AND ap.head_version = s.page_version))"
@@ -397,7 +403,7 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
              AND p.status <> 'trashed'
         ), scored AS (
           SELECT s.artifact_id, allowed.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
-                 s.version_number, v.sim, v.near
+                 s.version_number, {_WINDOW_COLUMNS}, v.sim, v.near
             FROM v
             JOIN allowed ON allowed.id = v.artifact_id
             JOIN artifact_search_sections s
@@ -420,15 +426,15 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
             FROM unnest(CAST(:v_truncated AS varchar[])) AS t(artifact_id)
             JOIN allowed ON allowed.id = t.artifact_id
             LEFT JOIN counted ON counted.artifact_id = t.artifact_id
-           WHERE COALESCE(counted.found, 0) < 2
+           WHERE COALESCE(counted.found, 0) < :windows
         )
-        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number, r.sim, r.rn,
-               r.in_top, f.incomplete
+        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number,
+               {_WINDOW_RESULT}, r.sim, r.rn, r.in_top, f.incomplete
           FROM (SELECT EXISTS (SELECT 1 FROM short) AS incomplete) f
           LEFT JOIN (
             SELECT ranked.*, ranked.artifact_id IN (SELECT artifact_id FROM top) AS in_top
               FROM ranked
-             WHERE ranked.rn <= 2
+             WHERE ranked.rn <= :windows
                AND (ranked.artifact_id IN (SELECT artifact_id FROM top) OR ranked.artifact_id = ANY(:include_ids))
           ) r ON TRUE
          ORDER BY r.artifact_id, r.rn
@@ -458,7 +464,7 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
-                 s.version_number, {sim} AS sim, {near} AS near
+                 s.version_number, {_WINDOW_COLUMNS}, {sim} AS sim, {near} AS near
             FROM artifact_search_sections s
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
@@ -477,10 +483,10 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
         ), top AS (
           SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
         )
-        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number, r.sim, r.rn,
-               r.artifact_id IN (SELECT artifact_id FROM top) AS in_top
+        SELECT r.artifact_id, r.title, r.page_id, r.page_title, r.heading_path, r.text, r.version_number,
+               {_WINDOW_RESULT}, r.sim, r.rn, r.artifact_id IN (SELECT artifact_id FROM top) AS in_top
           FROM ranked r
-         WHERE r.rn <= 2
+         WHERE r.rn <= :windows
            AND (r.artifact_id IN (SELECT artifact_id FROM top) OR r.artifact_id = ANY(:include_ids))
          ORDER BY r.artifact_id, r.rn
     """
@@ -506,6 +512,12 @@ def _semantic_entries(rows: Any) -> list[dict[str, Any]]:
                 "similarity": float(r["sim"]),
                 "page_id": r["page_id"] or "",
                 "page_title": r["page_title"] or "",
+                "ordinal": int(r["ordinal"]),
+                "page_version": int(r["page_version"] or 0),
+                "origin": r["origin"],
+                "section_id": r["section_id"],
+                "section_sha256": r["section_sha256"],
+                "parser_version": r["parser_version"],
             }
         )
     return sorted(by_id.values(), key=lambda e: (-e["similarity"], e["id"]))
@@ -657,7 +669,8 @@ def _nearby_hydrate_sql(where: str, pages: bool) -> str:
                                CAST(:v_page_version AS bigint[]), CAST(:v_generation AS bigint[]))
                  AS v(artifact_id, page_id, ordinal, version_number, page_version, generation)
         )
-        SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.text, p.title, ap.title AS page_title
+        SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.text, p.title, ap.title AS page_title,
+               s.section_id, s.section_sha256
           FROM v
           JOIN artifact_search_sections s
             ON s.artifact_id = v.artifact_id AND s.page_id = v.page_id AND s.ordinal = v.ordinal
@@ -1643,6 +1656,7 @@ class ArtifactsPgRepository:
         include_pages: bool = True,
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
+        windows: int = CANDIDATE_WINDOWS,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
@@ -1654,6 +1668,7 @@ class ArtifactsPgRepository:
                 "fp": fingerprint,
                 "limit": max(1, int(limit)),
                 "include_ids": list(include_ids),
+                "windows": max(1, min(int(windows), MAX_CANDIDATE_WINDOWS)),
             }
         )
         dims = int(dimensions or 0)

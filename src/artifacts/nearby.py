@@ -33,7 +33,6 @@ MAX_PAIRS = 3
 SECTIONS_PER_ARTIFACT = 2
 SNIPPET_CHARS = 240
 MAX_COMPUTATIONS = 2
-MAX_HEADING_LEVEL = 3
 WITNESS_TARGETS_PER_SOURCE = 4
 
 ARTIFACT = "artifact"
@@ -224,16 +223,12 @@ def section_id_for(outline: Mapping[str, Any] | None, heading_path: str) -> str 
         current: Mapping[str, Any] | None = entry
         while current is not None and current["id"] not in seen:
             seen.add(current["id"])
-            if 1 <= int(current.get("level") or 0) <= MAX_HEADING_LEVEL:
-                parts.append(str(current.get("heading") or "").strip())
+            if int(current.get("level") or 0) >= 1:
+                parts.append(str(current.get("plain") or current.get("heading") or "").strip())
             current = by_id.get(current.get("parent_id"))
         return HEADING_SEPARATOR.join(reversed(parts))
 
-    found = [
-        entry
-        for entry in entries
-        if 1 <= int(entry.get("level") or 0) <= MAX_HEADING_LEVEL and path(entry) == heading_path
-    ]
+    found = [entry for entry in entries if int(entry.get("level") or 0) >= 1 and path(entry) == heading_path]
     return str(found[0]["id"]) if len(found) == 1 else None
 
 
@@ -593,10 +588,27 @@ def _ranked(
     ]
 
 
-def _open(target: Target, outlines: Mapping[tuple[str, int], Mapping[str, Any]]) -> dict[str, Any]:
+def window_section_id(outline: Mapping[str, Any] | None, section_id: str, section_sha256: str | None) -> str | None:
+    if outline is None or outline.get("status") != OUTLINE_OK or outline.get("parser_version") != PARSER_VERSION:
+        return None
+    for entry in outline.get("sections") or []:
+        if entry.get("id") == section_id and section_sha256 and entry.get("sha256") == section_sha256:
+            return section_id
+    return None
+
+
+def _open(
+    target: Target, outlines: Mapping[tuple[str, int], Mapping[str, Any]], row: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     if not target.page_id:
         return {"tool": "artifact_read", "artifact_id": target.artifact_id}
-    section = section_id_for(outlines.get((target.page_id, target.page_version)), target.heading)
+    outline = outlines.get((target.page_id, target.page_version))
+    own = (row or {}).get("section_id")
+    section = (
+        window_section_id(outline, str(own), (row or {}).get("section_sha256"))
+        if own
+        else section_id_for(outline, target.heading)
+    )
     if section is None:
         return {"tool": "artifact_page_read", "artifact_id": target.artifact_id, "page_id": target.page_id}
     return {
@@ -717,7 +729,7 @@ def _hydrated(
                     "heading": m.target.heading,
                     "page_id": m.target.page_id or None,
                     "snippet": plain_markdown(body)[:SNIPPET_CHARS],
-                    "open": _open(m.target, outlines),
+                    "open": _open(m.target, outlines, row),
                 }
             )
         out.append(

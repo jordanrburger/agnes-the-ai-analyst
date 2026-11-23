@@ -2395,13 +2395,27 @@ the head version's indexed text.
 
 **Semantic search (same switch).** When `search.embeddings.url` and `.model` are set,
 the `artifacts-index` job also splits
-the head version into heading sections and stores their embeddings in
-`artifact_search_sections` (one row per section, primary key `artifact_id, page_id,
-ordinal`; `page_id` `''` is the home document). A section is the text under a `#`,
-`##` or `###` heading of the retained Markdown source (an HTML-only version is one
-section of its text), prefixed with `title > heading path`; a section over 3,200
-characters is windowed with 400 overlap (`src/ingest/chunking.py`, the Collections
-windows), and the artifact's recorded decisions are one more section, `Decisions`.
+the head version into search windows and stores their embeddings in
+`artifact_search_sections` (one row per window, primary key `artifact_id, page_id,
+ordinal`; `page_id` `''` is the home document). Windows come from the revision's section
+map (the `artifact_revision_outlines` row, computed and stored by the job when it is
+missing or from an older parser, even with `artifact_knowledge_spaces` off): each section
+of any heading level contributes its own text (from the end of its heading to its first
+subsection or its end; a section with only a heading gets no window), prefixed with
+`title > heading path`, where the path is the plain heading text of the section and its
+ancestors. A window over 3,200 characters is windowed with 400 overlap
+(`src/ingest/chunking.py`, the Collections windows). When the revision has no usable map
+(no retained Markdown, more sections than `max_sections_per_revision`, or source bytes
+whose sha256 no longer matches the map), the job falls back to the older splitter: the
+text under each `#`, `##` or `###` heading of the retained Markdown (an HTML-only version
+is one window of its text). The artifact's recorded decisions follow the home windows as
+one more section, `Decisions`, within the same 200-window home ceiling. Each row records
+where it came from: `origin` (`section`, `fallback`, `decisions` or `page_description`),
+and for `section` rows the map's `section_id`, `section_sha256` (the whole section,
+subsections included) and `parser_version`; `page_version` is the revision the row was
+read from (the home version number for home rows, the Page head for Page rows).
+Candidate retrieval (both the pgvector query and the in-memory path) returns these fields
+with every window and can return up to eight windows per artifact; search asks for two.
 Each job takes a `generation` (a database clock read before it reads the artifact).
 A write and a clear both hold the artifact's advisory lock
 (`artifact_search_sections:<id>`) for their transaction. A write replaces all of the
@@ -2419,19 +2433,38 @@ endpoint address and the optional `search.embeddings.model_revision`), or carrie
 that differs from the one Postgres computes for its live Pages now (empty while
 `artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
 index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now
-2) therefore re-indexes every artifact indexed before, and turning the knowledge switch on
-re-indexes every artifact with Pages. An embedding failure clears the artifact's rows the
-same fenced way (a tombstone with the job's generation), so a title, decision or Page
-change that could not be embedded is not left looking fresh and the sweep retries it.
+3) therefore re-indexes every artifact indexed before, and turning the knowledge switch on
+re-indexes every artifact with Pages. A write is also refused when the stored home row
+carries a higher index format than the writer's, so an older process during a deploy
+cannot replace windows a newer one wrote. An embedding failure keeps the artifact's
+previous rows except the `decisions` windows (decision text it could not confirm is
+dropped) and the windows of an older index format, whose origin is unknown, clears the page digest from the stored stamp and records the failed job's
+generation on the home row (or writes a tombstone when there are no rows), so the change
+that could not be embedded is not left looking fresh, the sweep retries it, and an older job
+that finishes later cannot write over it; the cleared stamp keeps the stored index format,
+and rows written by a newer index format are never fenced. Any other failure after the job
+has taken its generation (a database error or an object-store error other than a missing
+object, while reading the artifact, its decisions, its Pages or a section map, or a failed
+write) does the same and is raised, so the sweep counts it as an error. A source object that no
+longer exists is permanent: a Page without one is left out, and a home without one is
+indexed from its HTML text. Only a map that is not usable (no retained Markdown, too many
+sections, a source that no longer matches the map, or a map from a newer parser) falls back
+to the older splitter. The job
+re-checks `better_search` inside the write, so turning the switch off during a run writes
+nothing.
 
 **Pages.** With `artifact_knowledge_spaces` on, the same job and the same write index the
-head Markdown (`source.md`) of each live, non-trashed Page: its sections carry `page_id`
-= the Page id and are prefixed `artifact title > page title > heading path`. One
+head Markdown (`source.md`) of each live, non-trashed Page: its windows carry `page_id`
+= the Page id and are prefixed `artifact title > page title > heading path`. A Page's
+summary and keywords are their own `page_description` window before its sections. One
 artifact's rows are its home document plus its Pages, replaced together under the fence
 above; a home document without sections keeps an empty `page_id = ''` row so the sweep
-sees it as indexed. The object-store reads are bounded: each Page is streamed and read
-only up to four bytes per remaining character of the budget, at most 400,000 characters
-of Page text and 200 Page sections per artifact, Pages in their navigation order. Publishing
+sees it as indexed. A Page's map is built from its whole source; the budget of 400,000
+characters of Page text and 200 Page windows per artifact limits how many windows are
+stored, Pages in their navigation order. The budget admits whole windows: a window is
+stored while budget remains and then charged, so the stored text may exceed the budget by
+at most one window. Only the fallback splitter still streams a Page
+up to four bytes per remaining character of the budget. Publishing
 a Page version and trashing or restoring a Page enqueue the artifact's index job (only
 with `better_search` on). The job compares the artifact's live Pages (id, head version,
 title) before and after its write and runs again when they changed, as it does for
@@ -2676,13 +2709,15 @@ page_id, page_title, score, matched, already_linked, pairs, explanation}` with u
 `{source_heading, source_page_id, heading, page_id, snippet, open}` (`page_id` null for
 the home document, `snippet` the section's plain text, 240 characters). `already_linked`
 says whether a reference or related link joins the two artifacts. `open` names the read
-call: `artifact_page_section_read` with the `section_id` found in the current outline of the
-scored Page version (the heading path rebuilt through the outline's parents, one match
-required), otherwise `artifact_page_read` for a Page or `artifact_read` for the home document.
-Nearby is read-only: it never fetches retained source or stores an outline. When the outline of
-a result Page's version is missing or stale (an older parser version, or `too_many` under a
-raised limit), the pair opens the whole Page and Nearby queues the artifact's index job once per
-request; the outline is rebuilt in the background or by the next section outline read. Right before answering, every target section
+call: `artifact_page_section_read` with the window's own `section_id` when the current
+outline of the scored Page version still holds that id with the same hash, or, for a window
+indexed before section ids were stored, the id found by rebuilding the heading path through
+the outline's parents (one match required), otherwise `artifact_page_read` for a Page or
+`artifact_read` for the home document. Nearby is read-only: it never fetches retained source
+or stores an outline. When the outline of a result Page's version is missing or stale (an
+older parser version, or `too_many` under a raised limit), the pair opens the whole Page and
+Nearby queues the artifact's index job once per request; the outline is rebuilt in the
+background or by the next section outline read. Right before answering, every target section
 a result's score, `matched` or eligibility rests on is checked again in one statement (still
 readable, same head, Page version and generation); a result with any section that fails is
 dropped. The source's index stamp and its rows are read in one repeatable-read transaction,

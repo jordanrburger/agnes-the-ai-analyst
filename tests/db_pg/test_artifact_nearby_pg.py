@@ -495,6 +495,28 @@ def test_coverage_counts_overlapping_windows_once_and_pairs_sections_one_to_one(
     assert section_id_for(outline, "") is None
     assert section_id_for({**outline, "parser_version": PARSER_VERSION - 1}, "Plan > Risks") is None
 
+    from src.artifacts.nearby import _open
+
+    notes = {
+        "status": "ok",
+        "parser_version": PARSER_VERSION,
+        "sections": [
+            {"id": "a", "level": 1, "heading": "A", "plain": "A", "parent_id": None, "sha256": "h0"},
+            {"id": "n1", "level": 2, "heading": "Notes", "plain": "Notes", "parent_id": "a", "sha256": "h1"},
+            {"id": "n2", "level": 2, "heading": "Notes", "plain": "Notes", "parent_id": "a", "sha256": "h2"},
+            {"id": "r", "level": 2, "heading": "**Revenue**", "plain": "Revenue", "parent_id": "a", "sha256": "h3"},
+        ],
+    }
+    target = Target("art", "pg", 2, "A > Notes", 1, 3, 1)
+    outlines = {("pg", 3): notes}
+    assert section_id_for(notes, "A > Notes") is None
+    assert _open(target, outlines, {"section_id": "n2", "section_sha256": "h2"})["section_id"] == "n2"
+    assert _open(target, outlines, {"section_id": "n2", "section_sha256": "stale"})["tool"] == "artifact_page_read"
+    assert _open(target, outlines, {"section_id": None})["tool"] == "artifact_page_read"
+    assert _open(target, outlines, {"section_id": "n2", "section_sha256": None})["tool"] == "artifact_page_read"
+    revenue = Target("art", "pg", 3, "A > Revenue", 1, 3, 1)
+    assert _open(revenue, outlines, {"section_id": None})["section_id"] == "r"
+
 
 def test_nearby_compares_only_what_each_caller_may_read(state_backend, seeded_app_both, memory_index, monkeypatch):
     _skip_unless_pg(state_backend)
@@ -902,7 +924,7 @@ def test_nearby_never_offers_a_section_that_the_current_parser_no_longer_finds(
     memory_index()
     pairs = _nearby(c, me, source, page_id=source_page).json()["data"][0]["pairs"]
 
-    assert any(pair["heading"].endswith("Refunds") for pair in pairs)
+    assert pairs and not any(pair["heading"].endswith("Refunds") for pair in pairs)
     assert refunds not in _read_offered(target, target_page, pairs)
 
 

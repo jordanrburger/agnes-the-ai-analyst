@@ -18,9 +18,13 @@ class SectionRow:
     text: str
     embedding: Sequence[float] | None
     page_version: int = 0
+    origin: str | None = None
+    section_id: str | None = None
+    section_sha256: str | None = None
+    parser_version: int | None = None
 
 
-INDEX_FORMAT = 2
+INDEX_FORMAT = 3
 
 _PAGE_STAMP = (
     "CAST(:format AS text) || ':' || md5(coalesce((SELECT string_agg(ap.id || chr(9) || ap.head_version::text "
@@ -33,6 +37,11 @@ def index_stamp(pages: Sequence[tuple[str, int, str]]) -> str:
     ordered = sorted(pages, key=lambda page: page[0].encode("utf-8"))
     body = "\n".join(f"{page_id}\t{int(version)}\t{title}" for page_id, version, title in ordered)
     return f"{INDEX_FORMAT}:{hashlib.md5(body.encode('utf-8'), usedforsecurity=False).hexdigest()}"
+
+
+def stamp_format(stamp: str | None) -> int:
+    head = (stamp or "").split(":", 1)[0]
+    return int(head) if head.isdigit() else 0
 
 
 def vector_literal(values: Sequence[float]) -> str:
@@ -424,6 +433,17 @@ class ArtifactSearchSectionsPgRepository:
         ).scalar()
         return stored is not None and int(stored) > generation
 
+    @staticmethod
+    def _newer_format(conn: sa.Connection, artifact_id: str) -> bool:
+        stamp = conn.execute(
+            sa.text(
+                "SELECT index_stamp FROM artifact_search_sections "
+                "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+            ),
+            {"id": artifact_id},
+        ).scalar()
+        return stamp_format(stamp) > INDEX_FORMAT
+
     def replace(
         self,
         artifact_id: str,
@@ -438,7 +458,7 @@ class ArtifactSearchSectionsPgRepository:
         with self._engine.begin() as conn:
             if not self._lock(conn, artifact_id):
                 return False
-            if self._newer_than(conn, artifact_id, generation - 1):
+            if self._newer_than(conn, artifact_id, generation - 1) or self._newer_format(conn, artifact_id):
                 return False
             head = conn.execute(
                 sa.text(
@@ -468,6 +488,10 @@ class ArtifactSearchSectionsPgRepository:
                     "fp": fingerprint,
                     "stamp": stamp,
                     "gen": generation,
+                    "origin": s.origin,
+                    "section_id": s.section_id,
+                    "section_sha256": s.section_sha256,
+                    "parser_version": s.parser_version,
                 }
                 for s in sections
             ]
@@ -477,8 +501,10 @@ class ArtifactSearchSectionsPgRepository:
                     sa.text(
                         "INSERT INTO artifact_search_sections (artifact_id, page_id, page_version, ordinal, "
                         "version_number, heading_path, text, embedding, model_fingerprint, index_stamp, generation, "
-                        "indexed_at) VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
-                        f"CAST(:embedding AS {cast}), :fp, :stamp, :gen, now())"
+                        "origin, section_id, section_sha256, parser_version, indexed_at) "
+                        "VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
+                        f"CAST(:embedding AS {cast}), :fp, :stamp, :gen, :origin, :section_id, :section_sha256, "
+                        ":parser_version, now())"
                     ),
                     rows,
                 )
@@ -499,6 +525,45 @@ class ArtifactSearchSectionsPgRepository:
                 ),
                 {"id": artifact_id, "gen": generation},
             )
+        return True
+
+    def mark_stale(self, artifact_id: str, *, generation: int) -> bool:
+        with self._engine.begin() as conn:
+            if not self._lock(conn, artifact_id):
+                return False
+            if self._newer_than(conn, artifact_id, generation) or self._newer_format(conn, artifact_id):
+                return False
+            stored = conn.execute(
+                sa.text(
+                    "SELECT index_stamp FROM artifact_search_sections "
+                    "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+                ),
+                {"id": artifact_id},
+            ).scalar()
+            cleared = f"{stamp_format(stored)}:" if stored else ""
+            conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_search_sections WHERE artifact_id = :id "
+                    "AND (origin = 'decisions' OR origin IS NULL)"
+                ),
+                {"id": artifact_id},
+            )
+            fenced = conn.execute(
+                sa.text(
+                    "UPDATE artifact_search_sections SET index_stamp = :stamp, generation = :gen "
+                    "WHERE artifact_id = :id AND page_id = '' AND ordinal = 0"
+                ),
+                {"id": artifact_id, "gen": generation, "stamp": cleared},
+            ).rowcount
+            if not fenced:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
+                        "heading_path, text, embedding, model_fingerprint, index_stamp, generation, indexed_at) "
+                        "VALUES (:id, '', 0, 0, '', '', NULL, '', :stamp, :gen, now())"
+                    ),
+                    {"id": artifact_id, "gen": generation, "stamp": cleared},
+                )
         return True
 
     def stale_ids(

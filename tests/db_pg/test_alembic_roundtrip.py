@@ -235,7 +235,7 @@ def _is_alembic_table_diff(diff_entry) -> bool:
     return False
 
 
-_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py",)
+_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py", "0636_search_section_origin.py")
 
 
 def _migration_module(filename: str, name: str):
