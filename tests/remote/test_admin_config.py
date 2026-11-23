@@ -412,6 +412,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
         surface_needs_on=("artifacts",),
     ),
+    "artifact_agnes_panel": SweptFlag(("features", "artifact_agnes_panel")),
     "artifacts_apps_merged": SweptFlag(("features", "artifacts_apps_merged_enabled")),
     "autonomous_agent": SweptFlag(
         ("features", "autonomous_agent_enabled"),

@@ -3567,7 +3567,8 @@ def _preview_page(svc, monkeypatch, page: dict, markdown: str):
     from app.api import artifacts_reader as reader
 
     row = {"id": "wc_1", "title": page["title"], "markdown": markdown, "artifact_id": page["id"]}
-    monkeypatch.setattr(reader, "_preview_code_row", lambda code, working_copy_id: row)
+    monkeypatch.setattr(reader, "_preview_ticket", lambda code, working_copy_id: ({}, {}))
+    monkeypatch.setattr(reader, "_preview_code_row", lambda redeemed, working_copy_id: row)
     monkeypatch.setattr(reader, "_service", lambda: svc)
     monkeypatch.setattr(reader, "main_origin", lambda: "https://agnes.example.com")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)

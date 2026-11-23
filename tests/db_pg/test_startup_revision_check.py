@@ -950,6 +950,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     [
         ("0635_settings_change_withdrawn", "0634_artifact_section_templates"),
         ("0636_settings_change_withdrawn", "0635_session_facets_rule_version"),
+        ("0638_settings_change_withdrawn", "0637_search_section_origin"),
     ],
 )
 def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(
@@ -972,12 +973,8 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
             script.get_revision(stamp).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
     inspector = sa.inspect(pg_under_app)
-    assert not {"source_kind", "parser_settings"} & {
-        c["name"] for c in inspector.get_columns("artifact_revision_outlines")
-    }
-    assert not {"origin", "section_id", "section_sha256", "parser_version"} & {
-        c["name"] for c in inspector.get_columns("artifact_search_sections")
-    }
+    assert not inspector.has_table("artifact_html_working_copies")
+    assert not inspector.has_table("artifact_working_copy_md_edits")
     withdrawal_objects_before = _settings_change_withdrawal_object_ids(pg_under_app)
 
     ensure_pg_at_head()
@@ -990,6 +987,9 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     assert {"origin", "section_id", "section_sha256", "parser_version"} <= {
         c["name"] for c in inspector.get_columns("artifact_search_sections")
     }
+    assert inspector.has_table("artifact_html_working_copies")
+    assert inspector.has_table("artifact_working_copy_revisions")
+    assert inspector.has_table("artifact_working_copy_md_edits")
     assert {"name": "ix_agent_settings_changes_session", "column_names": ["session_id", "created_at"]} in [
         {"name": i["name"], "column_names": i["column_names"]} for i in inspector.get_indexes("agent_settings_changes")
     ]

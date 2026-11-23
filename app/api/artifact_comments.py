@@ -126,6 +126,26 @@ def _with_urls(row: dict, pub: dict, svc: Any) -> dict:
     return out
 
 
+def _stale_anchors(svc: Any, pub: dict, threads: list[dict]) -> dict[str, bool]:
+    groups: dict[str | None, list[dict]] = {}
+    for row in threads:
+        if row.get("selector"):
+            page = row.get("page_id")
+            groups.setdefault(None if page in (None, "home") else page, []).append(row)
+    stale: dict[str, bool] = {}
+    for page_id, rows in groups.items():
+        revision = (svc.repo.get(pub["id"]) or pub).get("head_version") if page_id is None else None
+        try:
+            found = svc.anchor_resolutions(pub["id"], page_id, revision, rows)
+        except ArtifactError:
+            continue
+        for row in rows:
+            seen = (found or {}).get(str(row["id"]))
+            if seen is not None:
+                stale[row["id"]] = seen["state"] != "found"
+    return stale
+
+
 @router.get("/by-share/{share_id}", response_model=ArtifactByShareResponse, response_model_exclude_unset=True)
 def resolve_share_id(share_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """``{id, share_id, title, status, head_version, url}`` for the artifact
@@ -269,7 +289,14 @@ def list_comments(
     from app.artifacts.reader_auth import space_reader_enabled
 
     uid = human_id(user)
-    out["data"] = [_with_urls(_with_mine(row, uid), pub, svc) for row in out["data"]]
+    stale = _stale_anchors(svc, pub, out["data"])
+    out["data"] = [
+        {
+            **_with_urls(_with_mine(row, uid), pub, svc),
+            **({"anchor_stale": stale[row["id"]]} if row["id"] in stale else {}),
+        }
+        for row in out["data"]
+    ]
     out["page_passages"] = bool(knowledge_enabled() and space_reader_enabled())
     from src.artifacts.guests import guest_visibility
 

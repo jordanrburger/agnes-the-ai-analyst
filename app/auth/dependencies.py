@@ -245,6 +245,19 @@ def _stash_chat_session_id_from_token(request: Optional[Request], token: str) ->
         pass
 
 
+def _stash_dev_bearer_session(request: Optional[Request], authorization: Optional[str]) -> None:
+    token = bearer_token(authorization) if authorization else None
+    if request is None or not token:
+        return
+    try:
+        payload = verify_token(token) or {}
+    except Exception:
+        return
+    session_id = payload.get("chat_session_id")
+    if isinstance(session_id, str) and session_id:
+        request.state.chat_session_id = session_id
+
+
 def _stash_user(request: Optional[Request], user: dict) -> dict:
     """Park the resolved user on ``request.state.user``.
 
@@ -336,6 +349,7 @@ def get_current_user(
             from app.auth.pat_resolver import _stash_payload
 
             _stash_payload(request, {"typ": "session"})
+            _stash_dev_bearer_session(request, authorization)
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug
         # instead of hiding it.
