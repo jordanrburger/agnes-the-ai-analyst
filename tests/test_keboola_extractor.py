@@ -176,6 +176,7 @@ class TestKeboolaExtractor:
             unquoted = sql.replace('"', "")
             assert "kbc.in.c-events.big_table" in unquoted, sql
             assert "in.c-events.in.c-events" not in unquoted, sql
+            assert unquoted.rstrip().rstrip(";").upper().endswith("OFFSET 0"), sql
         finally:
             conn.close()
 
