@@ -709,7 +709,7 @@ def test_the_review_commands_warn_about_author_text_and_drop_terminal_controls(m
         "data": [
             {
                 "id": "art_1",
-                "title": "Plan\x1b[31m",
+                "title": "Plan\x07",
                 "origin": "person",
                 "owner": {"id": "u1", "name": "Dana\x07", "active": True},
                 "can_trash": True,
@@ -718,7 +718,7 @@ def test_the_review_commands_warn_about_author_text_and_drop_terminal_controls(m
         "has_more": False,
     }
     trash = {
-        "data": [{"id": "art_1", "result": "would_trash", "linked_from": [{"id": "art_2", "title": "Doc\x1b[1m"}]}],
+        "data": [{"id": "art_1", "result": "would_trash", "linked_from": [{"id": "art_2", "title": "Doc\x07"}]}],
         "counts": {"would_trash": 1},
     }
 
@@ -736,5 +736,6 @@ def test_the_review_commands_warn_about_author_text_and_drop_terminal_controls(m
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.output
         assert "UNTRUSTED" in result.output and shown in result.output
+        assert "\x07" not in result.output
     assert artifact_mod._printable("Plan\x1b[31m") == "Plan [31m"
     assert artifact_mod._printable("Dana\x07") == "Dana "
