@@ -70,6 +70,7 @@ import {
   MAX_FLOW_NODES,
   NARROW_PX,
   absolutize,
+  cardTypeVars,
   edgeTitles,
   insertPoint,
   layoutFlow,
@@ -995,9 +996,11 @@ function Canvas({
 
 const REVEAL_GAP = 24
 
+const CARD_VARS = cardTypeVars() as CSSProperties
+
 function Frame({ children, height }: { children: ReactNode; height: number }) {
   return (
-    <div className="flow-diagram__canvas" style={{ height }}>
+    <div className="flow-diagram__canvas" style={{ ...CARD_VARS, height }}>
       {children}
     </div>
   )

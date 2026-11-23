@@ -11,6 +11,8 @@ import {
   LONG_EDGES,
   LONG_NODES,
   LONG_RUN,
+  LONG_TEXT_EDGES,
+  LONG_TEXT_NODES,
   NODES,
   RUN,
 } from './fixtures/flow'
@@ -56,6 +58,17 @@ export const WrappedWithRun: Story = {
     wrap: true,
     statuses: LONG_RUN,
     selectedId: 's6',
+  },
+}
+
+export const LongText: Story = {
+  args: {
+    nodes: LONG_TEXT_NODES,
+    edges: LONG_TEXT_EDGES,
+    lanes: LANES,
+    wrap: true,
+    onOpen: fn(),
+    cardMenu: () => [{ label: 'Delete', danger: true, onSelect: picked }],
   },
 }
 

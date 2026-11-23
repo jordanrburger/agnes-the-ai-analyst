@@ -133,13 +133,32 @@ const FOLD_EDGE = FOLD_MARGIN + JOG + TRACK
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
 
-const CARD_FRAME = 22
-const CARD_TITLE = 36
-const CARD_LINE = 17
+export const CARD_TYPE = {
+  padY: 10,
+  border: 1,
+  gap: 1,
+  kindLine: 16,
+  titleLine: 18,
+  titleLines: 2,
+  detailLine: 16,
+} as const
+
+export function cardTypeVars(): Record<string, string> {
+  return {
+    '--flow-card-pad-y': `${CARD_TYPE.padY}px`,
+    '--flow-card-gap': `${CARD_TYPE.gap}px`,
+    '--flow-kind-line': `${CARD_TYPE.kindLine}px`,
+    '--flow-title-line': `${CARD_TYPE.titleLine}px`,
+    '--flow-detail-line': `${CARD_TYPE.detailLine}px`,
+  }
+}
 
 export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail'>): number {
-  const kind = spec.kindLabel ? CARD_LINE : 0
-  return CARD_FRAME + CARD_TITLE + kind + (spec.detail ? CARD_LINE : 0)
+  const t = CARD_TYPE
+  const frame = 2 * (t.padY + t.border)
+  const kind = spec.kindLabel ? t.kindLine + t.gap : 0
+  const detail = spec.detail ? t.detailLine + t.gap : 0
+  return frame + t.titleLine * t.titleLines + kind + detail
 }
 
 export function nodeSize(

@@ -235,3 +235,32 @@ export const LONG_RUN: Record<string, FlowStatus> = {
   s5: { tone: 'stopped', label: 'Finished', finished: true },
   s6: { tone: 'running', label: 'Running' },
 }
+
+const query = (id: string, extra: Partial<FlowNodeSpec>): FlowNodeSpec => ({
+  id,
+  shape: 'card',
+  tone: 'action',
+  glyph: 'database',
+  kindLabel: 'Agnes data',
+  title: 'Compare cloud costs with last week',
+  detail: 'Run a fixed query',
+  lane: 'actions',
+  openable: true,
+  ...extra,
+})
+
+export const LONG_TEXT_NODES: FlowNodeSpec[] = [
+  query('fits', {}),
+  query('long-kind', {
+    glyph: 'app',
+    kindLabel: 'Agnes data app job',
+    title: 'Compare cloud costs with last week across every region and every team',
+    detail: 'Run a fixed query against the finance warehouse every Monday morning',
+  }),
+  query('one-word', { title: 'Comparecloudcostswithlastweekacrosseveryregionandteam' }),
+]
+
+export const LONG_TEXT_EDGES: FlowEdgeSpec[] = [
+  { from: 'fits', to: 'long-kind' },
+  { from: 'long-kind', to: 'one-word' },
+]
