@@ -43,7 +43,7 @@ from starlette.routing import BaseRoute, Match, compile_path
 
 from app.api_paths import API_PATH_PREFIXES
 from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
-from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
+from app.auth.access import is_admin_session, require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
     bearer_token,
     get_optional_user,
@@ -63,8 +63,7 @@ from app.instance_config import (
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
     get_data_app_discuss_chat_enabled,
-    get_app_nav_pins_enabled,
-    get_data_app_in_agnes_view_enabled,
+    get_agent_data_app_access_enabled,
     get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_texting_style_enabled,
@@ -414,6 +413,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
+    "workflows_page": lambda _request, user: workflows_available(user) or is_admin_session(user),
     "agent_workflows_instance_authoring": lambda _request, user: instance_workflow_authoring_available(user),
 }
 NOT_FOUND_GUARDS: Final = frozenset(
@@ -429,6 +429,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
+        "workflows_page",
         "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
@@ -2239,8 +2240,8 @@ def build_bootstrap(
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
-        "data_app_in_agnes_view": get_data_app_in_agnes_view_enabled(),
-        "app_nav_pins": get_app_nav_pins_enabled() and use_pg(),
+        "agent_data_app_access": get_agent_data_app_access_enabled() and use_pg(),
+        "data_app_viewer": get_agent_data_app_access_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "semantic_ossie_0_3": _ossie_0_3_available(),
         "data_app_trash": get_data_app_trash_enabled() and use_pg(),
@@ -2272,6 +2273,7 @@ def build_bootstrap(
         "unit_groups": bool(switch_value("unit_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
+        "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "computer_site_link": computer_site_link_enabled(),
     }

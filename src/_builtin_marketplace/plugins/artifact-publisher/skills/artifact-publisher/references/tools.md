@@ -258,6 +258,7 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 | MCP tool | CLI | REST | Who |
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
+| `artifact_nearby` | `agnes artifact nearby ID` | `GET /api/artifacts/{id}/nearby` | readers |
 | `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |

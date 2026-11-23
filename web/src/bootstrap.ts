@@ -259,8 +259,8 @@ export const BootstrapSchema = z.object({
       metric_governance: z.boolean().optional(),
       agents_inbox_next: z.boolean(),
       data_app_discuss_chat: z.boolean().optional(),
-      data_app_in_agnes_view: z.boolean().optional(),
-      app_nav_pins: z.boolean().optional(),
+      agent_data_app_access: z.boolean().optional(),
+      data_app_viewer: z.boolean().optional(),
       semantic_source_vault_token: z.boolean().optional(),
       semantic_ossie_0_3: z.boolean().optional(),
       data_app_trash: z.boolean().optional(),
@@ -292,6 +292,7 @@ export const BootstrapSchema = z.object({
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
+      connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
       computer_site_link: z.boolean().optional(),
     })

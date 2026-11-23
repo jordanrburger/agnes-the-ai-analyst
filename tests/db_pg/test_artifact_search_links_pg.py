@@ -1018,6 +1018,24 @@ def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypa
     assert outcome.stats["reread"] == 2
 
 
+def test_a_sweep_with_nothing_to_index_runs_template_detection_and_survives_its_failure(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links, templates
+
+    calls: list[object] = []
+    monkeypatch.setattr(templates, "detect", lambda config: calls.append(config))
+    assert links.run_index_job({})["status"] == "swept"
+    assert len(calls) == 1
+
+    def fail(config):
+        raise RuntimeError("detection failed")
+
+    monkeypatch.setattr(templates, "detect", fail)
+    assert links.run_index_job({})["status"] == "swept"
+
+
 def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(
     state_backend, seeded_app_both, array_sections, monkeypatch
 ):

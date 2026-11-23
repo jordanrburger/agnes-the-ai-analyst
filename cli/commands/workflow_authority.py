@@ -188,7 +188,7 @@ def workflow_grant_job(
     job: str = typer.Argument(..., metavar="JOB", help="The job's name in the app's jobs.json."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Grant an instance workflow the one service app job it may start (admins)."""
+    """Grant a service workflow the one service app job it may start (admins)."""
     resp = api_put(f"/api/workflows/{artifact_id}/job-grant", json={"app": app, "job": job})
     if resp.status_code != 200:
         _fail(resp)
@@ -199,7 +199,7 @@ def workflow_grant_job(
 
 @workflow_app.command("revoke-job", rich_help_panel="Admin")
 def workflow_revoke_job(artifact_id: str = _WORKFLOW):
-    """Revoke an instance workflow's job grant (admins).
+    """Revoke a service workflow's job grant (admins).
 
     New runs can no longer start the job.
     """

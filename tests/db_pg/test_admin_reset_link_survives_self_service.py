@@ -29,7 +29,7 @@ def test_anonymous_reset_request_leaves_the_admin_link_valid_and_either_link_ret
 
     sent: list[str] = []
 
-    def _capture(request, email, token):
+    def _capture(request, email, token, *, reset_by=None):
         sent.append(token)
         return False
 

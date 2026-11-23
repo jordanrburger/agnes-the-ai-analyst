@@ -45,6 +45,10 @@ EXCLUDED_FROM_SWEEP = {
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
+    "session_sensitivity_http_gzip": (
+        "gates no page or route, only how the rating job encodes its request to an HTTP provider; covered by "
+        "tests/session_sensitivity/test_http_provider.py and tests/session_analysis/test_sensitivity.py"
+    ),
     "copilot_conversations": "changes live Copilot admissions and requires all durable-turn, early-admission, agent-job and cancellation prerequisites; covered by isolated engine-selection and live conversation acceptance",
     "confluence_import": "its surfaces are routes on the pages of one existing artifact, and the shared instance seeds none",
     "mcp_refresh_reuse_ends_grant": "gates no page or route, only what the MCP token endpoint does with a reused refresh token; covered by tests/db_pg/test_mcp_oauth_refresh_reuse_pg.py",
@@ -69,6 +73,7 @@ EXCLUDED_FROM_SWEEP = {
     "sso_group_sync": "an auth surface, not toggled on a shared instance",
     "google_group_source": "an auth surface, not toggled on a shared instance",
     "okta_groups_upfront": "needs a live Okta tenant; covered by the Okta group source tests",
+    "connect_page": "turning it on reroutes the shared instance's first sign-in landing and the Help menu for every persona the sweep drives",
     "sharepoint_scope_load": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "sharepoint_site_registration": "its surfaces act on a SharePoint connection, and the shared instance has none",
     "session_analysis": "turning it on starts a paid LLM backfill over all conversation history",
@@ -444,8 +449,6 @@ SWEEP: dict[str, SweptFlag] = {
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
-    "data_app_in_agnes_view": SweptFlag(("features", "data_app_in_agnes_view")),
-    "app_nav_pins": SweptFlag(("features", "app_nav_pins")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),

@@ -378,6 +378,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_nearby",
         "artifact_page_get",
         "artifact_page_links",
         "artifact_page_list",
@@ -1038,6 +1039,7 @@ _POSTING_TOOLS = frozenset(
         "capability_propose",
         "agent_secret_offer",
         "hand_off_to_agent",
+        "report_cant_answer",
     )
 )
 

@@ -1057,6 +1057,7 @@ class ArtifactSearchSection(Base):
     model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     index_stamp: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    template: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

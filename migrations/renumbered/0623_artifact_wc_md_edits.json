@@ -11,7 +11,8 @@
     "0630_corpus_files_name_trgm",
     "0631_data_app_agent_access",
     "0632_nav_pins",
-    "0633_data_app_agent_list"
+    "0633_data_app_agent_list",
+    "0634_artifact_section_templates"
   ],
-  "stamp": "0635_artifact_wc_md_edits"
+  "stamp": "0636_artifact_wc_md_edits"
 }

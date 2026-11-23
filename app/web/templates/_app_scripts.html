@@ -41,6 +41,7 @@
          treated as ON by the readers, so the switch can only ever be an
          explicit `false`. #}
       window._agOnboardingEnabled = {{ onboarding_enabled() | tojson }};
+      window._agConnectPage = {{ connect_page_enabled() | tojson }};
       {# The instance's short brand, read by tour.js's `brandShort()` for the
          popover header and the final step's "Take {brand} to my tools"
          (#2596). Stamped HERE for both reasons the switch above is: this

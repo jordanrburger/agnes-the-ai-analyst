@@ -15,7 +15,7 @@ JOB_PARAMS_INVALID = "job_params_invalid"
 
 
 REFUSAL_MESSAGES = {
-    NOT_INSTANCE_WORKFLOW: "only an instance workflow starts a job of an app",
+    NOT_INSTANCE_WORKFLOW: "only a service workflow starts a job of an app",
     JOB_NOT_GRANTED: "this workflow is not granted the job its step starts; an admin grants it with "
     "agnes workflow grant-job",
     JOB_HAS_SCHEDULE: "the job still starts on its own schedule; set it to manual in the app's jobs.json and "
@@ -168,6 +168,6 @@ def _require_instance_admin(actor: Any, artifact_id: str) -> None:
     if workflow is None:
         raise WorkflowError("no such workflow")
     if not exposure.is_instance_workflow(workflow):
-        raise GrantRefused("only an instance workflow is granted a job")
+        raise GrantRefused("only a service workflow is granted a job")
     if not exposure.is_instance_admin(actor):
-        raise NotEligible("only an admin operates an instance workflow")
+        raise NotEligible("only an admin operates a service workflow")

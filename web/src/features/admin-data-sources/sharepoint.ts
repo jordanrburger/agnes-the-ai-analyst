@@ -2,7 +2,7 @@ import { ApiError } from '../../api/errors'
 import { formatAbsolute } from '../../patterns/timeFormat'
 import { readBootstrap } from '../../bootstrap'
 import type { TreeNode, TreePick } from '../../patterns/TreePicker'
-import { ConnectionSaveError } from './snowflake'
+import { ConnectionSaveError, configOf } from './snowflake'
 import type {
   SourceConnection,
   SpScope,
@@ -82,8 +82,8 @@ export function pemCheck(pem: string): { ok: boolean; text: string } | null {
 }
 
 export function checkSpForm(form: SpForm): string | null {
-  if (!form.tenantId.trim() || !form.clientId.trim())
-    return 'Tenant ID and Client ID are both required.'
+  const identity = checkSpIdentity(form)
+  if (identity) return identity
   if (form.credential === 'upload') {
     const check = pemCheck(form.pem)
     if (!check) return 'Paste or upload the certificate and its private key.'
@@ -144,12 +144,65 @@ export async function storeSpCredential(
   }
 }
 
+export const hasSpIdentity = (row: SourceConnection | undefined): boolean => {
+  const config = configOf(row)
+  return Boolean(String(config.tenant_id ?? '').trim() && String(config.client_id ?? '').trim())
+}
+
+export function checkSpIdentity(form: Pick<SpForm, 'tenantId' | 'clientId'>): string | null {
+  return form.tenantId.trim() && form.clientId.trim()
+    ? null
+    : 'Tenant ID and Client ID are both required.'
+}
+
+export async function completeSpIdentity(
+  client: {
+    connections: (source_type: string) => Promise<SourceConnection[]>
+    updateConnection: (
+      id: string,
+      body: { config: Record<string, unknown> },
+    ) => Promise<SourceConnection>
+  },
+  id: string,
+  form: Pick<SpForm, 'tenantId' | 'clientId'>,
+): Promise<void> {
+  try {
+    const row = (await client.connections('sharepoint')).find((c) => c.id === id)
+    if (!row) throw new Error('That connection no longer exists')
+    const tenantId = form.tenantId.trim()
+    const clientId = form.clientId.trim()
+    if (hasSpIdentity(row)) {
+      const saved = configOf(row)
+      if (
+        String(saved.tenant_id).trim() === tenantId &&
+        String(saved.client_id).trim() === clientId
+      )
+        return
+      throw new Error('Another admin already saved different IDs for this connection')
+    }
+    await client.updateConnection(id, {
+      config: {
+        ...configOf(row),
+        tenant_id: tenantId,
+        client_id: clientId,
+      },
+    })
+  } catch (error) {
+    throw new ConnectionSaveError(
+      `Could not save the tenant and client ID: ${detailOf(error)}. Try again, or close the panel and open it again.`,
+    )
+  }
+}
+
 export function treeErrorText(error: unknown): string {
   const detail =
     error instanceof ApiError ? (error.detail as Record<string, unknown> | undefined) : undefined
   const code = typeof detail?.error === 'string' ? detail.error : null
   const message = typeof detail?.message === 'string' ? detail.message : detailOf(error)
-  if (code === 'sharepoint_cert_unresolved') return `No certificate configured yet — ${message}`
+  if (code === 'sharepoint_cert_unresolved')
+    return /missing required field/.test(message)
+      ? message
+      : `No certificate configured yet — ${message}`
   if (code === 'sharepoint_site_not_granted') return message
   if (code === 'sharepoint_graph_error') return `SharePoint did not answer: ${message}`
   if (code === 'sharepoint_discovery_forbidden')

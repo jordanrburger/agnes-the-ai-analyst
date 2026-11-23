@@ -64,7 +64,9 @@ export function SettingsTab({
           canGrant={mayOperate(show, role, 'grant_job')}
         />
       ) : null}
-      <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      {show.instance ? null : (
+        <ConsentsSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
+      )}
       <DeputiesSection api={api} show={show} viewer={viewer} isOwner={isOwner} />
       {isOwner && <WebhookTriggerSection api={api} show={show} />}
       {isOwner && <EventWebhookSection api={api} show={show} />}
