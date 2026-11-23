@@ -119,6 +119,7 @@ import {
   unavailableToolCount,
   type PickerAgent,
   type SessionFile,
+  type SessionRow,
 } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { addSubject, runAddCommand } from './addCommand'
@@ -887,9 +888,17 @@ export const ChatPage = ({
     selection: composerContext.selection,
     setSelection: composerContext.setSelection,
   })
+  const createdSubject = useQuery<SessionRow['subject'] | undefined>({
+    queryKey: ['chat', 'created-subject', chatId],
+    queryFn: () => undefined,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  })
   const discuss = useDiscussSubject({
     chatId,
     row,
+    createdSubject: createdSubject.data,
     readerOrigin,
     dock,
     sidePane,
