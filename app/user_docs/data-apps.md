@@ -27,8 +27,8 @@ A good description is how people and agents find an app: search in
 [Artifacts](/apps), or ask your agent, which searches names and
 descriptions. Apps live in [Artifacts](/apps) next to your pages:
 choose **Filter → Kind → App** to see only apps, the ones you own and the ones
-shared with you. **Filter → Hosting** separates **Hosted** apps, which {{ brand }} runs,
-from **Linked** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
+shared with you. **Filter → Where it runs** separates apps **In {{ brand }}**, which {{ brand }} runs,
+from **External** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
 can replace it with a cover image under **Cover image** on the app's page.
 Clicking a running app opens it in a new tab. An app that isn't published yet,
 has failed or is stopped opens its detail page instead, and the row's **⋯**

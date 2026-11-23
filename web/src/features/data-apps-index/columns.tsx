@@ -3,6 +3,7 @@ import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
 import { appState } from '../data-app-detail/present'
 import type { DataAppRow } from './types'
+import { hostingWord, LINKED } from './state'
 import { StatusMark } from '../../patterns/StatusMark'
 
 export function stateBadge(row: DataAppRow) {
@@ -41,5 +42,5 @@ export function plainDescription(source: string | null | undefined): string {
 }
 
 export function stateLabel(row: DataAppRow): string {
-  return row.kind === 'linked' ? 'Linked' : appState(row).label
+  return row.kind === 'linked' ? hostingWord(LINKED) : appState(row).label
 }

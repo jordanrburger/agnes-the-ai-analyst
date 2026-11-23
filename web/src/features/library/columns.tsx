@@ -17,7 +17,6 @@ import {
   SHARING_PENDING,
   SIGN_IN_WORDS,
   SignInStatus,
-  STATUS_WORDS,
   StatusMark,
   type CardContext,
   type Column,
@@ -224,11 +223,7 @@ const isConnected = (entry: Entry) => entry.connection?.state === 'connected'
 
 const statusText = (entry: Entry) =>
   entry.page.status_label ||
-  (isConnected(entry)
-    ? signInState(entry) === 'connected'
-      ? SIGN_IN_WORDS.connected
-      : STATUS_WORDS.ready
-    : '')
+  (isConnected(entry) ? SIGN_IN_WORDS.connected : '')
 
 function facts(
   entry: Entry,
