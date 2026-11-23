@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import stat
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -184,9 +185,19 @@ def _texting_style_stale(workspace: Path) -> bool:
     return stamped != _texting_style_state()
 
 
+def _write_stamp(workspace: Path, name: str, value: str) -> None:
+    folder = workspace / ".claude"
+    if folder.is_symlink():
+        raise OSError(f"{folder} is a symlink")
+    fd, staged = tempfile.mkstemp(dir=folder, prefix=f".{name}.")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(value)
+    os.replace(staged, folder / name)
+
+
 def _stamp_texting_style(workspace: Path, state: str) -> None:
     try:
-        (workspace / ".claude" / "texting-style").write_text(state, encoding="utf-8")
+        _write_stamp(workspace, "texting-style", state)
     except OSError:
         logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
 
@@ -215,7 +226,7 @@ def _prompt_switches_stale(workspace: Path) -> bool:
 def _stamp_prompt_switches(workspace: Path, states: dict[str, str]) -> None:
     for name, stamp in PROMPT_SWITCH_STAMPS.items():
         try:
-            (workspace / ".claude" / stamp).write_text(states[name], encoding="utf-8")
+            _write_stamp(workspace, stamp, states[name])
         except OSError:
             logger.warning("workdir: could not stamp %s in %s", name, workspace, exc_info=True)
 
