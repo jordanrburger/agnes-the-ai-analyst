@@ -40,8 +40,6 @@ PER_INSTANCE_PATHS = (
     "product_events.instance_slug",
     "instance.privacy_policy_url",
     "instance.slug",
-    "ops_export.instance_slug",
-    "server.public_url",
     "instance.favicon",
 )
 PER_INSTANCE_PATTERN = re.compile(r"^ai\.providers\.[^.\[]+\.base_url$")
@@ -232,7 +230,7 @@ def _excluded(path: str, unknown: Sequence[str]) -> bool:
 
 def differing_keys(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     unknown = sorted(set(_unknown(a)) | set(_unknown(b)))
-    skipped = sorted(set(unknown) | set(_retired(a)) | set(_retired(b)))
+    skipped = sorted(set(unknown) | set(_retired(a)))
     differing: list[str] = []
     for key in sorted(
         (set(a) | set(b))
@@ -314,17 +312,17 @@ def main(
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["compare"]:
         parser = argparse.ArgumentParser(prog="fingerprint.py compare")
-        parser.add_argument("a", type=Path)
-        parser.add_argument("b", type=Path)
+        parser.add_argument("candidate", type=Path)
+        parser.add_argument("baseline", type=Path)
         parsed = parser.parse_args(arguments[1:])
-        return compare(parsed.a, parsed.b)
+        return compare(parsed.candidate, parsed.baseline)
     parser = argparse.ArgumentParser(
         description=(
             "Write a fingerprint of an Agnes instance (version, whether the regression profile is in sync, a hash "
             f"of the overlay sections the profile touches, chat provider, engine). Reads {ap.ENV_URL} and "
-            f"{ap.ENV_TOKEN} from the environment. 'fingerprint.py compare A B' exits 0 when two fingerprints "
-            "agree and 1 when they differ; build tag, version and keys unknown on or retired by either release "
-            "are ignored."
+            f"{ap.ENV_TOKEN} from the environment. 'fingerprint.py compare CANDIDATE BASELINE' exits 0 when two "
+            "fingerprints agree and 1 when they differ; build tag, version, per-instance values, profile keys "
+            "unknown on either release and keys the candidate retired are ignored."
         )
     )
     parser.add_argument("--out", type=Path, required=True)

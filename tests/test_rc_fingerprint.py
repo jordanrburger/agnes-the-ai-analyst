@@ -149,6 +149,8 @@ def test_compare_skips_the_instance_slug_and_keys_the_candidate_retired(tmp_path
     drifted = capture("drift", "qa-baseline", {"bootstrap_marketplace": True, "max_session_tokens": 5})
     assert fp.main(["compare", str(candidate), str(drifted)]) == fp.EXIT_DIFFERENT
     assert capsys.readouterr().out.strip() == "differs: config.chat.max_session_tokens"
+    retired_on_baseline = capture("old", "qa-baseline", {}, retired=("chat.bootstrap_marketplace",))
+    assert fp.main(["compare", str(baseline), str(retired_on_baseline)]) == fp.EXIT_DIFFERENT
 
 
 def test_compare_sees_a_pinned_switch_that_differs_and_skips_defaults_and_unknown_ones(tmp_path, capsys):
