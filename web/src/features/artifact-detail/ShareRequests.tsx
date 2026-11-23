@@ -9,6 +9,7 @@ import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
+import { approveRefusal, requestNote } from './requestOutcome'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -234,7 +235,7 @@ export function ShareRequests({
                   <Timestamp value={request.created_at} />
                 </>
               }
-              note={request.message || undefined}
+              note={requestNote(request)}
               action={
                 <div className="tw:flex tw:items-center tw:gap-1">
                   {quickShare && (
@@ -263,6 +264,7 @@ export function ShareRequests({
                     variant="secondary"
                     size="small"
                     aria-label={`Approve ${name}'s request`}
+                    disabledReason={approveRefusal(request)}
                     onClick={() => answer(request, 'approve')}
                   >
                     Approve

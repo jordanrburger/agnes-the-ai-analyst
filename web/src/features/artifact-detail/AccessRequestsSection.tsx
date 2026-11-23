@@ -6,6 +6,7 @@ import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
 import { humanError } from '../../api/errorMessages'
+import { approveRefusal, requestNote } from './requestOutcome'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -65,7 +66,7 @@ export function AccessRequestsSection({
                 <Timestamp value={request.created_at} />
               </>
             }
-            note={request.message || undefined}
+            note={requestNote(request)}
             action={
               <div className="tw:flex tw:items-center tw:gap-2">
                 {quickShare && (
@@ -89,7 +90,9 @@ export function AccessRequestsSection({
                   size="small"
                   disabled={decide.isPending}
                   disabledReason={
-                    decide.isPending ? 'Wait until the last answer is saved.' : undefined
+                    decide.isPending
+                      ? 'Wait until the last answer is saved.'
+                      : approveRefusal(request)
                   }
                   onClick={() =>
                     decide.mutate({ id: request.id, name, decision: 'approve', level })

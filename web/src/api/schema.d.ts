@@ -49465,7 +49465,7 @@ export interface components {
                 [key: string]: string;
             } | null;
             remove_group_ids?: string[] | null;
-            skip_uncovered: boolean;
+            skip_uncovered?: boolean | null;
             users?: components["schemas"]["ShareUser"][] | null;
         };
         SetUpdate: {
@@ -49651,6 +49651,7 @@ export interface components {
             people?: components["schemas"]["SharePersonOutcome"][];
             refused?: ("audience_exceeded" | "unknown_user") | null;
             share_generation: number;
+            shared_data: boolean;
         };
         ShareOutcomeUser: {
             email: string;

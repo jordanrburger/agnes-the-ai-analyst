@@ -1,0 +1,133 @@
+import type { components } from '../../api/schema'
+import { pluralize } from '../../patterns/pluralize'
+import {
+  desiredGroupIds,
+  groupEndsBody,
+  groupsDirty,
+  joinNames,
+  LEVELS,
+  peopleBody,
+  type Model,
+} from './model'
+
+export type ShareOutcome = components['schemas']['ShareOutcomeResponse']
+export type PersonOutcome = components['schemas']['SharePersonOutcome']
+export type DataBlocker = components['schemas']['ShareDataBlocker']
+
+export const MAX_CHECKED_PEOPLE = 200
+export const CHECKING = 'Checking live data access…'
+export const APPROVAL_STEP =
+  "Ask an admin to add them to a group the live data's service account may serve."
+
+export interface OutcomeLine {
+  text: string
+  attention: boolean
+}
+
+export interface LeftOut {
+  key: string
+  name: string
+  role: string | null
+}
+
+function roleName(level: string | null | undefined): string {
+  return LEVELS.find(([value]) => value === level)?.[1] ?? 'Reader'
+}
+
+export function outcomeLine(outcome: PersonOutcome, isNew: boolean): OutcomeLine | null {
+  switch (outcome.data) {
+    case 'will_see_data':
+      return isNew ? { text: 'Will see the data', attention: false } : null
+    case 'needs_data_approval':
+      return {
+        text:
+          outcome.disposition === 'skip' && outcome.effective_level
+            ? `Needs data approval · stays ${roleName(outcome.effective_level)}`
+            : 'Needs data approval',
+        attention: true,
+      }
+    case 'not_possible':
+      return { text: 'Cannot be added: no active account with this email', attention: true }
+    case 'blocked':
+      return outcome.reason === 'access_ended' || !isNew
+        ? null
+        : { text: 'Data is blocked for everyone', attention: true }
+    default:
+      return null
+  }
+}
+
+function blockerName(blocker: DataBlocker): string {
+  if (blocker.kind === 'everyone') return 'Everyone'
+  if (blocker.kind === 'public_link') return 'the public link'
+  if (blocker.kind === 'owner') return 'the owner'
+  return blocker.name || (blocker.kind === 'group' ? 'a group' : 'a person with access')
+}
+
+export function blockersText(blockers: readonly DataBlocker[]): string | null {
+  if (blockers.length === 0) return null
+  if (blockers.some((b) => b.kind === 'account'))
+    return 'Nobody can see the live data now: the service account that fetches it is not available. Ask an admin to check it.'
+  const names = [...new Set(blockers.map(blockerName))]
+  const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names
+  return `The live data is blocked for everyone, because its service account may not serve ${joinNames(shown)}. Remove that access, or ask an admin to let the account serve it.`
+}
+
+export function checkBody(m: Model): {
+  users?: { email: string; level: string; ends_at?: string | null }[]
+  group_ids?: string[]
+  levels?: Record<string, string>
+  group_ends_at?: Record<string, string | null>
+} | null {
+  const { users, ...rest } = shareBody(m, false)
+  if (!users) return rest
+  return users.length > MAX_CHECKED_PEOPLE ? null : { users, ...rest }
+}
+
+export function shareBody(m: Model, groupsAlways = true) {
+  const ids = desiredGroupIds(m)
+  const users = m.editPeople ? peopleBody(m) : null
+  const groupEnds = groupEndsBody(m)
+  const sendGroups = groupsDirty(m) || (groupsAlways && !users)
+  const levels =
+    m.levelOptions.length > 0
+      ? Object.fromEntries(
+          ids
+            .filter((g) => (m.levels[g] || 'read') !== 'read')
+            .map((g) => [g, m.levels[g] ?? 'read']),
+        )
+      : undefined
+  return {
+    ...(sendGroups ? { group_ids: ids } : {}),
+    ...(sendGroups && levels ? { levels } : {}),
+    ...(users ? { users } : {}),
+    ...(groupEnds ? { group_ends_at: groupEnds } : {}),
+  }
+}
+
+export function skippedCount(outcome: ShareOutcome | undefined): number {
+  return (outcome?.people ?? []).filter((p) => p.disposition === 'skip' && p.user_id).length
+}
+
+export function leftOutOf(
+  outcomes: readonly PersonOutcome[] | null | undefined,
+  nameOf: (userId: string) => string,
+): LeftOut[] {
+  return (outcomes ?? [])
+    .filter((o) => o.disposition === 'skip')
+    .map((o) => ({
+      key: o.user_id ?? o.email ?? '',
+      name: o.user_id ? nameOf(o.user_id) : (o.email ?? 'A person'),
+      role: o.effective_level ? roleName(o.effective_level) : null,
+    }))
+}
+
+export function partialToast(left: readonly LeftOut[], saved: boolean): string {
+  const added = left.filter((p) => p.role === null).length
+  const kept = left.length - added
+  const parts = [
+    ...(added ? [`${pluralize(added, 'person was', 'people were')} not added`] : []),
+    ...(kept ? [`${pluralize(kept, 'person keeps', 'people keep')} the access they had`] : []),
+  ]
+  return `${saved ? 'Access saved in part' : 'Nothing was saved'}: ${joinNames(parts)}.`
+}

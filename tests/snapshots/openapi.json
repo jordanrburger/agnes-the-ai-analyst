@@ -145662,10 +145662,16 @@
             "title": "Remove Group Ids"
           },
           "skip_uncovered": {
-            "default": false,
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Artifacts only: leave out the changes that would give more access to a person the live-data account may not serve, save everything else and list them in outcomes and not_added. Such a person keeps the stored role and end. A group, everyone or an unknown email still refuses the whole request. Omitted: one such person refuses the whole request with 409 audience_exceeded.",
-            "title": "Skip Uncovered",
-            "type": "boolean"
+            "title": "Skip Uncovered"
           },
           "users": {
             "anyOf": [
@@ -146932,10 +146938,16 @@
             "description": "The share_generation this answer was computed from.",
             "title": "Share Generation",
             "type": "integer"
+          },
+          "shared_data": {
+            "description": "Whether the live data comes from a service account (data mode shared).",
+            "title": "Shared Data",
+            "type": "boolean"
           }
         },
         "required": [
-          "share_generation"
+          "share_generation",
+          "shared_data"
         ],
         "title": "ShareOutcomeResponse",
         "type": "object"

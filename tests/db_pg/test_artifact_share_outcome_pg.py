@@ -43,6 +43,17 @@ def world(state_backend, seeded_app_both, monkeypatch):
         "app.api.sharing.notify_new_grantees",
         lambda artifact, diff, *, sharer: told.append([*diff.added, *diff.raised]),
     )
+    events: list[str] = []
+    from app.api import sharing
+
+    for name in ("record_share_events", "follow_recipients"):
+        real = getattr(sharing, name)
+
+        def spied(conn, artifact_id, diff, actor, real=real):
+            events.extend(uid for uid, _level in [*diff.added, *diff.raised])
+            return real(conn, artifact_id, diff, actor)
+
+        monkeypatch.setattr(sharing, name, spied)
     for uid in (BOB, CAROL, DAVE):
         users_repo().create(id=uid, email=_email(uid), name=uid.title())
     allowed = user_groups_repo().create(name="allowed-team")["id"]
@@ -75,6 +86,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
         allowed=allowed,
         other=other,
         told=told,
+        events=events,
         url=f"/api/sharing/artifact/{artifact['id']}",
     )
 
@@ -119,18 +131,6 @@ def _store(world, grants: dict[str, str], ends: dict[str, datetime] | None = Non
         artifact_access_ends_repo().set(world.id, "user", uid, moment, set_by="analyst1")
 
 
-def _share_targets(world) -> list[str]:
-    from src.repositories import artifacts_repo
-
-    with artifacts_repo().engine.connect() as conn:
-        return list(
-            conn.execute(
-                sa.text("SELECT target_user_id FROM artifact_events WHERE artifact_id = :a AND kind = 'share'"),
-                {"a": world.id},
-            ).scalars()
-        )
-
-
 def _audits(world, action: str) -> list[dict]:
     from src.repositories import artifacts_repo
 
@@ -167,7 +167,7 @@ def test_a_mixed_save_adds_the_covered_person_and_lists_the_other(world):
     assert (outcomes[CAROL]["reason"], outcomes[CAROL]["effective_level"]) == ("not_covered", None)
     assert saved["outcomes"] == preview.json()["people"]
 
-    assert _share_targets(world) == [BOB]
+    assert world.events == [BOB, BOB]
     assert world.told == [[(BOB, "contribute")]]
     row = _audits(world, "artifact.share.update")[-1]
     assert row["user_ids"] == [BOB]
@@ -265,7 +265,7 @@ def test_all_skipped_writes_nothing_and_tells_nobody(world, monkeypatch):
     assert r.json()["not_added"] == [CAROL]
     assert _levels(world) == {BOB: "read"}
     assert _generation(world) == before == r.json()["share_generation"]
-    assert _share_targets(world) == [] and world.told == [] and emitted == []
+    assert world.events == [] and world.told == [] and emitted == []
     assert _audits(world, "artifact.share.update")[-1]["skipped"] == [{"user_id": CAROL, "reason": "not_covered"}]
 
 
@@ -334,7 +334,7 @@ def test_the_check_writes_nothing_and_audits_counts_only(world):
     r = _check(world, users=_people((CAROL, "manage", {}), (BOB, "read", {})))
     assert r.status_code == 200, r.text
     assert _levels(world) == {CAROL: "read"} and _generation(world) == before
-    assert _share_targets(world) == [] and world.told == []
+    assert world.events == [] and world.told == []
     assert _audits(world, "artifact.share.outcome_check") == [{"people": 2, "skipped": 1, "blockers": 1}]
     assert world.allowed not in r.text and "allowed-team" not in r.text
 

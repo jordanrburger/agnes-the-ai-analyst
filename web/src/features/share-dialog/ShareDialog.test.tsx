@@ -34,6 +34,9 @@ let seenResponse: () => Response
 let shareResponse: () => Response
 let groupsResponse: () => Response
 let anaLevel: string
+let generation: number
+let outcomeResponse: (body: unknown) => Response
+let savedUsers: unknown[]
 
 beforeEach(() => {
   calls = []
@@ -46,6 +49,9 @@ beforeEach(() => {
   shareResponse = () => json({ resource_type: 'agent', resource_id: 'a3', group_ids: ['g_fin'] })
   groupsResponse = () => json(GROUPS)
   anaLevel = 'contribute'
+  generation = 1
+  savedUsers = [{ user_id: 'u1', email: 'ann@example.test', name: 'Ann', level: 'read' }]
+  outcomeResponse = () => json({ detail: 'not stubbed' }, 404)
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
@@ -55,8 +61,11 @@ beforeEach(() => {
         resource_type: 'artifact',
         resource_id: 'a3',
         group_ids: sharedWith,
-        users: [{ user_id: 'u1', email: 'ann@example.test', name: 'Ann', level: 'read' }],
+        users: savedUsers,
+        share_generation: generation,
       })
+    if (req.method === 'POST' && pathname === '/api/sharing/artifact/a3/outcome')
+      return outcomeResponse(await req.json())
     if (req.method === 'GET' && pathname === '/api/artifacts/people')
       return json({ data: [{ user_id: 'u2', email: 'bo@example.test', name: 'Bo' }] })
     if (req.method === 'PUT' && pathname === '/api/sharing/artifact/a3') {
@@ -173,6 +182,122 @@ function mountArtifact(
   )
 }
 
+function person(uid: string, disposition: string, data: string, level: string | null) {
+  return {
+    user_id: uid,
+    email: `${uid}@example.test`,
+    disposition,
+    data,
+    reason: null,
+    effective_level: level,
+  }
+}
+
+function answer(people: unknown[], blockers: unknown[] = []) {
+  return json({ share_generation: generation, shared_data: true, refused: null, people, blockers })
+}
+
+async function pickBo(dialog: ReturnType<typeof within>) {
+  await userEvent.type(
+    await dialog.findByRole('combobox', { name: 'Add people or groups' }),
+    'bo@example.test',
+  )
+  await userEvent.click(await screen.findByRole('option', { name: /Bo/ }))
+}
+
+describe('who will see the live data', () => {
+  it('says it beside a picked person, saves the rest and keeps the person left out listed', async () => {
+    outcomeResponse = (body) =>
+      answer(
+        (body as { users?: unknown[] }).users
+          ? [
+              person('u1', 'unchanged', 'will_see_data', 'read'),
+              person('u2', 'skip', 'needs_data_approval', null),
+            ]
+          : [person('u1', 'unchanged', 'will_see_data', 'read')],
+      )
+    shareResponse = () =>
+      json({
+        resource_type: 'artifact',
+        resource_id: 'a3',
+        group_ids: [],
+        users: savedUsers,
+        share_generation: 1,
+        outcomes: [person('u2', 'skip', 'needs_data_approval', null)],
+        not_added: ['u2'],
+      })
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await pickBo(dialog)
+    expect(await dialog.findByText('Needs data approval')).toBeVisible()
+    expect(dialog.queryByText('Will see the data')).toBeNull()
+    expect(
+      dialog.getByText(/1 person will be left out until they have data approval/),
+    ).toBeVisible()
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(await dialog.findByText('Bo was not added, needs data approval')).toBeVisible()
+    expect(dialog.getByText(/Ask an admin to add them to a group/)).toBeVisible()
+    expect(calls[0]?.body).toMatchObject({ skip_uncovered: true, expected_share_generation: 1 })
+  })
+
+  it('names what blocks the data for everyone once, above the list', async () => {
+    outcomeResponse = () =>
+      answer(
+        [person('u1', 'unchanged', 'blocked', 'read')],
+        [
+          { kind: 'group', id: 'g_ops', name: 'Operations' },
+          { kind: 'public_link', id: null, name: null },
+        ],
+      )
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(
+      await dialog.findByText(
+        /blocked for everyone, .* may not serve Operations and the public link/,
+      ),
+    ).toBeVisible()
+  })
+
+  it.each(['someone else saved first', 'the answer was lost'])(
+    'reloads and keeps the unsaved changes when %s',
+    async (why) => {
+      const saved = [...savedUsers]
+      shareResponse = () => {
+        generation = 5
+        savedUsers = [
+          ...saved,
+          { user_id: 'u9', email: 'cy@example.test', name: 'Cy', level: 'manage' },
+        ]
+        if (why === 'the answer was lost') throw new TypeError('network')
+        return json({ detail: 'share_changed_since' }, 409)
+      }
+      mountArtifact()
+      await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+      const dialog = within(await screen.findByRole('dialog'))
+      await pickBo(dialog)
+      await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+      expect(await dialog.findByText('Cy')).toBeVisible()
+      expect(dialog.getByText('Bo')).toBeVisible()
+      expect(await dialog.findByRole('alert')).toHaveTextContent(/Check it and save again/)
+      expect(calls).toHaveLength(1)
+      shareResponse = () =>
+        json({ resource_type: 'artifact', resource_id: 'a3', users: savedUsers })
+      await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(calls).toHaveLength(2))
+      expect(calls[1]?.body).toMatchObject({
+        expected_share_generation: 5,
+        users: [
+          { email: 'ann@example.test' },
+          { email: 'bo@example.test' },
+          { email: 'cy@example.test' },
+        ],
+      })
+    },
+  )
+})
+
 describe('artifact sharing panels', () => {
   it('saves people, groups and link access with the one Save', async () => {
     shareResponse = () =>
@@ -192,6 +317,8 @@ describe('artifact sharing panels', () => {
       confirm_broad_share: false,
       levels: {},
       users: [],
+      skip_uncovered: true,
+      expected_share_generation: 1,
     })
     await waitFor(() => expect(settingsCalls).toEqual([{ instance_audience: 'everyone' }]))
   })
@@ -688,6 +815,7 @@ describe('ShareDialog on an artifact that edits its own people', () => {
         path: '/api/sharing/artifact/x1',
         body: {
           confirm_broad_share: false,
+          skip_uncovered: true,
           users: [
             { email: 'ana@x.io', level: 'contribute' },
             { email: 'bo@x.io', level: 'contribute' },

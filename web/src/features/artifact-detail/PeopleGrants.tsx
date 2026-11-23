@@ -8,6 +8,7 @@ import {
   StateView,
   matchesAllTerms,
 } from '../../patterns'
+import type { OutcomeLine } from '../share-dialog/outcome'
 import type { PeopleEditor, ShareOwnership } from '../share-dialog/ShareDialog'
 import { ROLE_ITEMS } from './access'
 import { AccessEndField, endedAccess } from './AccessEndField'
@@ -18,12 +19,20 @@ export interface PeopleRowsProps {
   onDating: (key: string | null) => void
   isNew: (personId: string) => boolean
   ownership?: ShareOwnership
+  outcome?: (personId: string) => OutcomeLine | null
 }
 
 const key = (personId: string) => `person:${personId}`
 const MAKE_OWNER = 'make-owner'
 
-export function PeopleRows({ editor, dating, onDating, isNew, ownership }: PeopleRowsProps) {
+export function PeopleRows({
+  editor,
+  dating,
+  onDating,
+  isNew,
+  ownership,
+  outcome,
+}: PeopleRowsProps) {
   if (editor.people.length === 0) return null
   return (
     <LongList
@@ -39,6 +48,7 @@ export function PeopleRows({ editor, dating, onDating, isNew, ownership }: Peopl
           visible.map((person) => {
             const ended = endedAccess(person.endsAt)
             const showEnd = Boolean(person.endsAt) || dating === key(person.id)
+            const line = outcome?.(person.id) ?? null
             const offered = ownership?.offeredTo === person.id
             const roleItems =
               ownership?.onMakeOwner && !offered
@@ -76,6 +86,14 @@ export function PeopleRows({ editor, dating, onDating, isNew, ownership }: Peopl
                       title={person.email}
                     >
                       {person.email}
+                    </span>
+                  )}
+                  {line && (
+                    <span
+                      className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
+                      style={line.attention ? { color: 'var(--ds-accent-warn-ink)' } : undefined}
+                    >
+                      {line.text}
                     </span>
                   )}
                   {offered && ownership && (

@@ -490,6 +490,7 @@ class ShareDataBlocker(BaseModel):
 
 class ShareOutcomeResponse(BaseModel):
     share_generation: int = Field(description="The share_generation this answer was computed from.")
+    shared_data: bool = Field(description="Whether the live data comes from a service account (data mode shared).")
     refused: Literal["audience_exceeded", "unknown_user"] | None = Field(
         default=None,
         description="Why the save would be refused as a whole even with skip_uncovered; null when it would not.",
@@ -614,8 +615,8 @@ class SetSharesRequest(BaseModel):
             "(422 conflicting_group). Ignored for every other resource type."
         ),
     )
-    skip_uncovered: bool = Field(
-        default=False,
+    skip_uncovered: bool | None = Field(
+        default=None,
         description=(
             "Artifacts only: leave out the changes that would give more access to a person the live-data account "
             "may not serve, save everything else and list them in outcomes and not_added. Such a person keeps the "
@@ -2157,7 +2158,7 @@ def check_artifact_share_outcome(
     if request.levels is not None:
         levels, read_groups = _normalize_artifact_levels(request.levels)
     with without_request_memo():
-        artifact, admin = _locked_artifact(artifact_id, user, is_user_admin(user["id"]))
+        artifact, admin = _locked_artifact(artifact_id, user, True)
         share = _prepare_artifact_share(artifact, request, levels, read_groups, user, admin, allow_unknown=True)
         share.leave_out_uncovered(artifact)
         people, blockers, over = _share_outcomes(artifact, share, user, admin)
@@ -2174,6 +2175,7 @@ def check_artifact_share_outcome(
     )
     return {
         "share_generation": int(artifact.get("share_generation") or 0),
+        "shared_data": artifact.get("data_mode") == "shared",
         "refused": "audience_exceeded" if over else "unknown_user" if unknown else None,
         "people": people,
         "blockers": blockers,
