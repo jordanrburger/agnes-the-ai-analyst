@@ -13,7 +13,12 @@ final class NotificationService: UNNotificationServiceExtension {
     deliver = contentHandler
     original = request.content
     lock.unlock()
-    finish(BadgeDelivery.content(request.content, store: SQLiteBadgeStore.appGroup()))
+    let store = SQLiteBadgeStore.appGroup()
+    let badged = BadgeDelivery.content(request.content, store: store)
+    lock.lock()
+    original = badged
+    lock.unlock()
+    finish(BadgeDelivery.labeled(badged, store: store))
   }
 
   override func serviceExtensionTimeWillExpire() {

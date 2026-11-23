@@ -41,22 +41,25 @@ final class ServerLabelTests: XCTestCase {
     return store
   }
 
-  func testWithTwoAccountsTheSubtitleIsTheInstanceName() {
-    let delivered = BadgeDelivery.content(alert(keyA, instanceName: "Keboola Dev"), store: twoAccounts())
-    XCTAssertEqual(delivered.subtitle, "Keboola Dev")
+  func testWithTwoAccountsTheSubtitleIsTheBindingsHostEvenWhenThePayloadNamesAnother() {
+    let store = twoAccounts()
+    let delivered = BadgeDelivery.labeled(alert(keyA, instanceName: "other.example.com"), store: store)
+    XCTAssertEqual(delivered.subtitle, "agnes.keboola.dev")
     XCTAssertEqual(delivered.title, "Agent answered")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "other.example.com")
   }
 
-  func testWithTwoAccountsAndNoInstanceNameTheSubtitleIsTheHost() {
+  func testTheLabelKeepsTheComputedBadge() {
     let store = twoAccounts()
-    XCTAssertEqual(BadgeDelivery.content(alert(keyA), store: store).subtitle, "agnes.keboola.dev")
-    XCTAssertEqual(BadgeDelivery.content(alert(keyB, instanceName: "  "), store: store).subtitle, "other.example.com")
+    let original = alert(keyA)
+    let badged = BadgeDelivery.content(original, store: store)
+    XCTAssertEqual(BadgeDelivery.labeled(badged, store: store).badge, badged.badge)
   }
 
   func testWithOneAccountTheSubtitleIsUnchanged() {
     let store = makeStore()
     XCTAssertTrue(store.activate(keyA, account: "https://agnes.keboola.dev", seed: nil, reactivate: true))
-    XCTAssertEqual(BadgeDelivery.content(alert(keyA, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyA, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
   }
 
   func testAnUnknownOrTombstonedBindingKeepsTheSubtitle() {
@@ -64,8 +67,8 @@ final class ServerLabelTests: XCTestCase {
     XCTAssertTrue(store.activate(keyC, account: "https://third.example.com", seed: nil, reactivate: true))
     XCTAssertTrue(store.tombstone(keyB, account: "https://other.example.com"))
     let unknown = BadgeKey(registrationID: "dev-x", generation: 1)
-    XCTAssertEqual(BadgeDelivery.content(alert(unknown, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
-    XCTAssertEqual(BadgeDelivery.content(alert(keyB, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
-    XCTAssertEqual(BadgeDelivery.content(alert(keyC), store: store).subtitle, "third.example.com")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(unknown, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyC), store: store).subtitle, "third.example.com")
   }
 }

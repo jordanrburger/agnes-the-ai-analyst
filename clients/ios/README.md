@@ -305,12 +305,12 @@ not apply anything but still sets the badge to the current sum, so a late push
 of a signed-out server cannot put its own `aps.badge` on the icon. Only when
 the store cannot be opened or written, or the extension runs out of time
 (`serviceExtensionTimeWillExpire`), does the original content go through and
-iOS shows that server's `aps.badge`. When the store holds active bindings of
-two or more accounts, the extension also sets the alert's subtitle to the
-server it came from: the payload's top-level `agnes_instance_name` when it is
-non-empty, otherwise the host of the binding's account origin. With one
-account, or for an unknown or tombstoned binding, the subtitle stays as it
-arrived. Foreground alerts are system banners of the same extension-modified
+iOS shows that server's `aps.badge`. After the badge is computed (and handed
+to the expiry fallback), the extension reads the active rows once more; when
+the alert's binding is among them and they span two or more accounts, it sets
+the alert's subtitle to the host of that binding's account origin, taken from
+the store and never from the payload. With one account, or for an unknown or
+tombstoned binding, the subtitle stays as it arrived. Foreground alerts are system banners of the same extension-modified
 content, so they carry the same label. The app activates a binding in the store
 when a push registration succeeds, seeding the count from its latest reading
 of that server (with its `as_of`) and tombstoning the older bindings of the
