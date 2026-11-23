@@ -677,7 +677,7 @@ export function useArtifactViewer(
         let found = false
         for (let page = 0; page < 20 && !found; page++) {
           const mine = await editor.mine(cursor)
-          const copy = mine.data.find((c) => c.artifact_id === id)
+          const copy = mine.data.find((c) => c.artifact_id === id && c.kind !== 'html')
           if (copy) {
             await editor.remove(copy.id, copy.revision)
             if (bootstrap.user.id)

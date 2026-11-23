@@ -178177,6 +178177,16 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "default": "markdown",
+            "description": "markdown: a draft opened in the editor. html: unpublished in-place changes to an HTML artifact, opened in the viewer and discarded with DELETE /api/artifacts/{artifact_id}/working-copy; listed first on the first page.",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "mode": {
             "enum": [
               "document",

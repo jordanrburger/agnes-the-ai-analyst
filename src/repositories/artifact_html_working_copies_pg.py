@@ -47,6 +47,24 @@ class ArtifactHtmlWorkingCopiesPgRepository:
             )
         return dict(row) if row else None
 
+    def list_changed(self, owner_user_id: str, limit: int) -> list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT c.id, c.artifact_id, c.base_version, c.revision, c.kind, c.created_at, c.updated_at "
+                    "FROM artifact_html_working_copies c "
+                    "JOIN artifact_working_copy_revisions cur "
+                    "ON cur.working_copy_id = c.id AND cur.revision = c.revision "
+                    "LEFT JOIN artifact_working_copy_revisions start "
+                    "ON start.working_copy_id = c.id AND start.revision = 0 "
+                    "WHERE c.owner_user_id = :owner "
+                    "AND (start.html_sha256 IS NULL OR start.html_sha256 <> cur.html_sha256) "
+                    "ORDER BY c.updated_at DESC, c.id DESC LIMIT :limit"
+                ),
+                {"owner": owner_user_id, "limit": limit},
+            ).mappings()
+            return [dict(row) for row in rows]
+
     def get_by_id(self, working_copy_id: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
             row = (

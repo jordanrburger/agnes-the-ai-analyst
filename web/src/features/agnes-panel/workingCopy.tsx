@@ -492,11 +492,13 @@ export function AnswerEdits({
       >
         Undo
       </Button>
-      {(refusal ?? (reason === OWN_EDITS ? reason : null)) && (
+      {refusal ? (
         <p className="ask-answer__note" role="alert">
-          {refusal ?? reason}
+          {refusal}
         </p>
-      )}
+      ) : reason === OWN_EDITS || reason === SAME_TEXT ? (
+        <p className="ask-answer__note">{reason}</p>
+      ) : null}
     </div>
   )
 }

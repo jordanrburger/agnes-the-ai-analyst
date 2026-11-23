@@ -63,6 +63,7 @@ class UndoOverlaps(ArtifactError):
 
 _TOKENS = re.compile(r"\w+|\s+|[^\w\s]", re.UNICODE)
 UNDO_MAX_CHARS = 400_000
+HTML_LISTED = 50
 
 
 def _covering(blocks: list[Any], start: int, end: int) -> int | None:
@@ -565,6 +566,44 @@ class HtmlWorkingCopies:
             "parts": current["parts"],
             "html_sha256": _sha(html),
         }
+
+    def changed_for(self, user: Any, user_id: str, limit: int = HTML_LISTED) -> list[dict[str, Any]]:
+        from app.artifacts.access import at_least, effective_level
+
+        if not enabled():
+            return []
+        rows = []
+        for copy in _repo().list_changed(user_id, limit):
+            artifact = self.artifacts.repo.get(copy["artifact_id"])
+            if artifact is None or artifact.get("status") == "trashed":
+                continue
+            if not at_least(effective_level(user, artifact), "manage"):
+                continue
+            rows.append(
+                {
+                    "id": copy["id"],
+                    "kind": "html",
+                    "artifact_id": copy["artifact_id"],
+                    "page_id": None,
+                    "parent_working_copy_id": None,
+                    "planned_page_id": None,
+                    "position": None,
+                    "title": artifact.get("title") or "",
+                    "artifact_title": artifact.get("title"),
+                    "mode": "document",
+                    "revision": copy["revision"],
+                    "base_version": copy["base_version"],
+                    "published_revision": None,
+                    "published_version": None,
+                    "size_bytes": 0,
+                    "pending_pages": 0,
+                    "pending_pages_updated_at": None,
+                    "access_lost": False,
+                    "created_at": copy["created_at"],
+                    "updated_at": copy["updated_at"],
+                }
+            )
+        return rows
 
     def discard(self, *, actor: Any, artifact_id: str) -> dict:
         self._artifact(actor, artifact_id)

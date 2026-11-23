@@ -322,7 +322,18 @@ class WorkingCopies:
                 row = {**row, "artifact_title": None}
             data.append(row)
         next_cursor = encode_cursor(data[-1]) if has_more and data else None
+        if after is None:
+            data = self._html_changes(user, user_id) + data
         return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
+
+    def _html_changes(self, user: Any, user_id: str) -> list[dict]:
+        from src.artifacts.html_working_copies import HtmlWorkingCopies
+
+        try:
+            return HtmlWorkingCopies(self.artifacts).changed_for(user, user_id)
+        except Exception:
+            log.warning("listing HTML unpublished changes for %s failed", user_id, exc_info=True)
+            return []
 
     def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
         return self.readable(user, user_id, working_copy_id, body=True)

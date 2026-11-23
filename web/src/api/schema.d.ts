@@ -54240,6 +54240,7 @@ export interface components {
             base_version?: number | null;
             created_at: string;
             id: string;
+            kind: "markdown" | "html";
             mode: "document" | "slides";
             page_id?: string | null;
             parent_working_copy_id?: string | null;

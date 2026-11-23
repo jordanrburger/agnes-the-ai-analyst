@@ -115,6 +115,10 @@ class WorkingCopyCreated(WorkingCopyOut):
 
 class WorkingCopySummary(BaseModel):
     id: str
+    kind: Literal["markdown", "html"] = Field(
+        default="markdown",
+        description="markdown: a draft opened in the editor. html: unpublished in-place changes to an HTML artifact, opened in the viewer and discarded with DELETE /api/artifacts/{artifact_id}/working-copy; listed first on the first page.",
+    )
     artifact_id: str | None = None
     page_id: str | None = Field(
         default=None,

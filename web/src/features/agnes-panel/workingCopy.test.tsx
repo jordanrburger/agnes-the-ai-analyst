@@ -279,6 +279,7 @@ it('shows Undo as unavailable up front when a newer change edits the same text',
   )
   const undo = screen.getByRole('button', { name: /Undo/ })
   expect(undo.getAttribute('aria-disabled') === 'true' || undo.hasAttribute('disabled')).toBe(true)
+  expect(screen.getByText('Undo the newer change first. It edits the same text.')).toBeTruthy()
 })
 
 it('marks an earlier private change as past once it was published or discarded', () => {

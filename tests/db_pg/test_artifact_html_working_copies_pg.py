@@ -312,3 +312,23 @@ def test_a_turn_a_later_change_overlaps_reads_as_not_undoable_up_front(env):
 
     assert apart == {"t1": True, "t2": None}
     assert after == {"t1": False, "t2": True, "t3": None}
+
+
+def test_my_unpublished_changes_list_html_changes_until_they_are_discarded(env):
+    c, tok = env
+    aid = _create(c, tok)
+    url = f"/api/artifacts/{aid}"
+
+    _edit(aid)
+    listed = c.get("/api/artifacts/working-copies", headers=tok)
+    c.post(f"{url}/working-copy/restore", json={"revision": 0, "expected_revision": 1}, headers=tok)
+    back = c.get("/api/artifacts/working-copies", headers=tok)
+    _edit(aid, key="again", base=1)
+    c.delete(f"{url}/working-copy", headers=tok)
+    gone = c.get("/api/artifacts/working-copies", headers=tok)
+
+    assert listed.status_code == 200, listed.text
+    rows = [r for r in listed.json()["data"] if r["kind"] == "html"]
+    assert [(r["artifact_id"], r["artifact_title"] is not None, r["revision"]) for r in rows] == [(aid, True, 1)]
+    assert not [r for r in back.json()["data"] if r["kind"] == "html"]
+    assert not [r for r in gone.json()["data"] if r["kind"] == "html"]
