@@ -25,8 +25,9 @@ when you are away from your computer. It does a few things well:
 - lists the apps you can open and opens them in Safari.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
-**Agents** and **Artifacts** show their list beside the conversation or the
-artifact you chose. Opening or closing the iPhone Duo keeps what you were
+**Agents** and **Artifacts** show their list beside what you chose. An artifact
+opens beside the **Needs you** list; an approval or a question waiting in a chat
+opens its conversation in **Agents**. Opening or closing the iPhone Duo keeps what you were
 doing: the conversation, the message you were typing, an answer being written
 and the artifact you were reading. A message you typed but did not send also
 waits for you when you go to another conversation and back, until you close the

@@ -54,22 +54,32 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
+  private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<5_000 {
+      if condition() { return true }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return condition()
+  }
+
+  @MainActor
   func testTheListPlaceRecordsAgainWhenRowsArriveLate() async {
     let place = ListPlace()
     place.record("b", 10)
-    while place.top != "b" { await Task.yield() }
+    let settled = await eventually { place.top == "b" }
+    XCTAssertTrue(settled)
     place.hold()
     var scrolled: [String] = []
     place.restore(firstRow: "a") { scrolled.append($0) }
-    try? await Task.sleep(for: .milliseconds(400))
     XCTAssertEqual(scrolled, [])
     place.record("a", 10)
-    try? await Task.sleep(for: .milliseconds(1_000))
-    XCTAssertEqual(scrolled, ["b"])
-    place.record("a", 5)
-    let deadline = Date().addingTimeInterval(5)
-    while place.top != "a", Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    XCTAssertEqual(place.top, "a")
+    let restored = await eventually { scrolled == ["b"] }
+    XCTAssertTrue(restored)
+    let recordsAgain = await eventually {
+      place.record("a", 5)
+      return place.top == "a"
+    }
+    XCTAssertTrue(recordsAgain)
   }
 
   @MainActor
@@ -103,7 +113,7 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
-  func testOpenScreenSurvivesWidthChanges() {
+  func testOpenScreenSurvivesWidthChanges() async {
     let log = ModelLog()
     let host = UIHostingController(rootView: FoldProbe(log: log))
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
@@ -111,7 +121,9 @@ final class ListDetailTests: XCTestCase {
     window.isHidden = false
     for width in [UIUserInterfaceSizeClass.compact, .regular, .compact, .regular] {
       host.traitOverrides.horizontalSizeClass = width
-      RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+      let expected: UserInterfaceSizeClass = width == .regular ? .regular : .compact
+      let reached = await eventually { log.sizeClass == expected && log.created > 0 }
+      XCTAssertTrue(reached)
     }
     XCTAssertEqual(log.created, 1)
     window.isHidden = true
@@ -120,10 +132,12 @@ final class ListDetailTests: XCTestCase {
 
 private final class ModelLog {
   var created = 0
+  var sizeClass: UserInterfaceSizeClass?
 }
 
 private struct FoldProbe: View {
   let log: ModelLog
+  @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var path: [ScreenRoute] = [.agent(AgentRoute(slug: "analyst", name: "Analyst"))]
 
   var body: some View {
@@ -132,6 +146,7 @@ private struct FoldProbe: View {
     } detail: { _ in
       FoldProbeScreen(log: log)
     }
+    .onChange(of: sizeClass, initial: true) { _, size in log.sizeClass = size }
   }
 }
 

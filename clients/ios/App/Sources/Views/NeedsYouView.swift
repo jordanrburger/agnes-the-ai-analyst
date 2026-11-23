@@ -46,7 +46,7 @@ struct NeedsYouView: View {
       if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }
     }
     .onChange(of: path.first) { _, _ in
-      if sizeClass == .regular { Task { await app.refreshNeedsYou() } }
+      if sizeClass == .regular { Task { await app.needsYouListShownAgain(afterSheet: false) } }
     }
     .onChange(of: app.push.explainerVisible) { _, visible in
       if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
