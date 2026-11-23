@@ -140,7 +140,7 @@ def _iter_chunk_batches(
 def _has_files_outside_sharepoint(corpus_id: str) -> bool:
     from src.repositories import corpus_files_repo
 
-    return bool(corpus_files_repo().list_ids_outside_sharepoint(corpus_id))
+    return corpus_files_repo().has_files_outside_sharepoint(corpus_id)
 
 
 def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: bool) -> Iterator[List[Dict[str, Any]]]:
