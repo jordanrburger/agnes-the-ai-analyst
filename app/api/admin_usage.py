@@ -95,6 +95,7 @@ router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 _FORMATS = ("csv", "json", "parquet")
 _PARQUET_ROW_GROUP_ROWS = 50_000
 _PARQUET_CONVERT_ROWS = 2_000
+_PARQUET_ROW_GROUP_BYTES = 64 * 1024 * 1024
 
 
 @router.get("/export")
@@ -293,12 +294,14 @@ def _conformed(table, schema):
 def _row_groups(segments):
     group: list[tuple[int, int, int]] = []
     rows = 0
+    size = 0
     for segment in segments:
         group.append(segment)
+        size += segment[1]
         rows += segment[2]
-        if rows >= _PARQUET_ROW_GROUP_ROWS:
+        if rows >= _PARQUET_ROW_GROUP_ROWS or size >= _PARQUET_ROW_GROUP_BYTES:
             yield group
-            group, rows = [], 0
+            group, rows, size = [], 0, 0
     if group:
         yield group
 
