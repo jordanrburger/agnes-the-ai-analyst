@@ -1,4 +1,5 @@
-import { Plus, X } from 'lucide-react'
+import { ExternalLink, Plus, X } from 'lucide-react'
+import { AppLink } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
 import type { AskChat } from './askHistory'
@@ -17,7 +18,7 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onClose }: A
   return (
     <section
       aria-label={`${brand} conversation`}
-      className="tw:absolute tw:inset-x-0 tw:bottom-0 tw:z-10 tw:mx-auto tw:flex tw:max-h-[75%] tw:min-h-[40%] tw:w-full tw:max-w-4xl tw:flex-col tw:rounded-t-lg tw:border tw:border-b-0 tw:bg-background tw:px-4 tw:shadow-lg"
+      className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col tw:border-t tw:bg-background tw:px-4"
     >
       <header className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:py-2">
         <select
@@ -36,11 +37,18 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onClose }: A
         <IconButton label="New conversation" variant="invisible" size="icon-sm" onClick={() => onSelect(null)}>
           <Plus aria-hidden size={16} />
         </IconButton>
+        {chatId && (
+          <IconButton asChild label="Open in the full chat" variant="invisible" size="icon-sm">
+            <AppLink href={`/chat?session=${encodeURIComponent(chatId)}`}>
+              <ExternalLink aria-hidden size={16} />
+            </AppLink>
+          </IconButton>
+        )}
         <IconButton label={`Close ${brand}`} variant="invisible" size="icon-sm" onClick={onClose}>
           <X aria-hidden size={16} />
         </IconButton>
       </header>
-      <AppAskThread session={session} chatId={chatId} brand={brand} />
+      <AppAskThread session={session} chatId={chatId} brand={brand} fullChatLink={false} />
     </section>
   )
 }

@@ -217,27 +217,26 @@ function DataAppViewRoute() {
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
               <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
                 {content}
-                {panel === ASK_PANEL ? (
-                  <AskSheet
-                    brand={brand}
-                    session={ask.session}
-                    chatId={ask.chatId}
-                    chats={chats}
-                    onSelect={ask.openChat}
-                    onClose={() => setPanel(null)}
-                  />
-                ) : (
-                  ask.started && (
-                    <button
-                      type="button"
-                      onClick={() => setPanel(ASK_PANEL)}
-                      className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border tw:bg-background tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
-                    >
-                      Show conversation
-                    </button>
-                  )
+                {panel !== ASK_PANEL && ask.started && (
+                  <button
+                    type="button"
+                    onClick={() => setPanel(ASK_PANEL)}
+                    className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border tw:bg-background tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
+                  >
+                    Show conversation
+                  </button>
                 )}
               </div>
+              {panel === ASK_PANEL && (
+                <AskSheet
+                  brand={brand}
+                  session={ask.session}
+                  chatId={ask.chatId}
+                  chats={chats}
+                  onSelect={ask.openChat}
+                  onClose={() => setPanel(null)}
+                />
+              )}
               <AskAppBar
                 brand={brand}
                 availability={availability}
