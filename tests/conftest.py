@@ -342,6 +342,14 @@ def disk_guard_verdict(*, free_bytes: int) -> tuple[str, str]:
     return "ok", ""
 
 
+_APP_FIXTURES = frozenset({"_shared_seeded_app", "seeded_app_fresh"})
+
+
+def pytest_collection_finish(session):
+    if any(_APP_FIXTURES.intersection(item.fixturenames) for item in session.items):
+        import app.main  # noqa: F401
+
+
 def pytest_sessionstart(session):
     """Check headroom once, in the controller, before any test runs."""
     # xdist workers inherit the controller's verdict — checking per worker would
