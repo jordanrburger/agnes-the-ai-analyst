@@ -214,3 +214,34 @@ class TestMultipartTransport:
         name, addr = parseaddr(str(msg["From"]))
         assert addr == "noreply@example.com"
         assert name == "Acme Analyst"
+
+
+class TestComposeEmail:
+    def test_blocks_badge_and_two_buttons(self, named_instance):
+        from app.auth.email_templates import Card, Code, Notice, Quote, compose_email
+
+        text, html_body = compose_email(
+            preheader="p",
+            heading="Heading <x>",
+            blocks=[
+                Card(title="Q4 <plan>", kind="Artifact", snippet="Summary", meta="You can edit it"),
+                Quote("Petra Novak", "Can you take <this> over?"),
+                Code("482913"),
+                Notice("You're still the owner.", "warn"),
+            ],
+            cta=("Accept", "https://analyst.example.com/a"),
+            secondary=("Decline", "https://analyst.example.com/b"),
+            badge=("Expires Sat 21 Nov 2026", "warn"),
+            why="Why.",
+        )
+        for part in ("Expires Sat 21 Nov 2026", "Q4 <plan>", "Petra Novak:\nCan you take <this> over?", "482913"):
+            assert part in text
+        assert "Decline:\nhttps://analyst.example.com/b" in text
+        assert "<plan>" not in html_body and "&lt;plan&gt;" in html_body and "&lt;this&gt;" in html_body
+        assert ">Accept</a>" in html_body and ">Decline</a>" in html_body
+
+    def test_days_phrase_and_human_day(self):
+        from app.auth.email_templates import days_phrase, human_day
+
+        assert [days_phrase(n) for n in (-1, 0, 1, 3)] == ["today", "today", "tomorrow", "in 3 days"]
+        assert human_day(datetime(2026, 11, 21, tzinfo=UTC)) == "Sat 21 Nov 2026"
