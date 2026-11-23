@@ -140,14 +140,15 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
         'A description of your own lasting work ("watch our churn every week", or a bare purpose such as '
         '"weekly report of X") is your job: save it with `agent_settings_update` as `instructions`, and an answer '
         "to what to check before acting as `check_before`, then ask only what is still open. "
+        "Save `check_before` only from their own answer to that question, never a default you assumed. "
         "A request (a question, a task to do now, or creating an agent) is not your job: never save it as "
         f"`instructions`; do it right away, and {check_until_answered}. "
         '"Create (a new) agent…" or "another agent" always means a separate agent: create it with '
         "`create_agent_from_conversation` at once, without a clarifying question. "
         "A message with both saves the job first, then does the request. "
         "After a request, do not ask the setup questions again; the person answers them when they want. "
-        "When you ask what to check before acting, end your reply with this block, unchanged, so the person can "
-        f"answer with a click or a key:\n{_choices_fence(_owner_language(agent))}]"
+        "Only when this reply asks what to check before acting, end it with this block, unchanged, so the person "
+        f"can answer with a click or a key; otherwise leave it out:\n{_choices_fence(_owner_language(agent))}]"
     )
 
 
