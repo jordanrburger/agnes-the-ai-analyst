@@ -122,6 +122,26 @@ def test_a_failed_credential_revocation_keeps_the_owner_so_a_retry_finishes_the_
     assert access_token_repo().get_by_id("tok_live")["revoked_at"] is not None
 
 
+def test_a_deploy_authorized_before_a_transfer_is_refused_and_frees_its_lease(env, monkeypatch):
+    client, tokens = env["client"], env["tokens"]
+    from app.api import data_apps
+    from src.repositories import data_apps_repo
+
+    real = data_apps._deploy_lease
+
+    def transfer_while_waiting(slug, row):
+        holder = real(slug, row)
+        data_apps_repo().transfer_owner(row["id"], "heir1")
+        return holder
+
+    monkeypatch.setattr(data_apps, "_deploy_lease", transfer_while_waiting)
+    refused = client.post("/api/data-apps/board/deploy", json={}, headers=_auth(tokens["admin"]))
+    assert refused.status_code == 409 and refused.json()["detail"] == "app_ownership_changed"
+    acquired, holder = data_apps.try_acquire_op_lease("board")
+    assert acquired
+    data_apps.release_op_lease("board", holder)
+
+
 def test_cleanup_previews_first_and_deletes_only_with_confirmation(env):
     client, tokens = env["client"], env["tokens"]
     admin = _auth(tokens["admin"])
