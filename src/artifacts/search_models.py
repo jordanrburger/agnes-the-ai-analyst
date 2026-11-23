@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import json
+import logging
 import os
 import selectors
 import struct
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+log = logging.getLogger(__name__)
+
 SECTION = "search"
 SECRET_NAME = "search/api_key"
 BUILTIN = "builtin"
@@ -32,6 +35,10 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 EMBED_TIMEOUT_MS_DEFAULT = 300
 EMBED_BATCH_DEFAULT = 32
 MODEL_CALL_SLOTS = 8
+BREAKER_FAILURES_DEFAULT = 5
+BREAKER_PAUSE_S_DEFAULT = 30
+BREAKER_MIN_BUDGET_S = 0.2
+INDEX, SEARCH, PROBE = "index", "search", "probe"
 IDLE_WORKERS = MODEL_CALL_SLOTS
 WARM_WORKERS = 4
 
@@ -57,6 +64,76 @@ class SearchModelError(Exception):
 
 class SearchModelSkipped(SearchModelError):
     pass
+
+
+class SearchModelUnavailable(SearchModelError):
+    pass
+
+
+class _Breaker:
+    def __init__(self, host: str) -> None:
+        self._lock = threading.Lock()
+        self._host = host
+        self._failures = 0
+        self._retry_at: float | None = None
+        self._last_error = ""
+
+    def admit(self, pause: float) -> None:
+        with self._lock:
+            if self._retry_at is None:
+                return
+            now = time.monotonic()
+            if now < self._retry_at:
+                raise SearchModelUnavailable(f"search model paused after repeated failures: {self._last_error}")
+            self._retry_at = now + pause
+
+    def ok(self) -> None:
+        with self._lock:
+            reopened = self._retry_at is not None
+            self._failures = 0
+            self._retry_at = None
+        if reopened:
+            log.info("artifacts: the search model answers again (%s)", self._host)
+
+    def failed(self, error: str, threshold: int, pause: float) -> None:
+        with self._lock:
+            self._failures += 1
+            self._last_error = error
+            opening = self._retry_at is None
+            if opening and self._failures < threshold:
+                return
+            self._retry_at = time.monotonic() + pause
+            failures = self._failures
+        if opening:
+            log.warning(
+                "artifacts: the search model is paused for %d s after %d failures in a row (%s): %s",
+                pause,
+                failures,
+                self._host,
+                error,
+            )
+
+    def state(self) -> dict[str, Any]:
+        with self._lock:
+            retry_in = 0 if self._retry_at is None else max(round(self._retry_at - time.monotonic()), 0)
+            return {
+                "paused": self._retry_at is not None,
+                "failures": self._failures,
+                "last_error": self._last_error,
+                "retry_in_seconds": retry_in,
+            }
+
+
+@dataclass(frozen=True)
+class _Guard:
+    breaker: _Breaker
+    threshold: int
+    pause: float
+    budget: float
+
+
+_BREAKERS: dict[str, _Breaker] = {}
+_BREAKERS_LOCK = threading.Lock()
 
 
 class _Worker:
@@ -174,9 +251,11 @@ atexit.register(_shutdown)
 
 
 class _Call:
-    def __init__(self) -> None:
+    def __init__(self, guard: _Guard | None = None) -> None:
         self._lock = threading.Lock()
         self._worker: _Worker | None = None
+        self._guard = guard
+        self._recorded = False
         self.closed = False
         self.started_at = time.monotonic()
         self.finished_at: float | None = None
@@ -193,6 +272,20 @@ class _Call:
         with self._lock:
             worker, self._worker = self._worker, None
         return worker
+
+    def failed(self, error: str, *, timeout: bool = False) -> None:
+        guard = self._guard
+        if guard is None or (timeout and guard.budget < BREAKER_MIN_BUDGET_S):
+            return
+        with self._lock:
+            if self._recorded:
+                return
+            self._recorded = True
+        guard.breaker.failed(error, guard.threshold, guard.pause)
+
+    def succeeded(self) -> None:
+        if self._guard is not None:
+            self._guard.breaker.ok()
 
     def close(self) -> None:
         with self._lock:
@@ -386,6 +479,14 @@ def nearby_template_similarity() -> float:
     return value if low <= value <= high else TEMPLATE_SIMILARITY_DEFAULT
 
 
+def breaker_failures() -> int:
+    return _positive_int(BREAKER_FAILURES_DEFAULT, "breaker_failures")
+
+
+def breaker_pause_seconds() -> int:
+    return _positive_int(BREAKER_PAUSE_S_DEFAULT, "breaker_pause_seconds")
+
+
 def memory_max_sections() -> int:
     return _positive_int(200000, "memory_max_sections")
 
@@ -427,6 +528,7 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
         kind, payload = _exchange(worker, request, deadline)
     except _Expired:
         call.close()
+        call.failed("timed out", timeout=True)
         raise SearchModelSkipped("search deadline exhausted") from None
     except (OSError, EOFError, ValueError):
         closed = call.closed
@@ -438,13 +540,19 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
     if finished is not None:
         _give_back(finished)
     if kind == _SKIPPED:
+        call.failed("timed out", timeout=True)
         raise SearchModelSkipped(payload.decode(errors="replace"))
     if kind != _OK:
-        raise SearchModelError(payload.decode(errors="replace"))
+        message = payload.decode(errors="replace")
+        call.failed(message)
+        raise SearchModelError(message)
     try:
-        return json.loads(payload)
+        answer = json.loads(payload)
     except ValueError:
+        call.failed("answered with invalid JSON")
         raise SearchModelError("search model answered with invalid JSON") from None
+    call.succeeded()
+    return answer
 
 
 class PendingCall:
@@ -462,6 +570,7 @@ class PendingCall:
         try:
             return self._future.result(timeout=max(0.0, deadline - time.monotonic()))
         except FutureTimeout:
+            self._call.failed("timed out", timeout=True)
             self.cancel()
             raise SearchModelSkipped("search deadline exhausted") from None
 
@@ -475,10 +584,10 @@ class PendingCall:
             _SLOTS.release()
 
 
-def _submit(run: Callable[[_Call], Any]) -> PendingCall:
+def _submit(run: Callable[[_Call], Any], guard: _Guard | None = None) -> PendingCall:
     if not _SLOTS.acquire(blocking=False):
         raise SearchModelSkipped("every search model slot is busy")
-    call = _Call()
+    call = _Call(guard)
     try:
         future = _CALLS.submit(run, call)
     except BaseException:
@@ -487,19 +596,43 @@ def _submit(run: Callable[[_Call], Any]) -> PendingCall:
     return PendingCall(future, call)
 
 
-def _start(url: str, body: dict[str, Any], deadline: float) -> PendingCall:
+def _breaker(url: str) -> _Breaker:
+    key = normalized_url(url)
+    with _BREAKERS_LOCK:
+        found = _BREAKERS.get(key)
+        if found is None:
+            found = _BREAKERS[key] = _Breaker(urlsplit(key).netloc)
+        return found
+
+
+def breaker_state(url: str) -> dict[str, Any]:
+    return _breaker(url).state()
+
+
+def _guard(url: str, deadline: float, mode: str) -> _Guard | None:
+    if mode == INDEX:
+        return None
+    breaker = _breaker(url)
+    pause = float(breaker_pause_seconds())
+    if mode == SEARCH:
+        breaker.admit(pause)
+    return _Guard(breaker, breaker_failures(), pause, deadline - time.monotonic())
+
+
+def _start(url: str, body: dict[str, Any], deadline: float, mode: str = INDEX) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
     _require_allowed(url)
+    guard = _guard(url, deadline, mode)
     headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
     key = _api_key()
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    return _submit(lambda call: _receive(url, body, headers, deadline, call))
+    return _submit(lambda call: _receive(url, body, headers, deadline, call), guard)
 
 
-def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
-    return _start(url, body, deadline).result(deadline)
+def _post(url: str, body: dict[str, Any], deadline: float, mode: str = INDEX) -> Any:
+    return _start(url, body, deadline, mode).result(deadline)
 
 
 def _parse(payload: Any, count: int) -> list[list[float]]:
@@ -552,7 +685,7 @@ def embed(
 def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) -> list[float]:
     if config.builtin:
         return _builtin_vectors([text])[0]
-    payload = _post(config.url, {"model": config.model, "input": [text]}, time.monotonic() + timeout_s)
+    payload = _post(config.url, {"model": config.model, "input": [text]}, time.monotonic() + timeout_s, PROBE)
     return _parse(payload, 1)[0]
 
 
@@ -614,10 +747,12 @@ def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) 
     end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
     if config.builtin:
         return PendingEmbedding(config, _start_builtin(text, end), end)
-    return PendingEmbedding(config, _start(config.url, {"model": config.model, "input": [text]}, end), end)
+    return PendingEmbedding(config, _start(config.url, {"model": config.model, "input": [text]}, end, SEARCH), end)
 
 
-def rerank(config: RerankerConfig, query: str, documents: list[str], deadline: float) -> list[float]:
+def rerank(
+    config: RerankerConfig, query: str, documents: list[str], deadline: float, *, probe: bool = False
+) -> list[float]:
     if not documents:
         return []
     if config.prompt_template == "qwen3":
@@ -627,6 +762,7 @@ def rerank(config: RerankerConfig, query: str, documents: list[str], deadline: f
         config.url,
         {"model": config.model, "query": query, "documents": documents},
         min(deadline, time.monotonic() + config.timeout_ms / 1000),
+        PROBE if probe else SEARCH,
     )
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, list):

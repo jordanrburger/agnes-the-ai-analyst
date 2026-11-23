@@ -6880,6 +6880,25 @@ FIELDS: dict[str, _Field] = {
         "unit": "artifacts",
         "control": "number",
     },
+    "search.breaker_failures": {
+        "label": "Failures before the search models pause",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "After this many failed calls in a row to an embedding or re-ranking model, searches stop calling it "
+        "and use word matching until the pause ends.",
+        "unit": "calls",
+        "control": "number",
+    },
+    "search.breaker_pause_seconds": {
+        "label": "Pause of a failing search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How long searches skip a model that failed repeatedly, then one call tries it again.",
+        "unit": "seconds",
+        "control": "number",
+    },
     "search.memory_max_sections": {
         "label": "Sections kept in memory",
         "area": "integrations",

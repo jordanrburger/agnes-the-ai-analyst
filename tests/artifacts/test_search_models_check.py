@@ -46,7 +46,7 @@ def test_a_model_that_cannot_be_called_is_reported_with_the_reason_and_blocks_re
 @pytest.mark.parametrize(("scores", "state"), [([0.9, 0.1], "ok"), ([0.1, 0.9], "failed")])
 def test_the_reranker_must_put_the_matching_text_first(monkeypatch, scores, state):
     monkeypatch.setattr(search_models, "reranker_config", lambda: _reranker())
-    monkeypatch.setattr(search_models, "rerank", lambda config, query, documents, deadline: scores)
+    monkeypatch.setattr(search_models, "rerank", lambda config, query, documents, deadline, probe=False: scores)
 
     assert search_models_check.check_reranker()["state"] == state
 

@@ -211,3 +211,79 @@ def test_a_built_in_model_that_cannot_load_is_reported_as_an_error_not_as_loadin
     with pytest.raises(search_models.SearchModelError) as refused:
         search_models.start_query_embedding(config, "q", time.monotonic() + 5)
     assert not isinstance(refused.value, search_models.SearchModelSkipped)
+
+
+@pytest.fixture
+def flaky_model(monkeypatch):
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    monkeypatch.setattr(search_models, "breaker_failures", lambda: 2)
+    monkeypatch.setattr(search_models, "breaker_pause_seconds", lambda: 30)
+    search_models._BREAKERS.clear()
+    state = {"status": 500, "hits": 0}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            state["hits"] += 1
+            out = json.dumps({"data": [{"index": 0, "embedding": [0.1, 0.2, 0.3, 0.4]}]}).encode()
+            self.send_response(state["status"])
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/embeddings"
+    config = search_models.EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=2000, batch=8)
+    yield config, state
+    server.shutdown()
+    search_models._shutdown()
+    search_models._BREAKERS.clear()
+
+
+def _query(config) -> list[float]:
+    return search_models.start_query_embedding(config, "q", time.monotonic() + 5).result()
+
+
+def test_a_model_that_keeps_failing_is_paused_for_searches_and_the_check_closes_the_pause(flaky_model):
+    config, state = flaky_model
+    for _ in range(2):
+        with pytest.raises(search_models.SearchModelError, match="answered 500"):
+            _query(config)
+    assert search_models.breaker_state(config.url)["paused"]
+
+    hits = state["hits"]
+    with pytest.raises(search_models.SearchModelUnavailable, match="answered 500"):
+        _query(config)
+    assert state["hits"] == hits
+
+    state["status"] = 200
+    assert len(search_models.probe_embedding(config, "q", timeout_s=2)) == 4
+    assert search_models.breaker_state(config.url)["paused"] is False
+    assert len(_query(config)) == 4
+
+
+def test_after_the_pause_one_search_call_tries_the_model_again(flaky_model):
+    config, state = flaky_model
+    for _ in range(2):
+        with pytest.raises(search_models.SearchModelError):
+            _query(config)
+    breaker = search_models._breaker(config.url)
+    breaker._retry_at = time.monotonic() - 1
+
+    hits = state["hits"]
+    with pytest.raises(search_models.SearchModelError, match="answered 500"):
+        _query(config)
+    assert state["hits"] == hits + 1
+    with pytest.raises(search_models.SearchModelUnavailable):
+        _query(config)
+    assert state["hits"] == hits + 1
+
+    breaker._retry_at = time.monotonic() - 1
+    state["status"] = 200
+    assert len(_query(config)) == 4
+    assert search_models.breaker_state(config.url)["failures"] == 0

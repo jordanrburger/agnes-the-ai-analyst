@@ -36,6 +36,8 @@ def check_embeddings() -> dict[str, Any]:
         )
     vector, ms = _timed(lambda: models.probe_embedding(config, QUERY, timeout_s=PROBE_TIMEOUT_S))
     common = {"source": models.BUILTIN if config.builtin else "endpoint", "model": config.model, "ms": ms}
+    if not config.builtin:
+        common["breaker"] = models.breaker_state(config.url)
     if isinstance(vector, models.SearchModelError):
         return _verdict("failed", str(vector), **common)
     common["returned_dimensions"] = len(vector)
@@ -64,8 +66,10 @@ def check_reranker() -> dict[str, Any]:
     if config is None:
         return _verdict("off", "No re-ranking model; results are ranked by meaning and words only.")
     patient = dataclasses.replace(config, timeout_ms=round(PROBE_TIMEOUT_S * 1000))
-    scores, ms = _timed(lambda: models.rerank(patient, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S))
-    common = {"model": config.model, "ms": ms}
+    scores, ms = _timed(
+        lambda: models.rerank(patient, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S, probe=True)
+    )
+    common = {"model": config.model, "ms": ms, "breaker": models.breaker_state(config.url)}
     if isinstance(scores, models.SearchModelError):
         return _verdict("failed", str(scores), **common)
     if scores[0] <= scores[1]:
