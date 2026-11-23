@@ -92,3 +92,20 @@ def test_a_failed_call_with_a_known_cause_carries_a_hint(error):
 
 def test_an_error_without_a_known_cause_has_no_hint():
     assert search_models_check._hint("something else") is None
+
+
+def test_the_index_check_times_full_size_chunks_when_asked(monkeypatch):
+    import src.ingest.embeddings as local
+
+    class _Model:
+        def encode(self, texts, **kwargs):
+            assert all(len(t) == search_models_check.THROUGHPUT_CHUNK_CHARS for t in texts)
+            return [[0.5] * 4 for _ in texts]
+
+    monkeypatch.setattr(local, "_model", _Model())
+
+    quiet = search_models_check.check_index(throughput=False)
+    timed = search_models_check.check_index(throughput=True)
+
+    assert "chunks_per_second" not in quiet
+    assert timed["chunks_per_second"] > 0

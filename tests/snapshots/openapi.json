@@ -82461,6 +82461,79 @@
         "title": "InboxStatus",
         "type": "object"
       },
+      "IndexVerdict": {
+        "properties": {
+          "chunks_current_model": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Current Model"
+          },
+          "chunks_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Per Second"
+          },
+          "chunks_to_embed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks To Embed"
+          },
+          "chunks_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Total"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "estimated_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Hours"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "detail"
+        ],
+        "title": "IndexVerdict",
+        "type": "object"
+      },
       "IndicatorInput": {
         "additionalProperties": false,
         "properties": {
@@ -135359,6 +135432,9 @@
           "embeddings": {
             "$ref": "#/components/schemas/ModelVerdict"
           },
+          "index": {
+            "$ref": "#/components/schemas/IndexVerdict"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -135370,7 +135446,8 @@
         "required": [
           "ready",
           "embeddings",
-          "reranker"
+          "reranker",
+          "index"
         ],
         "title": "SearchModelCheck",
         "type": "object"
@@ -209316,9 +209393,19 @@
     },
     "/api/admin/search/check": {
       "get": {
-        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.",
+        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.\n\nWith ``throughput=true`` it also embeds eight full-size chunks and reports chunks per second and the hours\nthe collection chunks still to embed would take.",
         "operationId": "check_search_models_api_admin_search_check_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "throughput",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Throughput",
+              "type": "boolean"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

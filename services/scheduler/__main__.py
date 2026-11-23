@@ -1217,9 +1217,9 @@ def _session_topic_findings_schedule() -> "str | None":
 
 def _corpus_chunks_embed_schedule() -> "str | None":
     try:
-        from src.ingest.embeddings import embedding_extra_installed
+        from src.ingest.embeddings import embedding_source_available
 
-        installed = embedding_extra_installed()
+        installed = embedding_source_available()
     except Exception:
         logger.exception("scheduler: could not tell whether the embeddings extra is installed")
         return None

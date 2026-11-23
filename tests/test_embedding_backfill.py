@@ -24,7 +24,7 @@ def _seed_unembedded_chunks(count: int) -> list[str]:
 def test_a_pass_that_started_mid_table_wraps_to_the_start(e2e_env, monkeypatch):
     from src.repositories import corpus_chunks_repo, jobs_repo
 
-    monkeypatch.setattr(embedding_backfill, "embedding_extra_installed", lambda: True)
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
     monkeypatch.setattr(embedding_backfill, "embed_texts", lambda texts: [[0.1] * 384 for _ in texts])
     ids = _seed_unembedded_chunks(4)
 

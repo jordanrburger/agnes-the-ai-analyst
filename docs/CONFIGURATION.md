@@ -499,7 +499,7 @@ call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
 `.model` both empty, search ranks by meaning with the model built into the image
 (`search.embeddings.builtin_model`: `bge-m3`, the default, 1024 dimensions and many languages, or the older English `bge-small`, 384 dimensions; on the CPU; re-ranking only when
 `search.reranker.*` is set); with only one of the two set, search stays word matching.
-The same built-in model embeds Collections, corporate memory and session analysis, so one instance runs one model. Changing
+The same model (the endpoint when `url` and `model` are set, else the built-in one) embeds Collections, corporate memory, the knowledge repository and session analysis, so one instance runs one model. Collections follow the endpoint with no switch; only artifact search waits for `better_search`. Changing
 `builtin_model` re-embeds stored texts in the background; a text whose vector has another length matches by words only until then.
 The frozen DuckDB backend always uses `bge-small`.
 `search.embeddings.model_revision` also applies to the built-in model: change it after an
@@ -540,7 +540,7 @@ answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), 
 the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
 `search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
 failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
-route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready.
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

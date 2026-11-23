@@ -14,6 +14,7 @@ admin_search_key_app = typer.Typer(
 
 _API = "/api/admin/search/api-key"
 CHECK_TIMEOUT_S = 45.0
+THROUGHPUT_TIMEOUT_S = 300.0
 
 
 def _fail(resp) -> None:
@@ -75,14 +76,25 @@ admin_search_models_app = typer.Typer(
 
 
 @admin_search_models_app.command("check")
-def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+def check_models(
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+    throughput: bool = typer.Option(
+        False, "--throughput", help="Also time eight full-size chunks and estimate the hours to embed the rest"
+    ),
+):
     """Call the saved embedding and re-ranking models once and say what answered.
 
     Runs on the server with the saved settings and the stored key, so it
     tests what a search will use. Works before the better_search switch is
-    on, which is the point: check, then switch on.
+    on, which is the point: check, then switch on. Also reports how many
+    collection chunks still need a vector of the active model; --throughput
+    measures how fast the active model embeds them.
     """
-    resp = api_get("/api/admin/search/check", timeout=CHECK_TIMEOUT_S)
+    resp = api_get(
+        "/api/admin/search/check",
+        params={"throughput": "true"} if throughput else None,
+        timeout=THROUGHPUT_TIMEOUT_S if throughput else CHECK_TIMEOUT_S,
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -104,6 +116,17 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
                     f"  paused after {breaker['failures']} failures in a row ({breaker['last_error']}); "
                     f"{effect}, next call in {breaker['retry_in_seconds']} s"
                 )
+        index = body["index"]
+        typer.echo(f"index: {index['state']}")
+        typer.echo(f"  {index['detail']}")
+        if "chunks_total" in index:
+            typer.echo(
+                f"  chunks: {index['chunks_total']} total, {index['chunks_current_model']} with the active model, "
+                f"{index['chunks_to_embed']} to embed"
+            )
+        if "chunks_per_second" in index:
+            rest = f", about {index['estimated_hours']} h for the rest" if "estimated_hours" in index else ""
+            typer.echo(f"  speed: {index['chunks_per_second']} chunks/s{rest}")
         typer.echo("ready: yes" if body["ready"] else "ready: no")
     if not body["ready"]:
         raise typer.Exit(1)

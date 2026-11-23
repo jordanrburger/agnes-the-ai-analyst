@@ -440,9 +440,13 @@ def half_set(part: str) -> bool:
 
 
 def embeddings_config() -> EmbeddingsConfig | None:
-    url, model = _text("embeddings", "url"), _text("embeddings", "model")
-    if not url and not model:
+    if not _text("embeddings", "url") and not _text("embeddings", "model"):
         return _builtin_config()
+    return endpoint_embeddings_config()
+
+
+def endpoint_embeddings_config() -> EmbeddingsConfig | None:
+    url, model = _text("embeddings", "url"), _text("embeddings", "model")
     if not url or not model:
         return None
     return EmbeddingsConfig(
@@ -710,9 +714,9 @@ def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[fl
 
 
 def _builtin_vectors(texts: list[str]) -> list[list[float]]:
-    from src.ingest.embeddings import embed_texts
+    from src.ingest.embeddings import embed_builtin_texts
 
-    vectors = embed_texts(texts)
+    vectors = embed_builtin_texts(texts)
     if vectors is None:
         raise SearchModelError("the built-in embedding model is unavailable")
     return vectors

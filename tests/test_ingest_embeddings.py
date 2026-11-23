@@ -167,7 +167,10 @@ def test_encode_threads_take_half_the_container_cpus_up_to_four(tmp_path, monkey
 def test_the_built_in_model_follows_the_setting(monkeypatch, configured, postgres, key, dimension, min_cosine):
     import src.ingest.embeddings as embeddings
 
-    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: configured)
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: configured if keys[-1] == "builtin_model" else default,
+    )
     monkeypatch.setattr("src.repositories.use_pg", lambda: postgres)
 
     assert embeddings.builtin_model_key() == key
@@ -202,3 +205,71 @@ def test_changing_the_setting_loads_the_other_model(monkeypatch):
     assert built == ["BAAI/bge-small-en-v1.5", "BAAI/bge-m3"]
     assert m3 is not small
     assert m3.max_seq_length == embeddings.MAX_SEQ_LENGTH
+
+
+@pytest.fixture
+def embedding_endpoint(monkeypatch):
+    import http.server
+    import json
+    import threading
+
+    from src.artifacts import search_models
+
+    served = {"dims": 8, "requests": []}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            served["requests"].append(body)
+            data = [{"index": i, "embedding": [0.5] * served["dims"]} for i, _ in enumerate(body["input"])]
+            out = json.dumps({"data": data}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings = {
+        ("embeddings", "url"): f"http://127.0.0.1:{server.server_port}/v1/embeddings",
+        ("embeddings", "model"): "BAAI/bge-m3",
+        ("embeddings", "dimensions"): 8,
+    }
+    monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    yield served, settings
+    server.shutdown()
+
+
+def test_every_caller_embeds_through_the_endpoint_when_one_is_set(monkeypatch, embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    served, _ = embedding_endpoint
+    monkeypatch.setattr(embeddings, "_model", _BoomModel(RuntimeError("the built-in model must stay unused")))
+
+    assert embeddings.embed_texts(["a", "b"]) == [[0.5] * 8, [0.5] * 8]
+    assert embeddings.embed_query("q") == [0.5] * 8
+    assert [r["model"] for r in served["requests"]] == ["BAAI/bge-m3", "BAAI/bge-m3"]
+    assert (embeddings.embedding_dimension(), embeddings.embedding_model_name()) == (8, "BAAI/bge-m3")
+    assert embeddings.embedding_capability() is True
+    assert embeddings.embedding_source_available() is True
+    assert embeddings.default_min_cosine() == 0.5
+
+
+def test_an_endpoint_that_answers_wrongly_or_is_half_set_degrades_to_words_only(monkeypatch, embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    served, settings = embedding_endpoint
+    served["dims"] = 4
+    assert embeddings.embed_texts(["a"]) is None
+    assert embeddings.embed_query("q") is None
+
+    settings[("embeddings", "model")] = ""
+    assert embeddings.embed_texts(["a"]) is None
+    assert embeddings.embedding_capability() is False
+    assert embeddings.embedding_source_available() is False
