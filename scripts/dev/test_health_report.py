@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from scripts.dev.feature_coverage import CoverageUnavailable, fetch_artifact, uncovered_by_area
-from tests.test_test_value_ratchet import detect
 
 TEST_PATH = re.compile(r"^(tests/|connectors/.+/tests/)")
 TEST_FILE = re.compile(r"(^|/)test_[^/]*\.py$")
@@ -332,6 +331,8 @@ def seconds_report(repo: Path, end_rev: str) -> tuple[dict[str, Any] | None, lis
     if not isinstance(baseline, dict):
         baseline = None
         notes.append(f"no {DURATIONS_FILE} at the expensive-set baseline {expensive['baseline_rev'][:10]}")
+    from tests.test_test_value_ratchet import detect
+
     section = seconds_section(durations, detect(), expensive, baseline)
     expensive_set = section["expensive_set"]
     if baseline is not None and expensive_set["remeasured_tests"] == 0:
@@ -607,7 +608,9 @@ def render_seconds(seconds: dict[str, Any] | None) -> list[str]:
         "",
         "## Expensive set",
         "",
-        f"Whole-file seconds of the {expensive['files']} files in `{EXPENSIVE_SET_FILE}`.",
+        f"Whole-file seconds of the {expensive['files']} files in `{EXPENSIVE_SET_FILE}`. The change against the "
+        "baseline holds only when both were measured the same way: a baseline rebuilt from sharded merge-queue "
+        "times charges Postgres session setup to other tests than the unsharded weekly refresh does.",
         "",
         "| Metric | Value |",
         "| --- | --- |",
