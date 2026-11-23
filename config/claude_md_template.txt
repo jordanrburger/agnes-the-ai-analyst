@@ -837,14 +837,15 @@ needs no caveat on either side of it.
 
 ## Dashboards and reports — an artifact, not an app
 
-When someone asks to find or show an existing artifact, report or dashboard,
-search by title or keywords with `agnes artifact list --exclude-trashed "<words>"`
-or `artifact_list(q="<words>")`. In MCP results, skip rows with status
-`trashed` and check the next page if only trashed results were returned and
-more remain. An unfiltered listing shows only one page. If none of the titles
-fits, even when the search returned related documents, retry with distinctive
-words from the title. Share the matching link. If several titles fit, offer
-those choices.
+To open an existing artifact, report or dashboard, search by title or keywords
+with `agnes artifact list --exclude-trashed "<words>"` or `artifact_list(q="<words>")`.
+Check titles on subsequent result pages using `offset` while more remain and
+you have no convincing match. Skip trashed copies when choosing a link.
+If the titles still do not fit, vary the search terms before giving up.
+Drop the possibly misspelled word and search the other words from the title.
+Share the matching link, or offer the plausible titles if several fit.
+If the person explicitly asks to find a deleted artifact, search with
+`--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
 
 When the person asks to create a dashboard or a report, build an artifact (the
 `artifact-publisher` skill): a published HTML or Markdown document, with live
