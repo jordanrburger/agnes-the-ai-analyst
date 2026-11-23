@@ -296,10 +296,16 @@ def transfer_data_app_ownership(
             },
         )
     previous = users_repo().get_by_ids([row["owner_user_id"]]).get(row["owner_user_id"]) or row["owner_user_id"]
-    holder = require_op_lease(slug)
+    held: list[tuple[str, str]] = []
     try:
+        held.append((slug, require_op_lease(slug)))
+        row = data_apps_repo().get(row["id"]) or row
+        drafts = data_apps_repo().list_drafts(row["id"])
+        for draft in drafts:
+            held.append((draft["slug"], require_op_lease(draft["slug"])))
+        drafts = data_apps_repo().list_drafts(row["id"])
         stopped_note = "Credentials revoked for an ownership transfer; redeploy to start it again."
-        targets = ([row] if service_account_of(row) is None else []) + data_apps_repo().list_drafts(row["id"])
+        targets = ([row] if service_account_of(row) is None else []) + drafts
         for target_row in targets:
             try:
                 revoke_app_credentials_or_raise(target_row)
@@ -327,7 +333,8 @@ def transfer_data_app_ownership(
         except RequiresPostgresBackend:
             pass
     finally:
-        release_op_lease(slug, holder)
+        for held_slug, held_holder in reversed(held):
+            release_op_lease(held_slug, held_holder)
     _notify_transfer(row, row["owner_user_id"], new_id, admin)
     can_deploy = bool(can_access(new_id, "data_app_authoring", "data_app_authoring"))
     notice = f"{previous} no longer has access to this app."

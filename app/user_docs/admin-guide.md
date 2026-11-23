@@ -565,10 +565,11 @@ or by opened and not opened, and order it from **Display**; it shows counts, not
 the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials first, so it must be
-redeployed. If a credential cannot be revoked, the transfer is refused, the owner
-stays the same and the app may already be stopped; transfer again to finish. An
-app that reads data as its owner also needs your confirmation, and an app that reads data as its owner needs your confirmation
-because afterwards it reads what the new owner can reach. Both the previous and
+redeployed; an app that runs as a service account keeps running and only its
+drafts are stopped. If a credential cannot be revoked, the transfer is refused,
+the owner stays the same and the app may already be stopped; transfer again to
+finish. An app that reads data as its owner needs your confirmation, because
+afterwards it reads what the new owner can reach. Both the previous and
 the new owner get a notice in their Agnes inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used

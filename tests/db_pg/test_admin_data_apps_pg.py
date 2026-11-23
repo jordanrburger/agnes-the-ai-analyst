@@ -101,8 +101,11 @@ def test_a_failed_credential_revocation_keeps_the_owner_so_a_retry_finishes_the_
     url = "/api/admin/data-apps/board/transfer-ownership"
     body = {"to": "heir1@test.local", "confirm_owner_data_access": True}
     from app.api import data_apps
-    from src.repositories import data_apps_repo
+    from src.repositories import access_token_repo, data_apps_repo
 
+    access_token_repo().create(id="tok_live", user_id="owner1", name="svc", token_hash="h", prefix="p")
+    board = data_apps_repo().get_by_slug("board")
+    data_apps_repo().update(board["id"], service_token_id="tok_live")
     real = data_apps.access_token_repo
 
     def broken():
@@ -116,6 +119,7 @@ def test_a_failed_credential_revocation_keeps_the_owner_so_a_retry_finishes_the_
     retried = client.post(url, json=body, headers=_auth(tokens["admin"]))
     assert retried.status_code == 200, retried.text
     assert data_apps_repo().get_by_slug("board")["owner_user_id"] == "heir1"
+    assert access_token_repo().get_by_id("tok_live")["revoked_at"] is not None
 
 
 def test_cleanup_previews_first_and_deletes_only_with_confirmation(env):

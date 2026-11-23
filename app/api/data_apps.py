@@ -3478,6 +3478,10 @@ async def run_recorded_deploy(
     from src.data_apps import deployments
 
     holder = require_op_lease(slug)
+    current = data_apps_repo().get(row["id"])
+    if current is not None and current.get("owner_user_id") != row.get("owner_user_id"):
+        release_op_lease(slug, holder)
+        raise HTTPException(status_code=409, detail="app_ownership_changed")
     deployment_id = await run_in_threadpool(
         _begin_deployment,
         row,
