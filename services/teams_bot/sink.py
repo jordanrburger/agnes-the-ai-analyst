@@ -485,6 +485,9 @@ class TeamsSinkBridge:
             self._notified_turn_id = turn_id
             await self._say(self._runner_retry_text() if data.get("auto_respawn") is True else self._runner_gone_text())
             return
+        if data.get("actions"):
+            await self._say(self._with_turn_link(f"Warning: {data.get('message') or err_kind}"))
+            return
         detail = ": ".join(p for p in (err_kind, str(data.get("message") or "")[:_ERROR_DETAIL_LIMIT]) if p)
         await self._say(f"Warning: {detail}" if detail else "Warning: something went wrong.")
 

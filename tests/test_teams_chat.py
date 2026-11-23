@@ -330,6 +330,14 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
         await bridge.send_json({"type": "done", "turn_id": "t2"})
         await bridge.send_json({"type": "error", "kind": "subprocess_crashed", "turn_id": "t2", "auto_respawn": True})
         await bridge.send_json({"type": "error", "kind": "boom", "message": "it broke"})
+        await bridge.send_json(
+            {
+                "type": "error",
+                "kind": "session_plugins_unverifiable",
+                "message": "x" * 400 + " end",
+                "actions": ["retry"],
+            }
+        )
         await bridge.send_json({"type": "cancelled"})
         await bridge.send_json(
             {"type": "assistant_message", "content": "half an answer", "interrupted_reason": "stopped_by_user"}
@@ -340,6 +348,7 @@ def test_sink_keeps_typing_until_the_answer_and_words_errors(outbox, monkeypatch
     assert outbox.sent[0] == "done"
     assert sum("restarted" in line for line in outbox.sent) == 1
     assert "Warning: boom: it broke" in outbox.sent
+    assert any(line.startswith("Warning: " + "x" * 400 + " end") for line in outbox.sent)
     assert outbox.sent[-1] == "(stopped)"
 
 
