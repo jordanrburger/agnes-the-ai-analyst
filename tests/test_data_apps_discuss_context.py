@@ -235,14 +235,14 @@ def test_session_create_accepts_data_app_discuss(seeded_app, monkeypatch):
     [("admin1", "admin_token", True), ("analyst1", "analyst_token", False)],
 )
 def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, user_id, token_key, authoring):
+    from app.secrets import _state_dir
     from src.repositories import data_apps_repo
 
     data_apps_repo().create(slug="my-app", name="My App", owner_user_id=user_id)
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
-    from app.secrets import _state_dir
-
     overlay = _state_dir() / "instance.yaml"
     overlay.parent.mkdir(parents=True, exist_ok=True)
+    previous = overlay.read_bytes() if overlay.exists() else None
     overlay.write_text(json.dumps({"features": {"data_app_discuss_chat_enabled": True}}))
 
     try:
@@ -251,7 +251,10 @@ def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, us
             headers={"Authorization": f"Bearer {seeded_app[token_key]}"},
         )
     finally:
-        overlay.unlink(missing_ok=True)
+        if previous is None:
+            overlay.unlink(missing_ok=True)
+        else:
+            overlay.write_bytes(previous)
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["can_author"] is authoring
