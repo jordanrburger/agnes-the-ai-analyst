@@ -662,6 +662,7 @@ def identity_suggestions(
     type_by_fact: Mapping[str, str],
     identity: Mapping[str, TypeIdentity],
     claim_values: ClaimValues | None = None,
+    word_order: bool = False,
 ) -> list[dict[str, Any]]:
     facts_by_type: dict[str, list[str]] = defaultdict(list)
     for fact_id in sorted(aliases_by_fact):
@@ -676,7 +677,7 @@ def identity_suggestions(
         attrs = {f: attrs_by_fact.get(f) or {} for f in facts}
         current = identity.get(type_) or TypeIdentity()
         flagged = current.identifiers | current.aliases | current.person_names
-        state = _clusters(aliases, types, attrs, {type_: current}, claim_values=claim_values)
+        state = _clusters(aliases, types, attrs, {type_: current}, claim_values=claim_values, word_order=word_order)
         candidates = _candidates(type_, facts, aliases, attrs, state, flagged)
         accepted: list[tuple[dict[str, Any], list[list[str]], _Clusters, _Clusters]] = []
         while candidates:
@@ -684,7 +685,12 @@ def identity_suggestions(
             for attr, candidate in sorted(candidates.items()):
                 tried = {
                     role: _clusters(
-                        aliases, types, attrs, {type_: _with_role(current, role, attr)}, claim_values=claim_values
+                        aliases,
+                        types,
+                        attrs,
+                        {type_: _with_role(current, role, attr)},
+                        claim_values=claim_values,
+                        word_order=word_order,
                     )
                     for role in candidate["roles"]
                 }
@@ -711,6 +717,7 @@ def identity_suggestions(
                     {type_: _with_role(current, role, attr)},
                     initials=False,
                     claim_values=claim_values,
+                    word_order=word_order,
                 )
                 entry["initial_only_joins"] = _initial_joins(_joined_groups(state, after), state, plain)
             accepted.append(
@@ -789,7 +796,7 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity], word_order
         "ambiguous_initials": clusters.ambiguous_initials,
         "rules": dict(sorted(rule_counts.items())),
         "identity_suggestions": identity_suggestions(
-            aliases_by_fact, attrs_by_fact, type_by_fact, identity, claim_values=claim_values
+            aliases_by_fact, attrs_by_fact, type_by_fact, identity, claim_values=claim_values, word_order=word_order
         ),
         "keys": clusters.keys,
         "totals": {

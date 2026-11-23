@@ -89,12 +89,18 @@ def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
     return MatchKey(NAME, value, rule) if value else None
 
 
-def _word_order_key(words: Sequence[str], type_: str) -> MatchKey | None:
-    core = _core(words, type_)
-    if len(core) < _MIN_ROTATED_WORDS or _core_value(words, type_) is None:
+def _rotation_key(words: Sequence[str]) -> MatchKey | None:
+    if len(words) < _MIN_ROTATED_WORDS or any(t.isdigit() for t in words):
         return None
-    turns = (core[i:] + core[:i] for i in range(len(core)))
+    turns = (tuple(words[i:]) + tuple(words[:i]) for i in range(len(words)))
     return MatchKey(WORDS, "-".join(min(turns)), RULE_WORD_ORDER)
+
+
+def _word_order_keys(words: Sequence[str], type_: str) -> list[MatchKey | None]:
+    if _core_value(words, type_) is None:
+        return []
+    plain = tuple(t for t in words if t not in AUTOMATIC_GENERIC_TOKENS) or tuple(words)
+    return [_rotation_key(_core(words, type_)), _rotation_key(plain)]
 
 
 def _names_something(words: Sequence[str], attr: str, type_: str) -> bool:
@@ -209,7 +215,8 @@ def match_keys(
             add(_name_key(words[len(value_words) :] + value_words, type_, RULE_QUALIFIER))
 
     if word_order and not identity.person_names:
-        add(_word_order_key(words, type_))
+        for key in _word_order_keys(words, type_):
+            add(key)
 
     if identity.person_names:
         named = _values(attrs, identity.person_names)

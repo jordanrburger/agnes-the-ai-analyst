@@ -281,7 +281,7 @@ def _shipped_clusters(nodes: Sequence[Node]) -> dict[str, str]:
     return resolution_roots(
         {n.id: [n.id] for n in nodes},
         {n.id: n.type for n in nodes},
-        {n.id: n.attrs for n in nodes},
+        {n.id: {k: v[0] if isinstance(v, list) and len(v) == 1 else v for k, v in n.attrs.items()} for n in nodes},
         FIXTURE_IDENTITY,
         word_order=True,
     )

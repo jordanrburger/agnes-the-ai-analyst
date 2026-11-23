@@ -164,7 +164,7 @@ Node when the names match once case, punctuation, legal forms ("Ltd",
 Store") are dropped. With `features.graph_word_order_key` on too, a name of
 three or more words also joins one that differs only in which word it starts
 from ("Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B"), except in a
-type with an `identity: person_name` attribute. "Group", "Holding" and "Holdings" are kept, because a
+type with an `identity: person_name` attribute or a name with a word made only of digits. "Group", "Holding" and "Holdings" are kept, because a
 holding company and its operating company are different entities. Beyond that, the resolver uses only attributes the
 ontology marks with `identity`:
 

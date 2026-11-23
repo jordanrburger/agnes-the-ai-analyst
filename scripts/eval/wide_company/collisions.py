@@ -325,8 +325,8 @@ class _Planter:
         names = list(PLANT_SWAPPABLE_NAMES)
         self.rng.shuffle(names)
         for first, second in names[:PAIRS_PER_KIND]:
-            a = self.staff(f"{first} {second}", (f"{first} {second}", f"{second}, {first}"))
-            b = self.staff(f"{second} {first}", (f"{second} {first}", f"{first}, {second}"))
+            a = self.staff(f"{first} {second}", (f"{first} {second}",))
+            b = self.staff(f"{second} {first}", (f"{second} {first}",))
             self.pair(REVERSED_PERSON, a, b, f"{first} {second}")
         for trade, place in PLANT_ORGANISATION_WORDS:
             short, long = self.rng.choice(SUPPLIER_SUFFIXES)

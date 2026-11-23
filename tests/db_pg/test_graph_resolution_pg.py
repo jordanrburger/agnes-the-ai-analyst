@@ -734,6 +734,34 @@ def test_reconcile_joins_a_name_whose_words_turn_around_unless_identifiers_diffe
     assert report["resolution"]["proposed"] == 1
 
 
+def test_reconcile_keeps_related_rotations_apart_and_joins_a_code_to_its_own_product(pg_env, graph):
+    text = "Alpine Lake Tent replaces Lake Tent Alpine. Lake Tent Alpine has SKU LTA-100. LTA-100 ships."
+    doc = _doc("d1", text)
+    with (
+        _switches("graph_auto_reconcile", "graph_word_order_key"),
+        patch("src.repositories.graph_resolution_pg.identity_config", return_value=IDENTITY),
+    ):
+        report = graph.ingest_batch(
+            nodes=[
+                _node("product:alpine-lake-tent", doc, "Alpine Lake Tent replaces Lake Tent Alpine."),
+                _node("product:lake-tent-alpine", doc, "Lake Tent Alpine has SKU LTA-100.", sku="LTA-100"),
+                _node("product:lta-100", doc, "LTA-100 ships."),
+            ],
+            edges=[
+                {
+                    "src": "product:alpine-lake-tent",
+                    "dst": "product:lake-tent-alpine",
+                    "type": "replaces",
+                    "evidence": [{"doc_id": doc, "quote": "Alpine Lake Tent replaces Lake Tent Alpine."}],
+                }
+            ],
+        )
+    owners = _owners(pg_env)
+    assert owners["product:lta-100"] == owners["product:lake-tent-alpine"]
+    assert owners["product:alpine-lake-tent"] != owners["product:lake-tent-alpine"]
+    assert report["resolution"]["proposed"] == 1
+
+
 def test_values_of_two_different_identifiers_never_join(pg_env, graph):
     identity = identity_from_mapping({"product": {"sku": True, "serial_number": True}})
     one = _doc("d1", "The Orchard Pack has SKU 42.")

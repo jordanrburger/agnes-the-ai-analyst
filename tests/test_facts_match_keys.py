@@ -75,6 +75,9 @@ def test_names_whose_words_turn_around_share_a_word_order_key_and_other_orders_d
     assert not _values("person:ellis-morgan-hale", {"name": "Ellis Morgan Hale"}, kind=WORDS, word_order=True)
     assert not _values("material:grade-b-ripstop-polyester", kind=WORDS)
     assert not _values("material:grade-b-ripstop-polyester") & _values("material:ripstop-polyester-grade-b")
+    store = _values("store:west-orchard-garden-store", kind=WORDS, word_order=True)
+    assert store & _values("store:garden-store-west-orchard", kind=WORDS, word_order=True)
+    assert not _values("product:zx-1234-xl", kind=WORDS, word_order=True)
 
 
 def test_person_names_reorder_and_index_initials():

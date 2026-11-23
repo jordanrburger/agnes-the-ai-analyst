@@ -711,6 +711,18 @@ def _merge_components(
     return sorted((sorted(c, key=rank.__getitem__) for c in components), key=lambda c: rank[c[0]])
 
 
+def related_pairs(conn: Connection, fact_ids: Sequence[str]) -> set[frozenset[str]]:
+    from src.repositories.graph_merge_pg import PROPOSAL_EDGE_TYPE
+
+    if len(fact_ids) < 2:
+        return set()
+    rows = conn.execute(
+        sa.text("SELECT src, dst FROM edges WHERE src = ANY(:ids) AND dst = ANY(:ids) AND type <> :proposal"),
+        {"ids": list(fact_ids), "proposal": PROPOSAL_EDGE_TYPE},
+    ).all()
+    return {frozenset((src, dst)) for src, dst in rows if src != dst}
+
+
 def _split_reason(
     left: Sequence[str],
     right: Sequence[str],
@@ -718,9 +730,12 @@ def _split_reason(
     identifiers: Mapping[str, Mapping[str, frozenset[str]]],
     collections: dict[str, frozenset[str]],
     crosses: bool,
+    related: set[frozenset[str]] | None = None,
 ) -> str:
     if any(frozenset((a, b)) in apart for a in left for b in right):
         return "kept_apart"
+    if any(frozenset((a, b)) in (related or set()) for a in left for b in right):
+        return "related"
     if _components_clash(left, right, identifiers):
         return "identifier_conflict"
     nested = all(_nested(collections.get(a, frozenset()), collections.get(b, frozenset())) for a in left for b in right)
@@ -749,7 +764,8 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                     for b in members[i + 1 :]
                     if kept_apart(conn, type_, aliases.get(a, []), aliases.get(b, []))
                 }
-                components = _merge_components(members, apart, collections, crosses, held)
+                related = related_pairs(conn, members)
+                components = _merge_components(members, apart | related, collections, crosses, held)
                 keep = _name_attrs(type_, rule)
                 for component in components:
                     for other in component[1:]:
@@ -766,7 +782,7 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                         )
                 for i, left in enumerate(components):
                     for right in components[i + 1 :]:
-                        reason = _split_reason(left, right, apart, held, collections, crosses)
+                        reason = _split_reason(left, right, apart, held, collections, crosses, related)
                         proposals.append({"src": right[0], "dst": left[0], "reason": f"{rule}:{reason}"})
     return entries
 
