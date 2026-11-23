@@ -30,10 +30,25 @@ class SearchKeyStatus(BaseModel):
     has_value: bool
 
 
-@router.get("/check")
-def check_search_models(_admin: dict = Depends(require_admin)) -> dict:
+class ModelVerdict(BaseModel):
+    state: str
+    detail: str
+    model: str | None = None
+    ms: int | None = None
+    source: str | None = None
+    returned_dimensions: int | None = None
+
+
+class SearchModelCheck(BaseModel):
+    ready: bool
+    embeddings: ModelVerdict
+    reranker: ModelVerdict
+
+
+@router.get("/check", response_model=SearchModelCheck, response_model_exclude_none=True)
+def check_search_models(_admin: dict = Depends(require_admin)) -> SearchModelCheck:
     """Call the saved embedding and re-ranking models once with a fixed sample text and report what answered."""
-    return check()
+    return SearchModelCheck(**check())
 
 
 @router.get("/api-key", response_model=SearchKeyStatus)

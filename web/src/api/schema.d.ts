@@ -43250,6 +43250,14 @@ export interface components {
             event_id: string;
             reported_at: string;
         };
+        ModelVerdict: {
+            detail: string;
+            model?: string | null;
+            ms?: number | null;
+            returned_dimensions?: number | null;
+            source?: string | null;
+            state: string;
+        };
         ModerationVerificationRequestItem: {
             created_at?: string | null;
             id: string;
@@ -47861,6 +47869,11 @@ export interface components {
         };
         SearchKeyStatus: {
             has_value: boolean;
+        };
+        SearchModelCheck: {
+            embeddings: components["schemas"]["ModelVerdict"];
+            ready: boolean;
+            reranker: components["schemas"]["ModelVerdict"];
         };
         SeatCallBody: {
             arguments?: {
@@ -72417,9 +72430,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SearchModelCheck"];
                 };
             };
             401: {
