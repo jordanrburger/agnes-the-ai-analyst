@@ -27,6 +27,11 @@ describe('openSetupIndex', () => {
     expect(openSetupIndex(items)).toBe(-1)
   })
 
+  it('keeps them after a numbered request', () => {
+    const items = [opening, say('user', "1. Show last month's revenue"), say('assistant', 'Done.')]
+    expect(openSetupIndex(items)).toBe(0)
+  })
+
   it('moves them to a later reply that asks again', () => {
     const items = [opening, say('user', 'watch churn weekly'), opening]
     expect(openSetupIndex(items)).toBe(2)

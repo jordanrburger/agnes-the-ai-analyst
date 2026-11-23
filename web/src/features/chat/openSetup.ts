@@ -2,7 +2,7 @@ import type { TranscriptItem } from './model'
 import { messageText } from './segments'
 import { setupChoicesOf } from './setupAnswers'
 
-const SETUP_ANSWER = /^\s*(?:[1-9]|s|skip)\s*(?:[:.)·-]|$)/i
+const SETUP_ANSWER = /^\s*(?:(?:[1-9]|s|skip)\s*|(?:[1-9]|S): [^\n]+)$/i
 
 export const isSetupAnswer = (text: string): boolean => SETUP_ANSWER.test(text)
 

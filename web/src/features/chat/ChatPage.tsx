@@ -2065,6 +2065,7 @@ export const ChatPage = ({
             onAskAgain={askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
+            setupChoices={agentChatSetup}
             citations={{ onOpen: citationPane.open }}
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}

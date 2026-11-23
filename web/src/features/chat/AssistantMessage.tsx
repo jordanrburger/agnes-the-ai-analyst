@@ -267,7 +267,7 @@ export const AssistantMessage = ({
         })
         .filter(Boolean)
         .join('\n\n')
-  const setupHandler = suggest && latest ? suggest : setupSuggest
+  const setupHandler = setupSuggest
   const setup = setupHandler && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
