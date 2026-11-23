@@ -18,8 +18,8 @@ class DirectoryAbsencesPgRepository:
         source: str,
         rows: list[dict[str, Any]],
         *,
-        window_start: date,
-        window_end: date,
+        from_date: date | None = None,
+        to_date: date | None = None,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         emails = sorted({r["email"] for r in rows})
@@ -55,19 +55,18 @@ class DirectoryAbsencesPgRepository:
                 "starts": [k[1] for k in keys],
                 "ends": [k[2] for k in keys],
             }
-            expired = conn.execute(
-                sa.text("DELETE FROM directory_absences WHERE end_date < :start"), {"start": window_start}
-            ).rowcount
             removed = conn.execute(
                 sa.text(
                     f"""DELETE FROM directory_absences a
-                        WHERE a.source = :source AND a.start_date <= :window_end AND a.end_date >= :window_start
+                        WHERE a.source = :source
+                          AND (CAST(:range_to AS date) IS NULL OR a.start_date <= CAST(:range_to AS date))
+                          AND (CAST(:range_from AS date) IS NULL OR a.end_date >= CAST(:range_from AS date))
                           AND NOT EXISTS (
                             SELECT 1 FROM {_KEYS} AS k(person_id, start_date, end_date)
                             WHERE k.person_id = a.person_id AND k.start_date = a.start_date
                               AND k.end_date = a.end_date)"""
                 ),
-                {"source": source, "window_start": window_start, "window_end": window_end, **bound},
+                {"source": source, "range_from": from_date, "range_to": to_date, **bound},
             ).rowcount
             if keys:
                 conn.execute(
@@ -94,15 +93,20 @@ class DirectoryAbsencesPgRepository:
                 transaction.rollback()
             else:
                 transaction.commit()
-        return {"stored": len(keys), "unmatched": sorted(unmatched), "removed": removed, "expired": expired}
+        return {"stored": len(keys), "unmatched": sorted(unmatched), "removed": removed}
 
-    def periods(self, since: date, emails: list[str] | None = None) -> dict[str, list[tuple[date, date, bool, bool]]]:
+    def periods(
+        self, since: date, emails: list[str] | None = None, until: date | None = None
+    ) -> dict[str, list[tuple[date, date, bool, bool]]]:
         sql = (
             "SELECT lower(p.primary_email), a.start_date, a.end_date, a.start_half_day, a.end_half_day "
             "FROM directory_absences a JOIN directory_people p ON p.id = a.person_id "
             "WHERE a.end_date >= :since"
         )
         params: dict[str, Any] = {"since": since}
+        if until is not None:
+            sql += " AND a.start_date <= :until"
+            params["until"] = until
         if emails is not None:
             sql += " AND lower(p.primary_email) = ANY(:emails)"
             params["emails"] = emails

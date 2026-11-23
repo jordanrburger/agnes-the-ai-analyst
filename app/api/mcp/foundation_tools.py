@@ -10589,12 +10589,20 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, destructive=True)
-    async def admin_directory_absences_import(source: str, rows: list[dict[str, Any]], dry_run: bool = False) -> dict:
-        """Replace the approved absences of one source for the window from today minus 30 days to today plus 30 days, so People shows who is away (admin only). Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. A row that overlaps the window is kept whole; a row wholly outside it is dropped. The answer counts what was ``stored``, dropped ``outside_window``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``), ``removed`` from the source and ``expired`` for every source. It deletes the source's absences that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
+    async def admin_directory_absences_import(
+        source: str,
+        rows: list[dict[str, Any]],
+        from_date: str = "",
+        to_date: str = "",
+        dry_run: bool = False,
+    ) -> dict:
+        """Store the approved absences of one source, so People shows who is away (admin only). The source decides how much it sends: a whole history, a plan ahead or the weeks around today. Without ``from_date`` and ``to_date`` the rows replace every absence the source holds; with them only the source's absences that overlap that range are replaced and rows wholly outside it are skipped (``outside_range``). Nothing is deleted on its own. Each row is an object with ``email``, ``start_date`` and ``end_date`` (ISO ``YYYY-MM-DD``, the first and last day away), the optional booleans ``start_half_day`` (away from midday on the first day: they work that morning) and ``end_half_day`` (away until midday on the last day: back that afternoon), and an optional ``status``. Send approved absences only and never a reason, a type of leave or a comment: a row whose ``status`` is not ``approved`` is skipped, any other field is ignored and never stored, and Agnes keeps only the person, the source and the days. At most 20,000 rows a call; send a longer history one range at a time. The answer counts what was ``stored``, skipped ``outside_range``, ``not_approved``, ``unmatched`` (with ``unmatched_emails``) and ``removed``. It deletes the absences it replaces that the rows no longer list, so run it with ``dry_run`` first (its counts say what the import would do and nothing is written) and apply it only when the admin you work for says so.
 
         Args:
             source: Where the absences come from, such as ``hr``; it need not be a source that imports people.
-            rows: The absence rows, required; an empty list clears the source's absences.
+            rows: The absence rows, required; an empty list clears the source's absences, or the range.
+            from_date: ISO ``YYYY-MM-DD``; with ``to_date``, the range this import covers. Empty: the whole source.
+            to_date: ISO ``YYYY-MM-DD``; the last day of the range.
             dry_run: Count what the import would do and write nothing.
 
         Mirrors ``PUT /api/admin/directory/sources/{source}/absences`` and ``agnes admin directory absences import``. 422 ``directory_source_reserved``; ``directory_disabled`` while the directory is off.
@@ -10603,7 +10611,12 @@ def register_foundation_tools(
             r = await c.put(
                 f"{base_url}/api/admin/directory/sources/{_path_segment(source)}/absences",
                 headers={**headers_fn(), "X-Agnes-Channel": "mcp"},
-                json={"rows": rows, "dry_run": dry_run},
+                json={
+                    "rows": rows,
+                    "dry_run": dry_run,
+                    "from_date": from_date or None,
+                    "to_date": to_date or None,
+                },
                 timeout=300,
             )
             _raise_for_status_with_detail(r)
@@ -10617,8 +10630,10 @@ def register_foundation_tools(
         include_agents: bool = False,
         limit: int = 20,
         cursor: str = "",
+        away_from: str = "",
+        away_to: str = "",
     ) -> dict:
-        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them. ``view`` ``away`` lists who is away today.
+        """Who in the company answers for something, by name, title, unit or Responsibility: every word of ``query`` must appear, case and accents do not matter. Ranks people whose Responsibility matched first and names the matched line (``matched_responsibility`` indexes ``responsibilities``). Use it to find whom to ask about an area, a team or a title, or to look a colleague up by name; to find who can do a kind of work, use ``find_capability``. It describes the organization and grants nothing. With ``include_agents`` it also lists agents, only those the person you work for may run or owns, each with the person accountable for it. With Capabilities on, a confirmed Capability that matches ranks a person above a matching Responsibility; ``matched_capability`` names it. Each person row carries ``status``: ``active``, ``deactivated`` (their account is deactivated: no longer active, no Responsibilities) or ``not_reported`` (their identity provider stopped reporting them; ``not_reported_by`` and ``not_reported_since`` say who and when); do not route work to someone who is not ``active``. A person's ``away`` is one absence: the one they are away for today (``today`` true), else the next one that starts within 14 days, from the approved absences the directory imports; ``end_date`` is their last day away, ``end_half_day`` means they are back that afternoon and ``start_half_day`` that they still work that morning. ``away`` null means no approved absence today or in the next 14 days is imported for them, not that they are surely in. Say when someone is back before you suggest asking them. ``view`` ``away`` lists who is away today. For who is away in a period, such as next week or the holidays, pass ``away_from`` and ``away_to`` (ISO dates, both days included, at most 366 days apart): each person row then carries ``absences``, their absences overlapping that range with the same half-day flags (earliest first, at most 50 a person; ``absences_truncated`` true means there are more, so ask for a shorter range), and ``view`` ``away`` keeps the people away at any time in it, even for half a day. An empty ``absences`` or no one kept means no approved absence is imported for that range, not that everyone is in: the source decides how far back and ahead it imports.
 
         Args:
             query: Words to find; empty lists everyone in the view.
@@ -10627,6 +10642,8 @@ def register_foundation_tools(
             include_agents: Also list agents.
             limit: Rows per page, 1 to 200.
             cursor: ``next_cursor`` of the previous page.
+            away_from: ISO ``YYYY-MM-DD``, with ``away_to``: the first day of a range; rows carry ``absences``.
+            away_to: ISO ``YYYY-MM-DD``, with ``away_from``: the last day of the range.
 
         Mirrors ``GET /api/directory/people`` and ``agnes directory search``. ``people_disabled`` while the People section is off.
         """
@@ -10639,6 +10656,10 @@ def register_foundation_tools(
             params["unit"] = unit.strip()
         if include_agents:
             params["include_agents"] = "true"
+        if away_from.strip():
+            params["away_from"] = away_from.strip()
+        if away_to.strip():
+            params["away_to"] = away_to.strip()
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/directory/people", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
@@ -17522,8 +17543,10 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             listed = r.json()
-            if isinstance(listed, dict) and isinstance(listed.get("data"), list):
-                listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
+            if isinstance(listed, dict):
+                listed.pop("search_stats", None)
+                if isinstance(listed.get("data"), list):
+                    listed["data"] = [_with_share_markdown(row) for row in listed["data"]]
             return listed
 
     @tool(read_only=True, title="Browse Artifact Facets")
@@ -20866,7 +20889,10 @@ def register_foundation_tools(
         data access (``data_identity='owner'``) the call answers ``409
         transfer_needs_confirmation`` until ``confirm_owner_data_access`` is
         true: afterwards the app reads whatever the new owner can reach.
-        Never set it without asking the user first.
+        Never set it without asking the user first. Credentials are revoked
+        before the new owner is saved: a ``503 credential_revocation_failed``
+        means the owner is unchanged and the app may already be stopped, so call
+        again with the same arguments to finish the cleanup.
 
         Args:
             slug: The app's slug.

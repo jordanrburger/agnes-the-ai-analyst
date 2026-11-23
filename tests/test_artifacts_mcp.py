@@ -1039,6 +1039,19 @@ def test_artifact_read_omits_version_param_when_not_given():
     assert "version" not in params
 
 
+def test_artifact_list_leaves_the_search_stats_to_the_ui():
+    mod = _import_mod()
+    data = {"data": [], "search_mode": "semantic", "search_stats": {"vectors_compared": 17000}}
+
+    with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+        tv.get.return_value = "tok"
+        MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(data))
+        listed = _run(mod.artifact_list(q="capybara"))
+
+    assert listed["search_mode"] == "semantic"
+    assert "search_stats" not in listed
+
+
 def test_artifact_read_and_query_pass_a_reader_link_through_as_the_share_id():
     """Only the current share id opens a public link on the agent read
     routes, so these two tools never trade it for the internal id (no
