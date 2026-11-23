@@ -13,7 +13,10 @@ const NARROW_PX = 640
 
 export const FIXED_HEIGHT: CSSProperties = { height: 'min(72vh, 760px)', minHeight: '24rem' }
 
-export const FRAME: CSSProperties = { borderRadius: 'var(--ds-radius-card)' }
+export const FRAME: CSSProperties = {
+  borderRadius: 'var(--ds-radius-card)',
+  background: 'var(--ds-surface-sunken)',
+}
 
 function blockingState(session: CodeSession): ReactNode {
   if (session.gone)
@@ -109,7 +112,7 @@ function CodeFrame({
       )}
       <div
         ref={setFrame}
-        className={`tw:flex tw:min-w-0 tw:overflow-hidden${bare ? '' : ' tw:border tw:border-border'}${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
+        className={`tw:flex tw:min-w-0 tw:overflow-hidden${fill ? ' tw:min-h-0 tw:flex-1' : ''}`}
         style={
           bare ? (fill ? undefined : FIXED_HEIGHT) : fill ? FRAME : { ...FRAME, ...FIXED_HEIGHT }
         }

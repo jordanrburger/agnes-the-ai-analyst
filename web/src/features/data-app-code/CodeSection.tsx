@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { ChevronUp, Code } from '@keboola/design/icons'
+import { ChevronDown, Code } from '@keboola/design/icons'
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -85,7 +85,7 @@ function NoCodeYet({ pushAccess }: { pushAccess?: ReactNode }) {
 function HideCode({ onHide }: { onHide: () => void }) {
   return (
     <IconButton label="Hide code" variant="invisible" size="icon-sm" onClick={onHide}>
-      <ChevronUp aria-hidden size={16} />
+      <ChevronDown aria-hidden size={16} />
     </IconButton>
   )
 }
@@ -187,22 +187,24 @@ function InternalCode({
             ) : null
           }
           switcher={
-            <Segmented
-              type="single"
-              size="small"
-              aria-label="Code or changes"
-              value={view}
-              onValueChange={(value) => {
-                if (value === 'code' || value === 'changes') setView(value)
-              }}
-            >
-              <Segmented.Item value="code">Code</Segmented.Item>
-              <Segmented.Item value="changes">Changes</Segmented.Item>
-            </Segmented>
+            <>
+              <Segmented
+                type="single"
+                size="small"
+                aria-label="Code or changes"
+                value={view}
+                onValueChange={(value) => {
+                  if (value === 'code' || value === 'changes') setView(value)
+                }}
+              >
+                <Segmented.Item value="code">Code</Segmented.Item>
+                <Segmented.Item value="changes">Changes</Segmented.Item>
+              </Segmented>
+              <HideCode onHide={() => setEditorOpen(false)} />
+            </>
           }
           actions={
             <>
-              <HideCode onHide={() => setEditorOpen(false)} />
               <FullScreenLink slug={session.slug} path={session.openPath} />
               {publish}
             </>

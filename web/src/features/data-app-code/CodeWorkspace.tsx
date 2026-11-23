@@ -21,7 +21,7 @@ export function CodeFramed({
 }) {
   return (
     <div
-      className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden tw:border tw:border-border"
+      className="tw:flex tw:min-w-0 tw:flex-col tw:overflow-hidden"
       style={fixed ? { ...FRAME, ...FIXED_HEIGHT } : FRAME}
     >
       {bar ? (
