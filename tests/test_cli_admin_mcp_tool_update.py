@@ -110,3 +110,25 @@ def test_enabled_is_omitted_when_not_given():
     result, sent = _update(["--no-mutating"])
     assert result.exit_code == 0, result.output
     assert "enabled" not in sent[0][1]
+
+
+@pytest.mark.parametrize("flag,mark", [("--read-only", True), ("--no-read-only", False)])
+def test_read_only_flag_pair_sends_only_the_mark(flag, mark):
+    result, sent = _update([flag])
+    assert result.exit_code == 0, result.output
+    assert sent == [("/api/admin/mcp-tools/src_1.docs", {"admin_read_only": mark})]
+
+
+def test_tool_list_shows_the_read_only_mark():
+    rows = [
+        {"tool_id": "src_1.search", "source_id": "src_1", "enabled": False, "admin_read_only": True},
+        {"tool_id": "src_1.write", "source_id": "src_1", "enabled": True, "admin_read_only": False},
+    ]
+    with patch("cli.commands.admin_mcp.api_get", return_value=_resp(200, rows)):
+        table = runner.invoke(app, ["admin", "mcp", "tool", "list"], env={"COLUMNS": "200"})
+        raw = runner.invoke(app, ["admin", "mcp", "tool", "list", "--json"])
+    assert table.exit_code == 0, table.output
+    lines = {line.split("│")[1].strip(): line for line in table.output.splitlines() if line.count("│") >= 4}
+    assert lines["src_1.search"].rstrip(" │").endswith("yes")
+    assert lines["src_1.write"].rstrip(" │").endswith("no")
+    assert [r["admin_read_only"] for r in json.loads(raw.output)] == [True, False]

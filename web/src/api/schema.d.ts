@@ -41478,6 +41478,7 @@ export interface components {
             tool_id: string;
         };
         MCPToolDetail: {
+            admin_read_only: boolean;
             created_at?: string | null;
             description?: string | null;
             enabled: boolean;
@@ -41518,6 +41519,7 @@ export interface components {
             suggested_mode: string;
         };
         MCPToolSummary: {
+            admin_read_only: boolean;
             created_at?: string | null;
             description?: string | null;
             enabled: boolean;
@@ -52382,6 +52384,7 @@ export interface components {
             title?: string | null;
         };
         UpdateToolRequest: {
+            admin_read_only?: boolean | null;
             description?: string | null;
             enabled?: boolean | null;
             exposed_name?: string | null;

@@ -1496,7 +1496,11 @@ manager answers such a request `allow` without a card when its name maps to
 exactly one enabled tool of an enabled source whose registry row has
 `mutating = false` and `admin_read_only = true` — the row an admin set
 read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
-workflows use (`marked_read_only`). A row registered read-only from the
+workflows use (`marked_read_only`). The admin sets the mark with
+`admin_read_only: true` or `mutating: false` and takes it back with
+`admin_read_only: false`, which leaves the tool non-mutating
+(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`); the
+next request for that tool shows a card again. A row registered read-only from the
 upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
 `admin_read_only` is stored only on the Postgres app-state backend; on the
 legacy DuckDB backend no row is ever marked, so every tool keeps asking.

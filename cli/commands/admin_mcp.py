@@ -242,6 +242,7 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
     table.add_column("MODE")
     table.add_column("SCHEDULE")
     table.add_column("ENABLED")
+    table.add_column("READ_ONLY")
     for row in rows:
         table.add_row(
             *terminal_row(
@@ -252,6 +253,7 @@ def _print_tool_table(rows: list[dict], *, title: str = "MCP tools") -> None:
                 row.get("mode"),
                 row.get("schedule"),
                 "yes" if row.get("enabled", True) else "no",
+                "yes" if row.get("admin_read_only") else "no",
             )
         )
     _console.print(table)
@@ -1411,6 +1413,14 @@ def tool_update(
         "--mutating/--no-mutating",
         help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
     ),
+    read_only: bool | None = typer.Option(
+        None,
+        "--read-only/--no-read-only",
+        help=(
+            "Mark the tool read-only, so chat and workflows may call it without an approval, or take the mark "
+            "back while the tool stays non-mutating. A mutating tool cannot be marked. Omit to leave it unchanged."
+        ),
+    ),
     enabled: bool | None = typer.Option(
         None,
         "--enabled/--disabled",
@@ -1443,6 +1453,8 @@ def tool_update(
     payload: dict = {}
     if mutating is not None:
         payload["mutating"] = mutating
+    if read_only is not None:
+        payload["admin_read_only"] = read_only
     if enabled is not None:
         payload["enabled"] = enabled
     if description is not None:
@@ -1457,7 +1469,8 @@ def tool_update(
         payload["input_schema"] = _parse_input_schema(input_schema)
     if not payload:
         typer.echo(
-            "Nothing to update: pass at least one of --mutating/--no-mutating, --enabled/--disabled, "
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --read-only/--no-read-only, "
+            "--enabled/--disabled, "
             "--description, --description-file or --input-schema",
             err=True,
         )

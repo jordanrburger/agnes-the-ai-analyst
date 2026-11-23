@@ -1738,13 +1738,32 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
 change, so grants and the stored `input_schema` survive. An explicit `null`
-for `original_name`, `exposed_name`, `mode`, `mutating` or `enabled` answers `422`;
+for `original_name`, `exposed_name`, `mode`, `mutating`, `admin_read_only` or `enabled` answers `422`;
 leave a field out to keep its value. `agnes admin mcp tool
-update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
-`--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
+update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--read-only/--no-read-only`,
+`--enabled/--disabled`, `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of
-`mutating`, never the description or schema text. The route has no MCP tool on
+`mutating` and `admin_read_only`, never the description or schema text. The route has no MCP tool on
 purpose: `mutating` gates approvals, so an agent must not be able to clear it.
+
+`admin_read_only` is the admin's read-only mark that chat auto-allow
+(`chat_passthrough_read_only_autoallow`) and workflows rely on; a tool counts as
+read-only only when `mutating` is false and the mark is set. The tool list, the
+tool detail and the update response return it as a boolean. How a request sets it:
+
+- `{"admin_read_only": false}` clears the mark and leaves `mutating` as it is.
+- `{"admin_read_only": true}` sets it; on a mutating tool it answers `409` and
+  changes nothing.
+- `{"mutating": …}` without `admin_read_only` sets the mark to `not mutating`,
+  as before.
+- With both fields, `admin_read_only` wins: `{"mutating": false,
+  "admin_read_only": false}` leaves a non-mutating, unmarked tool, and
+  `{"mutating": true, "admin_read_only": true}` answers `409`.
+
+The mark is stored only on the Postgres app-state backend. On the DuckDB backend
+a request that carries `admin_read_only` answers `501` with
+`error: requires_postgres_backend` and `feature: mcp_tool.admin_read_only`, and the
+responses return `admin_read_only: false`.
 
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores
