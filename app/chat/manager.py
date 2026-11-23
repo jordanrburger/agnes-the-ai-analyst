@@ -12851,6 +12851,7 @@ class ChatManager:
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
             return None
+        public_url = await asyncio.to_thread(get_public_url)
         for entry in live.sinks:
             if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
                 return None
@@ -12859,7 +12860,7 @@ class ChatManager:
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
             chat_id=live.chat_id,
             owner=live.user_email,
-            web_base=(get_public_url() or os.environ.get("SERVER_URL", "").rstrip("/")),
+            web_base=(public_url or os.environ.get("SERVER_URL", "").rstrip("/")),
             is_dm=(live.surface == Surface.SLACK_DM.value),
         )
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
