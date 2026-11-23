@@ -245,6 +245,19 @@ def _merged_type(left, right):
     raise TypeError(f"usage_events export: incompatible column types {left} and {right}")
 
 
+def _inferred_tables(records):
+    import pyarrow as pa
+
+    try:
+        yield pa.Table.from_pylist(records)
+    except (pa.ArrowInvalid, pa.ArrowTypeError):
+        if len(records) == 1:
+            raise
+        middle = len(records) // 2
+        yield from _inferred_tables(records[:middle])
+        yield from _inferred_tables(records[middle:])
+
+
 def _conformed(table, schema):
     import pyarrow as pa
 
@@ -286,13 +299,13 @@ def _spool_parquet(cols, rows, sink) -> int:
         schemas: list[pa.Schema] = []
         row_count = 0
         for chunk in _chunks(rows, _PARQUET_CONVERT_ROWS):
-            table = pa.Table.from_pylist([dict(zip(cols, row)) for row in chunk])
-            start = staging_sink.tell()
-            with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
-                writer.write_table(table)
-            segments.append((start, staging_sink.tell() - start, table.num_rows))
-            schemas.append(table.schema)
-            row_count += table.num_rows
+            for table in _inferred_tables([dict(zip(cols, row)) for row in chunk]):
+                start = staging_sink.tell()
+                with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
+                    writer.write_table(table)
+                segments.append((start, staging_sink.tell() - start, table.num_rows))
+                schemas.append(table.schema)
+                row_count += table.num_rows
         if not segments:
             empty = pa.table({c: pa.array([], type=pa.string()) for c in cols})
             with finalized(pq.ParquetWriter(SpoolSink(sink), empty.schema)) as parquet:

@@ -70,8 +70,9 @@ def write_ipc_capped(
     decode the stream again just to count them. The cap counts the bytes
     written to `sink` from its position at the call.
 
-    Reading stops at the cap, so a streaming source (the BigQuery download
-    behind `/api/v2/scan`) is pulled at most one batch past it. `close()` does not stop
+    Reading stops at the cap: at most one batch past it is requested from the
+    reader, though a BigQuery Storage download behind `/api/v2/scan` may
+    already have more pages prefetched. `close()` does not stop
     that download by itself — pyarrow keeps the Python iterator until the
     reader is released — so a caller must not hold the reader afterwards.
     """
