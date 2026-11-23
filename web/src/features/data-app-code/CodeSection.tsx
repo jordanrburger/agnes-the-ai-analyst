@@ -7,7 +7,7 @@ import { readBootstrap } from '../../bootstrap'
 import { AppLink, IconButton, Note, Segmented, StateView, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
-import { CodeFramed, CodeWorkspace } from './CodeWorkspace'
+import { CodeWorkspace } from './CodeWorkspace'
 import { FullScreenLink } from './FullScreenLink'
 import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
@@ -66,19 +66,17 @@ function CodeSummary({ session, onOpen }: { session: CodeSession; onOpen: () => 
 
 function NoCodeYet({ pushAccess }: { pushAccess?: ReactNode }) {
   return (
-    <CodeFramed fixed={false}>
-      <div className="tw:flex tw:flex-col tw:gap-3 tw:p-3">
-        <StateView
-          state="empty"
-          message={
-            pushAccess
-              ? 'No code yet. Push the first version of the app from your computer.'
-              : "No code yet. The app's owner pushes the first version from their computer."
-          }
-        />
-        {pushAccess}
-      </div>
-    </CodeFramed>
+    <>
+      <StateView
+        state="empty"
+        message={
+          pushAccess
+            ? 'No code yet. Push the first version of the app from your computer.'
+            : "No code yet. The app's owner pushes the first version from their computer."
+        }
+      />
+      {pushAccess}
+    </>
   )
 }
 

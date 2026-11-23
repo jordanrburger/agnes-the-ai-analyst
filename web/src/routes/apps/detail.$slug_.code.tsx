@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { ViewerPage } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
+import { stateAction } from '../../patterns/IndexBody'
 import { useCodePage } from '../../features/data-app-code/useCodePage'
 
 export const Route = createFileRoute('/apps/detail/$slug_/code')({
@@ -18,7 +19,13 @@ function DataAppCodeRoute() {
     <ViewerPage
       {...page}
       loading="Loading the code…"
-      failed={<StateView state="failed" message="Failed to load this app." />}
+      failed={
+        <StateView
+          state="failed"
+          message="Failed to load this app."
+          action={stateAction('failed', undefined, undefined, () => void page.query.refetch?.())}
+        />
+      }
       notFound={<StateView state="not_found" message="This app no longer exists." />}
     >
       {overlays}

@@ -13,7 +13,7 @@
     "app_screen": true
   },
   "gate": {
-    "seed": "data-app",
+    "seed": "data-app-code",
     "settleMs": 1500
   }
 }

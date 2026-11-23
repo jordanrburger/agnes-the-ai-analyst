@@ -8,7 +8,7 @@ import { CloneButton } from './TreeMenus'
 import type { CodeSession } from './useCodeSession'
 import { WorkspaceNotes, hasWorkspaceNotes } from './WorkspaceNotes'
 
-export function CodeFramed({
+function CodeFramed({
   bar,
   band,
   fixed = true,
