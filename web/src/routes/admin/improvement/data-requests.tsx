@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useMemo, useState } from 'react'
-import { IndexPage, IndexSection, RowActions, SectionTabs, StateView } from '../../../patterns'
+import { IndexPage, IndexSection, RowActions, StateView } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import { ApiError } from '../../../api/errors'
 import {
@@ -16,12 +16,9 @@ import {
 } from '../../../features/improvement/data-request-columns'
 import { DataRequestResolveDialog } from '../../../features/improvement/DataRequestResolveDialog'
 import { listSearch, openHref, type ListSearch } from '../../../patterns/listState'
-import {
-  DATA_REQUESTS_PATH,
-  improvementTabs,
-  REVIEW_GUIDE_MENU,
-} from '../../../features/improvement/paths'
+import { DATA_REQUESTS_PATH, REVIEW_GUIDE_MENU } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
 
 const SUBTITLE =
   'Data that is not in Agnes, reported by agents when they could not answer without it. One request per missing thing.'
@@ -94,6 +91,7 @@ function DataRequestsRoute() {
       setResolving(null)
       toast(RESOLVED_WORDS[body.resolution], 'success')
       void queryClient.invalidateQueries({ queryKey: ['improvement', 'data-requests'] })
+      void queryClient.invalidateQueries({ queryKey: WAITING_TABS_KEY })
     },
     onError: (error: Error) => toast(`Could not resolve it: ${failureMessage(error)}`, 'error'),
   })
@@ -132,7 +130,7 @@ function DataRequestsRoute() {
         subtitle: <UnclampedSubtitle text={SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, DATA_REQUESTS_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={DATA_REQUESTS_PATH} />}
       sections={
         <>
           <IndexSection

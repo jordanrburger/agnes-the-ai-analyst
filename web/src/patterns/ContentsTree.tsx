@@ -42,6 +42,7 @@ export interface ContentsTreeProps {
     | { label: string; onSelect: () => void }
   onNavigate?: (href: string) => void
   footer?: ReactNode
+  collapsed?: boolean
 }
 
 const CHANGED = 'Unpublished changes'
@@ -58,6 +59,8 @@ function groupsOf(items: ContentsItem[]): { label: string | null; items: Content
     ...(loose.length ? [{ label: named.size ? 'Other documents' : null, items: loose }] : []),
   ]
 }
+
+const StartsClosed = createContext(false)
 
 const TreeFocus = createContext<{ active: string | null; setActive: (id: string) => void }>({
   active: null,
@@ -142,7 +145,8 @@ function Row({
   onNavigate?: (href: string) => void
 }) {
   const kids = item.alias ? [] : (item.children ?? [])
-  const [open, setOpen] = useState(item.onPath || item.current || depth === 0)
+  const startsClosed = useContext(StartsClosed)
+  const [open, setOpen] = useState(item.onPath || item.current || (depth === 0 && !startsClosed))
   const branch = kids.length > 0
   const focus = useContext(TreeFocus)
   const self = useRef<HTMLLIElement>(null)
@@ -348,15 +352,18 @@ export function ContentsTree({
   link,
   onNavigate,
   footer,
+  collapsed = false,
 }: ContentsTreeProps) {
   return (
     <nav className="contents-tree" aria-label={label}>
       {items.length > 0 && (
-        <Tree label={label} first={firstFocus(items)}>
-          <li role="none">
-            <List items={items} depth={0} onNavigate={onNavigate} />
-          </li>
-        </Tree>
+        <StartsClosed.Provider value={collapsed}>
+          <Tree label={label} first={firstFocus(items)}>
+            <li role="none">
+              <List items={items} depth={0} onNavigate={onNavigate} />
+            </li>
+          </Tree>
+        </StartsClosed.Provider>
       )}
       {footer}
       {choices && choices.items.length > 0 && (

@@ -81,6 +81,7 @@ from src.repositories import (
 )
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import (
+    MIN_CALL_BUDGET_S,
     FacetExtractionError,
     FacetsProviderRefused,
     extract_facets,
@@ -221,11 +222,6 @@ def _is_transient(exc: BaseException) -> bool:
 
 TICK_BUDGET_SECONDS = 240
 
-#: Below this many remaining seconds, a conversation is not even started —
-#: too little of the tick budget is left for a round trip to realistically
-#: finish, so starting one would just occupy a worker thread until the
-#: provider itself times out. Treated exactly like running out of budget
-#: entirely: the record is left for the next tick, never marked failed.
 MIN_CALL_TIMEOUT_SECONDS = 5.0
 
 #: A watermark-less first run walks every conversation ever held — mirrors
@@ -759,24 +755,8 @@ def run_session_facets(payload: dict) -> dict:
     provider_refusals: list[FacetsProviderRefused] = []
 
     def _one(record):
-        """Extract and store one conversation. Returns True on a stored row.
-
-        The deadline bounds each call directly now: the REMAINING tick
-        budget is passed to ``extract_facets`` as ``timeout_s`` (see
-        ``connectors/llm/base.py::StructuredExtractor.extract_json``), so a
-        call already in flight is cut by the provider client's own timeout
-        at our deadline instead of running to the provider's worst case.
-        Below ``MIN_CALL_TIMEOUT_SECONDS`` remaining, a call is not even
-        started — too little budget is left for a round trip to
-        realistically finish, so starting one would just occupy a worker
-        thread until the provider itself times out. Either way (budget
-        already gone, or too little left to start) the record is left for
-        the next tick exactly like a transient provider failure: the page
-        holds and is re-read, and conversations that already succeeded are
-        cache hits next time.
-        """
         remaining = deadline - time.monotonic()
-        if remaining < MIN_CALL_TIMEOUT_SECONDS or provider_refusals:
+        if remaining < MIN_CALL_BUDGET_S or provider_refusals:
             return None
         try:
             result = extract_facets(

@@ -7,7 +7,6 @@ import {
   IndexPage,
   IndexSection,
   RowActions,
-  SectionTabs,
   StateView,
   type FacetSelection,
 } from '../../../patterns'
@@ -29,7 +28,6 @@ import {
 } from '../../../features/improvement/semanticEdits'
 import {
   curatorRoutingOn,
-  improvementTabs,
   REVIEW_GUIDE_MENU,
   proposalPath,
   SOURCE_GAPS_PATH,
@@ -43,6 +41,7 @@ import type {
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
 
 const SUBTITLE =
   'What conversations showed to be wrong or missing in the data or in what is written down about it.'
@@ -222,7 +221,7 @@ function SourceGapsRoute() {
         subtitle: <UnclampedSubtitle text={SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, SOURCE_GAPS_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={SOURCE_GAPS_PATH} />}
       notice={
         semanticCounts.data ? (
           <SemanticEditsNote links={semanticEditLinks(semanticCounts.data)} />

@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 
@@ -89,6 +90,20 @@ class TestTemplateCopy:
         _, _, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
         assert "<img" not in html_body
         assert "http" not in html_body.replace(LINK.replace("&", "&amp;"), "")
+
+    def test_only_image_is_the_mark_from_the_instance_itself(self, named_instance, monkeypatch):
+        monkeypatch.setenv("AGNES_BASE_URL", "https://analyst.example.com")
+        _, _, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
+        sources = re.findall(r'src="([^"]+)"', html_body)
+        assert sources and all(src.startswith("https://analyst.example.com/") for src in sources)
+
+    def test_agent_avatar_needs_the_instance_address(self, named_instance, monkeypatch):
+        from app.auth.email_templates import agent_avatar_url
+
+        monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+        monkeypatch.delenv("SERVER_URL", raising=False)
+        monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: None)
+        assert agent_avatar_url({"id": "a1", "name": "Digest"}) == ""
 
     def test_doctor_test_email_uses_the_shared_layout(self, named_instance):
         subject, text, html_body = doctor_test_email()
@@ -214,3 +229,34 @@ class TestMultipartTransport:
         name, addr = parseaddr(str(msg["From"]))
         assert addr == "noreply@example.com"
         assert name == "Acme Analyst"
+
+
+class TestComposeEmail:
+    def test_blocks_badge_and_two_buttons(self, named_instance):
+        from app.auth.email_templates import Card, Code, Notice, Quote, compose_email
+
+        text, html_body = compose_email(
+            preheader="p",
+            heading="Heading <x>",
+            blocks=[
+                Card(title="Q4 <plan>", kind="Artifact", snippet="Summary", meta="You can edit it"),
+                Quote("Petra Novak", "Can you take <this> over?"),
+                Code("482913"),
+                Notice("You're still the owner.", "warn"),
+            ],
+            cta=("Accept", "https://analyst.example.com/a"),
+            secondary=("Decline", "https://analyst.example.com/b"),
+            badge=("Expires Sat 21 Nov 2026", "warn"),
+            why="Why.",
+        )
+        for part in ("Expires Sat 21 Nov 2026", "Q4 <plan>", "Petra Novak:\nCan you take <this> over?", "482913"):
+            assert part in text
+        assert "Decline:\nhttps://analyst.example.com/b" in text
+        assert "<plan>" not in html_body and "&lt;plan&gt;" in html_body and "&lt;this&gt;" in html_body
+        assert ">Accept</a>" in html_body and ">Decline</a>" in html_body
+
+    def test_days_phrase_and_human_day(self):
+        from app.auth.email_templates import days_phrase, human_day
+
+        assert [days_phrase(n) for n in (-1, 0, 1, 3)] == ["today", "today", "tomorrow", "in 3 days"]
+        assert human_day(datetime(2026, 11, 21, tzinfo=UTC)) == "Sat 21 Nov 2026"

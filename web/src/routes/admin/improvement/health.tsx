@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { FactStrip, IndexPage, IndexSection, SectionTabs, ViewTabs } from '../../../patterns'
+import { FactStrip, IndexPage, IndexSection, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { CheckBudgetNote } from '../../../features/improvement/check-budget'
 import { healthFacts } from '../../../features/improvement/health-facts'
@@ -22,13 +22,9 @@ import {
   windowTabs,
 } from '../../../features/improvement/loop-columns'
 import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
-import {
-  HEALTH_PATH,
-  improvementTabs,
-  REVIEW_GUIDE_MENU,
-  RUNNING_ANCHOR,
-} from '../../../features/improvement/paths'
+import { HEALTH_PATH, REVIEW_GUIDE_MENU, RUNNING_ANCHOR } from '../../../features/improvement/paths'
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
+import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
 
 const DEFAULT_DAYS = 14
 
@@ -81,7 +77,7 @@ function HealthRoute() {
         subtitle: <UnclampedSubtitle text={SUBTITLE} />,
         menu: REVIEW_GUIDE_MENU,
       }}
-      tabs={<SectionTabs items={improvementTabs(bootstrap, HEALTH_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={HEALTH_PATH} />}
       views={
         <ViewTabs
           views={windowTabs(HEALTH_PATH, DEFAULT_DAYS, { q: search.q })}

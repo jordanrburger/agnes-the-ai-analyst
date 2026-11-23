@@ -45,7 +45,11 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
       ? [
           {
             label: 'Live',
-            description: 'read-only',
+            description: session.liveDeployed ? 'read-only' : 'not deployed yet',
+            disabled: !session.liveDeployed,
+            disabledReason: session.liveDeployed
+              ? undefined
+              : 'Nothing is live yet: this app has not been deployed.',
             onSelect: () => session.setViewing({ kind: 'live' }),
           } satisfies OverflowMenuItem,
         ]
@@ -60,7 +64,6 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
         ]
       : []),
   ]
-  if (items.length < 2) return null
   const current =
     viewing.kind === 'mine'
       ? `${mineLabel}`
@@ -69,6 +72,7 @@ export function DraftSwitcher({ session }: { session: CodeSession }) {
         : viewing.kind === 'live'
           ? 'Live · read-only'
           : 'Main · read-only'
+  if (items.length < 2) return <span className="tw:px-1 tw:text-sm tw:font-medium">{current}</span>
   return (
     <OverflowMenu
       label="Switch between drafts"

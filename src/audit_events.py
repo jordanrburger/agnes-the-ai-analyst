@@ -6132,6 +6132,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
     ),
+    "computer.start_failed": AuditEvent(
+        "computer.start_failed",
+        "mutation",
+        "A conversation's turn could not run because the owner's computer could not be used.",
+    ),
     "user.lookup": AuditEvent(
         "user.lookup",
         "read",

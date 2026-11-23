@@ -18,7 +18,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import is_system_identity
-from src.session_analysis.extract import rendered_prompt_hash
+from src.session_analysis.extract import MIN_CALL_BUDGET_S, rendered_prompt_hash
 from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -134,7 +134,7 @@ def run_store_sessions(
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - index
             break
-        if deadline is not None and time.monotonic() > deadline:
+        if deadline is not None and deadline - time.monotonic() < MIN_CALL_BUDGET_S:
             stats["capped"] = len(candidates) - index
             break
         key = session["legacy_key"]
