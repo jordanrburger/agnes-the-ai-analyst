@@ -51,7 +51,7 @@
 	@metrics path /metrics
 	respond @metrics 404
 
-	@api_streams path /api/mcp/http /api/mcp/http/*
+	@api_streams path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp
 	reverse_proxy @api_streams api1:8000 api2:8000 {
 		health_uri /readyz
 		health_interval 5s

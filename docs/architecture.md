@@ -28,7 +28,9 @@ Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
 on one process — pass the startup guards when their prerequisites hold, but
 nothing in this repository ships them. A hand-built split that needs several
 api processes runs them as single-process replicas listed in
-`AGNES_API_UPSTREAM`, which Caddy balances per request, in turn
+`AGNES_API_UPSTREAM`, which Caddy takes in turn per request, except the MCP
+connector's long-lived transport paths, which go to the replica with the fewest
+requests in flight
 ([`DEPLOYMENT.md`](DEPLOYMENT.md#several-single-process-api-replicas)), rather
 than as one container with `UVICORN_WORKERS > 1`.
 

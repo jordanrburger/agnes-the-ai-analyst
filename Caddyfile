@@ -207,7 +207,7 @@
 		lb_try_interval 1s
 	}
 
-	@api_streams path /api/mcp/http /api/mcp/http/*
+	@api_streams path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp
 	reverse_proxy @api_streams {$AGNES_API_UPSTREAM:app:8000} {
 		lb_policy least_conn
 		fail_duration {$AGNES_API_FAIL_DURATION:0s}
@@ -397,8 +397,20 @@
 		# Same header_up / flush / lb_try treatment as the primary site's
 		# proxy earlier in this file — the MCP transport streams
 		# Server-Sent Events too.
-		reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
+		@mcp_streams path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp
+		reverse_proxy @mcp_streams {$AGNES_API_UPSTREAM:app:8000} {
 			lb_policy least_conn
+			fail_duration {$AGNES_API_FAIL_DURATION:0s}
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {host}
+			header_up X-Forwarded-For {remote_host}
+			flush_interval -1
+			lb_try_duration 5s
+			lb_try_interval 1s
+		}
+
+		reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
+			lb_policy round_robin
 			fail_duration {$AGNES_API_FAIL_DURATION:0s}
 			header_up X-Forwarded-Proto https
 			header_up X-Forwarded-Host {host}

@@ -107,7 +107,7 @@ def test_gateway_and_api_reverse_proxy_rules_untouched():
     assert len(api_blocks) == 2
     assert all("lb_policy round_robin" in [line.strip() for line in block.splitlines()] for block in api_blocks)
     streams = text[text.index("reverse_proxy @api_streams api1:8000 api2:8000 {") :]
-    assert "lb_policy least_conn" in streams[: streams.index("\n\t}")]
+    assert "lb_policy least_conn" in [line.strip() for line in streams[: streams.index("\n\t}")].splitlines()]
 
 
 def _reader_block() -> str:

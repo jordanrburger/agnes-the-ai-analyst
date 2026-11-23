@@ -1498,7 +1498,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
   takes the replicas in turn (`lb_policy round_robin`), except the MCP
-  connector's streams (see below), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
+  connector's transport paths (see below), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
@@ -1530,9 +1530,11 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
-The MCP connector at `/api/mcp/http` holds its requests open for hours, so
-its proxy picks the replica with the fewest requests in flight (`lb_policy
-least_conn`) to spread those streams evenly. Caddy counts requests in flight
+The MCP connector's transport paths (`/api/mcp/http`, `/api/mcp/http/` and
+`/api/mcp/http/mcp`) hold requests open for hours, so their proxy picks the
+replica with the fewest requests in flight (`lb_policy least_conn`) to spread
+those streams evenly; the connector's OAuth endpoints under `/api/mcp/http/`
+are short and take the replicas in turn like everything else. Caddy counts requests in flight
 per replica address across all proxies, so the open streams, about forty per
 replica on a busy instance, dominate that count. Short requests therefore do
 not use it: a replica that has just restarted lost its streams, has the
