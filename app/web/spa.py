@@ -2270,6 +2270,7 @@ def build_bootstrap(
         "unit_groups": bool(switch_value("unit_groups")),
         "synced_row_rules": bool(switch_value("synced_row_rules")),
         "sharepoint_site_registration": bool(switch_value("sharepoint_site_registration")),
+        "connect_page": bool(switch_value("connect_page")),
         "diagram_full_screen": bool(switch_value("diagram_full_screen")),
         "computer_site_link": computer_site_link_enabled(),
     }

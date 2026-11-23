@@ -3061,6 +3061,12 @@ def get_mcp_source_url_strict() -> bool:
     return feature_enabled("mcp", "source_url_strict", env_var="AGNES_MCP_SOURCE_URL_STRICT", default=False)
 
 
+def get_connect_page_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
+
+
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the

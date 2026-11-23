@@ -291,6 +291,7 @@ export const BootstrapSchema = z.object({
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
+      connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
       computer_site_link: z.boolean().optional(),
     })
