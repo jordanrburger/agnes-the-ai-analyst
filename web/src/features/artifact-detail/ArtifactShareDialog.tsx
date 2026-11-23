@@ -10,7 +10,14 @@ import type { AccessRequestItem, ArtifactDetail, ArtifactDetailApi, PageContext 
 import type { Reach } from './access'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { GuestsSection } from './GuestsSection'
-import { BlockedNote, CheckFailedNote, LeftOutNote } from '../share-dialog/OutcomeNotes'
+import {
+  AfterSaving,
+  BlockedNote,
+  CheckFailedNote,
+  LeftOutNote,
+  OutcomeText,
+} from '../share-dialog/OutcomeNotes'
+import { AccessRow } from './AccessRow'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import { useArtifactSharing } from './useArtifactSharing'
 
@@ -192,68 +199,71 @@ export function ArtifactShareDialog({
             }
           />
         )}
-        {grants.map((grant) => (
-          <ListRow
-            key={grant.key}
-            interactive={false}
-            title={grant.name}
-            sub={grant.kind === 'group' ? 'Group' : grant.email}
-            muted={grant.removed}
-            mark={
-              grant.kind === 'group' ? (
-                <Users size={16} aria-hidden />
-              ) : (
-                <User size={16} aria-hidden />
-              )
-            }
-            note={
-              grant.removed ? 'Loses this role when you save.' : sharing.outcomeLineOf(grant)?.text
-            }
-            noteTone={
-              !grant.removed && sharing.outcomeLineOf(grant)?.attention ? 'warning' : undefined
-            }
-            action={
-              grant.removed ? (
-                <Button
-                  variant="secondary"
-                  size="small"
-                  disabled={sharing.busy}
-                  disabledReason={sharing.busy ? 'Wait until saving finishes.' : undefined}
-                  onClick={() => sharing.undo(grant.key)}
-                >
-                  Undo
-                </Button>
-              ) : (
-                <div className="tw:w-36">
-                  <Select
-                    aria-label={`Role for ${grant.name}`}
-                    items={[
-                      ...SHARING_ROLES.filter((role) =>
-                        sharing.allowedRoles(grant).some((level) => level === role.value),
-                      ),
-                      ...(!grant.locked
-                        ? [
-                            {
-                              value: 'remove',
-                              label: 'Remove access',
-                              hint: 'Other access may remain',
-                            },
-                          ]
-                        : []),
-                    ]}
-                    value={grant.level}
-                    disabled={disabled || grant.locked}
-                    onValueChange={(value) => {
-                      if (value === 'read' || value === 'contribute' || value === 'manage')
-                        sharing.changeRole(grant.key, value)
-                      else if (value === 'remove') sharing.remove(grant.key)
-                    }}
-                  />
-                </div>
-              )
-            }
-          />
-        ))}
+        {grants.map((grant) => {
+          const line = sharing.outcomeLineOf(grant)
+          return (
+            <AccessRow
+              key={grant.key}
+              title={grant.name}
+              sub={grant.kind === 'group' ? 'Group' : grant.email}
+              muted={grant.removed}
+              mark={
+                grant.kind === 'group' ? (
+                  <Users size={16} aria-hidden />
+                ) : (
+                  <User size={16} aria-hidden />
+                )
+              }
+              note={
+                grant.removed ? (
+                  'Loses this role when you save.'
+                ) : line ? (
+                  <OutcomeText line={line} />
+                ) : undefined
+              }
+              actions={
+                grant.removed ? (
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    disabled={sharing.busy}
+                    disabledReason={sharing.busy ? 'Wait until saving finishes.' : undefined}
+                    onClick={() => sharing.undo(grant.key)}
+                  >
+                    Undo
+                  </Button>
+                ) : (
+                  <div className="tw:w-36">
+                    <Select
+                      aria-label={`Role for ${grant.name}`}
+                      items={[
+                        ...SHARING_ROLES.filter((role) =>
+                          sharing.allowedRoles(grant).some((level) => level === role.value),
+                        ),
+                        ...(!grant.locked
+                          ? [
+                              {
+                                value: 'remove',
+                                label: 'Remove access',
+                                hint: 'Other access may remain',
+                              },
+                            ]
+                          : []),
+                      ]}
+                      value={grant.level}
+                      disabled={disabled || grant.locked}
+                      onValueChange={(value) => {
+                        if (value === 'read' || value === 'contribute' || value === 'manage')
+                          sharing.changeRole(grant.key, value)
+                        else if (value === 'remove') sharing.remove(grant.key)
+                      }}
+                    />
+                  </div>
+                )
+              }
+            />
+          )
+        })}
       </div>
       <div className="tw:flex tw:flex-col tw:gap-2">
         <p className="tw:m-0 tw:font-semibold">General access</p>
@@ -286,12 +296,7 @@ export function ArtifactShareDialog({
       {guests && (
         <GuestsSection client={client} artifactId={artifact.id} onDirtyChange={setGuestDraft} />
       )}
-      {sharing.dirty && (
-        <p role="status" className="tw:m-0">
-          <strong>After saving:</strong> {sharing.proposedSummary}
-          {sharing.leftOutSummary && ` · ${sharing.leftOutSummary}`}
-        </p>
-      )}
+      {sharing.dirty && <AfterSaving text={sharing.afterSaving} />}
       {sharing.feedback && (
         <p role="status" className="tw:m-0">
           {sharing.feedback}

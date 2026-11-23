@@ -16,6 +16,7 @@ import {
   outcomeLine,
   partialToast,
   personOutcomes,
+  savePreview,
   saveRefusal,
   skippedIds,
   type LeftOut,
@@ -369,22 +370,28 @@ export function useArtifactSharing({
     cancel,
     retry,
     savedSummary: saved ? audienceSummary(saved) : (context?.reach.who.text ?? ''),
-    proposedSummary: draft
-      ? [
-          audienceSummary(effective ?? draft),
-          ...(saved?.audience === draft.audience ? ['Audience unchanged'] : []),
-          ...audienceEndChanges(saved, draft),
-          ...grantChanges(saved, effective ?? draft),
-          ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
-            ? [
-                draft.passwordMode === 'remove'
-                  ? 'Password removed'
-                  : draft.hasPassword
-                    ? 'Password changed'
-                    : 'Password added',
-              ]
-            : []),
-        ].join(' · ')
+    afterSaving: draft
+      ? savePreview({
+          refused: Boolean(refusal && check.data?.refused),
+          changes: Boolean(effective && saved && sharingDirty(effective, saved)),
+          left: check.fresh ? leftOutText(check.data) : '',
+          separator: ' · ',
+          text: [
+            audienceSummary(effective ?? draft),
+            ...(saved?.audience === draft.audience ? ['Audience unchanged'] : []),
+            ...audienceEndChanges(saved, draft),
+            ...grantChanges(saved, effective ?? draft),
+            ...(draft.audience === 'public' && draft.passwordMode !== 'keep'
+              ? [
+                  draft.passwordMode === 'remove'
+                    ? 'Password removed'
+                    : draft.hasPassword
+                      ? 'Password changed'
+                      : 'Password added',
+                ]
+              : []),
+          ].join(' · '),
+        })
       : '',
     feedback,
     check,
@@ -392,7 +399,6 @@ export function useArtifactSharing({
     refusal,
     leftOut,
     dismissLeftOut: clearLeftOut,
-    leftOutSummary: check.fresh ? leftOutText(check.data) : '',
     outcomeLineOf: (grant: SharingDraft['grants'][number]): OutcomeLine | null => {
       if (grant.kind !== 'person' || grant.removed) return null
       const isNew = !saved?.grants.some((held) => held.key === grant.key)

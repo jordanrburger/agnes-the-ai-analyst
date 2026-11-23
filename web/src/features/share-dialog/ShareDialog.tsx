@@ -61,6 +61,7 @@ import {
   outcomeLine,
   partialToast,
   personOutcomes,
+  savePreview,
   saveRefusal,
   shareBody,
   withoutSkipped,
@@ -326,21 +327,20 @@ export function ShareDialog({
   useDiscardGuard({ open: true, dirty: unsaved })
   const left = model && check.fresh ? leftOutText(check.data) : ''
   const effective = model && left ? changeSummary(withoutSkipped(model, check.data)) : summary
-  const summaryText = [
-    left && !effective?.dirty ? 'Nothing will be saved yet.' : (effective?.text ?? ''),
-    left,
-  ]
-    .filter(Boolean)
-    .join(' ')
   const refusal = model?.artifact
     ? saveRefusal(check, { changes: Boolean(effective?.dirty) || extraDirty })
     : undefined
+  const refused = Boolean(refusal && check.data?.refused)
+  const summaryText = savePreview({
+    refused,
+    changes: Boolean(effective?.dirty),
+    text: effective?.text ?? '',
+    left,
+  })
   const footerText = summary?.dirty
-    ? refusal && check.data?.refused
-      ? 'This cannot be saved yet.'
-      : extraDirty
-        ? `${summaryText} Link changes save too.`
-        : summaryText
+    ? extraDirty && !refused
+      ? `${summaryText} Link changes save too.`
+      : summaryText
     : extraDirty
       ? 'Changes not saved yet.'
       : draftNote

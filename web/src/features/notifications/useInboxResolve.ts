@@ -6,7 +6,7 @@ import { RESOLVE_LEAVE_MS } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentFixApi, refreshAgentData } from '../agent-fixes/actions'
 import type { AccessRequestItem } from '../artifact-detail/api'
-import { outcomeRefusal } from '../artifact-detail/requestOutcome'
+import { approveRefusal, blockedWarning } from '../artifact-detail/requestOutcome'
 import { ACCESS_REQUEST_CLOSED, decideArtifactAccess } from '../artifact-access/api'
 import { decisionsApi } from '../decisions/api'
 import { failureText } from '../user-memory/format'
@@ -16,7 +16,8 @@ import { UNDO_MS } from './rowActions'
 import { isHandled } from './state'
 
 export type AccessDecision = 'approve' | 'decline'
-export const REQUEST_OUTCOMES = ['artifact-access-requests', 'outcomes'] as const
+export const requestOutcomeKey = (requestId: string | null | undefined) =>
+  ['artifact-access-requests', 'outcome', requestId ?? ''] as const
 const CONNECTION_ACCESS = 'connection_access_request'
 export type InlineKind = 'access' | 'answer' | 'retry_task' | 'confirm'
 
@@ -67,11 +68,28 @@ interface Pending {
 
 type Commit = (options: { keepalive?: boolean }) => Promise<unknown>
 
-export function requestRefusal(
+export interface ApprovalState {
+  refusal?: string
+  warning?: string
+  failed?: boolean
+}
+
+const CHECKING_REQUEST = 'Checking whether this request can be approved…'
+const CHECK_FAILED = "Couldn't check whether this request can be approved. Try again."
+const REQUEST_GONE = 'This request is no longer open.'
+const NOT_YOURS = 'Only someone who can share this artifact can approve it.'
+
+export function approvalState(
   rows: AccessRequestItem[] | undefined,
-  item: NotificationItem,
-): string | undefined {
-  return outcomeRefusal(rows?.find((row) => row.id === item.target_id)?.data_outcome)
+  failed: boolean,
+  requestId: string | null | undefined,
+): ApprovalState {
+  if (!rows) return failed ? { refusal: CHECK_FAILED, failed } : { refusal: CHECKING_REQUEST }
+  const row = rows.find((r) => r.id === requestId)
+  if (rows.some((r) => r.data_outcome === undefined)) return {}
+  if (!row) return { refusal: REQUEST_GONE }
+  if (row.data_outcome === null) return { refusal: NOT_YOURS }
+  return { refusal: approveRefusal(row), warning: blockedWarning(row) }
 }
 
 export interface InboxResolveOptions {
@@ -194,9 +212,10 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
         )
         return
       }
+      const known = queryClient.getQueryState<AccessRequestItem[]>(requestOutcomeKey(requestId))
       const refusal =
         decision === 'approve'
-          ? requestRefusal(queryClient.getQueryData<AccessRequestItem[]>(REQUEST_OUTCOMES), item)
+          ? approvalState(known?.data, known?.status === 'error', requestId).refusal
           : undefined
       if (refusal) {
         toast.info(refusal)

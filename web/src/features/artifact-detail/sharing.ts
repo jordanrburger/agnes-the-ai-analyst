@@ -273,8 +273,12 @@ function endProblem(error: unknown, candidates: string[]): EndFieldProblem | und
     message: endErrorMessage(code),
   }
 }
-const grantState = (state: ShareState): string =>
+const grantState = (state: ShareState, everyoneEnd: boolean): string =>
   JSON.stringify([
+    Object.entries(state.group_ends ?? {})
+      .filter(([id]) => everyoneEnd || id !== 'everyone')
+      .map(([id, end]) => [id, endKey(end.ends_at)])
+      .sort(),
     [...(state.group_ids ?? [])].sort(),
     Object.entries(state.levels ?? {}).sort(),
     (state.users ?? []).map((u) => [u.user_id, u.level, u.ends_at ?? null]).sort(),
@@ -456,7 +460,11 @@ export async function saveSharing(
     if (grantsTouched) {
       stage = 'sharing'
       const current = touched ? await client.shareState(id) : fresh.state
-      if (touched && grantState(current) !== grantState(fresh.state))
+      const sendsEveryoneEnd = grants.group_ends_at?.everyone !== undefined
+      if (
+        touched &&
+        grantState(current, sendsEveryoneEnd) !== grantState(fresh.state, sendsEveryoneEnd)
+      )
         throw new SharingConflict(SHARE_CHANGED)
       const generation = touched
         ? current.share_generation

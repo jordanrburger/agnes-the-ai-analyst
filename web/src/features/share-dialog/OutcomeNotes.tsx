@@ -1,6 +1,14 @@
 import { Note } from '../../patterns'
-import { APPROVAL_STEP, blockersText, type LeftOut, type OutcomeLine } from './outcome'
+import {
+  APPROVAL_STEP,
+  blockersText,
+  NOT_SAVEABLE,
+  type LeftOut,
+  type OutcomeLine,
+} from './outcome'
 import type { ShareCheck } from './useShareCheck'
+
+const FULL = { display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' } as const
 
 export function LeftOutNote({
   people,
@@ -71,11 +79,20 @@ export function CheckFailedNote({ check }: { check: ShareCheck }) {
   )
 }
 
+export function AfterSaving({ text }: { text: string }) {
+  return (
+    <p role="status" className="tw:m-0">
+      {text !== NOT_SAVEABLE && <strong>After saving: </strong>}
+      {text}
+    </p>
+  )
+}
+
 export function OutcomeText({ line }: { line: OutcomeLine }) {
   return (
     <span
       className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
-      style={line.attention ? { color: 'var(--ds-accent-warn-ink)' } : undefined}
+      style={{ ...FULL, ...(line.attention ? { color: 'var(--ds-accent-warn-ink)' } : {}) }}
     >
       {line.text}
     </span>

@@ -441,11 +441,13 @@ def _share_outcome(ctx: _Ctx, raw_group: Any, people: list[str], level: Any) -> 
         from app.api.mcp.foundation_tools import _NO_END_ARG, _access_end_arg, _artifact_share_body
         from app.api.sharing import ShareOutcomeRequest, _artifact_levels, _share_users, share_outcome
         from app.artifacts.access import normalize_level
+        from app.auth.access import is_user_admin
         from app.services.library_sharing import current_share_group_ids, share_targets
 
         artifact_id = str(artifact["id"])
         wanted = str(raw_group or "").strip().lower()
-        targets = share_targets(str(ctx.user["id"]), is_admin=False) if wanted else []
+        uid = str(ctx.user["id"])
+        targets = share_targets(uid, is_admin=is_user_admin(uid)) if wanted else []
         group = next((t.id for t in targets if wanted in (t.id.lower(), t.name.lower())), None)
         state = {
             "users": _share_users(artifact_id),
@@ -462,7 +464,7 @@ def _share_outcome(ctx: _Ctx, raw_group: Any, people: list[str], level: Any) -> 
         )
         if not body:
             return
-        answer = share_outcome(artifact_id, ShareOutcomeRequest(**body), dict(ctx.user))
+        answer = share_outcome(artifact_id, ShareOutcomeRequest(**body), dict(ctx.user), metered=False)
     except HTTPException as exc:
         if exc.status_code != 404:
             ctx.note("Who would get the live data could not be checked.")

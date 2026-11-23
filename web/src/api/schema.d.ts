@@ -85837,6 +85837,7 @@ export interface operations {
         parameters: {
             query?: {
                 artifact_id?: string | null;
+                request_id?: string | null;
                 status?: "pending" | "approved" | "declined" | "resolved" | "cancelled";
                 limit?: number;
                 offset?: number;

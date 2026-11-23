@@ -381,16 +381,57 @@ def test_the_check_is_rate_limited_per_person_across_artifacts(world, monkeypatc
     assert r.status_code == 429 and r.json()["detail"]["error"] == "rate_limited"
 
 
-def test_a_partial_save_spends_the_same_budget_as_the_check(world, monkeypatch):
-    monkeypatch.setattr("app.api.sharing.OUTCOME_PEOPLE_PER_MINUTE", 1)
-    monkeypatch.setattr("app.api.sharing._outcome_window", lambda: "put")
-    body = {"users": _people((CAROL, "read", {})), "skip_uncovered": True}
-    assert _put(world, **body).status_code == 200
-    again = _put(world, **body)
-    assert again.status_code == 429 and again.json()["detail"]["error"] == "rate_limited"
+def test_a_save_is_never_metered(world, monkeypatch):
+    class Down:
+        def incr(self, *a, **k):
+            raise RuntimeError("down")
+
+    _store(world, {BOB: "read", DAVE: "read"})
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: Down())
+    r = _put(world, users=_people((BOB, "read", {}), (CAROL, "read", {})), skip_uncovered=True)
+    assert r.status_code == 200, r.text
+    assert _levels(world) == {BOB: "read"}
+    assert _audits(world, "artifact.share.update")[-1]["checked_user_ids"] == [CAROL]
+
+
+def test_an_unchanged_retry_is_not_audited_as_leaving_people_out(world):
+    _store(world, {BOB: "read"})
     assert _put(world, users=_people((BOB, "read", {})), skip_uncovered=True).status_code == 200
-    denied = _audits(world, "artifact.share.outcome_check")[-1]
-    assert denied == {"error": "rate_limited", "status": 429, "user_ids": [CAROL]}
+    assert _audits(world, "artifact.share.left_out") == []
+    assert len(_audits(world, "artifact.share.update")) == 1
+
+
+def test_more_people_than_the_minute_budget_is_a_422_not_a_429(world, monkeypatch):
+    monkeypatch.setattr("app.api.sharing.OUTCOME_PEOPLE_PER_MINUTE", 1)
+    r = _check(world, users=_people((BOB, "read", {}), (DAVE, "read", {})))
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "too_many_people"
+
+
+def test_a_save_committed_while_the_state_is_read_makes_the_next_save_conflict(world, monkeypatch):
+    from app.api import sharing
+    from src.repositories import artifacts_repo
+
+    _store(world, {BOB: "read"})
+    real = sharing._share_users
+
+    def torn(resource_id):
+        rows = real(resource_id)
+        with artifacts_repo().engine.begin() as conn:
+            artifacts_repo().replace_user_grants(conn, world.id, {BOB: "read", DAVE: "manage"}, actor_id="analyst1")
+            artifacts_repo().bump_share_generation(conn, world.id)
+        return rows
+
+    with monkeypatch.context() as m:
+        m.setattr(sharing, "_share_users", torn)
+        seen = world.c.get(world.url, headers=world.owner).json()
+    r = _put(
+        world,
+        users=_people((BOB, "read", {})),
+        skip_uncovered=True,
+        expected_share_generation=seen["share_generation"],
+    )
+    assert r.status_code == 409 and r.json()["detail"] == "share_changed_since"
+    assert _levels(world) == {BOB: "read", DAVE: "manage"}
 
 
 def test_the_check_is_refused_when_its_budget_cannot_be_read(world, monkeypatch):
@@ -506,6 +547,31 @@ def test_approving_someone_whose_access_ended_really_opens_the_artifact(world):
     assert world.events == [BOB, BOB]
 
 
+def test_approving_an_ended_person_gives_the_chosen_role_and_leaves_the_others_ended(world, monkeypatch):
+    monkeypatch.setattr("src.artifacts.access_requests.quick_share_enabled", lambda: True)
+    past = datetime.now(UTC) - timedelta(minutes=5)
+    _store(world, {BOB: "read", DAVE: "contribute"}, {BOB: past, DAVE: past})
+    request_id = _request_by(world, BOB)
+    r = world.c.post(
+        f"/api/artifacts/access-requests/{request_id}/decision",
+        json={"decision": "approve", "level": "editor"},
+        headers=world.owner,
+    )
+    assert r.status_code == 200 and r.json()["granted_level"] == "manage", r.text
+    assert _levels(world) == {BOB: "manage", DAVE: "contribute"}
+    assert _end_of(world, BOB) is None and _end_of(world, DAVE) == past
+
+
+def test_one_pending_request_can_be_read_by_its_id(world):
+    _request_by(world, CAROL)
+    wanted = _request_by(world, BOB)
+    listed = world.c.get("/api/artifacts/access-requests", params={"request_id": wanted}, headers=world.owner)
+    assert [i["id"] for i in listed.json()["items"]] == [wanted]
+    stranger = _bearer(create_access_token(DAVE, _email(DAVE)))
+    none = world.c.get("/api/artifacts/access-requests", params={"request_id": wanted}, headers=stranger)
+    assert none.json()["items"] == []
+
+
 def test_an_uncovered_person_whose_access_ended_is_refused_and_stays_ended(world):
     request_id = _expired(world, CAROL)
     end = _end_of(world, CAROL)
@@ -529,3 +595,19 @@ def test_the_approval_card_names_who_is_left_out(world):
         {"label": "Live data", "value": f"{_email(BOB)}: will see the data; {_email(CAROL)}: needs data approval"}
     ]
     assert _email(CAROL) in ctx.refusals[0] and _email(BOB) not in ctx.refusals[0]
+
+
+def test_the_approval_card_shows_an_admin_what_an_uncovered_group_blocks_without_spending_the_budget(
+    world, monkeypatch
+):
+    from app.chat import approval_actions
+    from src.repositories import artifacts_repo, users_repo
+
+    monkeypatch.setattr("app.api.sharing.OUTCOME_CHECKS_PER_MINUTE", 0)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET owner_user_id = 'admin1' WHERE id = :a"), {"a": world.id})
+    ctx = approval_actions._Ctx("artifact_share", {"group_id": "other-team"}, users_repo().get_by_id("admin1"))
+    ctx.artifact = artifacts_repo().get(world.id)
+    approval_actions._share_outcome(ctx, "other-team", [], "read")
+    assert len(ctx.refusals) == 1 and "other-team" in ctx.refusals[0]
+    assert ctx.notes == []

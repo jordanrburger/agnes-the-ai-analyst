@@ -232111,6 +232111,25 @@
             }
           },
           {
+            "description": "Only this pending request; an empty list when it is not open.",
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this pending request; an empty list when it is not open.",
+              "title": "Request Id"
+            }
+          },
+          {
             "in": "query",
             "name": "status",
             "required": false,

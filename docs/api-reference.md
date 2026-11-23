@@ -9389,7 +9389,7 @@ Artifacts are never granted through `POST /api/admin/grants`
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
 - /api/sharing/{resource_type}/{resource_id}/declines/seen
-- /api/sharing/artifact/{artifact_id}/outcome — `POST` the same desired state as the PUT (at most 200 people who gain access, `422 too_many_people`; people who stay as they are do not count): who would get the live data if it were saved. Nothing is written. Owner or admin; `404` for anyone else before any email is looked up; `429 rate_limited` past 30 checks or 500 checked people a minute per person across artifacts; `503 sharing_check_unavailable` when that limit cannot be read (retry later; the save still works unless it would leave people out). Returns `share_generation`, `shared_data`, `refused` (`audience_exceeded`, `unknown_user` or null: why the save would be refused as a whole), `people` (`email`, `user_id`, `disposition` `apply`/`skip`/`unchanged`, `data` `will_see_data`/`needs_data_approval`/`blocked`/`not_possible`/`no_shared_data`, `reason`, `requested_level`, `effective_level`) and `blockers` (`kind` `account`/`owner`/`group`/`everyone`/`public_link`/`person`, `id`, `name`: what stops the data for everyone). Covers the request and the saved link settings; advisory, the save checks again. Audited as `artifact.share.outcome_check` with the checked user ids and counts, refused checks included, never emails.
+- /api/sharing/artifact/{artifact_id}/outcome — `POST` the same desired state as the PUT (at most 200 people who gain access, `422 too_many_people`; people who stay as they are do not count): who would get the live data if it were saved. Nothing is written. Owner or admin; `404` for anyone else before any email is looked up; `429 rate_limited` past 30 checks or 500 checked people a minute per person across artifacts; `503 sharing_check_unavailable` when that limit cannot be read (retry later; saving still works). Returns `share_generation`, `shared_data`, `refused` (`audience_exceeded`, `unknown_user` or null: why the save would be refused as a whole), `people` (`email`, `user_id`, `disposition` `apply`/`skip`/`unchanged`, `data` `will_see_data`/`needs_data_approval`/`blocked`/`not_possible`/`no_shared_data`, `reason`, `requested_level`, `effective_level`) and `blockers` (`kind` `account`/`owner`/`group`/`everyone`/`public_link`/`person`, `id`, `name`: what stops the data for everyone). Covers the request and the saved link settings; advisory, the save checks again. Audited as `artifact.share.outcome_check` with the checked user ids and counts, refused checks included, never emails.
 
   **`artifact` — partial save.** With `skip_uncovered: true` the PUT leaves out
   every change that would give more access to a person the live-data account
@@ -9400,8 +9400,8 @@ Artifacts are never granted through `POST /api/admin/grants`
   `blockers` and the committed `share_generation`; send that as
   `expected_share_generation` with the next save. When everyone named is left
   out and nothing else changes, nothing is written, nobody is notified and the
-  audit row is `artifact.share.left_out`. A save that leaves people out spends
-  the same check limits (`429`, `503`) as the preview.
+  audit row is `artifact.share.left_out`. A save is never metered; its audit row
+  names the checked user ids.
   Groups, `everyone` and unknown emails still refuse the whole request.
   Omitted or false: unchanged, one such person refuses everything. CLI
   `agnes artifact share --skip-uncovered` and `--check`; MCP

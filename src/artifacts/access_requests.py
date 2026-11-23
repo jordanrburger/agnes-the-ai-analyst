@@ -320,6 +320,7 @@ def list_requests(
     user: Any,
     *,
     artifact_id: str | None = None,
+    request_id: str | None = None,
     status: str = "pending",
     limit: int = 100,
     offset: int = 0,
@@ -334,10 +335,12 @@ def list_requests(
         if artifact is None or not _may_decide(artifact, user):
             raise NotFound("artifact not found")
     repo = _repo()
-    if status != "pending":
+    if status != "pending" and request_id is None:
         return repo.list(owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
     from src.repositories import users_repo
 
+    if status != "pending":
+        raise ArtifactError("invalid_filter", 422, "request_id finds pending requests only.")
     users = users_repo()
     live: list[dict] = []
     skipped = 0
@@ -347,6 +350,8 @@ def list_requests(
             owner_user_id=owner_filter, artifact_id=artifact_id, status=status, limit=LIST_SCAN_PAGE, offset=cursor
         )
         for row in rows:
+            if request_id is not None and row["id"] != request_id:
+                continue
             if not _row_actionable(row, users):
                 continue
             if skipped < offset:

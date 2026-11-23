@@ -80,7 +80,7 @@ def _echo_outcome(outcome: dict | None) -> None:
 
 
 def _pending_outcome(request_id: str) -> dict | None:
-    resp = api_get(_BASE, params={"status": "pending", "limit": 200})
+    resp = api_get(_BASE, params={"request_id": request_id})
     if resp.status_code != 200:
         return None
     rows = resp.json().get("items") or []

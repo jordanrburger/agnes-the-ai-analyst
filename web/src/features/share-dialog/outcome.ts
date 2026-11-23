@@ -153,6 +153,27 @@ export function saveRefusal(
   return undefined
 }
 
+export const NOT_SAVEABLE = 'This cannot be saved yet.'
+
+export function savePreview({
+  refused,
+  changes,
+  text,
+  left,
+  separator = ' ',
+}: {
+  refused: boolean
+  changes: boolean
+  text: string
+  left: string
+  separator?: string
+}): string {
+  if (refused) return NOT_SAVEABLE
+  return [left && !changes ? 'Nothing will be saved yet.' : text, left]
+    .filter(Boolean)
+    .join(separator)
+}
+
 export function leftOutOf(
   outcomes: readonly PersonOutcome[] | null | undefined,
   nameOf: (userId: string) => string,

@@ -163,6 +163,9 @@ def create_access_request(
 @router.get("", response_model=AccessRequestList)
 def list_access_requests(
     artifact_id: str | None = Query(default=None, description="Only requests for this artifact."),
+    request_id: str | None = Query(
+        default=None, max_length=200, description="Only this pending request; an empty list when it is not open."
+    ),
     status: RequestStatus = Query(default="pending"),
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -172,7 +175,9 @@ def list_access_requests(
     artifact's. Pending requests whose requester already has access, was
     deactivated, or whose artifact is in the bin are left out."""
     try:
-        rows = access_requests.list_requests(user, artifact_id=artifact_id, status=status, limit=limit, offset=offset)
+        rows = access_requests.list_requests(
+            user, artifact_id=artifact_id, request_id=request_id, status=status, limit=limit, offset=offset
+        )
         outcomes = access_requests.data_outcomes(rows, user)
     except ArtifactError as exc:
         raise _translate(exc) from exc

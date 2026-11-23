@@ -843,6 +843,7 @@ async def get_share_state(
 ):
     """Current sharing state of one Library item."""
     _require_owned(resource_type, resource_id, user)
+    generation = _share_generation(resource_id) if resource_type == "artifact" else None
     granted = current_share_group_ids(resource_type, resource_id)
     return {
         "resource_type": resource_type,
@@ -854,7 +855,7 @@ async def get_share_state(
         "levels": _share_levels(resource_type, resource_id),
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
         "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
-        "share_generation": _share_generation(resource_id) if resource_type == "artifact" else None,
+        "share_generation": generation,
         "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
         "locked_groups": _locked_groups(resource_type, resource_id, granted, user),
     }
@@ -1563,15 +1564,12 @@ def _validate_and_write_artifact_shares(
 
     share = _prepare_artifact_share(artifact, payload, artifact_levels, read_groups, user, admin)
     outcomes: tuple[list[dict], list[dict], bool] | None = None
-    checked = share.checked_people() if payload.skip_uncovered else []
     if payload.skip_uncovered:
         with without_request_memo():
             share.leave_out_uncovered(artifact)
     user_grants, end_instructions = share.user_grants, share.ends
     group_ids, artifact_levels = share.group_ids, share.levels
     shareable, also_manage = share.shareable, share.also_manage
-    if share.plan is not None and share.plan.skipped:
-        _charge_outcome_check(user, resource_id, checked)
     _guard_artifact_audience(resource_id, share.audience_groups, user_grants, shareable, share.removes)
     if payload.skip_uncovered:
         with without_request_memo():
@@ -2118,7 +2116,7 @@ async def put_share_state(
         # audit.md). People are recorded by id only — never an email.
         log_safe(
             user_id=user.get("id"),
-            action="artifact.share.update" if committed else "artifact.share.left_out",
+            action="artifact.share.left_out" if result.get("skipped") and not committed else "artifact.share.update",
             resource=f"artifact:{resource_id}",
             params={
                 "group_ids": result["group_ids"],
@@ -2200,21 +2198,6 @@ def _charge_outcome_people(user_id: str, people: int) -> None:
     )
 
 
-def _charge_outcome_check(user: dict, resource_id: str, checked: list[str]) -> None:
-    try:
-        _charge_outcome_call(str(user["id"]))
-        _charge_outcome_people(str(user["id"]), len(checked))
-    except HTTPException as exc:
-        log_safe(
-            user_id=user.get("id"),
-            action="artifact.share.outcome_check",
-            resource=f"artifact:{resource_id}",
-            params={"user_ids": sorted(checked), "error": _outcome_error(exc), "status": exc.status_code},
-            result="denied",
-        )
-        raise
-
-
 def _outcome_error(exc: HTTPException) -> str:
     detail = exc.detail
     return str(detail.get("error")) if isinstance(detail, dict) else str(detail)
@@ -2242,7 +2225,9 @@ def check_artifact_share_outcome(
     return share_outcome(artifact_id, payload, user)
 
 
-def share_outcome(artifact_id: str, payload: ShareOutcomeRequest, user: dict) -> dict[str, Any]:
+def share_outcome(
+    artifact_id: str, payload: ShareOutcomeRequest, user: dict, *, metered: bool = True
+) -> dict[str, Any]:
     _require_owned("artifact", artifact_id, user)
     checked: list[str] = []
 
@@ -2256,8 +2241,9 @@ def share_outcome(artifact_id: str, payload: ShareOutcomeRequest, user: dict) ->
         )
 
     try:
-        _charge_outcome_call(str(user["id"]))
-        answer = _share_outcome(artifact_id, payload, user, checked)
+        if metered:
+            _charge_outcome_call(str(user["id"]))
+        answer = _share_outcome(artifact_id, payload, user, checked, metered)
     except HTTPException as exc:
         record({"error": _outcome_error(exc), "status": exc.status_code}, "denied")
         raise
@@ -2272,7 +2258,9 @@ def share_outcome(artifact_id: str, payload: ShareOutcomeRequest, user: dict) ->
     return answer
 
 
-def _share_outcome(artifact_id: str, payload: ShareOutcomeRequest, user: dict, checked: list[str]) -> dict[str, Any]:
+def _share_outcome(
+    artifact_id: str, payload: ShareOutcomeRequest, user: dict, checked: list[str], metered: bool
+) -> dict[str, Any]:
     request = SetSharesRequest(**{name: getattr(payload, name) for name in payload.model_fields_set})
     levels: dict[str, str] | None = None
     read_groups: list[str] = []
@@ -2283,15 +2271,17 @@ def _share_outcome(artifact_id: str, payload: ShareOutcomeRequest, user: dict, c
         share = _prepare_artifact_share(artifact, request, levels, read_groups, user, admin, allow_unknown=True)
         checked += share.checked_people()
         people = len(checked) + share.unknown_people()
-        if people > OUTCOME_PEOPLE_PER_CHECK:
+        most = min(OUTCOME_PEOPLE_PER_CHECK, OUTCOME_PEOPLE_PER_MINUTE)
+        if people > most:
             raise HTTPException(
                 status_code=422,
                 detail={
                     "error": "too_many_people",
-                    "message": f"At most {OUTCOME_PEOPLE_PER_CHECK} people who gain access can be checked at once.",
+                    "message": f"At most {most} people who gain access can be checked at once.",
                 },
             )
-        _charge_outcome_people(str(user["id"]), people)
+        if metered:
+            _charge_outcome_people(str(user["id"]), people)
         share.leave_out_uncovered(artifact)
         outcomes, blockers, over = _share_outcomes(artifact, share, user, admin)
     unknown = any(p["user_id"] is None for p in outcomes)

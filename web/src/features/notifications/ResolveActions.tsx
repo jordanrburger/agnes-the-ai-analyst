@@ -6,7 +6,47 @@ import { FixButton, isOneClick } from '../agent-fixes/FixButton'
 import { artifactDetailApi } from '../artifact-detail/api'
 import type { AgentFix } from '../agent-fixes/model'
 import type { NotificationItem } from './api'
-import { inlineKind, REQUEST_OUTCOMES, requestRefusal, type InboxResolve } from './useInboxResolve'
+import { OutcomeText } from '../share-dialog/OutcomeNotes'
+import {
+  approvalState,
+  inlineKind,
+  requestOutcomeKey,
+  type ApprovalState,
+  type InboxResolve,
+} from './useInboxResolve'
+
+function useApproval(
+  api: ApiClient,
+  item: NotificationItem,
+): { approval: ApprovalState; retry: () => void } {
+  const asked = inlineKind(item) === 'access' && item.kind === 'artifact_access_request'
+  const query = useQuery({
+    queryKey: requestOutcomeKey(item.target_id),
+    queryFn: () => artifactDetailApi(api).pendingAccessRequest(item.target_id ?? ''),
+    enabled: asked,
+    retry: false,
+    staleTime: 30_000,
+  })
+  return {
+    approval: asked ? approvalState(query.data, query.isError, item.target_id) : {},
+    retry: () => void query.refetch(),
+  }
+}
+
+export function RequestNotice({ api, item }: { api: ApiClient; item: NotificationItem }) {
+  const { approval, retry } = useApproval(api, item)
+  if (approval.failed)
+    return (
+      <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
+        <OutcomeText line={{ text: approval.refusal ?? '', attention: true }} />
+        <Button type="button" variant="invisible" size="small" onClick={retry}>
+          Try again
+        </Button>
+      </span>
+    )
+  const text = approval.warning ?? (approval.refusal?.startsWith('Needs') ? approval.refusal : null)
+  return text ? <OutcomeText line={{ text, attention: true }} /> : null
+}
 
 export function NotificationResolve({
   api,
@@ -19,13 +59,7 @@ export function NotificationResolve({
 }) {
   const kind = inlineKind(item)
   const busy = resolve.busy.has(item.id)
-  const outcomes = useQuery({
-    queryKey: REQUEST_OUTCOMES,
-    queryFn: () => artifactDetailApi(api).pendingAccessRequests(),
-    enabled: kind === 'access' && item.kind === 'artifact_access_request',
-    retry: false,
-    staleTime: 30_000,
-  })
+  const { approval } = useApproval(api, item)
   if (kind === 'access')
     return (
       <span className="tw:inline-flex tw:gap-1">
@@ -35,7 +69,7 @@ export function NotificationResolve({
           size="small"
           aria-label={`Approve: ${item.title}`}
           aria-keyshortcuts="a"
-          disabledReason={requestRefusal(outcomes.data, item)}
+          disabledReason={approval.refusal}
           onClick={() => resolve.decide(item, 'approve')}
         >
           Approve

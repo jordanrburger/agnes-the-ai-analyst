@@ -116,7 +116,9 @@ describe('ShareRequests', () => {
       blockers: [{ kind: 'group', id: 'g1', name: 'Operations' }],
     }
     setup()
-    expect(await screen.findByText(/Approving opens the document only/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Approving opens the artifact without the data/),
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: "Approve Ana Novak's request" })).not.toHaveAttribute(
       'aria-disabled',
       'true',

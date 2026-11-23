@@ -9,8 +9,10 @@ import {
   Note,
   StateView,
   Timestamp,
+  byUrgency,
   type DetailPageProps,
   type DetailSection,
+  type NoteItem,
 } from '../../patterns'
 import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
@@ -130,20 +132,21 @@ export function useAccessDecisionPage({
     notes: (request) => {
       if (request.status !== 'pending') return null
       const warning = requestWarning(request)
-      return (
-        <>
-          {decide.error && (
-            <Note tone="danger" role="alert">
-              Could not save the answer: {humanError(decide.error)}
-            </Note>
-          )}
-          {warning && (
-            <Note tone="warn" role="status">
-              {warning}
-            </Note>
-          )}
-        </>
-      )
+      const items: NoteItem[] = [
+        ...(decide.error
+          ? [
+              {
+                id: 'failed',
+                tone: 'danger' as const,
+                title: `Could not save the answer: ${humanError(decide.error)}`,
+              },
+            ]
+          : []),
+        ...(warning ? [{ id: 'live-data', tone: 'warn' as const, title: warning }] : []),
+      ]
+      return items.length > 0 ? (
+        <Note role={decide.error ? 'alert' : 'status'} items={byUrgency(items)} />
+      ) : null
     },
     sections: (request): DetailSection[] => [
       {

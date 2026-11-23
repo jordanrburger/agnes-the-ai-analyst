@@ -532,3 +532,34 @@ it('keeps the stored role of a left-out person and drops a new one from the effe
   expect(sharingCheckBody(saved, draft).users).toHaveLength(2)
   expect(sharingCheckBody(saved, saved)).toEqual({})
 })
+
+it.each(['group_ends', 'users', 'levels'])(
+  'never adopts a newer generation over a concurrent change to %s',
+  async (field) => {
+    const { client, state } = server()
+    Object.assign(state, {
+      share_generation: 4,
+      group_ends: { finance: { ends_at: FUTURE, ended: false } },
+    })
+    vi.spyOn(client, 'updateSettings').mockImplementation(async () => {
+      Object.assign(state, {
+        share_generation: 6,
+        [field]: {
+          group_ends: { finance: { ends_at: '2098-01-01T00:00:00+01:00', ended: false } },
+          users: [{ user_id: 'z', email: 'z@example.test', name: 'Z', level: 'read' }],
+          levels: { finance: 'read' },
+        }[field],
+      })
+      return {} as never
+    })
+    const put = vi.spyOn(client, 'setSharing')
+    const baseline = await readSharing(client, 'a')
+    const draft = sharingDraft(baseline)
+    draft.audience = 'private'
+    draft.grants = draft.grants
+      .map((g) => (g.id === 'finance' ? { ...g, level: 'contribute' as const } : g))
+      .filter((g) => g.id !== 'everyone')
+    await expect(saveSharing(client, baseline, draft)).rejects.toThrow(/Sharing changed/)
+    expect(put).not.toHaveBeenCalled()
+  },
+)

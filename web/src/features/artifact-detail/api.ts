@@ -282,11 +282,11 @@ export const artifactDetailApi = (api: ApiClient) => ({
       if (page.length < ACCESS_REQUEST_PAGE) return all
     }
   },
-  pendingAccessRequests: async (): Promise<AccessRequestItem[]> =>
+  pendingAccessRequest: async (requestId: string): Promise<AccessRequestItem[]> =>
     (
       await unwrap(
         api.GET('/api/artifacts/access-requests', {
-          params: { query: { limit: ACCESS_REQUEST_PAGE } },
+          params: { query: { request_id: requestId } },
         }),
       )
     ).items,

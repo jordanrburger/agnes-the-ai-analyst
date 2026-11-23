@@ -12,7 +12,14 @@ import { Globe, Lock, Search, User, Users } from '@keboola/design/icons'
 import { useId, useState } from 'react'
 import { ListRow, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
-import { BlockedNote, CheckFailedNote, LeftOutNote } from '../share-dialog/OutcomeNotes'
+import {
+  AfterSaving,
+  BlockedNote,
+  CheckFailedNote,
+  LeftOutNote,
+  OutcomeText,
+} from '../share-dialog/OutcomeNotes'
+import { AccessRow } from './AccessRow'
 import { SHARING_ROLES, shareTargets, type ShareTargetOption } from './shareTargets'
 import type { UseArtifactSharing } from './useArtifactSharing'
 import { useChoiceOrientation } from './useChoiceOrientation'
@@ -221,94 +228,95 @@ export function SharingEditor({
             onValueChange={setRecipientQuery}
           />
         )}
-        {grants.map((grant) => (
-          <ListRow
-            key={grant.key}
-            interactive={false}
-            title={grant.name}
-            mark={
-              grant.kind === 'group' ? (
-                <Users size={16} aria-hidden />
-              ) : (
-                <User size={16} aria-hidden />
-              )
-            }
-            sub={grant.kind === 'group' ? 'Group' : grant.email}
-            muted={grant.removed || endedAccess(grantEnds(grant))}
-            noteTone={
-              !grant.removed && sharing.outcomeLineOf(grant)?.attention ? 'warning' : undefined
-            }
-            note={
-              grant.removed
-                ? draft.audience !== 'private'
-                  ? 'Role will be removed after saving. The broader audience still gives access.'
-                  : 'Role will be removed after saving. Access through another group may remain.'
-                : sharing.outcomeLineOf(grant)
-                  ? sharing.outcomeLineOf(grant)?.text
-                  : grant.foreign
-                    ? 'Shared by an administrator or a previous owner. You can lower this role, end its access earlier or remove it.'
-                    : grant.locked && grant.kind === 'person'
-                      ? 'An access end date cannot be set: this account cannot be resolved.'
-                      : undefined
-            }
-            action={
-              grant.removed ? (
-                <Button
-                  variant="secondary"
-                  size="small"
-                  disabled={sharing.busy}
-                  disabledReason={
-                    sharing.canShare ? undefined : 'You cannot change who can open this artifact.'
-                  }
-                  onClick={() => sharing.undo(grant.key)}
-                >
-                  Undo
-                </Button>
-              ) : (
-                <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-                  {!grant.locked && (!grant.isEveryone || draft.audience !== 'everyone') && (
-                    <AccessEndField
-                      target={grant.name}
-                      endsAt={grantEnds(grant)}
-                      disabled={disabled}
-                      disabledReason={endDisabledReason}
-                      problem={sharing.endProblems[grant.isEveryone ? 'everyone' : grant.key]}
-                      latest={sharing.endLimit(grant)}
-                      latestReason={FOREIGN_END_REASON}
-                      onChange={(endsAt) =>
-                        sharing.setEnds(grant.isEveryone ? 'everyone' : grant.key, endsAt)
-                      }
+        {grants.map((grant) => {
+          const line = sharing.outcomeLineOf(grant)
+          return (
+            <AccessRow
+              key={grant.key}
+              title={grant.name}
+              mark={
+                grant.kind === 'group' ? (
+                  <Users size={16} aria-hidden />
+                ) : (
+                  <User size={16} aria-hidden />
+                )
+              }
+              sub={grant.kind === 'group' ? 'Group' : grant.email}
+              muted={grant.removed || endedAccess(grantEnds(grant))}
+              note={
+                grant.removed ? (
+                  draft.audience !== 'private' ? (
+                    'Role will be removed after saving. The broader audience still gives access.'
+                  ) : (
+                    'Role will be removed after saving. Access through another group may remain.'
+                  )
+                ) : line ? (
+                  <OutcomeText line={line} />
+                ) : grant.foreign ? (
+                  'Shared by an administrator or a previous owner. You can lower this role, end its access earlier or remove it.'
+                ) : grant.locked && grant.kind === 'person' ? (
+                  'An access end date cannot be set: this account cannot be resolved.'
+                ) : undefined
+              }
+              actions={
+                grant.removed ? (
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    disabled={sharing.busy}
+                    disabledReason={
+                      sharing.canShare ? undefined : 'You cannot change who can open this artifact.'
+                    }
+                    onClick={() => sharing.undo(grant.key)}
+                  >
+                    Undo
+                  </Button>
+                ) : (
+                  <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    {!grant.locked && (!grant.isEveryone || draft.audience !== 'everyone') && (
+                      <AccessEndField
+                        target={grant.name}
+                        endsAt={grantEnds(grant)}
+                        disabled={disabled}
+                        disabledReason={endDisabledReason}
+                        problem={sharing.endProblems[grant.isEveryone ? 'everyone' : grant.key]}
+                        latest={sharing.endLimit(grant)}
+                        latestReason={FOREIGN_END_REASON}
+                        onChange={(endsAt) =>
+                          sharing.setEnds(grant.isEveryone ? 'everyone' : grant.key, endsAt)
+                        }
+                      />
+                    )}
+                    <Select
+                      aria-label={`Role for ${grant.name}`}
+                      items={[
+                        ...SHARING_ROLES.filter((role) =>
+                          sharing.allowedRoles(grant).some((level) => level === role.value),
+                        ),
+                        ...(!grant.locked
+                          ? [
+                              {
+                                value: 'remove',
+                                label: 'Remove this role',
+                                hint: 'Other sources of access may remain',
+                              },
+                            ]
+                          : []),
+                      ]}
+                      value={grant.level}
+                      disabled={disabled || grant.locked}
+                      onValueChange={(value) => {
+                        if (value === 'read' || value === 'contribute' || value === 'manage')
+                          sharing.changeRole(grant.key, value)
+                        else if (value === 'remove') sharing.remove(grant.key)
+                      }}
                     />
-                  )}
-                  <Select
-                    aria-label={`Role for ${grant.name}`}
-                    items={[
-                      ...SHARING_ROLES.filter((role) =>
-                        sharing.allowedRoles(grant).some((level) => level === role.value),
-                      ),
-                      ...(!grant.locked
-                        ? [
-                            {
-                              value: 'remove',
-                              label: 'Remove this role',
-                              hint: 'Other sources of access may remain',
-                            },
-                          ]
-                        : []),
-                    ]}
-                    value={grant.level}
-                    disabled={disabled || grant.locked}
-                    onValueChange={(value) => {
-                      if (value === 'read' || value === 'contribute' || value === 'manage')
-                        sharing.changeRole(grant.key, value)
-                      else if (value === 'remove') sharing.remove(grant.key)
-                    }}
-                  />
-                </div>
-              )
-            }
-          />
-        ))}
+                  </div>
+                )
+              }
+            />
+          )
+        })}
         {grants.length === 0 && (
           <StateView
             state={recipientQuery ? 'nothing_found' : 'empty'}
@@ -338,12 +346,7 @@ export function SharingEditor({
           {sharing.error}
         </Note>
       )}
-      {sharing.dirty && (
-        <p role="status" className="tw:m-0">
-          <strong>After saving:</strong> {sharing.proposedSummary}
-          {sharing.leftOutSummary && ` · ${sharing.leftOutSummary}`}
-        </p>
-      )}
+      {sharing.dirty && <AfterSaving text={sharing.afterSaving} />}
       {sharing.feedback && (
         <p role="status" className="tw:m-0">
           {sharing.feedback}
