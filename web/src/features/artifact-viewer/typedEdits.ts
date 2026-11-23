@@ -25,7 +25,7 @@ const CLICK_AGAIN = 'Click the text again to edit it.'
 const OWN_EDITS = 'You changed the page after this. Undo that first.'
 const AGNES_EDITS = 'Agnes changed the page after this. Undo that first.'
 const NOTHING_TO_UNDO = 'Nothing to undo here.'
-const REPLACED = 'Those unpublished changes were discarded, so there is nothing to undo.'
+export const REPLACED = 'Those unpublished changes were discarded, so there is nothing to undo.'
 const OUTLINE_PAGE = 500
 const OUTLINE_PAGES = 20
 

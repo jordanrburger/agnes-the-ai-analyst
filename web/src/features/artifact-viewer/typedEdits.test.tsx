@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { WorkingCopy } from '../agnes-panel/workingCopy'
 import { toast } from '../../patterns/toast'
-import { useTypedEdits, type TypedEditsOptions } from './typedEdits'
+import { REPLACED, useTypedEdits, type TypedEditsOptions } from './typedEdits'
 
 vi.mock('../../patterns/toast', () => ({
   toast: Object.assign(vi.fn(), { warning: vi.fn(), error: vi.fn(), info: vi.fn() }),
@@ -320,10 +320,7 @@ it('refuses an Undo whose unpublished changes were discarded and replaced meanwh
     .mock.calls.filter(([title]) => title === 'Changed \u201cEMEA grew 9%\u201d')
     .at(-1)
   act(() => changed?.[2]?.action?.onClick())
-  await waitFor(() => expect(toast.error).toHaveBeenCalled())
-  expect(vi.mocked(toast.error).mock.calls.flat()).not.toContain(
-    'That working copy no longer exists',
-  )
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(REPLACED, expect.anything()))
   expect(restores).toEqual([{ revision: 2, expected_revision: 3, working_copy_id: 'wc1' }])
   expect(onUndone).not.toHaveBeenCalled()
 })
