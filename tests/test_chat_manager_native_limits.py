@@ -727,7 +727,7 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
             manager._repo.set_sandbox_ref(session.id, sandbox_id=computer_ref, runner_pid=7)
             snapshot.write_text(json.dumps({**json.loads(snapshot.read_text()), "sandbox_id": computer_ref}))
             monkeypatch.setattr(manager, "_computer_provider", computer)
-            monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
+            monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
             for renewal in ("renew_for_resume", "renew_prepared"):
                 original_renewal = getattr(manager._durable, renewal)
@@ -757,13 +757,18 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
                 with pytest.raises(ComputerStartFailed) as refused:
                     await resume_once()
                 assert refused.value.reason == "computer_plugins_not_cleared"
-                assert steps == ["renew", "clear:agent-box"]
-                assert manager._repo.get_session(session.id).sandbox_id == computer_ref
+                assert steps == ["renew", f"destroy:{computer_ref}", "clear:agent-box"]
+                assert state.workdirs.computer_plugin_clear_required(session.id) is True
                 steps.clear()
-            current = await resume_once()
+                async with manager._get_session_lock(session.id):
+                    current = await manager._ensure_live_locked(session.id)
+                assert steps == ["clear:agent-box", "spawn:agent-box"]
+            else:
+                current = await resume_once()
+                assert steps == ["renew", f"destroy:{computer_ref}", "clear:agent-box", "spawn:agent-box"]
             computer.resume.assert_not_awaited()
             manager._provider.resume.assert_not_awaited()
-            assert steps == ["renew", "clear:agent-box", "renew", f"destroy:{computer_ref}", "spawn:agent-box"]
+            assert state.workdirs.computer_plugin_clear_required(session.id) is False
             assert current.state.value == "ACTIVE"
             assert current.handle is respawned
             relaunched = json.loads(snapshot.read_text())
@@ -781,13 +786,11 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
 
 
 @pytest.mark.parametrize("resume", ["live", "row"])
-@pytest.mark.parametrize("reassigned", [False, True])
 def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_there(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
     monkeypatch,
     resume,
-    reassigned,
 ):
     from app.chat.manager import COMPUTER_SANDBOX_PREFIX
     from app.marketplace_server.packager import invalidate_etag_cache
@@ -796,12 +799,6 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
     invalidate_etag_cache()
     monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
     box = {"id": "agent-box", "incus_name": "agnes-agent-box", "status": "running"}
-    other = {"id": "other-box", "incus_name": "agnes-other-box", "status": "running"}
-    placements = [box, other if reassigned else box]
-
-    def placement(agent, user_id):
-        return placements.pop(0) if len(placements) > 1 else placements[0]
-
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         live = await manager._spawn_live(session)
@@ -829,8 +826,8 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
             await manager._pause_live(live)
 
             monkeypatch.setattr(manager, "_computer_provider", computer)
-            monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
-            monkeypatch.setattr("src.computers.service.computer_for_run", placement)
+            monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
+            monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
             if resume == "live":
@@ -843,11 +840,9 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
                 await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
                 manager._live.pop(session.id)
                 current = await manager._resume_from_row(manager._repo.get_session(session.id))
-            if reassigned:
-                assert steps == ["clear:agent-box", "clear:other-box", "spawn:other-box"]
-            else:
-                assert steps == ["clear:agent-box", "spawn:agent-box"]
+            assert steps == ["clear:agent-box", "spawn:agent-box"]
             assert current.handle is moved
+            assert state.workdirs.computer_plugin_clear_required(session.id) is False
             manager._provider.destroy.assert_awaited()
         finally:
             await manager.kill(session.id, reason="test_done")

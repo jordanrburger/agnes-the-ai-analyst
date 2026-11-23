@@ -1785,24 +1785,24 @@ all deliberate:
   current plugins and the restored transcript; the conversation stays writable.
   A Computer's `HOME`, where `claude plugin install --scope user` records installs,
   survives a respawn, and one Computer is shared by all of a person's agents. So
-  when the conversation will respawn on a Computer (the one its agent works on now,
-  wherever the old runner ran), that Computer's plugin installs are cleared first
+  stale-plugin recovery writes `native_runtime/<chat_id>.clear-computer-plugins`
+  before the old runner is stopped, and the next spawn of that conversation on a
+  Computer (whichever Computer its agent works on then, wherever the old runner ran)
+  first clears that Computer's plugin installs
   (`ComputerSandboxProvider.clear_plugin_installs`, run as the `agent` user: it
   removes every `@agnes` install and the `agnes` marketplace from
   `~/.claude/plugins` (`installed_plugins.json`, `known_marketplaces.json`, the
   `agnes` cache) and from `~/.claude/settings.json`, keeps plugins the person
   installed from other marketplaces, then re-reads every file and prints a
-  confirmation). Other conversations running on the same Computer lose those
-  installs until their next respawn; that is accepted. The clearing runs after the
-  lease renewal, is capped at half the lease, and the lease is renewed again before
-  the old runner is stopped. Only a confirmed clearing lets the conversation respawn
-  on the Computer, which installs the current set and records a new snapshot. When
-  the clearing fails, prints no confirmation or the Computer cannot be looked up, the
-  turn fails with `ComputerStartFailed` (`computer_plugins_not_cleared` or the
-  lookup's reason) before the old runner is stopped, so the conversation stays stale
-  and the next attempt clears again; there is no Docker fallback. A conversation
-  whose agent has no Computer respawns on a fresh Docker sandbox, whose `HOME` holds
-  no earlier installs.
+  confirmation), capped at half the ownership lease. Only a confirmed clearing lets
+  the runner start there and removes the marker; the runner then installs the current
+  set and records a new snapshot. When the clearing fails or prints no confirmation,
+  the turn fails with `ComputerStartFailed` (`computer_plugins_not_cleared`) and the
+  marker stays, so the next attempt, after a reattach, a restart or on another
+  gateway, clears again; there is no Docker fallback. A spawn on Docker leaves the
+  marker for a later Computer spawn, since a fresh Docker `HOME` holds no earlier
+  installs. Other conversations running on the same Computer lose those installs
+  until their next respawn; that is accepted.
   The live verdict is taken after the companion check; the lease is
   renewed before acting on it, refusal included. The restart verdict is taken on
   the row left after ownership preparation, and the generation `prepare` returned is

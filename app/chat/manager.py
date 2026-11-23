@@ -6369,23 +6369,6 @@ class ChatManager:
             raise SessionPluginsChanged(session.id)
         return True
 
-    async def _clear_computer_plugins_for_respawn(self, session: ChatSession) -> bool:
-        from src.computers.errors import ComputerError
-
-        if self._computer_provider is None:
-            return False
-        try:
-            target = await self._with_runner_retries(
-                session, lambda: self._computer_for_session(session, raise_resolver_errors=True)
-            )
-        except ComputerError as exc:
-            raise await self._computer_start_failed(session, None, exc.code) from exc
-        if target is None:
-            return False
-        await self._clear_plugins_on_computer(session, target)
-        self.__dict__.setdefault("_plugins_cleared_on", {})[session.id] = str(target.get("id"))
-        return True
-
     async def _clear_plugins_on_computer(self, session: ChatSession, computer: dict) -> None:
         from app.chat.durable_turns import owner_lease_seconds
 
@@ -6399,7 +6382,7 @@ class ChatManager:
         if not cleared:
             raise await self._computer_start_failed(session, str(computer.get("id")), "computer_plugins_not_cleared")
         logger.info(
-            "session plugins: cleared plugin installs on computer %s for %s; respawning there",
+            "session plugins: cleared plugin installs on computer %s for %s; spawning there",
             computer.get("id"),
             session.id,
         )
@@ -6487,8 +6470,8 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
-                    if plugins_stale and await self._clear_computer_plugins_for_respawn(session):
-                        await self._durable.renew_for_resume(live)
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.require_computer_plugin_clear, session.id)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
@@ -6885,8 +6868,7 @@ class ChatManager:
         if plugins_stale:
             from app.chat.critical_threads import critical_thread
 
-            if await self._clear_computer_plugins_for_respawn(session):
-                await self._durable.renew_prepared(session.id, prepared)
+            await critical_thread(self._workdir_mgr.require_computer_plugin_clear, session.id)
             refs_cleared = await self._destroy_old_sandbox(session)
             if not refs_cleared:
                 await critical_thread(self._retire_native_refs, session.id)
@@ -7976,11 +7958,11 @@ class ChatManager:
         except ComputerError as exc:
             raise await self._computer_start_failed(session, None, exc.code) from exc
         provider = self._computer_provider
-        cleared_on = self.__dict__.get("_plugins_cleared_on", {}).pop(session.id, None)
         if computer is None or provider is None:
             return None
-        if cleared_on is not None and str(computer.get("id")) != cleared_on:
+        if await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_required, session.id):
             await self._clear_plugins_on_computer(session, computer)
+            await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_done, session.id)
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
@@ -12977,6 +12959,15 @@ class ChatManager:
             **({"response_format": response_format} if response_format is not None else {}),
         )
 
+    async def _ensure_forwarded_reply_sink(self, live: LiveSession, entry: dict):
+        slack_origin = entry.get("slack")
+        if slack_origin:
+            return await self._ensure_slack_sink(live, slack_origin)
+        reply_origin = entry.get("reply_origin")
+        if reply_origin:
+            return await self._ensure_reply_origin_sink(live, reply_origin)
+        return None
+
     async def _inbound_consumer_loop(self, live: LiveSession) -> None:
         """Feed ``chat-in:{chat_id}`` stream entries into this (owning)
         gateway's local runner stdin, in seq order, deduped by inbound seq
@@ -13222,6 +13213,7 @@ class ChatManager:
                             await self._resume_live(live)
                         except SessionRuntimeUnavailable as exc:
                             live.inbound_last_seq = seq
+                            await self._ensure_forwarded_reply_sink(live, entry)
                             await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
                             continue
                     if live.handle is None:
@@ -14783,7 +14775,6 @@ class ChatManager:
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
-        self.__dict__.get("_plugins_cleared_on", {}).pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the
         # now-torn-down sandbox relay's memory, so this is hygiene, not a
