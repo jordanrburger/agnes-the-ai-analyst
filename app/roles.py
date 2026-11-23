@@ -101,8 +101,8 @@ def gateway_origin(path: str) -> str | None:
 
 
 def _bare_origin(raw: object) -> str | None:
-    parts = urlsplit(str(raw or "").strip())
     try:
+        parts = urlsplit(str(raw or "").strip())
         port = parts.port
     except ValueError:
         return None

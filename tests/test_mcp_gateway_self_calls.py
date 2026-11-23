@@ -20,13 +20,16 @@ def split(tmp_path, monkeypatch, shared_app):
         yaml.safe_dump({"server": {"gateway_url": "http://gateway:8000"}})
     )
 
-    from src.db import SYSTEM_EVERYONE_GROUP, get_system_db
-    from src.repositories import agents_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
-    from src.repositories.users import UserRepository
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import (
+        agents_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
 
-    conn = get_system_db()
-    UserRepository(conn).create(id="owner1", email="owner@test.com", name="Owner")
-    conn.close()
+    users_repo().create(id="owner1", email="owner@test.com", name="Owner")
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
     user_group_members_repo().add_member("owner1", everyone["id"], source="system_seed")
     resource_grants_repo().create(everyone["id"], "chat", "chat")
