@@ -118,7 +118,9 @@ def _collect(row: dict, runner: RunnerClient, history: dict[str, Any]) -> autosc
     log_hits = len(_ERROR_LOG_RE.findall(tail or ""))
     fingerprint = hashlib.sha1((tail or "").encode("utf-8", "replace")).hexdigest()
     tail_unchanged = previous.get("log_fingerprint") == fingerprint
-    process_killed = bool(_PROCESS_KILLED_RE.search(tail or "")) and not tail_unchanged
+    kill_hits = len(_PROCESS_KILLED_RE.findall(tail or ""))
+    previous_kill_hits = previous.get("sigkill_hits")
+    process_killed = kill_hits > 0 and (previous_kill_hits is None or kill_hits > previous_kill_hits)
     return autoscaling.Signals(
         running=bool(stats.get("running")),
         oom_kills=1 if oom_new or process_killed else 0,
@@ -127,6 +129,7 @@ def _collect(row: dict, runner: RunnerClient, history: dict[str, Any]) -> autosc
         cpu_used_pct=stats.get("cpu_used_pct"),
         error_log_hits=log_hits if log_hits >= _LOG_HITS_THRESHOLD and not tail_unchanged else 0,
         log_fingerprint=fingerprint,
+        sigkill_hits=kill_hits,
         restart_count=restart_count,
         started_at=stats.get("started_at"),
         views_7d=_views_7d(row["id"]),
@@ -250,7 +253,11 @@ def _apply(row: dict, target: str, expected_size: str, expected_criticality: int
                     "autoscaling: %s at %s could not be verified, the runner was unreachable", row["slug"], target
                 )
                 return True, _REASON_UNVERIFIED
-        return True, "applied"
+            return True, "applied"
+        logger.warning(
+            "autoscaling: %s at %s did not report ready in time, the check is left to a later pass", row["slug"], target
+        )
+        return True, _REASON_UNVERIFIED
     finally:
         release_op_lease(row["slug"], holder)
 
@@ -347,8 +354,8 @@ def _wording(item: dict[str, Any], current_mode: str) -> str:
     if item["applied"] and item["reason"] == _REASON_UNVERIFIED:
         direction = "up" if action == autoscaling.ACTION_SCALE_UP else "down"
         return (
-            f"{item['name']} scaled {direction} ({item['from_size']} to {item['to_size']}) but the apps runner "
-            "could not be reached to check that it answers, it will be checked on the next pass"
+            f"{item['name']} scaled {direction} ({item['from_size']} to {item['to_size']}) but it could not be "
+            "confirmed that the app answers, it will be checked on the next pass"
         )
     verb = {
         autoscaling.ACTION_SCALE_UP: "scaled up" if item["applied"] else "would scale up",
@@ -400,6 +407,12 @@ def run_once(runner: RunnerClient | None = None) -> dict[str, Any]:
         release_op_lease(_PASS_LOCK, holder)
 
 
+def _awaits_verification(row: dict, decisions: Any, current_mode: str) -> bool:
+    if row.get("state") != "error" or current_mode != MODE_AUTO:
+        return False
+    return decisions.history_for_app(row["id"]).get("last_reason") == _REASON_UNVERIFIED
+
+
 def _run_pass(runner: RunnerClient) -> dict[str, Any]:
     from src.repositories import data_app_scaling_decisions_repo, data_apps_repo
 
@@ -411,7 +424,9 @@ def _run_pass(runner: RunnerClient) -> dict[str, Any]:
     evaluated = 0
 
     for row in data_apps_repo().list(include_drafts=False):
-        if row.get("kind") == "linked" or row.get("repo_mode") == "linked" or row.get("state") != "running":
+        if row.get("kind") == "linked" or row.get("repo_mode") == "linked":
+            continue
+        if row.get("state") != "running" and not _awaits_verification(row, decisions, current_mode):
             continue
         try:
             outcome = _review_app(row, runner, decisions, run_id, current_mode, current_policy)
@@ -448,10 +463,12 @@ def _review_app(
 
     history = decisions.history_for_app(row["id"])
     if history.get("last_reason") == _REASON_UNVERIFIED:
+        if current_mode != MODE_AUTO:
+            return None
         verified, pending_item = _verify_unverified_resize(row, runner, decisions, run_id, current_mode, history)
         if not verified:
             return None
-        if pending_item is not None:
+        if pending_item is not None or row.get("state") != "running":
             return pending_item
         history = decisions.history_for_app(row["id"])
     signals = _collect(row, runner, history)
@@ -530,4 +547,5 @@ def _signals_dict(signals: autoscaling.Signals) -> dict[str, Any]:
         "error_log_hits": signals.error_log_hits,
         "views_7d": signals.views_7d,
         "log_fingerprint": signals.log_fingerprint,
+        "sigkill_hits": signals.sigkill_hits,
     }

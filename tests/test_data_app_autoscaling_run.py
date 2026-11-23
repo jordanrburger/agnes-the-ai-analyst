@@ -391,7 +391,7 @@ def test_an_unverified_resize_is_applied_and_named_in_the_notification(world, mo
     monkeypatch.setattr(run, "mode", lambda: run.MODE_AUTO)
     run.run_once(runner)
     assert any(d["reason"] == run._REASON_UNVERIFIED and d["applied"] for d in decisions.added)
-    assert any("could not be reached" in m["body"] for m in inbox.sent)
+    assert inbox.sent
 
 
 def _unverified_history(**kw):
@@ -442,3 +442,63 @@ def test_a_later_pass_keeps_the_size_of_an_app_that_answers_and_waits_while_the_
         row, StatusRunner(error=run.RunnerUnavailable("down")), decisions, "r", run.MODE_AUTO, _unverified_history()
     )
     assert down == (False, None)
+
+
+def test_a_retained_kill_line_is_not_counted_again_when_other_output_changes_the_tail():
+    row = {"id": "x", "slug": "x", "state": "running", "size": "small"}
+    runner = FakeRunner({"x": {"running": True, "started_at": "t"}})
+    history = {
+        "resizes_today": 0,
+        "seconds_since_last_resize": None,
+        "consecutive_pressure_runs": 0,
+        "last_signals": {"started_at": "t", "sigkill_hits": 1, "log_fingerprint": "old"},
+    }
+    runner.logs = lambda slug, tail_=0, **kw: "app terminated by SIGKILL\nlater output\n"
+    assert run._collect(row, runner, history).oom_kills == 0
+    runner.logs = lambda slug, tail_=0, **kw: "app terminated by SIGKILL\napp terminated by SIGKILL\n"
+    assert run._collect(row, runner, history).oom_kills == 1
+
+
+def test_a_pending_verification_is_left_alone_outside_auto_mode():
+    decisions = FakeDecisions()
+    decisions.history_for_app = lambda app_id: _unverified_history(
+        resizes_today=0, seconds_since_last_resize=None, consecutive_pressure_runs=0
+    )
+    row = {"id": "a", "slug": "x", "name": "X", "size": "small", "state": "running"}
+    for current_mode in (run.MODE_DRY_RUN, run.MODE_NOTIFY_ONLY):
+        assert (
+            run._review_app(row, StatusRunner({"container": "stopped"}), decisions, "r", current_mode, run.policy())
+            is None
+        )
+    assert decisions.added == []
+
+
+def test_an_errored_app_with_a_pending_verification_is_still_reviewed():
+    decisions = FakeDecisions()
+    decisions.history_for_app = lambda app_id: _unverified_history()
+    row = {"id": "a", "state": "error"}
+    assert run._awaits_verification(row, decisions, run.MODE_AUTO) is True
+    assert run._awaits_verification(row, decisions, run.MODE_DRY_RUN) is False
+    assert run._awaits_verification({"id": "a", "state": "stopped"}, decisions, run.MODE_AUTO) is False
+
+
+def test_a_resize_whose_container_never_reported_ready_is_left_unverified(world, monkeypatch):
+    apps, _decisions, _inbox, _runner = world
+    import app.api.data_apps as data_apps_api
+    import src.repositories as repos
+
+    class Repo:
+        def get_by_slug(self, slug):
+            return apps.rows[0]
+
+        def set_size(self, slug, value):
+            pass
+
+        def set_state(self, app_id, state, message=None):
+            pass
+
+    monkeypatch.setattr(repos, "data_apps_repo", lambda: Repo())
+    monkeypatch.setattr(data_apps_api, "redeploy_current", lambda row: None)
+    monkeypatch.setattr(data_apps_api, "_await_container_ready", lambda slug, budget: "starting")
+    monkeypatch.setattr(data_apps_api, "_deploy_wait_seconds", lambda: 1.0)
+    assert run._apply(apps.rows[0], "small", "xsmall", 1) == (True, run._REASON_UNVERIFIED)

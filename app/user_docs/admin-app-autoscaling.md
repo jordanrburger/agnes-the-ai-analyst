@@ -27,9 +27,11 @@ nothing. Choose the mode in **data_app_autoscaling_mode**:
   `app_failed_to_start` or `app_not_serving`, and the notification says the
   size was put back. If restoring the size fails too, the reason is
   `rollback_failed` and the App needs a person to look at it. When the runner
-  cannot be reached for the whole 90 seconds, the new size is kept, the reason
+  cannot be reached for the whole 90 seconds, or the App does not report ready
+  in time, the new size is kept, the reason
   is `resize_unverified_runner_unreachable` and the notification says the check
-  could not be made. The next run asks the runner again: if the App answers the
+  could not be made. The next run asks the runner again, also for an App that has since been marked
+  as failed, and only in `auto` mode: if the App answers the
   decision is closed as `resize_verified`, if it does not answer the old size is
   put back, and if you changed the size in the meantime nothing is touched
   (`resize_superseded`).
