@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.chat.manager import ComputerStartFailed
 from app.chat.types import Surface
 from app.main import create_app  # noqa: F401
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
@@ -698,9 +699,11 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
         on_docker = FakeHandle()
         on_docker.sandbox_id = "fresh-sbx"
 
+        answers = [cleared, True]
+
         async def clear(computer):
             steps.append(f"clear:{computer['id']}")
-            return cleared
+            return answers.pop(0)
 
         async def destroy(*, sandbox_id):
             steps.append(f"destroy:{sandbox_id}")
@@ -724,7 +727,7 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
             manager._repo.set_sandbox_ref(session.id, sandbox_id=computer_ref, runner_pid=7)
             snapshot.write_text(json.dumps({**json.loads(snapshot.read_text()), "sandbox_id": computer_ref}))
             monkeypatch.setattr(manager, "_computer_provider", computer)
-            monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
+            monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
             for renewal in ("renew_for_resume", "renew_prepared"):
                 original_renewal = getattr(manager._durable, renewal)
@@ -737,32 +740,40 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
             manager._provider.spawn.return_value = on_docker
-            if resume == "live":
-                await manager._resume_live(live)
-                current = live
-            else:
+            if resume == "row":
                 for task in [*live.tasks, live.inbound_task]:
                     if task is not None:
                         task.cancel()
                 await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
                 manager._live.pop(session.id)
-                current = await manager._resume_from_row(manager._repo.get_session(session.id))
+
+            async def resume_once():
+                if resume == "live":
+                    await manager._resume_live(live)
+                    return live
+                return await manager._resume_from_row(manager._repo.get_session(session.id))
+
+            if not cleared:
+                with pytest.raises(ComputerStartFailed) as refused:
+                    await resume_once()
+                assert refused.value.reason == "computer_plugins_not_cleared"
+                assert steps == ["renew", f"destroy:{computer_ref}", "clear:agent-box"]
+                assert state.workdirs.computer_plugin_clear_required(session.id) is True
+                steps.clear()
+                async with manager._get_session_lock(session.id):
+                    current = await manager._ensure_live_locked(session.id)
+                assert steps == ["clear:agent-box", "spawn:agent-box"]
+            else:
+                current = await resume_once()
+                assert steps == ["renew", f"destroy:{computer_ref}", "clear:agent-box", "spawn:agent-box"]
             computer.resume.assert_not_awaited()
             manager._provider.resume.assert_not_awaited()
-            assert steps[:4] == ["renew", "clear:agent-box", "renew", f"destroy:{computer_ref}"]
+            assert state.workdirs.computer_plugin_clear_required(session.id) is False
             assert current.state.value == "ACTIVE"
+            assert current.handle is respawned
             relaunched = json.loads(snapshot.read_text())
             assert relaunched["fingerprint"] == ""
-            if cleared:
-                assert steps[4:] == ["spawn:agent-box"]
-                assert current.handle is respawned
-                assert relaunched["sandbox_id"] == computer_ref
-                assert state.workdirs.session_pinned_to_docker(session.id) is False
-            else:
-                assert steps[4:] == []
-                assert current.handle is on_docker
-                assert relaunched["sandbox_id"] == "fresh-sbx"
-                assert state.workdirs.session_pinned_to_docker(session.id) is True
+            assert relaunched["sandbox_id"] == computer_ref
             await manager.send_user_message(session.id, "after resume")
             assert any(b"after resume" in payload for payload in current.handle._stdin_buf)
         finally:
@@ -775,24 +786,35 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
 
 
 @pytest.mark.parametrize("resume", ["live", "row"])
-def test_stale_recovery_stays_off_a_computer_the_agent_is_assigned(  # noqa: F811
+def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_there(  # noqa: F811
     manager,  # noqa: F811
     marketplace_session,
     monkeypatch,
     resume,
 ):
+    from app.chat.manager import COMPUTER_SANDBOX_PREFIX
     from app.marketplace_server.packager import invalidate_etag_cache
 
     state = marketplace_session
     invalidate_etag_cache()
     monkeypatch.setattr(manager, "_is_current_protocol", lambda session: True)
-
+    box = {"id": "agent-box", "incus_name": "agnes-agent-box", "status": "running"}
     async def run():
         session = await manager.create_session(user_email="owner@x", surface=Surface.WEB, agent_id="scoped-agent")
         live = await manager._spawn_live(session)
-        fresh = FakeHandle()
-        fresh.sandbox_id = "fresh-sbx"
-        computer = SimpleNamespace(spawn=AsyncMock())
+        moved = FakeHandle()
+        moved.sandbox_id = f"{COMPUTER_SANDBOX_PREFIX}agent-box:{session.id}"
+        steps: list[str] = []
+
+        async def clear(computer):
+            steps.append(f"clear:{computer['id']}")
+            return True
+
+        async def spawn(**kwargs):
+            steps.append(f"spawn:{kwargs['computer']['id']}")
+            return moved
+
+        computer = SimpleNamespace(clear_plugin_installs=clear, spawn=spawn)
         try:
             await manager.send_user_message(session.id, "first turn")
             state.handle.emit({"type": "assistant_message", "text": "answer"})
@@ -804,16 +826,10 @@ def test_stale_recovery_stays_off_a_computer_the_agent_is_assigned(  # noqa: F81
             await manager._pause_live(live)
 
             monkeypatch.setattr(manager, "_computer_provider", computer)
-            monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
-            monkeypatch.setattr(
-                "src.computers.service.computer_for_run",
-                lambda agent, user_id: {"id": "agent-box", "status": "running"},
-            )
-            unpinned = manager._repo.get_session(session.id)
-            assert await manager._computer_for_session(unpinned) == {"id": "agent-box", "status": "running"}
+            monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
+            monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
-            manager._provider.spawn.return_value = fresh
             if resume == "live":
                 await manager._resume_live(live)
                 current = live
@@ -824,13 +840,14 @@ def test_stale_recovery_stays_off_a_computer_the_agent_is_assigned(  # noqa: F81
                 await asyncio.gather(*live.tasks, live.inbound_task, return_exceptions=True)
                 manager._live.pop(session.id)
                 current = await manager._resume_from_row(manager._repo.get_session(session.id))
-            computer.spawn.assert_not_awaited()
-            assert current.handle is fresh
-            assert state.workdirs.session_pinned_to_docker(session.id) is True
+            assert steps == ["clear:agent-box", "spawn:agent-box"]
+            assert current.handle is moved
+            assert state.workdirs.computer_plugin_clear_required(session.id) is False
+            manager._provider.destroy.assert_awaited()
         finally:
             await manager.kill(session.id, reason="test_done")
             state.handle.emit_eof()
-            fresh.emit_eof()
+            moved.emit_eof()
 
     asyncio.run(run())
 

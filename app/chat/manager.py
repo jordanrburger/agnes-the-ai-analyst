@@ -954,6 +954,18 @@ class ComputerStartFailed(SessionRuntimeUnavailable):
         super().__init__(message)
 
 
+def _forwarded_refusal_frame(exc: SessionRuntimeUnavailable, entry: dict) -> dict:
+    return {
+        "type": "error",
+        "kind": exc.code,
+        "message": str(exc),
+        "turn_id": entry.get("turn_id"),
+        "persisted": True,
+        "persisted_message_id": entry.get("message_id"),
+        "client_msg_id": entry.get("client_msg_id"),
+    }
+
+
 class SessionAwaitingImport(SessionRuntimeUnavailable):
     code = "session_awaiting_import"
 
@@ -6357,41 +6369,23 @@ class ChatManager:
             raise SessionPluginsChanged(session.id)
         return True
 
-    async def _computer_plugins_cleared(self, session: ChatSession) -> bool:
-        from app.chat.computer_provider import parse_sandbox_id
-
-        if self._computer_provider is None or not self._is_computer_session(None, session):
-            return False
-        try:
-            computer_id, _ = parse_sandbox_id(str(session.sandbox_id))
-        except ValueError:
-            return False
-        target = await self._computer_for_session(session)
-        if target is None or str(target.get("id")) != computer_id:
-            logger.warning(
-                "session plugins: %s would not respawn on computer %s; replacing it on docker", session.id, computer_id
-            )
-            return False
+    async def _clear_plugins_on_computer(self, session: ChatSession, computer: dict) -> None:
         from app.chat.durable_turns import owner_lease_seconds
 
         lease_seconds = await asyncio.to_thread(owner_lease_seconds)
         try:
             cleared = await asyncio.wait_for(
-                self._computer_provider.clear_plugin_installs(target), timeout=lease_seconds / 2
+                self._computer_provider.clear_plugin_installs(computer), timeout=lease_seconds / 2
             )
         except TimeoutError:
             cleared = False
         if not cleared:
-            logger.warning(
-                "session plugins: plugin installs on computer %s not cleared for %s; replacing it on docker",
-                computer_id,
-                session.id,
-            )
-            return False
+            raise await self._computer_start_failed(session, str(computer.get("id")), "computer_plugins_not_cleared")
         logger.info(
-            "session plugins: cleared plugin installs on computer %s for %s; respawning there", computer_id, session.id
+            "session plugins: cleared plugin installs on computer %s for %s; spawning there",
+            computer.get("id"),
+            session.id,
         )
-        return True
 
     def _retire_native_refs(self, chat_id: str) -> None:
         self._revoke_native_tickets(chat_id)
@@ -6476,15 +6470,12 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
-                    stays_on_computer = plugins_stale and await self._computer_plugins_cleared(session)
-                    if plugins_stale and self._is_computer_session(None, session):
-                        await self._durable.renew_for_resume(live)
+                    if plugins_stale:
+                        await asyncio.to_thread(self._workdir_mgr.require_computer_plugin_clear, session.id)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
-                    if plugins_stale and not stays_on_computer:
-                        await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
                 # Revoke the paused session's old broker tickets BEFORE _respawn_fresh
@@ -6877,12 +6868,8 @@ class ChatManager:
         if plugins_stale:
             from app.chat.critical_threads import critical_thread
 
-            stays_on_computer = await self._computer_plugins_cleared(session)
-            if self._is_computer_session(None, session):
-                await self._durable.renew_prepared(session.id, prepared)
+            await critical_thread(self._workdir_mgr.require_computer_plugin_clear, session.id)
             refs_cleared = await self._destroy_old_sandbox(session)
-            if not stays_on_computer:
-                await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             if not refs_cleared:
                 await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
@@ -7973,6 +7960,9 @@ class ChatManager:
         provider = self._computer_provider
         if computer is None or provider is None:
             return None
+        if await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_required, session.id):
+            await self._clear_plugins_on_computer(session, computer)
+            await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_done, session.id)
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
@@ -8018,8 +8008,6 @@ class ChatManager:
             or is_action_mode_session(session)
             or self._current_runtime() != "docker"
         ):
-            return None
-        if await asyncio.to_thread(self._workdir_mgr.session_pinned_to_docker, session.id) is True:
             return None
         from src.computers import service as computers_service
         from src.computers.errors import ComputerError
@@ -12863,15 +12851,20 @@ class ChatManager:
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
             return None
-        for entry in live.sinks:
-            if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
-                return None
+        def covered() -> bool:
+            return any(isinstance(e.sink, SlackSinkBridge) and e.sink._channel == channel for e in live.sinks)
+
+        if covered():
+            return None
+        public_url = await asyncio.to_thread(get_public_url)
+        if covered():
+            return None
         sink = SlackSinkBridge(
             channel=channel,
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
             chat_id=live.chat_id,
             owner=live.user_email,
-            web_base=(get_public_url() or os.environ.get("SERVER_URL", "").rstrip("/")),
+            web_base=(public_url or os.environ.get("SERVER_URL", "").rstrip("/")),
             is_dm=(live.surface == Surface.SLACK_DM.value),
         )
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
@@ -12970,6 +12963,15 @@ class ChatManager:
             reply_origin=reply_origin,
             **({"response_format": response_format} if response_format is not None else {}),
         )
+
+    async def _ensure_forwarded_reply_sink(self, live: LiveSession, entry: dict):
+        slack_origin = entry.get("slack")
+        if slack_origin:
+            return await self._ensure_slack_sink(live, slack_origin)
+        reply_origin = entry.get("reply_origin")
+        if reply_origin:
+            return await self._ensure_reply_origin_sink(live, reply_origin)
+        return None
 
     async def _inbound_consumer_loop(self, live: LiveSession) -> None:
         """Feed ``chat-in:{chat_id}`` stream entries into this (owning)
@@ -13212,7 +13214,13 @@ class ChatManager:
                             # to tear down. The message stays in the stream
                             # (the cursor is not advanced) for the successor.
                             return
-                        await self._resume_live(live)
+                        try:
+                            await self._resume_live(live)
+                        except SessionRuntimeUnavailable as exc:
+                            await self._ensure_forwarded_reply_sink(live, entry)
+                            await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
+                            live.inbound_last_seq = seq
+                            continue
                     if live.handle is None:
                         live.inbound_last_seq = seq
                         continue
@@ -13257,18 +13265,7 @@ class ChatManager:
                             ),
                         )
                     except SessionRuntimeUnavailable as exc:
-                        await self._broadcast(
-                            live,
-                            {
-                                "type": "error",
-                                "kind": exc.code,
-                                "message": str(exc),
-                                "turn_id": entry.get("turn_id"),
-                                "persisted": True,
-                                "persisted_message_id": entry.get("message_id"),
-                                "client_msg_id": entry.get("client_msg_id"),
-                            },
-                        )
+                        await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
                         # _ensure_slack_sink withheld a pending
