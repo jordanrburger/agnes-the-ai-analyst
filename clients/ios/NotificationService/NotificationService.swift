@@ -23,9 +23,11 @@ final class NotificationService: UNNotificationServiceExtension {
 
   override func serviceExtensionTimeWillExpire() {
     lock.lock()
+    let handler = deliver
     let content = original
+    deliver = nil
     lock.unlock()
-    if let content { finish(content) }
+    if let handler, let content { handler(content) }
   }
 
   private func finish(_ content: UNNotificationContent) {
