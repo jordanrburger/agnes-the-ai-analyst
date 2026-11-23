@@ -75,7 +75,6 @@ def build_payload(
     request_id: str | None = None,
     badge: int | None = None,
     badge_as_of: int | None = None,
-    instance_name: str = "",
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     payload: dict[str, Any] = {
@@ -98,8 +97,6 @@ def build_payload(
     if request_id:
         payload["request_id"] = request_id
         payload["chat_id"] = session_id
-    if instance_name:
-        payload["agnes_instance_name"] = instance_name
     return payload
 
 

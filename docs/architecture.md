@@ -909,10 +909,7 @@ answering cards and the first-answer rule work with the switch off.
    then ` · ` and the session's current title with whitespace collapsed and
    clipped to 80 characters at a word boundary with an ellipsis, or the fixed
    line alone when the session has no title or still has the untitled
-   default. The payload also carries `agnes_instance_name`, the instance's
-   display name as the web shows it (`get_instance_name()`), and omits it
-   when that is empty or the built-in default (`instance_name_is_generic()`),
-   so the app falls back to the server's host. Answer alerts (`answer`) and the Computer take-over
+   default. Answer alerts (`answer`) and the Computer take-over
    alert (`hand`) use the same path. Every alert sets `aps.badge` to the
    recipient's `needs_you_new`, read at send time through the same count as
    `GET /api/notifications/unread-count`; when that read fails the alert goes

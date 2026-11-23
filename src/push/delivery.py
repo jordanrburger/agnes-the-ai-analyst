@@ -132,18 +132,6 @@ def _alert_text(user: dict[str, Any], session_id: str, kind: str) -> tuple[str, 
     return title, body
 
 
-def _instance_name() -> str:
-    from app.instance_config import get_instance_name, instance_name_is_generic
-
-    try:
-        if instance_name_is_generic():
-            return ""
-        return " ".join((get_instance_name() or "").split())
-    except Exception:
-        logger.warning("push instance name lookup failed", exc_info=True)
-        return ""
-
-
 def _badge(user_id: str) -> tuple[int, int] | None:
     from app.notifications import inbox_counts
 
@@ -242,13 +230,12 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
     title, body = ("", "") if row["kind"] == KIND_RETRACT else _alert_text(user or {}, row["session_id"], row["kind"])
-    instance_name = "" if row["kind"] == KIND_RETRACT else _instance_name()
     badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
         try:
-            result = _send_claimed(scope, config, title, body, instance_name, badge)
+            result = _send_claimed(scope, config, title, body, badge)
         except Exception:
             logger.exception(
                 "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
@@ -266,7 +253,7 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
 
 
 def _send_claimed(
-    scope: Any, config: ApnsConfig, title: str, body: str, instance_name: str, badge: tuple[int, int] | None
+    scope: Any, config: ApnsConfig, title: str, body: str, badge: tuple[int, int] | None
 ) -> Deferred | dict:
     claimed, device = scope.row, scope.device
     count, as_of = badge if badge is not None else (None, None)
@@ -309,7 +296,6 @@ def _send_claimed(
             request_id=claimed["target_id"] if card else None,
             badge=count,
             badge_as_of=as_of,
-            instance_name=instance_name,
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card
