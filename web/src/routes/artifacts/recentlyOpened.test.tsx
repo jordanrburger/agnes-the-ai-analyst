@@ -163,13 +163,12 @@ describe('Recently opened', () => {
   it('shows a row you can no longer open as a placeholder that only offers removal, after asking', async () => {
     const user = userEvent.setup()
     mount(true, '/artifacts?view=recent')
-    const open = await screen.findByText('Pricing review')
-    expect(open.closest('a')).toHaveAttribute('href', '/artifacts/a-open')
+    const open = await screen.findByRole('link', { name: /Pricing review/ })
+    expect(open).toHaveAttribute('href', '/artifacts/a-open')
     expect(screen.queryByText('Old board deck')).not.toBeInTheDocument()
     const gone = screen
-      .getByText('You no longer have access')
+      .getByText('No longer available to you')
       .closest('[role="listitem"]') as HTMLElement
-    expect(within(gone).getByText('Shows again if someone shares it with you.')).toBeInTheDocument()
     expect(within(gone).queryByRole('link')).not.toBeInTheDocument()
     expect(
       within(gone)
@@ -190,8 +189,8 @@ describe('Recently opened', () => {
     mount(true, '/artifacts?view=recent&q=pricing')
     const box = await screen.findByRole('searchbox', { name: 'Find in history' })
     expect(box).toHaveValue('pricing')
-    expect(await screen.findByText('Pricing review')).toBeInTheDocument()
-    expect(screen.queryByText('You no longer have access')).not.toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: /Pricing review/ })).toBeInTheDocument()
+    expect(screen.queryByText('No longer available to you')).not.toBeInTheDocument()
     await user.clear(box)
     await user.type(box, 'zzz')
     expect(await screen.findByText('Nothing in your history matches “zzz”.')).toBeInTheDocument()
@@ -201,7 +200,7 @@ describe('Recently opened', () => {
     const user = userEvent.setup()
     mount(true)
     await user.click(within(await views()).getByRole('link', { name: /^Recent\b/ }))
-    await screen.findByText('Pricing review')
+    await screen.findByRole('link', { name: /Pricing review/ })
     const before = historyReads()
     const dialog = await startClear(user)
     expect(deletes()).toBe(0)
@@ -226,9 +225,9 @@ describe('Recently opened', () => {
         return new Response(null, { status: 204 })
       },
     })
-    await screen.findByText('Pricing review')
+    await screen.findByRole('link', { name: /Pricing review/ })
     await user.click(screen.getByRole('button', { name: 'Load more' }))
-    await screen.findByText('Third page row')
+    await screen.findByRole('link', { name: /Third page row/ })
     const dialog = await startClear(user)
     await user.click(within(dialog).getByRole('button', { name: 'Clear history' }))
     await screen.findByRole('heading', { name: 'History cleared' })
@@ -250,7 +249,7 @@ describe('Recently opened', () => {
         return new Response(null, { status: 204 })
       },
     })
-    await screen.findByText('Pricing review')
+    await screen.findByRole('link', { name: /Pricing review/ })
     const dialog = await startClear(user)
     await user.click(within(dialog).getByRole('button', { name: 'Clear history' }))
     await waitFor(() => expect(deletes()).toBe(1))
@@ -273,7 +272,7 @@ describe('Recently opened', () => {
         return new Response(null, { status: 204 })
       },
     })
-    await screen.findByText('Pricing review')
+    await screen.findByRole('link', { name: /Pricing review/ })
     const first = screen.getByRole('button', { name: 'Remove “Pricing review” from history' })
     const second = screen.getByRole('button', { name: 'Remove from history' })
     await user.click(first)
@@ -311,7 +310,7 @@ describe('Recently opened', () => {
         })
       },
     })
-    await screen.findByText('Pricing review')
+    await screen.findByRole('link', { name: /Pricing review/ })
     const dialog = await openSettings(user)
     expect(
       within(dialog)
@@ -333,7 +332,7 @@ describe('Recently opened', () => {
         return json(SETTINGS)
       },
     })
-    await screen.findByText('Pricing review')
+    await screen.findByRole('link', { name: /Pricing review/ })
     const dialog = await openSettings(user)
     expect(within(dialog).getByRole('radio', { name: '30 days' })).toBeChecked()
     expect(within(dialog).getByRole('button', { name: 'Save' })).toHaveAttribute(

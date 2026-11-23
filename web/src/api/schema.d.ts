@@ -46022,8 +46022,15 @@ export interface components {
         RecentArtifact: {
             accessible: boolean;
             artifact_id: string;
+            content_kind?: string | null;
+            cover_source?: string | null;
+            cover_url?: string | null;
+            data_mode?: string | null;
+            edited_at?: string | null;
             last_opened_at: string;
             owner_name?: string | null;
+            owner_user_id?: string | null;
+            presentation?: string | null;
             reader_url?: string | null;
             status?: string | null;
             title?: string | null;

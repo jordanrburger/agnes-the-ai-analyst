@@ -36,6 +36,13 @@ class RecentArtifact(BaseModel):
     reader_url: str | None = None
     status: str | None = None
     updated_at: datetime | None = None
+    cover_source: str | None = None
+    cover_url: str | None = None
+    content_kind: str | None = None
+    presentation: str | None = None
+    data_mode: str | None = None
+    owner_user_id: str | None = None
+    edited_at: datetime | None = None
 
 
 class RecentArtifactsResponse(BaseModel):
@@ -244,6 +251,20 @@ def _reader_url(share_id: str) -> str | None:
     return reader_urls_for({"share_id": share_id}, artifacts_config()).get("url")
 
 
+def _cover(readable: dict, artifact_id: str) -> dict[str, str]:
+    from src.artifacts import covers, previews
+
+    if str(readable.get("id") or "") != artifact_id:
+        return {}
+    return covers.cover_fields(previews.apply_rendered(dict(readable), audience=previews.MEMBER))
+
+
+def _edited_at(readable: dict) -> Any:
+    from src.artifacts.original_dates import effective_updated
+
+    return effective_updated(readable)
+
+
 def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
     base = {
         "artifact_id": str(entry["artifact_id"]),
@@ -259,6 +280,12 @@ def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
             "reader_url": _reader_url(str(readable["share_id"])) if readable.get("share_id") else None,
             "status": readable.get("status"),
             "updated_at": readable.get("updated_at"),
+            "owner_user_id": str(readable["owner_user_id"]) if readable.get("owner_user_id") else None,
+            "edited_at": _edited_at(readable),
+            "content_kind": readable.get("content_kind"),
+            "presentation": readable.get("presentation"),
+            "data_mode": readable.get("data_mode"),
+            **_cover(readable, str(entry["artifact_id"])),
         }
     if public is not None:
         return {
@@ -309,7 +336,10 @@ def list_recent_artifacts(
     minute of each other count once, so the order is approximate within a
     minute. Each item has ``artifact_id``, ``last_opened_at`` and
     ``accessible``. An accessible item adds ``title``, ``owner_name``,
-    ``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no
+    ``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``
+    and ``cover_url`` (the same card cover the artifact list shows),
+    ``content_kind``, ``presentation``, ``data_mode``, ``owner_user_id`` and
+    ``edited_at`` (when its content last changed); one you can no
     longer open carries only ``title_seen``, the title it had when you opened
     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
     personal artifact agent sees only the items within its reach. Answers

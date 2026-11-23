@@ -383,8 +383,13 @@ export function ArtifactsFiltersPage({
   const place = placeOf(search)
   const isRecent = place === 'recent' && recentlyOpened
   const recentApi = useMemo(() => recentArtifactsApi(client), [client])
-  const recent = useRecentlyOpened(recentApi, isRecent, search.q ?? '', (next) =>
-    patch({ q: next || undefined }, { replace: true }),
+  const recent = useRecentlyOpened(
+    recentApi,
+    isRecent,
+    search.q ?? '',
+    (next) => patch({ q: next || undefined }, { replace: true }),
+    me,
+    narrow,
   )
   const selectedTags = tagsOf(search)
   const [baseDisplay, setBaseDisplay] = useDisplay(place)

@@ -126,6 +126,10 @@ def test_open_from_the_artifact_page_lists_with_details(env, pg_engine):
     assert item["title"] == "Travel policy"
     assert item["web_url"] == f"/artifacts/{pub['id']}"
     assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
+    assert item["cover_source"] == "generated"
+    assert item["cover_url"].startswith(f"/api/artifacts/{pub['id']}/cover?h=")
+    assert item["content_kind"] == "document"
+    assert item["owner_user_id"] == OWNER_ID and item["edited_at"]
     assert _list(env, "owner")["items"] == []
 
 
@@ -261,7 +265,7 @@ def test_a_public_link_open_stays_accessible_until_the_link_rotates(env, pg_engi
     [item] = _list(env, "reader")["items"]
     assert item["accessible"] is True
     assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
-    assert "web_url" not in item and "owner_name" not in item
+    assert "web_url" not in item and "owner_name" not in item and "cover_url" not in item
     _sql(pg_engine, "UPDATE artifacts SET share_id = 'rotated123' WHERE id = :id", id=pub["id"])
     [item] = _list(env, "reader")["items"]
     assert item["accessible"] is False and "reader_url" not in item
