@@ -7376,7 +7376,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets artifact search rank by meaning. With url and model empty, the model built into the image is used (bge-small-en-v1.5, English only). Used only while better_search is on.",
+            "hint": "The embedding model that lets artifact search rank by meaning. With url and model empty, the model built into the image is used. Used only while better_search is on.",
             "fields": {
                 "url": {
                     "kind": "string",
@@ -7403,7 +7403,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "dimensions": {
                     "kind": "int",
                     "default": 1024,
-                    "hint": "Length of the vectors the endpoint returns (1024 for BAAI/bge-m3). Not used by the built-in model, which returns 384. Read on every call.",
+                    "hint": "Length of the vectors the endpoint returns (1024 for BAAI/bge-m3). Not used by the built-in model. Read on every call.",
                 },
                 "timeout_ms": {
                     "kind": "int",

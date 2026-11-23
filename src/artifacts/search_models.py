@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
@@ -28,12 +29,16 @@ TEMPLATE_SIMILARITY_DEFAULT = 0.9
 TEMPLATE_SIMILARITY_RANGE = (0.8, 0.99)
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
+EMBED_TIMEOUT_MS_DEFAULT = 300
+EMBED_BATCH_DEFAULT = 32
 MODEL_CALL_SLOTS = 8
 IDLE_WORKERS = MODEL_CALL_SLOTS
 WARM_WORKERS = 4
 
 _CALLS = ThreadPoolExecutor(max_workers=MODEL_CALL_SLOTS, thread_name_prefix="search-model")
 _SLOTS = threading.BoundedSemaphore(MODEL_CALL_SLOTS)
+_WARM = threading.Event()
+_WARMING = threading.Lock()
 _FRAME = struct.Struct(">Q")
 _OK, _SKIPPED = b"o", b"s"
 
@@ -310,8 +315,8 @@ def _builtin_config() -> EmbeddingsConfig | None:
         url="",
         model=embedding_model_name(),
         dimensions=EMBED_DIM,
-        timeout_ms=_positive_int(300, "embeddings", "timeout_ms"),
-        batch=_positive_int(32, "embeddings", "batch"),
+        timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
+        batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
     )
 
 
@@ -325,8 +330,8 @@ def embeddings_config() -> EmbeddingsConfig | None:
         url=url,
         model=model,
         dimensions=_positive_int(1024, "embeddings", "dimensions"),
-        timeout_ms=_positive_int(300, "embeddings", "timeout_ms"),
-        batch=_positive_int(32, "embeddings", "batch"),
+        timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
+        batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
         revision=_text("embeddings", "model_revision"),
     )
 
@@ -464,6 +469,18 @@ class PendingCall:
             _SLOTS.release()
 
 
+def _submit(run: Callable[[_Call], Any]) -> PendingCall:
+    if not _SLOTS.acquire(blocking=False):
+        raise SearchModelSkipped("every search model slot is busy")
+    call = _Call()
+    try:
+        future = _CALLS.submit(run, call)
+    except BaseException:
+        _SLOTS.release()
+        raise
+    return PendingCall(future, call)
+
+
 def _start(url: str, body: dict[str, Any], deadline: float) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
@@ -472,42 +489,40 @@ def _start(url: str, body: dict[str, Any], deadline: float) -> PendingCall:
     key = _api_key()
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    if not _SLOTS.acquire(blocking=False):
-        raise SearchModelSkipped("every search model slot is busy")
-    call = _Call()
-    try:
-        future = _CALLS.submit(_receive, url, body, headers, deadline, call)
-    except BaseException:
-        _SLOTS.release()
-        raise
-    return PendingCall(future, call)
+    return _submit(lambda call: _receive(url, body, headers, deadline, call))
 
 
 def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
     return _start(url, body, deadline).result(deadline)
 
 
-def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[float]]:
+def _parse(payload: Any, count: int) -> list[list[float]]:
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, list) or len(data) != count:
         raise SearchModelError("embeddings answer does not match the request")
     try:
         ordered = sorted(data, key=lambda item: int(item["index"]))
-        vectors = [[float(x) for x in item["embedding"]] for item in ordered]
+        return [[float(x) for x in item["embedding"]] for item in ordered]
     except (KeyError, TypeError, ValueError):
         raise SearchModelError("embeddings answer is malformed") from None
+
+
+def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[float]]:
+    vectors = payload if config.builtin else _parse(payload, count)
+    if len(vectors) != count:
+        raise SearchModelError("embeddings answer does not match the request")
     if any(len(v) != config.dimensions for v in vectors):
         raise SearchModelError("embeddings answer has the wrong dimensions")
     return vectors
 
 
-def _builtin_payload(texts: list[str]) -> dict[str, Any]:
+def _builtin_vectors(texts: list[str]) -> list[list[float]]:
     from src.ingest.embeddings import embed_texts
 
     vectors = embed_texts(texts)
     if vectors is None:
         raise SearchModelError("the built-in embedding model is unavailable")
-    return {"data": [{"index": i, "embedding": v} for i, v in enumerate(vectors)]}
+    return vectors
 
 
 def embed(
@@ -518,7 +533,7 @@ def embed(
     for start in range(0, len(texts), config.batch):
         batch = texts[start : start + config.batch]
         if config.builtin:
-            payload = _builtin_payload(batch)
+            payload: Any = _builtin_vectors(batch)
         else:
             end = time.monotonic() + budget
             payload = _post(
@@ -546,26 +561,38 @@ class PendingEmbedding:
         return self._call.elapsed_ms
 
 
+def _load_builtin() -> None:
+    try:
+        _builtin_vectors(["warm"])
+        _WARM.set()
+    except SearchModelError:
+        pass
+    finally:
+        _WARMING.release()
+
+
+def _builtin_ready() -> bool:
+    if _WARM.is_set():
+        return True
+    if _WARMING.acquire(blocking=False):
+        threading.Thread(target=_load_builtin, daemon=True, name="search-model-warm").start()
+    return False
+
+
 def _start_builtin(text: str, deadline: float) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
-    if not _SLOTS.acquire(blocking=False):
-        raise SearchModelSkipped("every search model slot is busy")
-    call = _Call()
+    if not _builtin_ready():
+        raise SearchModelSkipped("the built-in model is loading")
 
-    def run() -> dict[str, Any]:
+    def run(call: _Call) -> list[list[float]]:
         try:
-            return _builtin_payload([text])
+            return _builtin_vectors([text])
         finally:
             call.finished_at = time.monotonic()
             _SLOTS.release()
 
-    try:
-        future = _CALLS.submit(run)
-    except BaseException:
-        _SLOTS.release()
-        raise
-    return PendingCall(future, call)
+    return _submit(run)
 
 
 def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) -> PendingEmbedding:

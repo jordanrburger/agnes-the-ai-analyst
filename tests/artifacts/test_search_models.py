@@ -164,11 +164,17 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
 
 def test_the_built_in_model_embeds_for_indexing_and_for_a_query_and_refuses_a_wrong_size(monkeypatch):
     monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: [[0.5] * 384 for _ in texts])
+    monkeypatch.setattr(search_models, "_WARM", threading.Event())
     config = search_models.EmbeddingsConfig(url="", model="m", dimensions=384, timeout_ms=300, batch=2)
 
     assert [len(v) for v in search_models.embed(config, ["a", "b", "c"])] == [384, 384, 384]
+
+    with pytest.raises(search_models.SearchModelSkipped):
+        search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    _wait_until(search_models._WARM.is_set)
     pending = search_models.start_query_embedding(config, "q", time.monotonic() + 5)
     assert len(pending.result()) == 384
+    _wait_until(lambda: _free_slots() == search_models.MODEL_CALL_SLOTS)
     assert _free_slots() == search_models.MODEL_CALL_SLOTS
 
     monkeypatch.setattr("src.ingest.embeddings.embed_texts", lambda texts: [[0.5] * 3 for _ in texts])
