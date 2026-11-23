@@ -221,6 +221,8 @@ def test_the_gate_lets_a_foundation_read_through_and_asks_for_everything_else():
     assert not runner._mcp_tool_is_read_only("mcp__agnes-foundation__admin_config_surface")
     assert not runner._mcp_tool_is_read_only("mcp__some-plugin__whoami")
     assert not runner._mcp_tool_is_read_only("mcp__agnes__whoami")
+    assert runner._tool_runs_ungated("mcp__agnes-foundation__report_cant_answer")
+    assert not runner._tool_runs_ungated("mcp__agnes-foundation__report_issue")
 
 
 def _foundation_ticket_push():
