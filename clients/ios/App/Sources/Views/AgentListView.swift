@@ -77,7 +77,7 @@ struct AgentListView: View {
             .foregroundStyle(Paper.textMuted)
         }
         ForEach(model.rows) { row in
-          NavigationLink(value: AgentRoute(slug: row.agent.slug, name: row.agent.name, threadID: nil)) {
+          NavigationLink(value: AgentRoute(slug: row.agent.slug, name: row.agent.name)) {
             AgentRowView(row: row)
           }
           .listRowBackground(Paper.surface)
@@ -92,34 +92,9 @@ struct AgentListView: View {
       .refreshable { await reload() }
       .task { await reload() }
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Menu {
-            Section(session.email) {
-              Text(session.displayHost)
-            }
-            if app.push.canEnable {
-              Button(PhoneText.enableNotifications) {
-                Task { await app.push.enableNotifications() }
-              }
-            }
-            Button(PhoneText.signOut, role: .destructive) { confirmingSignOut = true }
-          } label: {
-            Image(systemName: "person.crop.circle")
-              .accessibilityLabel(PhoneText.account)
-          }
-          .disabled(signingOut)
-        }
+        AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .confirmationDialog(PhoneText.signOutConfirm, isPresented: $confirmingSignOut, titleVisibility: .visible) {
-        Button(PhoneText.signOut, role: .destructive) {
-          signingOut = true
-          Task {
-            await app.signOut()
-            signingOut = false
-          }
-        }
-        Button(PhoneText.cancel, role: .cancel) {}
-      }
+      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
       .navigationDestination(for: AgentRoute.self) { route in
         if let api = app.api {
           ConversationScreen(route: route, api: api) { sessionID, seq in
@@ -127,28 +102,14 @@ struct AgentListView: View {
           }
         }
       }
-    }
-    .overlay(alignment: .top) {
-      if let notice = app.notice {
-        Text(notice)
-          .font(.callout)
-          .foregroundStyle(Paper.infoInk)
-          .padding(12)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(RoundedRectangle(cornerRadius: 10).fill(Paper.infoBackground))
-          .padding(.horizontal, 16)
-          .padding(.top, 8)
-          .onTapGesture { app.dismissNotice() }
-          .accessibilityAddTraits(.updatesFrequently)
-          .transition(.move(edge: .top).combined(with: .opacity))
+      .navigationDestination(for: ArtifactRoute.self) { route in
+        if let api = app.api {
+          ArtifactScreen(route: route, api: api)
+        }
       }
     }
-    .animation(.easeOut(duration: 0.2), value: app.notice)
+    .environment(\.pushArtifact) { route in app.path.append(route) }
     .tint(Paper.action)
-    .sheet(isPresented: .constant(app.push.explainerVisible)) {
-      PushExplainerView()
-        .interactiveDismissDisabled()
-    }
     .onChange(of: app.path) { _, path in
       if path.isEmpty { Task { await reload() } }
     }
@@ -156,7 +117,7 @@ struct AgentListView: View {
 
   private func reload() async {
     guard let api = app.api else { return }
-    await model.load(api: api, onUnauthorized: app.expire)
+    await model.load(api: api, onUnauthorized: { app.expire(rejecting: api) })
   }
 }
 
@@ -193,46 +154,5 @@ struct AgentRowView: View {
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
     .accessibilityValue(row.hasUnread ? PhoneText.unread : "")
-  }
-}
-
-struct PushExplainerView: View {
-  @Environment(AppModel.self) private var app
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 20) {
-      Image(systemName: "bell.badge")
-        .font(.largeTitle)
-        .foregroundStyle(Paper.action)
-        .accessibilityHidden(true)
-      Text(PhoneText.pushExplainerTitle)
-        .font(.title2.weight(.semibold))
-        .foregroundStyle(Paper.text)
-        .accessibilityAddTraits(.isHeader)
-      Text(PhoneText.pushExplainerBody)
-        .font(.body)
-        .foregroundStyle(Paper.textSecondary)
-      Spacer(minLength: 0)
-      Button {
-        Task { await app.push.answerExplainer(allow: true) }
-      } label: {
-        Text(PhoneText.pushExplainerAllow)
-          .font(.headline)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 6)
-      }
-      .buttonStyle(.borderedProminent)
-      .tint(Paper.actionFill)
-      .foregroundStyle(Paper.actionInk)
-      Button(PhoneText.pushExplainerLater) {
-        Task { await app.push.answerExplainer(allow: false) }
-      }
-      .frame(maxWidth: .infinity)
-      .foregroundStyle(Paper.textSecondary)
-    }
-    .padding(24)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(Paper.canvas.ignoresSafeArea())
-    .presentationDetents([.medium])
   }
 }

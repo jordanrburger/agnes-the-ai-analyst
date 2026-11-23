@@ -2,7 +2,7 @@ import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { actionLabel } from './approvalModel'
 import { approvalOriginFacts, DestinationView, SentView } from './ApprovalContent'
-import { ORIGINS_LABEL, ORIGINS_UNAVAILABLE } from './present'
+import { ORIGINS_LABEL, ORIGINS_UNAVAILABLE, type StepTitles } from './present'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { WorkflowApproval } from './types'
@@ -27,10 +27,12 @@ export function ApprovalDetail({
   approval,
   onDecide,
   showAction = true,
+  titles,
 }: {
   approval: WorkflowApproval
   onDecide: (choice: Choice) => void
   showAction?: boolean
+  titles?: StepTitles
 }) {
   const content = approval.content
   const facts: Fact[] = [
@@ -61,7 +63,7 @@ export function ApprovalDetail({
           <FactList
             facts={
               approval.origins
-                ? approvalOriginFacts(approval.origins)
+                ? approvalOriginFacts(approval.origins, titles)
                 : [{ label: 'All fields', value: ORIGINS_UNAVAILABLE }]
             }
             layout="properties"

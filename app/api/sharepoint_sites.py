@@ -392,7 +392,7 @@ def mint_site_registrar_token(
     """Mint a token carrying `write:sharepoint-sites` for a service account
     this connection names as a site registrar; returned once. Needs an
     interactive session, like every route that mints a durable token."""
-    from app.api.tokens import CreateTokenRequest, mint_pat
+    from app.api.tokens import CreateTokenRequest, mint_pat, server_token_name
     from src.audit_helpers import log_safe
     from src.repositories import users_repo
     from src.service_accounts import default_token_ttl_days
@@ -406,7 +406,7 @@ def mint_site_registrar_token(
     if not account or not is_service_account(account):
         raise HTTPException(status_code=404, detail="Service account not found")
     request = CreateTokenRequest(
-        name=f"SharePoint site registration: {row.get('name') or connection_id}",
+        name=server_token_name(f"SharePoint site registration: {row.get('name') or connection_id}"),
         expires_in_days=body.expires_in_days or default_token_ttl_days(),
     )
     scope = sharepoint_sites_scope(connection_id)

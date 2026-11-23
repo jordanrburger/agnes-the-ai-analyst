@@ -246,15 +246,7 @@ export function RebaseDialog({
             : undefined
         }
         actions={
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 8,
-              justifyContent: 'flex-end',
-              width: '100%',
-            }}
-          >
+          <div className="tw:flex tw:flex-wrap tw:gap-2 tw:justify-end tw:w-full">
             <Button type="button" variant="invisible" disabled={rebase.isPending} onClick={onClose}>
               Decide later
             </Button>
@@ -335,7 +327,7 @@ export function RebaseDialog({
         )}
         {analysis && !analysis.large && (
           <>
-            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div className="tw:flex tw:gap-4 tw:items-center tw:flex-wrap">
               <Segmented
                 type="single"
                 size="small"

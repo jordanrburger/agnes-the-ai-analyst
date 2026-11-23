@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys
+from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys, changed_words
 
 BASE = """
 <html><head><style>p { color: red }</style><script>var x = "<p>no</p>";</script></head>
@@ -64,3 +64,14 @@ def test_keys_are_truncated():
 
 def test_garbage_input_never_raises():
     assert changed_keys("<p><li><td>unclosed", "<<<>>></p></p>") == ["unclosed"]
+
+
+def test_changed_number_in_a_sentence_marks_only_that_word():
+    new = BASE.replace("by\n ten percent", "by\n twelve percent")
+    assert changed_words(new, BASE) == {"Revenue grew by twelve percent.": [[16, 22]]}
+    assert changed_words(BASE, new) == {"Revenue grew by ten percent.": [[16, 19]]}
+
+
+def test_rewritten_block_has_no_word_marks():
+    new = BASE.replace("<li>South</li>", "<li>Entirely different wording here</li>")
+    assert changed_words(new, BASE) == {}

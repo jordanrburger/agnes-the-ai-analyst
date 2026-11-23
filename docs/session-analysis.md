@@ -758,6 +758,47 @@ extracted long ago as long as the run row exists. The kai engine mostly records
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
+### A task run that delivered its result
+
+A task run (a handoff, or a scheduled task's continuation) runs in a conversation
+of its own, and the result it hands back with `deliver_result` is posted to the
+task's topic, not to that conversation. After the delivery the platform refuses
+the run's next model call, and the engine drops the empty turn that refusal
+leaves, so the run's conversation often holds only the message that started it.
+Read on its own, that looks like a task given and nothing back.
+
+So when the conversation's latest agent run ended as `completed` on a `deliver`
+yield, `with_run_ends` (`app/worker/kinds_session_facets.py`) reads the delivered
+text from the topic post its receipt names (`agent_task_runs.yield_receipt`), and
+the model sees it as the run's last assistant message inside the transcript, with
+a metadata line saying the platform recorded the delivery. The model then judges
+the run by its result, so a wrong or incomplete result is still a failure. A run
+that failed after delivering does not end as `completed`, gets no delivered text
+and is decided by Rule 4 (`run_end`), and a run cut off before it delivered has
+no receipt, so neither changes.
+
+The delivered text lives in the topic, a conversation of its own that session
+sensitivity rates separately, so it is read only once that topic is cleared: its
+analysis readiness (`chat_analysis_readiness`) is `ready`. While the topic is unrated
+the run waits like an unrated conversation, so it is not extracted, and cached,
+without its result; a topic held as restricted or erased gives the run no delivered
+text. A long result goes through the same shortening as any final answer, so the
+message that started the run and the result's ending both stay in the transcript.
+The admin re-extract refuses (`409`) while the topic is unrated, for
+the same reason the walk holds the run, and under `pseudonymized` content export the
+extraction read scrubs the delivered text with the same scrubber as the transcript.
+The delivered result is not a turn of the stored conversation, so a Memory Signal that
+cites only it is dropped by `parse_knowledge_signals`: memory capture reads the stored
+messages, including when capture runs on request without the run lookup, and a turn
+that exists only at read time would point at nothing there.
+
+Only delivered task runs see different input, so this came without a prompt
+version change. The worker records when it first ran with it
+(`session_facets:delivered_result` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a delivered task
+run whose row was extracted before then. Re-extract now brings that row up to
+date; nothing re-extracts it on its own.
+
 ### Failure signatures
 
 `session_facets.failure_signatures` (Postgres-only, migration `0519`) holds the
@@ -805,7 +846,7 @@ extracted.
 
 | Code | What matched | Files a report |
 |---|---|---|
-| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
+| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes, unless the tool is declared to change state (a refused write is by design) |
 | `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
@@ -1353,7 +1394,21 @@ attached by link.
   inside the window that either carries a filing code in
   `failure_signatures` (see [Failure signatures](#failure-signatures)),
   whatever its `failure_type`, `technical_error` and `abrupt_termination`
-  included, or whose `failure_type` is `tool_error`. A `capability_gap` without
+  included, or whose `failure_type` is `tool_error`. A refused write is by
+  design and does not count: a tool whose own declaration says it changes
+  state (`readOnlyHint: false` on the `agnes` or `agnes-foundation` MCP
+  server, or `mutating` on a tool-registry row either server serves) and that
+  returned `unattended_denied` is dropped from that conversation's
+  `unattended_denied` and `not_declared_read_only` tool lists and from its
+  per-tool error counts before grouping, and a code left with no tool no
+  longer keys the conversation. `failure_signatures` names each tool once per
+  code, not once per refused call, so the whole tool is dropped: a write
+  refused several times leaves no stray errors behind, and the price is that
+  another call of the same tool that genuinely failed in that same
+  conversation is not counted there. A tool that keeps failing for real still
+  files from the conversations where it was not also refused. A lookup gated the
+  same way (one declared read-only, or not declared at all) still counts,
+  because its missing declaration is the bug. A `capability_gap` without
   a filing code is not filed: the data, access or skill a person lacked is the
   instance admins' to see on the session-analysis page, not a report. Open
   reports filed under capability-gap keys get no more evidence. A conversation
@@ -1455,8 +1510,7 @@ attached by link.
   `client_kind = system`.
 
 The job is `session-failure-issues` (LIGHT lane), one scheduler row at
-`daily 06:30`, registered only on Postgres while session analysis and this
-switch are both on. A run holds a Postgres advisory lock, so a second run that
+`daily 06:30`, registered on Postgres whenever session analysis is on. A run holds a Postgres advisory lock, so a second run that
 overlaps it (a manual enqueue, a reclaimed lease) skips with
 `already_running` instead of filing the same cluster twice. It makes no LLM calls. Keys, under
 `session_analysis.failure_issues`, read on every run and editable in
@@ -1464,16 +1518,18 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 
 | Key | Default | Bounds |
 |---|---|---|
-| `enabled` | `false` | The `session_analysis_failure_issues` switch |
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
 | `max_sessions_per_update` | `25` | 1-200: conversations a report's admin panel lists, newest first |
 
-**Rollout.** Off by default. It is turned on first for the internal dev
-instance only, and a week of real output (issues filed, clusters, false
-positives) decides whether the default flips. A noisy first version must not
-reach the support tracker from every instance.
+There is no switch. It was a rollout switch,
+`session_analysis.failure_issues.enabled`, until a week on the internal
+instance filed one report per code with no false positives. A leftover
+`enabled` value in the overlay is ignored, hidden from
+`GET /api/admin/server-config`, refused with `422 retired_key` when a save
+sets it, and cleared by sending `null`. An instance without a support tracker
+keeps the reports in `/admin/issues`.
 
 ## Session sensitivity
 
@@ -1511,7 +1567,11 @@ one account, is not rated.
 (`session_analysis.model`, through the LLM routing of workload `session_analysis`,
 purpose `sensitivity`) one question per category per chunk, and caches each
 chunk's answer by its text hash, model and `builtin.questions_version`, so
-re-rating a growing session costs only its new chunks. Its categories are
+re-rating a growing session costs only its new chunks. Every answered chunk is
+also kept at once in the answer cache `session_sensitivity_answers` (the
+chunk's SHA-256, model, questions version, scores and time; no text), whether
+or not the round saves a rating, so an event too long for one run is finished
+over several runs without asking any chunk twice. Its categories are
 `mnpi` (highest chunk score, threshold 70), `personal` (share of text in chunks
 scoring 50 or more, threshold 30) and `pii_high` (highest chunk score, threshold
 90); question, threshold and aggregate are configurable per category under
@@ -1524,8 +1584,10 @@ status|set|clear`, `/api/admin/session-analysis/sensitivity/provider-key`); its
 host must be on `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`. Each request names the
 `source` and, where known, an `origin` (`claude_code`, `codex`, `web_chat`,
 `slack`, `teams`, `api`, `agent_run`); secrets are masked in the events and in
-the raw transcript lines. One round never runs past the rating run's budget, and
-an answer over 5 MB is an error.
+the raw transcript lines. No call runs past the rating run's call deadline, nine
+minutes into the run: an HTTP answer still arriving then is cut off and counts as
+a failed attempt, and the run ends only after all its calls have. An answer over
+5 MB is an error.
 
 **When.** The job `session-sensitivity-rate` runs every 10 minutes, one at a time,
 at most 500 sessions in an 8-minute budget. A session is due when its unrated
@@ -1534,15 +1596,38 @@ than `triggers.tail_after_minutes` (60) and the unrated text is at least
 `triggers.min_tail_chars` (500), when it has been quiet for
 `triggers.quiet_minutes` (30), or at once when an event it was rated on changed.
 
+**Calls at once.** A run takes the due sessions in order (new content first,
+retries after) and puts their provider calls into one shared pool that makes at
+most `session_analysis.sensitivity.concurrency` (8, 1 to 64) calls at once. For
+the built-in provider a call is one chunk whose answer is not cached, so the
+chunks of many short sessions and of one very long session progress together;
+for the HTTP provider a call is one session, so that many sessions are sent at
+once. Each session is saved as soon as its calls are done. After 8 minutes no
+new call starts; a call already running may finish until nine minutes into the
+run. A built-in session cut off there, or one whose chunk call failed, is saved
+as a partial rating: it covers the events whose chunks, counted from the start
+of the session, were all answered, keeps those chunks' answers so the next run
+asks only the rest, and hides everything after it like any other partial
+coverage. It is saved only when it covers more events than the stored checked
+part, or when the stored rating came from another provider, model or questions
+version, so a re-rate after such a change moves forward over several runs; a
+partial rating hides everything after it and never loosens the decision;
+otherwise the round is a failure, with backoff and the error mark, and a
+session never rated keeps its answered chunks for the next run. A partial
+answer of an HTTP provider that covers no more than the stored checked part is
+a failure too. The
+model's or the provider's rate limits bound how many calls at once help: above
+them calls wait or fail. The run's result counts partial ratings as `partial`.
+
 **Decision.** `pending` (not rated yet), `normal`, `restrict` or `erase`. A `yes`
 on a category whose action (`session_analysis.sensitivity.actions.<category>`)
 is `erase` gives `erase`; otherwise a `yes` on a `restrict` category, or on a
 category with no action, gives `restrict`; otherwise `normal`. `record` stores
 the answer without effect, `off` also stops requiring the category. Shipped
 actions: `personal` and `pii_high` erase, `mnpi` restricts. A rating that lacks a
-category whose action is not `off` is an error. A running session never moves
-to a less strict decision; once it is quiet and fully rated, the last rating's
-decision stands. A changed action re-decides stored ratings on the next run; a
+category whose action is not `off` is an error. A running session, and a rating that covers only
+part of a session, never move to a less strict decision; once it is quiet and
+fully rated, the last rating's decision stands. A changed action re-decides stored ratings on the next run; a
 changed built-in threshold or aggregate re-decides built-in ratings from their
 stored chunk scores on the next daily retention sweep (trail
 `session_not_saved`), or at once with `POST /api/admin/run-retention-prune`.

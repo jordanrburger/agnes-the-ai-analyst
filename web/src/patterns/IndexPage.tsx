@@ -17,7 +17,7 @@ import type { IndexDisplay } from './indexDisplay'
 import { useLookNext } from './look'
 import type { IndexAsk } from './AskSearch'
 import { IndexLayoutContext } from './indexLayout'
-import { computeSingle, isServerSearch, SingleList } from './indexSingle'
+import { computeSingle, drawnSearch, isServerSearch, SingleList } from './indexSingle'
 import {
   focusActiveTab,
   IndexViewTabs,
@@ -67,9 +67,16 @@ export interface IndexSearchLocal<T> extends IndexSearchBase {
   server?: never
 }
 
+export interface IndexSearchDrawn {
+  inputRef: RefObject<HTMLInputElement | null>
+  filtered?: boolean
+}
+
 export interface IndexSearchServer extends IndexSearchBase {
   server: true
   searchText?: never
+  debounce?: { maxLength: number }
+  drawn?: IndexSearchDrawn
 }
 
 export type IndexSearch<T> = IndexSearchLocal<T> | IndexSearchServer
@@ -430,7 +437,8 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   const shortcuts = Boolean(
     single && (viewsModel || (single.search && isServerSearch(single.search))),
   )
-  const activeSearchRef = shortcuts ? searchRef : sectionsSearchRef
+  const drawn = drawnSearch(single?.search)
+  const activeSearchRef = drawn ? drawn.inputRef : shortcuts ? searchRef : sectionsSearchRef
   const v2 = aside && 'content' in aside ? aside : undefined
   useAsideKeys({
     docked: docked && v2 !== undefined,
@@ -486,7 +494,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
             if (next === null) focusActiveTab()
           }}
           menu={menu}
-          searchRef={shortcuts ? searchRef : undefined}
+          searchRef={shortcuts && !drawn ? searchRef : undefined}
           slices={
             slicesInToolbar ? (
               viewsModel ? (

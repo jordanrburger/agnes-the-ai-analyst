@@ -111,18 +111,14 @@ three kinds of table:
   or server-only table.
 
 A Keboola **Whole table (Storage API export)** (`materialized`) is exported
-by Keboola to parquet on every sync, which stays fast for tables of tens of
+by Keboola and written to a local parquet file each time it is refreshed, which stays fast for tables of tens of
 millions of rows; the Add source flow and the Register panel pick it by
 default. **Direct extract
 (extension)** (`local`) is for incremental, partitioned and filtered tables; a
 plain full refresh there reads the table row by row through the DuckDB Keboola
 extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
-Direct extract` setting on [Instance settings](/admin/server-config). With the
-`Read Keboola Direct extract tables through the Storage API export` setting on,
-a Direct extract full refresh uses the export as well, so there is no warning,
-and a full-refresh table with a bucket and no row filters registered through the
-API or `agnes admin register-table` without a query mode becomes a Whole table.
+Direct extract` setting on [Instance settings](/admin/server-config); 0 turns the warning off.
 
 The day settings of an incremental or partitioned table have ranges: the
 incremental window from 0 days, the first-sync history from 1 to 36500 days
@@ -262,6 +258,16 @@ sign-in, with no password to set, when SSO applies to their address, when Google
 or Microsoft sign-in is on and their domain is on the instance's allowed list,
 or when password sign-in is off. Otherwise, it asks them to set a password.
 
+When the instance has a list of sign-in domains and the address is outside it,
+[People](/admin/users) asks you to confirm before the account is created, and
+says how that person will be able to sign in. Only an admin signed in to the web
+confirms it: `agnes admin add-user`, a personal access token and an agent
+acting for you are refused and pointed here, so nobody outside your
+organization gets an account without a person deciding it. Activating a
+deactivated account outside those domains works the same way: you do it on
+People, and `agnes admin activate` is refused. An instance with no sign-in
+domains set asks for no confirmation.
+
 People on those domains who have no password cannot give themselves one: **First
 Time? Sign Up** takes them to sign-in, and **Forgot Password?** sends them no link.
 Anyone who already has a password keeps it. If Google or Microsoft refuses someone
@@ -270,6 +276,12 @@ who should get in, and password sign-in is on, choose **Send reset link** on
 account managed through Google groups or an address that SSO applies to, so fix
 their access at the identity provider instead. A reset link you sent before this
 change has to be sent again.
+
+A reset link you send stays valid for 24 hours or until it is used, and it
+cancels any earlier reset or sign-in link for that person. On an
+instance that keeps its state in Postgres, a reset someone asks for with
+**Forgot Password?** sends a link of its own and does not cancel yours; the
+first of the two links the person uses sets the password and cancels the other.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -399,7 +411,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
   the right, which you can also edit by hand — **Connection**,
-  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  **Authentication**, **Tools** and **Access**. Name a service from the
+  catalog ("connect Notion") or paste its address and the builder fills in the
+  transport, address, sign-in method and name from the catalog without asking.
+  A service that signs each person in needs no check: choose the groups under
+  **Access** (everyone when none) and register it, and people connect
+  themselves. **Check connection** reads the
   tools the server offers; read-only tools arrive on, tools that write or are
   not marked arrive off. Groups you add get the read-only tools you turned on;
   tools that write stay admin-only until you allow them per tool on the source
@@ -429,13 +446,34 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   URIs in Google Cloud, and enable the service's MCP API in the same project.
   Without Google sign-in you enter a client from your own Google Cloud
   project by hand, with the scopes filled in.
-  To let groups use a server without choosing its tools first, give it
-  **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>` (or `--group everyone` for every person): people in those
-  groups see it under Settings › Connections
-  and can sign in straight away, and the first person to connect makes its
-  tools available to everyone in the groups. Tools that change data are
-  included only with `--allow-writes`.
+  **Connect an MCP server** also opens a catalog of known servers. Pick one
+  and press **Connect**: Agnes adds the source (asking first for any value
+  its address needs, such as an account name, and for a token if it uses one),
+  then **Enable** asks who gets it. The groups start as **Everyone** and
+  **Allow write tools** starts off, so people get the tools that only read.
+  When you press **Enable**, a server that uses a shared token or none is
+  read for its tools right away and the result says how many were found. A
+  server that signs each person in with OAuth says "Enabled for <groups>":
+  people connect from **My connections** with their own account, and its
+  tools appear when the first person signs in. Tools that change data are
+  included only if you turned on **Allow write tools**. To tune single tools,
+  open the source from the last step. The source's page shows **Member
+  Access**, the groups it is enabled for and whether writes are allowed, with
+  **Edit** to change them. From the command line, `agnes admin mcp source
+  member-access set <source> --group <group id>` (or `--group everyone`)
+  does the same, with `--allow-writes` for tools that change data.
+
+  Some catalog servers have an address that differs for each customer:
+  Salesforce (your My Domain, in a production or a developer org), Snowflake
+  (account, database, schema and server name) and Databricks on AWS (your
+  workspace). Their catalog card asks for those parts instead of a fixed
+  address, and each part must be a single name: no `https://`, slash, `?`, `#`,
+  `@` or spaces, and for a host part no dots. A source created this way shows
+  the catalog's name and logo like any other. Salesforce and Snowflake do not
+  register an OAuth client automatically: create the client in your own
+  Salesforce org (an External Client App) or Snowflake account (a security
+  integration) and enter it on the source page.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last
@@ -813,7 +851,7 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
-With the **vertex_request_labels** switch on, Vertex calls carry billing
+Claude calls and Gemini generation calls on Vertex carry billing
 labels: `agnes_instance` (the instance's name: **Instance slug** under
 **AI → AI provider**, else the product events name, else the host of the
 public URL), `agnes_hostname` (the
@@ -864,10 +902,7 @@ On Vertex AI the chat command line does its background work, such as reading a
 web page it fetched, on the latest Haiku unless told otherwise, so enable Haiku
 in the project. **Chat → Advanced settings → Model for chat background work on
 Vertex AI** names another model your project has enabled, and applies to the
-next chat session. **Latest Haiku for chat background work on Vertex AI** in the
-same place is on by default; turned off, a blank model falls back to the command
-line's own default, an older Sonnet that answers 404 in a project that has not
-enabled it. It is
+next chat session; left blank, it uses the latest Haiku. It is
 separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
@@ -1453,9 +1488,12 @@ when identities newly need an account.
   and the `--cursor` for the next page (`--all` reads every page). With the
   `telemetry_identity_hints` switch on, each also shows a `hint`: the
   e-mails its sessions sent that matched no account.
-- `agnes admin telemetry claims <identity-id>`: what the identity's
-  telemetry from the last 7 days says about who sent it (needs the same
-  switch).
+- `agnes admin telemetry claims <identity-id>`: what the identity's stored
+  telemetry from the last 7 days says about who sent it, from the batches of
+  its latest 100 sessions (needs the same switch). When its database queries take too long the read stops with
+  an error; the limits are `session_telemetry.claims_statement_timeout_s`
+  (10 s) and `session_telemetry.claims_read_timeout_s` (20 s) in
+  `/admin/server-config`.
 - `agnes admin sessions list --identity <identity-id>`: that identity's
   sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
@@ -1522,6 +1560,11 @@ is off nothing is measured. It needs a Postgres-backed instance.
   shown as raw events; click a row to filter by it. Long results are paged,
   newest first, up to the first 50,000 events; narrow the filters to reach
   older ones. The Cost tile follows only the window and the user filter.
+  **MCP clients** counts the tool calls made over MCP in the window by the
+  client that made them (Claude Code, Cursor, a Claude connector), with how
+  many failed and how many people made them; a call recorded without a
+  client name shows as Unknown. The same counts:
+  `agnes admin telemetry mcp-clients`.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type
@@ -1544,6 +1587,30 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Adoption page: their numbers count only sessions uploaded from their
   {{ brand }} workspace, not Codex or other folders (see
   [Session telemetry](/documentation/session-telemetry)).
+- [Artifacts](/admin/artifacts): how artifacts are used, exposed and
+  rendered, shown while Artifacts is on. Pick a window of 7, 30 or 90 days;
+  every number says what it counts and when it was read, and a gap says
+  "not measured" rather than 0. **Attention** lists what needs you (a stalled
+  preview queue, an unreachable artifact store, artifacts of deactivated
+  owners, public links without a password or with live data, failing
+  shared-data refreshes, viewer data held by the code review, failed
+  previews); the same conditions show in Needs fixing on the admin overview.
+  **Usage** shows totals (the same as `agnes admin artifacts usage`), recorded
+  version storage (stored artifact and page versions, not the whole bucket),
+  the owners by storage with their kind and state, and the publish surface
+  with its coverage. **Exposure** counts artifacts by who can open them and
+  lists those open outside the company, searchable by owner, email or
+  artifact id (and by title when you can read every artifact); **Turn off public link** ends one
+  link after you give a reason: the old link and its link words stop
+  working for everyone who has them, sharing with groups, people and guests
+  stays, and the owner gets your reason and can turn a new public link on. **Live data** shows data modes, data identities and the code
+  review. **Reading** shows reads, visits and what was never read; visits
+  are kept only as long as their retention. **Services** shows the preview
+  queue now and **Retry failed previews** (at most 500 at a time, with a
+  reason). You see owners, sizes and counts, never content; a title shows
+  only where Artifact handover would show it, everything else is "Hidden
+  artifact". The same numbers: `agnes admin artifacts overview --section usage`
+  and the `admin_artifacts_overview` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
@@ -1705,6 +1772,13 @@ is off nothing is measured. It needs a Postgres-backed instance.
   problem by itself. A run recorded as stopped, for example by a time or budget
   limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
   analysed from then on; a thumbs up or down still decides first.
+  An agent's task run (a handoff, or a scheduled task picking its work back up) hands its result to the
+  task's topic, so its own conversation often shows only the message that started it. When such a run
+  delivered its result, the model is shown that result as the run's last answer and judges the run by it;
+  a run that failed after delivering still counts as a failure. The result is read only once the topic has
+  been checked for sensitive content, and until then the run waits. Conversations analysed before this
+  change keep their verdict: their panel says the model was shown the conversation differently, and
+  **Re-extract now** analyses them again, one AI call each.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If
@@ -1727,9 +1801,15 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Memory settings like any others, which can mean without anyone reviewing them
   first.
 - [Issue reports](/admin/issues): problems people reported, their
-  conversation, status and who holds each one. How reports reach your teams
-  or a support team, which settings to turn on and what to agree with your
-  operator are in
+  conversation, status and who holds each one. While session analysis is on,
+  {{ brand }} also files a report here when the same one of its own errors or
+  the same failing tool comes back across several people's conversations. An
+  action that changes something and was refused because nobody could approve
+  it is not filed: that refusal is how unattended runs are meant to behave.
+  Without a support tracker configured, these reports stay here; an issues
+  webhook, if one is set, still gets its short summary. How reports
+  reach your teams or a support team, which settings to turn on and what to
+  agree with your operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and

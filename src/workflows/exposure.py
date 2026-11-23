@@ -71,6 +71,29 @@ def is_instance_admin(user: Any, *, stopping: bool = False) -> bool:
     return (stopping or instance_ops_on()) and admin_sees_every_artifact(user)
 
 
+def instance_admin_refusal(user: Any) -> dict[str, str] | None:
+    from app.auth.access import FULL_SURFACE_ADMIN_MESSAGE
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.auth.super_admin import SUPER_ADMIN_REQUIRED, SUPER_ADMINS_HINT, admin_reaches_private_content
+    from src.rbac import _credential_surface
+    from src.service_accounts import is_person
+
+    if user is None or isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not is_person(user):
+        return None
+    if not _is_admin(user):
+        return None
+    if _credential_surface(user) != "all":
+        return {"error": "not_eligible", "reason": "stack_surface_credential", "message": FULL_SURFACE_ADMIN_MESSAGE}
+    if not admin_reaches_private_content(user):
+        return {
+            "error": "not_eligible",
+            "reason": SUPER_ADMIN_REQUIRED,
+            "message": "With super admin mode on, only a super admin works with instance workflows. "
+            + SUPER_ADMINS_HINT,
+        }
+    return None
+
+
 def authoring_on_for(user: Any, *, instance: bool) -> bool:
     if visible():
         return not instance or is_instance_admin(user)

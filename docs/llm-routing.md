@@ -841,7 +841,8 @@ ai:
   runs, whose model the agent or `chat.llm` sets: `chat/completion`,
   `agent_api/completion` and `corporate_memory/memory_check_run`, and the
   calls of a route comparison (`session_analysis/shadow_compare`, see
-  *Comparing before routing*), which run on the model being compared. The routes
+  *Comparing before routing*), which run on the model being compared, and a voice
+  call (`voice_call`), whose model is the one its own configuration names. The routes
   view resolves them as with the switch off, and `observed_models` shows the
   models they ran on. `UNROUTED_CALL_SITES` in `connectors/llm/routing.py`
   lists them.

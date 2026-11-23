@@ -55,7 +55,6 @@ Deploying, configuring, and running an Agnes instance.
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
 - [`runbooks/querying-production-db.md`](runbooks/querying-production-db.md) — runbook: `EXPLAIN` first, read-only and with a `statement_timeout`, before any query on a production database
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
-- [`runbooks/maintainer-access.md`](runbooks/maintainer-access.md) — runbook: enabling Maintainer access for a person and revoking it
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
@@ -68,11 +67,12 @@ Deploying, configuring, and running an Agnes instance.
 - [`artifacts.md`](artifacts.md) — publish self-contained HTML/Markdown documents to a stable link: enabling (host, DNS, bucket), sharing, versions/proposals/review, design systems, agent surfaces, security model, GC
 - [`workflows.md`](workflows.md) — declarative workflows stored as Artifacts: the language, the action contracts, the validator, and the data-model rules (identity, approvals, receipts, budget, lifecycle) behind the `agent_workflows` switch
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
+- [`sharepoint-purview-labels.md`](sharepoint-purview-labels.md) — keeping SharePoint files out by Purview sensitivity label: settings, the audit-first pilot, and the command or query that proves each acceptance criterion
 - [`sharepoint-delta-and-permissions.md`](sharepoint-delta-and-permissions.md) — empirical reference: what the Graph delta feeds (drive, folder, list, sites) report for every content and permission action, what they hide, how to reconcile, and the SharePoint permission model (principals, roles, layers)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
 - [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front
-- [`sharepoint-document-access.md`](sharepoint-document-access.md) — SharePoint document-level access: the collection and document read models, who may read a document, freshness and membership latency, the switching runbook, connection removal and troubleshooting
-- [`sharepoint-acl-current-implementation.md`](sharepoint-acl-current-implementation.md) — **superseded** by `sharepoint-document-access.md`; the implementation as of 2026-09-25, code-verified: SharePoint document → chunks → fact graph, where SharePoint ACLs are and are not enforced, preconditions for mirroring, and the known gaps
+- [`sharepoint-document-access.md`](sharepoint-document-access.md) — SharePoint document-level access: the collection and document read models, who may read a document, freshness and membership latency, the switching runbook, connection removal and troubleshooting; what "mirroring SharePoint permissions" means today (the `document` read model)
+- [`sharepoint-acl-current-implementation.md`](sharepoint-acl-current-implementation.md) — **superseded** by `sharepoint-document-access.md`; the implementation as of 2026-09-25, code-verified: SharePoint document → chunks → fact graph, where SharePoint ACLs are and are not enforced, and the known gaps. For what must be in place for SharePoint permissions to apply today, read the checklist in `app/user_docs/admin-sharepoint.md` (*What must be in place for SharePoint permissions to apply*)
 - [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas, incl. Internal vs. External audience
 - [`auth-google-oauth-customer-setup.md`](auth-google-oauth-customer-setup.md) — Google sign-in registered by the customer in their own Cloud project: what to exchange with their Google admin
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
@@ -127,6 +127,7 @@ Working on the Agnes codebase.
 - [`../CLAUDE.md`](../CLAUDE.md) — hard rules and a routing map for AI agents changing this repo
 - [`codex-development.md`](codex-development.md) — developing Agnes with Codex: trust, hooks in worktrees, the generated kit layer, known gaps
 - [`development.md`](development.md) — logging, request correlation, debug toolbar
+- [`event-loop.md`](event-loop.md) — keeping blocking and CPU-heavy work off the asyncio event loop: how to offload, what the move changes, finding offenders
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
 - [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
@@ -145,6 +146,7 @@ Working on the Agnes codebase.
 - [`superpowers/plans/2026-09-03-datadog-host-monitoring.md`](superpowers/plans/2026-09-03-datadog-host-monitoring.md) — implementation plan: module inputs, agent artifacts, startup-script blocks, watchdog markers, consumer-root recipe
 - [`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md) — design: agent profiles + agent-as-API (sessions, memory, webhooks, budgets)
 - [`superpowers/specs/2026-08-17-agent-schedules-design.md`](superpowers/specs/2026-08-17-agent-schedules-design.md) — design: scheduled runs for agent profiles (cron-like cadences, run-due sweep, owner CRUD)
+- [`superpowers/specs/2026-10-20-organization-directory-and-capability-catalog-design.md`](superpowers/specs/2026-10-20-organization-directory-and-capability-catalog-design.md) — design: the organization directory (units, memberships, reporting lines, sources with validity), capabilities of people and agents confirmed by both sides, and the catalog that routes help and delegation by capability
 - [`superpowers/specs/2026-07-21-data-apps-design.md`](superpowers/specs/2026-07-21-data-apps-design.md) — design: hosted data apps (push-to-deploy, apps-runner sidecar)
 - [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md) — map of every configuration and secret surface: layers, precedence, where env vars come from, the fleet, and findings ([drawing](planning/configuration-surface-map.html))
 - [`superpowers/specs/2026-09-21-single-source-config-design.md`](superpowers/specs/2026-09-21-single-source-config-design.md) — proposal: one store, one write path, a bootstrap-only environment tier, the fleet writing through the API ([drawing](superpowers/specs/2026-09-21-single-source-config.html))

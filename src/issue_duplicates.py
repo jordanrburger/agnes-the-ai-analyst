@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-SWITCH = "issue_duplicates"
 MOVE_DUPLICATE = "duplicate"
 MAX_DUPLICATE_REASON_CHARS = 700
 MOVE_DUPLICATE_RECEIVED = "duplicate_received"
@@ -13,13 +12,6 @@ REFUSED_ORIGINAL_RESOLVED = "original_resolved"
 REFUSED_HAS_DUPLICATES = "has_duplicates"
 SKIPPED_LIMIT = "limit"
 SKIPPED_NO_ACCESS = "no_access"
-
-
-def duplicates_on() -> bool:
-    from app.switches import switch_value
-    from src.issue_participants import participants_on
-
-    return bool(switch_value(SWITCH)) and participants_on()
 
 
 def resolution_note(original_number: int) -> str:

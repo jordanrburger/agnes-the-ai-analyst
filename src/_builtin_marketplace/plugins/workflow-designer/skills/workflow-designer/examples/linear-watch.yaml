@@ -3,6 +3,7 @@ goal: "Every real problem raised in comments of the watched Linear project reach
 trigger: {schedule: "every 3h"}
 bindings:
   reviewer: {agent: your-reviewer-agent}
+  owner: {person: owner@example.com}
   channel: {slack_channel: "#your-channel"}
   project: {linear_project: "Your Linear project"}
   linear: {connection: "your-linear-connection"}
@@ -33,5 +34,5 @@ do:
             - notify:
                 call: slack.post_message
                 input: {channel: $bindings.channel, text: "Problem: $assess.output.quotes"}
-                approval: none
+                approval: person($bindings.owner)
         - default: end

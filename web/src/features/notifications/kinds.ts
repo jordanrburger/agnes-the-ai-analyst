@@ -114,10 +114,13 @@ const KINDS: Record<string, KindStyle> = {
   semantic_sync_prune_skipped: { label: 'Semantic layer sync', glyph: 'metric', tone: 'neutral' },
   knowledge_report: { label: 'Reported in Brain', glyph: 'flag', tone: 'neutral' },
   knowledge_report_resolved: { label: 'Your report was resolved', glyph: 'flag', tone: 'neutral' },
-  help_record: { label: 'Help Record', glyph: 'agent', tone: 'agent' },
+  help_record: { label: 'Did it help?', glyph: 'agent', tone: 'agent' },
   directory_correction_decided: { label: 'Directory correction', glyph: 'flag', tone: 'neutral' },
-  capability_evidence: { label: 'Capability', glyph: 'agent', tone: 'neutral' },
+  capability_evidence: { label: 'Did it help?', glyph: 'agent', tone: 'agent' },
+  directory_correction_confirm: { label: 'Confirm a correction', glyph: 'flag', tone: 'neutral' },
   capability_proposal: { label: 'Capability', glyph: 'agent', tone: 'neutral' },
+  chat_approval: { label: 'Approval in a conversation', glyph: 'chat', tone: 'agent' },
+  chat_question: { label: 'Question in a conversation', glyph: 'chat', tone: 'agent' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

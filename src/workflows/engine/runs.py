@@ -8,6 +8,7 @@ from typing import Any
 from src.job_priority import PERSON_STARTED
 from src.repositories.workflow_engine_pg import OpenRunExists
 from src.workflows import form as form_rules
+from src.workflows import jira_events
 from src.workflows.engine.coordinator import OPEN_STATES, TERMINAL_STATES, rerun_key, step_names
 from src.workflows.engine.jobs import kick_run
 from src.workflows.errors import ActivationInactive, ReplayRefused, SeedNotAllowed, WorkflowError, WorkflowPaused
@@ -25,6 +26,7 @@ class RunRefused(WorkflowError):
         self.code = code
         self.status = status
         self.retry_after = retry_after
+        self.run_id: str | None = None
 
 
 def _workflow(artifact_id: str) -> dict[str, Any]:
@@ -148,7 +150,6 @@ def _require_editor_may_test(workflow: dict[str, Any], version_number: int) -> N
 
 def _require_tester(workflow: dict[str, Any], caller_user_id: str, principal: Any, *, editors: bool) -> str:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
-
     from src.workflows import exposure
 
     try:
@@ -229,22 +230,44 @@ def _start_version_test(
     return {**run, "created": created}
 
 
+def _refuse_ungranted_job(workflow: dict[str, Any], activation: dict[str, Any], trigger_key: str | None) -> None:
+    from src.repositories import workflow_runs_repo
+    from src.workflows import exposure, job_grants
+
+    if not exposure.is_instance_workflow(workflow):
+        return
+    if trigger_key is not None and workflow_runs_repo().find_by_trigger(activation["id"], "manual", trigger_key):
+        return
+    refusal = job_grants.start_refusal(str(activation["artifact_id"]), _active_definition(activation))
+    if refusal is not None:
+        raise RunRefused(refusal, f"The job cannot start: {job_grants.refusal_message(refusal)}.")
+
+
 def start_run(
-    *, caller_user_id: str, artifact_id: str, idempotency_key: str | None = None, principal: Any = None
+    *,
+    caller_user_id: str,
+    artifact_id: str,
+    idempotency_key: str | None = None,
+    principal: Any = None,
+    expected_activation_id: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_runs_repo
 
     workflow = _workflow(artifact_id)
     _require_owner(workflow, caller_user_id, principal, "start_run")
     activation = _active(artifact_id)
+    if expected_activation_id is not None and expected_activation_id != activation["id"]:
+        raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     if form_rules.declares_form(_active_definition(activation)):
         raise RunRefused("form_required", "this workflow starts from its form; submit the form instead")
+    trigger_key = f"live:{idempotency_key}" if idempotency_key else None
+    _refuse_ungranted_job(workflow, activation, trigger_key)
     try:
         run, created = workflow_runs_repo().create_root_run(
             activation_id=activation["id"],
             initiator_user_id=caller_user_id,
             trigger_kind="manual",
-            trigger_key=f"live:{idempotency_key}" if idempotency_key else None,
+            trigger_key=trigger_key,
             mode="live",
             budget_cap_usd=_budget_cap(activation),
         )
@@ -280,6 +303,8 @@ def start_test_run(
         raise RunRefused(
             "invalid_request", "version cannot be combined with from_step, seed_run_id or replay_run_id", 422
         )
+    if expected_activation_id is not None and version_number is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with version", 422)
     tester = _require_tester(workflow, caller_user_id, user, editors=plain)
     if tester == "editor" and version_number is not None:
         _require_editor_may_test(workflow, version_number)
@@ -299,9 +324,9 @@ def start_test_run(
         raise RunRefused("invalid_request", "from_step and seed_run_id go together", 422)
     if replay_run_id is not None and seed_run_id is not None:
         raise RunRefused("invalid_request", "replay_run_id cannot be combined with from_step or seed_run_id", 422)
-    if expected_activation_id is not None and replay_run_id is None:
-        raise RunRefused("invalid_request", "expected_activation_id goes with replay_run_id", 422)
-    if replay_run_id is not None and expected_activation_id is not None and expected_activation_id != activation["id"]:
+    if expected_activation_id is not None and seed_run_id is not None:
+        raise RunRefused("invalid_request", "expected_activation_id cannot be combined with from_step", 422)
+    if expected_activation_id is not None and expected_activation_id != activation["id"]:
         raise RunRefused("version_changed", "the workflow's active version changed; reload and retry", 409)
     test_input = _test_input(
         _active_definition(activation), input_value, seed_run_id is not None or replay_run_id is not None
@@ -413,7 +438,6 @@ def authorize_run(
     deputy_may_view: bool = False,
 ) -> dict[str, Any]:
     from app.artifacts.access import PRINCIPAL_TYPES, at_least
-
     from src.workflows import exposure
 
     root = run if run["id"] == run["root_run_id"] else run_for(run["root_run_id"])
@@ -518,6 +542,7 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "parent_run_id",
         "replayed_from_run_id",
         "replay_context",
+        "rerun_of_run_id",
         "error",
         "cancel_requested_at",
         "created_at",
@@ -525,7 +550,8 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "finished_at",
         "definition_version",
     )
-    return {k: run.get(k) for k in keys}
+    started_from = "jira" if jira_events.started_by_jira(run.get("trigger_kind"), run.get("trigger_key")) else None
+    return {k: run.get(k) for k in keys} | {"started_from": started_from}
 
 
 def inspect_run(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, Any]:
@@ -635,7 +661,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
             else engine.definition_for(tree_run["activation_id"])
         )
         definitions[tree_run["id"]] = (row or {}).get("definition") or {}
-    shown = [s for s in steps if not _internal(s["step_path"])]
+    shown = [s for s in steps if not internal_step(s["step_path"])]
     result: dict[str, Any] = {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
@@ -644,12 +670,17 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
     result["console"] = console.detail_view(snapshot, shown, invocations)
+    from src.workflows.engine.rerun import rerun_view
+
+    result["console"]["rerun"] = rerun_view(
+        user, caller_user_id, tree[0], tree, steps, snapshot["definition"], snapshot["invocations"]
+    )
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
     return result
 
 
-def _internal(step_path: str) -> bool:
+def internal_step(step_path: str) -> bool:
     return step_path in INTERNAL_STEPS or step_path.endswith(INTERNAL_STEP_SUFFIXES)
 
 
@@ -688,7 +719,7 @@ def paths_report(
         for run in runs
         for name in (step_names(definitions.get(run["id"]) or {}) if definitions.get(run["id"]) else [])
     }
-    shown = [s for s in steps if not _internal(s["step_path"]) and s["run_id"] in owners]
+    shown = [s for s in steps if not internal_step(s["step_path"]) and s["run_id"] in owners]
     ran = {label(s["run_id"], s["step_path"]) for s in shown if s["state"] != "pending"}
 
     def flagged(key: str) -> list[str]:

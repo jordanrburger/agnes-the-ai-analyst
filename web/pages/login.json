@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Login",
+    "title": "Sign in",
     "chrome": "bare",
     "admin": false,
     "public": true,

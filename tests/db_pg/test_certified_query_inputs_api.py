@@ -216,14 +216,18 @@ def _certify(client, token, query, *, rows, columns=("month", "amount", "new_acc
     return client.put(f"/api/certified-queries/{query['id']}/certification", json=body, headers=_h(token))
 
 
-def _audit_params(action: str) -> list[dict]:
+def _audit_rows(action: str) -> list[tuple[str, dict]]:
     from src.repositories import audit_repo
 
     rows, _ = audit_repo().query(action=action, limit=20)
-    return [r["params"] if isinstance(r["params"], dict) else json.loads(r["params"]) for r in rows]
+    return [(r["user_id"], r["params"] if isinstance(r["params"], dict) else json.loads(r["params"])) for r in rows]
 
 
-def _mcp_get(monkeypatch, client, token: str, ref: str) -> dict:
+def _audit_params(action: str) -> list[dict]:
+    return [params for _, params in _audit_rows(action)]
+
+
+def _mcp_call(monkeypatch, client, token: str, tool: str, **arguments) -> dict:
     import httpx
 
     import app.api.mcp_http as mcp_http
@@ -234,9 +238,13 @@ def _mcp_get(monkeypatch, client, token: str, ref: str) -> dict:
     )
     reset = mcp_http._current_token.set(token)
     try:
-        return asyncio.run(mcp_http.certified_query_get(query_id=ref))
+        return asyncio.run(getattr(mcp_http, tool)(**arguments))
     finally:
         mcp_http._current_token.reset(reset)
+
+
+def _mcp_get(monkeypatch, client, token: str, ref: str) -> dict:
+    return _mcp_call(monkeypatch, client, token, "certified_query_get", query_id=ref)
 
 
 def test_inputs_are_stored_hashed_and_read_alike_on_rest_cli_and_mcp(env, monkeypatch):
@@ -668,3 +676,139 @@ def test_an_artifact_cannot_publish_a_certified_query_that_reads_inputs(env, ana
             certified_pinner=pin_entry,
         )
     assert (refused.value.code, refused.value.status) == ("certified_query_inputs_not_supported", 422)
+
+
+def _run(client, token, ref, params=None):
+    body = {"params": REFERENCE if params is None else params}
+    return client.post(f"/api/certified-queries/{ref}/run", json=body, headers=_h(token))
+
+
+def test_a_non_owner_runs_a_query_with_their_own_login_alike_on_rest_cli_and_mcp(env, analytics_subs, monkeypatch):
+    client, admin_token, analyst_token = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
+    with _upstream(KEYED_ANSWER):
+        assert _certify(client, admin_token, query, rows=KEYED_ROWS).status_code == 200
+    from src.repositories import per_user_secrets_repo
+    from tests.conftest import grant_table_via_package
+
+    grant_table_via_package(None, "subs_tbl", "analyst1")
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    from cli.main import app as cli_app
+    from tests._cli import CliRunner
+    from tests.test_cli_api_parity import _patch_cli_to_testclient
+
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, analyst_token)
+    cli_args = ["certified-query", "run", query["slug"], "--param", "n=0", "--param", "date_from=2026-01-01", "--json"]
+    with _upstream(KEYED_ANSWER) as upstream:
+        rest = _run(client, analyst_token, query["slug"])
+        assert rest.status_code == 200, rest.text
+        cli = CliRunner().invoke(cli_app, cli_args)
+        assert cli.exit_code == 0, cli.output
+        mcp = _mcp_call(
+            monkeypatch, client, analyst_token, "certified_query_run", query_id=query["slug"], params=REFERENCE
+        )
+    answers = [rest.json(), json.loads(cli.stdout), mcp]
+    fetched_at = {answer["inputs_meta"][0].pop("fetched_at") for answer in answers}
+    assert len(fetched_at) == 3
+    for answer in answers:
+        answer["check"].pop("next_sweep_at")
+    assert answers[0] == answers[1] == answers[2]
+    assert answers[0]["rows"] == KEYED_ROWS
+    assert (answers[0]["truncated"], answers[0]["certification"]["state"]) == (False, "certified")
+    assert (answers[0]["source"], answers[0]["row_scope"]) == ("server", None)
+    assert answers[0]["inputs_meta"] == [{"name": "crm_mrr", "row_count": 2, "pages": 1, "complete": True}]
+
+    assert upstream.await_count == 3
+    assert {(c.kwargs["caller_user_id"], c.kwargs["reader_credential_only"]) for c in upstream.await_args_list} == {
+        ("analyst1", True)
+    }
+    via = f"certified_query:{query['id']}"
+    run_calls = [
+        user
+        for user, params in _audit_rows("mcp.passthrough_call")
+        if (params.get("via"), params.get("run_kind")) == (via, "run")
+    ]
+    assert run_calls == ["analyst1"] * 3
+    runs = _audit_rows("certified_query.run")
+    assert [user for user, _ in runs] == ["analyst1"] * 3
+    assert {(p["rows"], p["truncated"], tuple(p["inputs"])) for _, p in runs} == {(2, False, ("crm_mrr",))}
+
+
+RUN_REFUSALS = [
+    pytest.param("get_mrr", 422, "input_needs_connection", id="no_own_login"),
+    pytest.param("secret_report", 403, "input_forbidden", id="no_tool_grant"),
+]
+
+
+@pytest.mark.parametrize(("tool", "status", "code"), RUN_REFUSALS)
+def test_a_run_never_calls_a_tool_without_the_callers_own_login_and_grant(env, analytics_subs, tool, status, code):
+    client, admin_token, analyst_token = env
+    query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input(tool=tool)])
+    from tests.conftest import grant_table_via_package
+
+    grant_table_via_package(None, "subs_tbl", "analyst1")
+    with _upstream(KEYED_ANSWER) as upstream:
+        refused = _run(client, analyst_token, query["slug"])
+    upstream.assert_not_called()
+    assert refused.status_code == status, refused.text
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["input"]) == (code, "crm_mrr")
+    if code == "input_needs_connection":
+        assert detail["connect_url"].endswith("/settings/connections?source=src_crm")
+    assert _audit_rows("mcp.passthrough_call") == []
+    assert not [params for _, params in _audit_rows("certified_query.run") if "rows" in params]
+
+
+def test_a_run_is_cut_at_the_row_limit_and_a_query_without_inputs_ignores_the_switch(env, analytics_subs, monkeypatch):
+    client, admin_token, _ = env
+    plain_sql = "SELECT month, amount FROM subs WHERE amount > $n ORDER BY month"
+    assert (
+        _create(client, admin_token, slug="plain", sql=plain_sql, parameters=PARAMS[:1], inputs=[]).status_code == 201
+    )
+    assert _create(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()]).status_code == 201
+    _set_instance(monkeypatch, "certified_queries", "run_max_rows", 2)
+    _set_instance(monkeypatch, "features", "certified_query_mcp_inputs", False)
+    with _upstream(KEYED_ANSWER) as upstream:
+        cut = _run(client, admin_token, "plain", {"n": 0})
+        off = _run(client, admin_token, "cac")
+    upstream.assert_not_called()
+    assert cut.status_code == 200, cut.text
+    body = cut.json()
+    assert (body["rows"], body["row_count"], body["truncated"], body["inputs_meta"]) == (
+        [["2026-01", 100], ["2026-02", 200]],
+        2,
+        True,
+        [],
+    )
+    assert (off.status_code, off.json()["detail"]["code"]) == (404, "feature_disabled")
+
+
+def test_a_run_filtered_by_an_access_policy_says_so_on_rest_cli_and_mcp(env, analytics_subs, monkeypatch):
+    client, admin_token, analyst_token = env
+    monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
+    plain_sql = "SELECT month, amount FROM subs WHERE amount > $n ORDER BY month"
+    assert (
+        _create(client, admin_token, slug="plain", sql=plain_sql, parameters=PARAMS[:1], inputs=[]).status_code == 201
+    )
+    from cli.main import app as cli_app
+    from cli.query_hints import row_scope_note
+    from src.repositories import table_registry_repo
+    from tests._cli import CliRunner
+    from tests.conftest import grant_table_via_package
+    from tests.test_cli_api_parity import _patch_cli_to_testclient
+
+    grant_table_via_package(None, "subs_tbl", "analyst1")
+    table_registry_repo().set_access_policy(
+        "subs_tbl", sql="SELECT * FROM subs WHERE month <> '2026-02'", note="no February", updated_by="admin1"
+    )
+    rest = _run(client, analyst_token, "plain", {"n": 0})
+    assert rest.status_code == 200, rest.text
+    body = rest.json()
+    assert body["rows"] == [["2026-01", 100], ["2026-03", 300]]
+    assert body["row_scope"]["policied_tables"] == ["subs_tbl"]
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, analyst_token)
+    text = CliRunner().invoke(cli_app, ["certified-query", "run", "plain", "--param", "n=0"])
+    assert text.exit_code == 0, text.output
+    assert row_scope_note(body["row_scope"]) in text.stderr
+    mcp = _mcp_call(monkeypatch, client, analyst_token, "certified_query_run", query_id="plain", params={"n": 0})
+    assert mcp["row_scope"] == body["row_scope"]

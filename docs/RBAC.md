@@ -167,9 +167,6 @@ The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
 
-The aggregate `agnes_ops_*` tables are deliberately **not** members of this
-package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
-
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
 must grant `agnes-usage` to the groups that should keep that access:
@@ -185,10 +182,6 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
-
-### Maintainer ops tables: the `agnes-ops` package
-
-The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart). The ops export reads the same views server-side under its own `ops_export` switch, so turning `maintainer_ops` off does not stop it.
 
 ### A third layer: row and column access policies
 
@@ -1162,6 +1155,7 @@ Members are added to groups by the sources below, distinguished by the `source` 
 - **`microsoft_sync`** — same DELETE + INSERT mechanism, driven by Microsoft Graph `GET /me/transitiveMemberOf/microsoft.graph.group` instead of the Workspace Admin SDK. Groups are keyed `entra:<object-id>` — the SAME key the SharePoint ACL mirror uses for the same Entra group (`src.entra_identity.entra_group_name`) — and read-only through `/admin/access` (`409 microsoft_managed_readonly`). Config-gated and off by default; see [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default).
 - **`okta_sync`** — written by the Okta group source in the background, one wholesale replace per person. Groups are keyed `okta:<group id>` and are read-only through `/admin/access`. When an admin names an Okta admin group, its members also get a row in the system `Admin` group with this source (the Entra group source does the same under `microsoft_sync`), removed again when they leave the directory group or the source is turned off; `admin`, `google_sync` and `system_seed` rows in `Admin` are never touched. See [`auth-group-sources.md`](auth-group-sources.md#admin-from-a-directory-group).
 - **`admin`** — written by admin actions in the UI (`/admin/groups/{id}` → Members), CLI (`agnes admin group add-member …`), or REST (`POST /api/admin/groups/{id}/members`). Survives either sync. Admin can only delete admin-source rows. With super admin mode on, only a super admin changes the members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access.
+- **`directory`** — written only by the unit-group recompute (`src/directory/unit_groups.py`), in the same transaction that changes a person in the directory, pairs an account or marks a departure. A unit group (`unit_groups` table, `unit_group` rows are `user_groups` with `group_id` FK) holds the accounts of the people whose directory unit lies in its `unit_path` (the unit and everything below it with `include_below`, otherwise that unit only); a `departed` person is not a member, and neither is a service account paired with a person. Membership is a function of each person's own effective record only: a person is a member when their own `unit_path` matches, and a record with only a bare `unit` (no path) is never a member, whatever other records say, so a recompute only ever touches the people whose rows changed and the import planner predicts exactly what an apply does. A unit group never holds a super-admin-only right (`transcript_access`, `audit_log_access`, `memory_domain_curation`, the rights `is_protected_group` looks for): its members are decided by whoever edits the directory, so such a right would reach people no super admin chose. `POST /api/admin/grants` and `grants:batch` refuse it for everyone, super admins included, with `409 unit_group_protected_right` (`refuse_protected_right_on_unit_group`), and `PATCH /api/admin/unit-groups/{id}` refuses to re-point a group that holds one anyway (`refuse_unit_group_holding_protected_right`), after the same `guard_membership_change` the member routes run. No path turns an existing group into a unit group. Nothing else writes this source, and `POST`/`DELETE …/members` on a unit group answer `409 unit_group_members_managed`. Behind the `unit_groups` rollout switch; see [`app/user_docs/admin-directory.md`](../app/user_docs/admin-directory.md#unit-groups).
 - **`system_seed`** — written at deploy time (the `SEED_ADMIN_EMAIL` → Admin-group binding) **and** at every new-user creation (the Everyone auto-grant, issue #748 — every creation path: OAuth first sign-in (any provider), `POST /auth/bootstrap`, admin `POST /api/users`, marketplace import stubs). Unconditional since `0098`: `AGNES_GROUP_EVERYONE_EMAIL` used to suppress it, and that mapping is now an ordinary group. The Everyone grant fires once, at creation time, and is never re-asserted afterward. Note that no admin path can undo it — `remove_member` takes `require_source='admin'`, so a `system_seed` row is not deletable through the UI/CLI/REST.
 
 Removing a user from a group via the admin path (UI/CLI/REST) only deletes admin-source rows. To revoke a synced membership, the operator must change the upstream directory group instead (Workspace or Entra ID) — Agnes will pick up the change on the user's next login.
@@ -1271,7 +1265,7 @@ The one editor rule has two deliberate exceptions, both *transposes* rather than
 ### CLI
 
 ```bash
-agnes admin add-user alice@example.com --name "Alice" --invite
+agnes admin add-user alice@example.com --name "Alice" --invite   # refused for an address outside auth.allowed_domain: confirm that account on People in the web UI
 agnes admin reset-password alice@example.com   # setup link for an existing account
 agnes admin set-name alice@example.com "Alice Novak"   # change the display name; `agnes auth set-name` renames yourself
 
@@ -1306,7 +1300,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}/members` | GET / POST | list / add member |
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
 | `/api/admin/super-admins`, `/api/admin/super-admins/{user_id}` | GET / POST / DELETE | list / add / remove a super admin (super admin only, with [super admin mode](#super-admin-mode) on) |
-| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
+| `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here. A `data_app` grant on a Service app is refused the same way (`422 use_service_app_sharing`): it goes through `PUT /api/sharing/data_app/{slug}`, which makes the admin confirm |
 | `/api/admin/grants/{id}` | DELETE | delete |
 | `/api/admin/grants:batch` | POST | create and delete several grants in one all-or-nothing request; a refused batch writes nothing and lists each refused item |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
@@ -1481,11 +1475,12 @@ narrow: RBAC still runs on the account's own grants.
 | `read:user-lookup` | `POST /api/users/lookup` only: a job finds the user ids of active people by exact id, email or linked identity. A job right, server-minted only, like `write:own-groups` |
 | `write:service-problems` | `PUT /api/service-problems` only: a service app job tells every admin about its current problems (see `docs/api-reference.md`). A job right, server-minted only (`SERVER_MINTED_SCOPES`), like `write:own-groups` |
 | `write:access-policies` | `PUT /api/access-policies/{table_id}` only: a service app job replaces a table's access policy through the same checks as an admin's `PUT /api/admin/registry/{table_id}` (see `docs/api-reference.md`), on the tables an admin allowed the account to write. A job right, server-minted only, like `write:own-groups` |
+| `directory-import:<source>` | `PUT /api/directory/sources/<source>` only, for that exact source: a scheduled job refreshes one directory source, planned and applied in one step with the always-on import guards (see `docs/api-reference.md`). Value-scoped and admin-mintable (the source is 1-64 characters, not `admin` or starting `sync:`); the route also requires the caller to be a service account carrying it, so a person, an admin included, gets `403 token_scope_required` |
 | `write:issue-connector` | `/api/issue-connector/v1/` and below: an Issue Connector's token, minted only by `POST /api/admin/issue-connectors` and its token rotation (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be the service account of an enabled connector |
 | `write:sharepoint-sites:<connection-id>` | `GET`, `POST` and `DELETE` on `/api/sharepoint/connections/<connection-id>/sites` only, never another connection's: a Site registrar's token, minted only by `POST /api/admin/sharepoint/connections/{id}/site-registration/tokens` (see `docs/api-reference.md`). Not a job right; the routes also require the caller to be a service account the connection names in `config.site_registration` |
 | `data-app:<slug>` | the hosted-app data surface (`/api/query`, the catalog, semantic models, metrics, glossary, v2 catalog, schema and sample, data downloads) and the tables and files routes of app `<slug>` only, never another app's. Only on a job run token; never minted by hand |
 
-Only `read:data` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
+Only `read:data` and `directory-import:<source>` can be minted by hand; anything else, the server-minted scopes and `data-app:<slug>` included, is `422 token_scope_invalid`,
 and `scopes` on `POST /auth/tokens` (a person's own token) is `422
 token_scopes_service_accounts_only`. Audit rows of a request made with a
 scoped token carry `token_scopes` in `params`. A service account's token

@@ -104,6 +104,7 @@ export function Marks({
   status,
   data,
   designFallback = false,
+  space = false,
 }: {
   artifact: ArtifactView
   sharing: boolean
@@ -113,12 +114,13 @@ export function Marks({
   status?: StatusActions
   data?: ReactNode
   designFallback?: boolean
+  space?: boolean
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
   return (
     <>
-      {status && !reader ? (
+      {space ? null : status && !reader ? (
         <StatusControl artifact={artifact} actions={status} />
       ) : (
         <>
@@ -431,8 +433,8 @@ export function EditTool({
   )
 }
 
-export function Lead() {
-  return <KindTile kind="page" size={20} />
+export function Lead({ space = false }: { space?: boolean }) {
+  return <KindTile kind={space ? 'folder' : 'page'} size={20} />
 }
 
 export interface MenuHandlers {
@@ -446,13 +448,14 @@ export interface MenuHandlers {
   present?: () => void
   cursor?: OverflowMenuItem
   brand: string
-  copy: (text: string, what: string) => void
+  copy: (text: string, what: string, title?: string | null) => void
   watch: () => void
   settings: () => void
   offer?: { open: () => void; review: () => void; waiting: boolean }
   space?: { isSpace: boolean; open: () => void }
   rename: () => void
   versions?: () => void
+  status?: OverflowMenuItem
   xlsxVersion?: number | null
   rotate: () => void
   setPassword: () => void
@@ -468,6 +471,16 @@ export function aiHandover(artifact: ArtifactView, brand: string): string {
     artifact.title ? `${artifact.title}\n${artifact.url}` : artifact.url,
     `This is ${article} ${brand} artifact. Read ${origin}/context first to learn how to read it and leave comments; ${origin}/llms.txt is a plain-language orientation.`,
   ].join('\n\n')
+}
+
+export function ownLink(
+  artifact: ArtifactView,
+  shownUrl?: string | null,
+): { href: string; own: boolean } {
+  const base = String(artifact.url ?? '').replace(/\/+$/, '')
+  const shown = shownUrl || artifact.url || ''
+  const own = shown.replace(/\/+$/, '') === base
+  return { href: own && artifact.share_url ? artifact.share_url : shown, own }
 }
 
 export function screenLink(url: string): string {
@@ -488,14 +501,40 @@ export function viewerMenu(
   const hides = readerHides(artifact, level)
   const live = !!artifact.url && !trashed
   const edit: OverflowMenuItem[] = on.edit && on.narrow && !trashed ? [on.edit] : []
-  const links: OverflowMenuItem[] = []
+  const view: OverflowMenuItem[] = []
+  if (live && on.newTabHref && on.narrow)
+    view.push({ label: 'Open full page', href: on.newTabHref, external: true })
+  if (live && on.present) view.push({ label: 'Present', onSelect: on.present })
+  if (on.versions && !hides.has('versions'))
+    view.push({ label: 'All versions…', onSelect: on.versions })
+  if (live && on.cursor) view.push(on.cursor)
+  if (live && viewer?.numbers)
+    view.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
+  if (live && on.printUrl) view.push({ label: 'Print…', href: on.printUrl, external: true })
+  if (live && !hides.has('markdown'))
+    view.push({
+      label: 'Download Markdown',
+      href: viewer
+        ? `/api/artifacts/${encodeURIComponent(artifact.id)}/markdown`
+        : `${artifact.url}/export/markdown`,
+      external: true,
+    })
+  if (live && artifact.content_kind === 'sheet' && !hides.has('xlsx'))
+    view.push({
+      label: 'Download xlsx',
+      href: `${artifact.url}/sheet.xlsx${on.xlsxVersion ? `?v=${on.xlsxVersion}` : ''}`,
+      external: true,
+    })
+  const share: OverflowMenuItem[] = []
   if (live) {
-    if (on.newTabHref) links.push({ label: 'Open in new tab', href: on.newTabHref, external: true })
-    if (!hides.has('copy_link'))
-      links.push({
+    if (!hides.has('copy_link')) {
+      const link = ownLink(artifact, on.shownUrl)
+      share.push({
         label: 'Copy link',
-        onSelect: () => on.copy(on.shownUrl || artifact.url!, 'Link'),
+        onSelect: () =>
+          link.own ? on.copy(link.href, 'Link', artifact.title) : on.copy(link.href, 'Link'),
       })
+    }
     const more: OverflowMenuItem[] = []
     if (artifact.review_url && !hides.has('comment')) {
       more.push({
@@ -515,39 +554,18 @@ export function viewerMenu(
         label: 'Copy link for a screen',
         onSelect: () => on.copy(screenLink(artifact.url!), 'Link for a screen'),
       })
-    if (more.length) links.push({ label: 'More links', items: more })
+    if (more.length) share.push({ label: 'More links', items: more })
+    if (!hides.has('copy_for_ai'))
+      share.push({
+        label: 'Copy for an AI assistant',
+        onSelect: () => on.copy(aiHandover(artifact, on.brand), 'Text for your assistant'),
+      })
+    if (on.chatHref && !hides.has('chat'))
+      share.push({ label: `Open in ${on.brand} chat`, href: on.chatHref })
   }
-  const take: OverflowMenuItem[] = []
-  if (live && on.present) take.push({ label: 'Present', onSelect: on.present })
-  if (live && on.cursor) take.push(on.cursor)
-  if (on.versions && !hides.has('versions'))
-    take.push({ label: 'Version history', onSelect: on.versions })
-  if (live && !hides.has('markdown'))
-    take.push({
-      label: 'Download Markdown',
-      href: viewer
-        ? `/api/artifacts/${encodeURIComponent(artifact.id)}/markdown`
-        : `${artifact.url}/export/markdown`,
-      external: true,
-    })
-  if (live && artifact.content_kind === 'sheet' && !hides.has('xlsx'))
-    take.push({
-      label: 'Download xlsx',
-      href: `${artifact.url}/sheet.xlsx${on.xlsxVersion ? `?v=${on.xlsxVersion}` : ''}`,
-      external: true,
-    })
-  if (live && viewer?.numbers)
-    take.push({ label: 'Check numbers', href: `${artifact.url}/numbers`, external: true })
-  if (live && on.printUrl) take.push({ label: 'Print…', href: on.printUrl, external: true })
-  if (live && on.chatHref && !hides.has('chat'))
-    take.push({ label: `Open in ${on.brand} chat`, href: on.chatHref })
-  if (live && !hides.has('copy_for_ai'))
-    take.push({
-      label: 'Copy for an AI assistant',
-      onSelect: () => on.copy(aiHandover(artifact, on.brand), 'Text for your assistant'),
-    })
   const manageItems: OverflowMenuItem[] = []
   if (!trashed) manageItems.push({ label: 'Watch…', onSelect: on.watch })
+  if (on.status && !trashed) manageItems.push(on.status)
   if (manage && !trashed) manageItems.push({ label: 'Rename…', onSelect: on.rename })
   manageItems.push({
     label: manage ? 'Settings…' : 'Details…',
@@ -557,7 +575,7 @@ export function viewerMenu(
     manageItems.push(
       on.offer.waiting
         ? { label: 'Ownership offer waiting…', onSelect: on.offer.review }
-        : { label: 'Offer ownership…', onSelect: on.offer.open },
+        : { label: 'Make owner…', onSelect: on.offer.open },
     )
   if (manage && !trashed && on.space)
     manageItems.push({
@@ -565,7 +583,7 @@ export function viewerMenu(
       onSelect: on.space.open,
     })
   if (owner && live) {
-    const link: OverflowMenuItem[] = [{ label: 'Rotate link…', onSelect: on.rotate }]
+    const link: OverflowMenuItem[] = [{ label: 'Reset link…', onSelect: on.rotate }]
     if (artifact.has_password) {
       if (artifact.visibility === 'public')
         link.push({ label: 'Change password…', onSelect: on.setPassword })
@@ -576,14 +594,10 @@ export function viewerMenu(
     manageItems.push(
       link.length > 1
         ? { label: 'Link and password', items: link }
-        : { label: 'Rotate link…', onSelect: on.rotate },
+        : { label: 'Reset link…', onSelect: on.rotate },
     )
   }
-  const danger: OverflowMenuItem[] = []
-  if (manage && !trashed) danger.push({ label: 'Move to trash', onSelect: on.trash, danger: true })
-  if (owner && trashed)
-    danger.push({ label: 'Purge permanently', onSelect: on.purge, danger: true })
-  const footer: OverflowMenuItem[] =
+  const help: OverflowMenuItem[] =
     live && !hides.has('about')
       ? [
           {
@@ -593,7 +607,11 @@ export function viewerMenu(
           },
         ]
       : []
-  return [edit, links, take, manageItems, danger, footer]
+  const danger: OverflowMenuItem[] = []
+  if (manage && !trashed) danger.push({ label: 'Move to trash', onSelect: on.trash, danger: true })
+  if (owner && trashed)
+    danger.push({ label: 'Purge permanently', onSelect: on.purge, danger: true })
+  return [edit, view, share, manageItems, help, danger]
     .filter((group) => group.length > 0)
     .flatMap((group, g) =>
       group.map((item, k) => (g > 0 && k === 0 ? { ...item, separator: true } : item)),

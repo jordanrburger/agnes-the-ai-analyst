@@ -17,13 +17,14 @@ export function errorText(error: unknown, fallback: string): string {
 
 export function useArtifactSave(api: ApiClient, id: string) {
   const queryClient = useQueryClient()
-  return async (body: Record<string, unknown>) => {
+  return async (body: Record<string, unknown>, onSaved?: () => void) => {
     const { error, response } = await api.PATCH('/api/artifacts/{artifact_id}', {
       params: { path: { artifact_id: id } },
       body,
     } as never)
     if (error || !response.ok) throw new Error(errorText(error, 'The setting couldn’t be saved.'))
-    toast.success('Saved')
+    if (onSaved) onSaved()
+    else toast.success('Saved')
     await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
   }
 }

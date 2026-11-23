@@ -311,7 +311,7 @@ function ToolsSection({
       {!checking && !draft.introspected && !checkError && (
         <Note tone="neutral">
           {signsInPerUser(draft)
-            ? 'With OAuth the tool list is read after you sign in.'
+            ? 'Nothing to check with OAuth: the tools are found when the first person signs in.'
             : 'Check the connection to read the tools the server offers. Read-only tools arrive on; tools that write or are not marked arrive off.'}
         </Note>
       )}

@@ -63,3 +63,62 @@ function sequenceDiff(a: readonly string[], b: readonly string[]): DiffLine[] {
   while (j < b.length) out.push({ kind: 'added', text: b[j++]! })
   return out
 }
+
+export interface DiffRow extends DiffLine {
+  parts?: DiffLine[]
+}
+
+const MIN_SHARED = 0.5
+const INLINE_WORD_BUDGET = 200_000
+
+function sharedShare(parts: readonly DiffLine[]): number {
+  let same = 0
+  let total = 0
+  for (const part of parts) {
+    const size = part.text.trim().length
+    total += size
+    if (part.kind === 'same') same += size
+  }
+  return total === 0 ? 0 : same / total
+}
+
+function pairRows(removed: DiffLine[], added: DiffLine[], budget: { left: number }): DiffRow[] {
+  const rows: DiffRow[] = removed.map((line) => ({ ...line }))
+  const tail: DiffRow[] = added.map((line) => ({ ...line }))
+  const paired = Math.min(removed.length, added.length)
+  for (let n = 0; n < paired; n++) {
+    const cost = words(removed[n]!.text).length * words(added[n]!.text).length
+    if (cost > budget.left) continue
+    budget.left -= cost
+    const parts = wordDiff(removed[n]!.text, added[n]!.text)
+    if (!parts || sharedShare(parts) < MIN_SHARED) continue
+    rows[n]!.parts = parts.filter((part) => part.kind !== 'added')
+    tail[n]!.parts = parts.filter((part) => part.kind !== 'removed')
+  }
+  return [...rows, ...tail]
+}
+
+export function inlineDiff(lines: readonly DiffLine[]): DiffRow[] {
+  const out: DiffRow[] = []
+  const budget = { left: INLINE_WORD_BUDGET }
+  let removed: DiffLine[] = []
+  let added: DiffLine[] = []
+  const flush = () => {
+    out.push(...pairRows(removed, added, budget))
+    removed = []
+    added = []
+  }
+  for (const line of lines) {
+    if (line.kind === 'same') {
+      flush()
+      out.push(line)
+    } else if (line.kind === 'removed') {
+      if (added.length > 0) flush()
+      removed.push(line)
+    } else {
+      added.push(line)
+    }
+  }
+  flush()
+  return out
+}

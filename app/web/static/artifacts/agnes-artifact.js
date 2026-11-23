@@ -90,8 +90,9 @@
   var drafts = {
     port: null, doc: "", restored: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
-    state: "", submitKeys: null
+    state: "", submitFields: null
   };
+  var RESPOND_FIELDS = 200;
 
   function draftBytes(text) {
     if (typeof TextEncoder === "function") { return new TextEncoder().encode(text).length; }
@@ -199,10 +200,93 @@
     return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
-  function respondUrl(input) {
+  function respondUrl(input, ref, fields) {
     var title = input && typeof input.title === "string" && input.title ? input.title : null;
     var payload = { v: 1, title: title, body: input.body, version: isFinite(shownVersion) ? shownVersion : null };
+    if (ref) {
+      payload.ref = ref;
+      payload.page = script.getAttribute("data-page") || "";
+      if (fields) { payload.fields = fields; }
+    }
     return "/p/" + encodeURIComponent(share) + "/respond#" + utf8ToBase64Url(JSON.stringify(payload));
+  }
+
+  function randomHex() {
+    if (!window.crypto || typeof window.crypto.getRandomValues !== "function") { return ""; }
+    var bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+  }
+
+  var SHA_K = [];
+  var SHA_H = [];
+  (function () {
+    for (var n = 2; SHA_K.length < 64; n++) {
+      var prime = true;
+      for (var d = 2; d * d <= n; d++) { if (n % d === 0) { prime = false; break; } }
+      if (!prime) { continue; }
+      if (SHA_H.length < 8) { SHA_H.push((Math.pow(n, 1 / 2) * 4294967296) | 0); }
+      SHA_K.push((Math.pow(n, 1 / 3) * 4294967296) | 0);
+    }
+  })();
+
+  function utf8(text) {
+    if (typeof TextEncoder === "function") { return new TextEncoder().encode(text); }
+    var encoded = encodeURIComponent(text);
+    var out = [];
+    for (var i = 0; i < encoded.length; i++) {
+      if (encoded.charAt(i) === "%") {
+        out.push(parseInt(encoded.substr(i + 1, 2), 16));
+        i += 2;
+      } else {
+        out.push(encoded.charCodeAt(i));
+      }
+    }
+    return out;
+  }
+
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+
+  function sha256Hex(text) {
+    var bytes = utf8(text);
+    var length = bytes.length;
+    var total = (((length + 8) >> 6) + 1) * 16;
+    var words = [];
+    for (var z = 0; z < total; z++) { words.push(0); }
+    for (var i = 0; i < length; i++) { words[i >> 2] |= bytes[i] << (24 - (i % 4) * 8); }
+    words[length >> 2] |= 0x80 << (24 - (length % 4) * 8);
+    words[total - 2] = Math.floor(length / 536870912);
+    words[total - 1] = (length * 8) | 0;
+    var h = SHA_H.slice();
+    var w = [];
+    for (var block = 0; block < total; block += 16) {
+      for (var t = 0; t < 64; t++) {
+        if (t < 16) {
+          w[t] = words[block + t];
+        } else {
+          var w15 = w[t - 15];
+          var w2 = w[t - 2];
+          w[t] = (w[t - 16] + (rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3)) + w[t - 7] +
+            (rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10))) | 0;
+        }
+      }
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+      for (var r = 0; r < 64; r++) {
+        var t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[r] + w[r]) | 0;
+        var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+    }
+    return h.map(function (part) { return ("0000000" + (part >>> 0).toString(16)).slice(-8); }).join("");
+  }
+
+  function fieldHashes(values) {
+    if (!values) { return null; }
+    var out = {};
+    Object.keys(values).slice(0, RESPOND_FIELDS).forEach(function (key) { out[key] = sha256Hex(values[key]).slice(0, 32); });
+    return out;
   }
 
   function headers() {
@@ -787,14 +871,15 @@
         if (!input || typeof input.body !== "string" || !input.body.trim()) {
           throw helperError("invalid_body", "respond needs a non-empty body");
         }
-        var url = respondUrl(input);
+        var ref = drafts.port && isFinite(shownVersion) ? randomHex() : "";
+        var url = respondUrl(input, ref, ref ? fieldHashes(drafts.submitFields) : null);
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
         var activation = typeof navigator !== "undefined" && navigator.userActivation;
         var gesture = !!(activation && activation.isActive);
         var opened = window.open(url, "_blank");
         if (!opened && !gesture) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
-        if (drafts.submitKeys && drafts.submitKeys.length) { draftPost({ type: "respond-opened", keys: drafts.submitKeys }); }
-        resolve({ opened: true });
+        if (ref) { draftPost({ type: "respond-opened", ref: ref }); }
+        resolve(ref ? { opened: true, ref: ref } : { opened: true });
       });
     },
 
@@ -864,10 +949,10 @@
     try {
       var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
       if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
-      drafts.submitKeys = drafts.port ? formDraftKeys(form) : null;
+      drafts.submitFields = drafts.port ? formDraftFields(form) : null;
       EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
     } finally {
-      drafts.submitKeys = null;
+      drafts.submitFields = null;
       submitting.splice(submitting.indexOf(form), 1);
     }
   }
@@ -918,7 +1003,10 @@
     if (value !== null && typeof value !== "string") { return; }
     if (Object.prototype.hasOwnProperty.call(drafts.latest, key) && drafts.latest[key] === value) { return; }
     drafts.latest[key] = value;
-    if (value !== null && draftBytes(value) > DRAFT_MAX_VALUE) { draftPost({ type: "draft-skip", key: key }); return; }
+    if (value !== null && draftBytes(value) > DRAFT_MAX_VALUE) {
+      draftPost({ type: "draft-skip", key: key, h: sha256Hex(value).slice(0, 32) });
+      return;
+    }
     if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
   }
 
@@ -995,10 +1083,12 @@
     });
   }
 
-  function formDraftKeys(form) {
-    return draftControls().filter(function (el) {
+  function formDraftFields(form) {
+    var out = {};
+    draftControls().filter(function (el) {
       return typeof form.contains === "function" && form.contains(el);
-    }).map(draftKey);
+    }).slice(0, RESPOND_FIELDS).forEach(function (el) { out[draftKey(el)] = draftRead(el); });
+    return out;
   }
 
   function unnamedToggle(el) {
@@ -1252,6 +1342,9 @@
       draftRestoreLate(data.fields);
     } else if (data.type === "draft-state" && typeof data.state === "string") {
       drafts.state = data.state;
+    } else if (data.type === "response-saved" && typeof data.ref === "string" && DRAFT_TOKEN.test(data.ref) &&
+        typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:response-saved", { detail: { ref: data.ref } }));
     }
   }
 

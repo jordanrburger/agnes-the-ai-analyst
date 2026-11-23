@@ -7,8 +7,8 @@ is SQLAlchemy Core over the singleton engine from ``src.db_pg``.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -23,12 +23,12 @@ class UsersPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def get_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_id(self, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM users WHERE id = :id"), {"id": user_id}).mappings().first()
         return dict(row) if row else None
 
-    def get_by_ids(self, user_ids: List[str]) -> Dict[str, Optional[str]]:
+    def get_by_ids(self, user_ids: list[str]) -> dict[str, str | None]:
         """Bulk map ``user_id → email`` for the given ids (PG sibling of the
         DuckDB ``get_by_ids``). Missing rows are absent; empty input → ``{}``."""
         ids = list(user_ids)
@@ -39,7 +39,7 @@ class UsersPgRepository:
             rows = conn.execute(stmt, {"ids": ids}).all()
         return {r[0]: r[1] for r in rows}
 
-    def get_info_by_ids(self, user_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def get_info_by_ids(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Bulk map ``user_id → {'email', 'name', 'active'}`` for the given ids (PG sibling
         of the DuckDB ``get_info_by_ids``). Missing rows are absent; empty input
         → ``{}``. Wider sibling of ``get_by_ids`` (id → email only)."""
@@ -53,12 +53,12 @@ class UsersPgRepository:
             rows = conn.execute(stmt, {"ids": ids}).all()
         return {r[0]: {"email": r[1], "name": r[2], "active": r[3] is not False} for r in rows}
 
-    def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+    def get_by_email(self, email: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM users WHERE email = :email"), {"email": email}).mappings().first()
         return dict(row) if row else None
 
-    def get_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
+    def get_by_email_ci(self, email: str) -> dict[str, Any] | None:
         """PG sibling of the DuckDB ``get_by_email_ci`` — case-insensitive
         identity lookup, oldest row wins."""
         with self._engine.connect() as conn:
@@ -75,7 +75,7 @@ class UsersPgRepository:
             )
         return dict(row) if row else None
 
-    def list_by_email_ci(self, email: str) -> List[Dict[str, Any]]:
+    def list_by_email_ci(self, email: str) -> list[dict[str, Any]]:
         """PG sibling of the DuckDB ``list_by_email_ci`` — every row colliding
         on this address, oldest first."""
         with self._engine.connect() as conn:
@@ -91,7 +91,7 @@ class UsersPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def active_person_emails(self) -> List[str]:
+    def active_person_emails(self) -> list[str]:
         """PG sibling of the DuckDB ``active_person_emails`` — distinct
         normalized emails of the active accounts a person signs in as."""
         from src.service_accounts import SERVICE_ACCOUNT_KIND, SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
@@ -114,7 +114,7 @@ class UsersPgRepository:
             ).all()
         return [r[0] for r in rows]
 
-    def list_by_emails_ci(self, emails: List[str]) -> List[Dict[str, Any]]:
+    def list_by_emails_ci(self, emails: list[str]) -> list[dict[str, Any]]:
         """PG sibling of the DuckDB ``list_by_emails_ci`` — ``list_by_email_ci``
         for many addresses in one query, oldest first."""
         wanted = sorted({(e or "").strip().lower() for e in emails if e and e.strip()})
@@ -131,7 +131,7 @@ class UsersPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def list_case_variant_duplicates(self) -> List[Dict[str, Any]]:
+    def list_case_variant_duplicates(self) -> list[dict[str, Any]]:
         """PG sibling of the DuckDB ``list_case_variant_duplicates`` — every
         address held by more than one account, grouped, oldest row first
         within each group. Shares both the SQL and the grouping helper with the
@@ -142,7 +142,7 @@ class UsersPgRepository:
             rows = conn.execute(sa.text(_DUPLICATE_SQL)).mappings().all()
         return _group_case_variants(dict(r) for r in rows)
 
-    def get_by_email_prefix(self, local_part: str) -> Optional[Dict[str, Any]]:
+    def get_by_email_prefix(self, local_part: str) -> dict[str, Any] | None:
         """PG sibling of the DuckDB ``get_by_email_prefix``."""
         escaped = local_part.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self._engine.connect() as conn:
@@ -159,7 +159,7 @@ class UsersPgRepository:
             )
         return dict(row) if row else None
 
-    def get_by_slack_user_id(self, slack_user_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_slack_user_id(self, slack_user_id: str) -> dict[str, Any] | None:
         """Resolve the account bound to a Slack ``user_id`` (NULL until the
         analyst redeems a /agnes verification code)."""
         with self._engine.connect() as conn:
@@ -195,7 +195,7 @@ class UsersPgRepository:
         except sa.exc.IntegrityError as exc:
             raise SlackIdentityConflictError(slack_user_id) from exc
 
-    def list_all(self) -> List[Dict[str, Any]]:
+    def list_all(self) -> list[dict[str, Any]]:
         """Exhaustive enumeration of users (no pagination).
 
         Mirrors DuckDB UserRepository.list_all() — used by bootstrap paths
@@ -206,7 +206,7 @@ class UsersPgRepository:
             rows = conn.execute(sa.text("SELECT * FROM users ORDER BY email")).mappings().all()
         return [dict(r) for r in rows]
 
-    def list_paginated(self, limit: int = 1000, offset: int = 0) -> List[Dict[str, Any]]:
+    def list_paginated(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -221,10 +221,10 @@ class UsersPgRepository:
     def search_recent(
         self,
         limit: int = 10,
-        search: Optional[str] = None,
-        group_id: Optional[str] = None,
-        active: Optional[bool] = None,
-    ) -> List[Dict[str, Any]]:
+        search: str | None = None,
+        group_id: str | None = None,
+        active: bool | None = None,
+    ) -> list[dict[str, Any]]:
         """The N most recently registered users (``created_at`` DESC),
         optionally narrowed by ``search`` (email OR name; case and accent
         insensitive, every term must match, any order), ``group_id``
@@ -236,8 +236,8 @@ class UsersPgRepository:
         # A service account belongs here — the picker is how an admin grants
         # it anything (issue #1534). A seeded system identity does not: it is
         # plumbing, and adding it to a group is only ever a mistake (#2256).
-        clauses: List[str] = ["u.kind IS DISTINCT FROM :system_kind"]
-        params: Dict[str, Any] = {"limit": limit, "system_kind": SYSTEM_IDENTITY_KIND}
+        clauses: list[str] = ["u.kind IS DISTINCT FROM :system_kind"]
+        params: dict[str, Any] = {"limit": limit, "system_kind": SYSTEM_IDENTITY_KIND}
         if active is not None:
             clauses.append("COALESCE(u.active, TRUE) = :active")
             params["active"] = active
@@ -267,7 +267,7 @@ class UsersPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+    def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> list[dict[str, Any]]:
         """Type-ahead search for the artifact sharing "Add person" picker
         (spec §1 "People search") -- a literal substring match on name or
         email, restricted to active HUMAN accounts (``kind`` ``human``, a
@@ -335,7 +335,7 @@ class UsersPgRepository:
                 or 0
             )
 
-    def any_password_holder(self, exclude_email: Optional[str] = None) -> bool:
+    def any_password_holder(self, exclude_email: str | None = None) -> bool:
         """PG sibling of the DuckDB ``any_password_holder`` — a
         ``SELECT 1 … LIMIT 1`` existence probe for a usable password holder,
         with the same predicate (NULL/empty hash never counts; ``IS DISTINCT
@@ -343,7 +343,7 @@ class UsersPgRepository:
         the zero-door email rescue's hot unauthenticated path, which must not
         enumerate the users table."""
         sql = "SELECT 1 FROM users WHERE password_hash IS NOT NULL AND password_hash <> ''"
-        params: Dict[str, Any] = {}
+        params: dict[str, Any] = {}
         if exclude_email is not None:
             sql += " AND email IS DISTINCT FROM :exclude_email"
             params["exclude_email"] = exclude_email
@@ -356,10 +356,10 @@ class UsersPgRepository:
         id: str,
         email: str,
         name: str,
-        password_hash: Optional[str] = None,
+        password_hash: str | None = None,
         must_change_password: bool = False,
     ) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -386,6 +386,8 @@ class UsersPgRepository:
             "setup_token_created",
             "reset_token",
             "reset_token_created",
+            "admin_reset_token",
+            "admin_reset_token_created",
             "active",
             "deactivated_at",
             "deactivated_by",
@@ -397,7 +399,7 @@ class UsersPgRepository:
         updates = {k: v for k, v in kwargs.items() if k in allowed}
         if not updates:
             return
-        updates["updated_at"] = datetime.now(timezone.utc)
+        updates["updated_at"] = datetime.now(UTC)
         set_clause = ", ".join(f"{k} = :{k}" for k in updates)
         with self._engine.begin() as conn:
             conn.execute(
@@ -405,7 +407,7 @@ class UsersPgRepository:
                 {**updates, "user_id": id},
             )
 
-    def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> Optional[str]:
+    def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
         """Atomically consume a password-reset token (PG sibling of the DuckDB
         method). UPDATE + verifying SELECT run in one transaction; returns the
         id of the stamped row, or ``None`` when this call did not win."""
@@ -425,13 +427,43 @@ class UsersPgRepository:
             ).fetchone()
         return row[0] if row else None
 
+    def issue_admin_reset_token(self, user_id: str, token: str, created: datetime) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE users SET admin_reset_token = :token, admin_reset_token_created = :created, "
+                    "reset_token = NULL, reset_token_created = NULL, updated_at = :now WHERE id = :user_id"
+                ),
+                {"token": token, "created": created, "now": datetime.now(UTC), "user_id": user_id},
+            )
+
+    def consume_password_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE users SET reset_token = :cid, reset_token_created = NULL, "
+                    "admin_reset_token = NULL, admin_reset_token_created = NULL "
+                    "WHERE lower(email) = lower(:email) AND active = TRUE AND ("
+                    "(reset_token = :token AND reset_token_created IS NOT NULL "
+                    "AND reset_token_created >= :cutoff) OR "
+                    "(admin_reset_token = :token AND admin_reset_token_created IS NOT NULL "
+                    "AND admin_reset_token_created >= :cutoff))"
+                ),
+                {"cid": consume_id, "email": email, "token": token, "cutoff": cutoff},
+            )
+            row = conn.execute(
+                sa.text("SELECT id FROM users WHERE lower(email) = lower(:email) AND reset_token = :cid"),
+                {"email": email, "cid": consume_id},
+            ).fetchone()
+        return row[0] if row else None
+
     def consume_setup_token(
         self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
     ) -> str | None:
         name_clause = ", name = :name" if name else ""
         params = {
             "ph": password_hash,
-            "now": datetime.now(timezone.utc),
+            "now": datetime.now(UTC),
             "email": email,
             "token": token,
             "cutoff": cutoff,
@@ -472,7 +504,7 @@ class UsersPgRepository:
         logins, so calling this method does not risk being overwritten by a
         future sign-in or group-sync run.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE users SET name = :name, updated_at = :now WHERE id = :user_id"),
@@ -491,7 +523,7 @@ class UsersPgRepository:
         to check ``active``, so comparing against a column on that same row
         costs no additional query — the DuckDB sibling has no such column
         (PG-only, A3 ratchet) and is a documented no-op."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("UPDATE users SET session_revoked_before = :now, updated_at = :now WHERE id = :user_id"),
@@ -514,6 +546,9 @@ class UsersPgRepository:
             )
             conn.execute(sa.text("SELECT 1 FROM users WHERE id = :user_id FOR UPDATE"), {"user_id": user_id})
             ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "u", user_id)
+            from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
+
+            ArtifactResponseReceiptsPgRepository.delete_reader_in(conn, "u", user_id)
             conn.execute(
                 sa.text(
                     "DELETE FROM voice_call_transcript_chunks WHERE call_id IN "
@@ -532,7 +567,7 @@ class UsersPgRepository:
                     "UPDATE personal_access_tokens SET revoked_at = :now "
                     "WHERE user_id = :user_id AND revoked_at IS NULL"
                 ),
-                {"now": datetime.now(timezone.utc), "user_id": user_id},
+                {"now": datetime.now(UTC), "user_id": user_id},
             )
             conn.execute(
                 sa.text("DELETE FROM users WHERE id = :user_id"),
@@ -579,7 +614,7 @@ class UsersPgRepository:
         service account authenticates only via a PAT minted for it
         (`POST /api/admin/service-accounts/{id}/tokens`), never a login
         flow."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -627,7 +662,7 @@ class UsersPgRepository:
                 {"job_scopes": json.dumps(list(job_scopes)), "now": datetime.now(UTC), "id": user_id},
             )
 
-    def list_service_accounts(self) -> List[Dict[str, Any]]:
+    def list_service_accounts(self) -> list[dict[str, Any]]:
         """Every `kind='service'` row, newest first, with a per-account PAT
         summary (count, most recent `last_used_at`, soonest `expires_at`
         among non-revoked tokens) — what an operator needs to see what
@@ -680,7 +715,7 @@ class UsersPgRepository:
     # RequiresPostgresBackend, which app/main.py turns into a clean 501.
     # -----------------------------------------------------------------
 
-    def set_artifact_audience(self, user_id: str, group_ids: Optional[List[str]]) -> None:
+    def set_artifact_audience(self, user_id: str, group_ids: list[str] | None) -> None:
         """Name the groups a service account may serve artifact data to.
 
         ``None`` clears the authority outright (the account can no longer
@@ -697,7 +732,7 @@ class UsersPgRepository:
                 {"g": json.dumps(list(group_ids)) if group_ids is not None else None, "id": user_id},
             )
 
-    def artifact_audience(self, user_id: str) -> Optional[List[str]]:
+    def artifact_audience(self, user_id: str) -> list[str] | None:
         """The account's audience, or ``None`` when it may not back an
         artifact (the default for every row, including every human).
 
@@ -719,7 +754,7 @@ class UsersPgRepository:
             value = json.loads(value)
         return [str(g) for g in value]
 
-    def list_artifact_backing_accounts(self) -> List[Dict[str, Any]]:
+    def list_artifact_backing_accounts(self) -> list[dict[str, Any]]:
         """Every ACTIVE service account that may back an artifact, with its
         audience — what the backing-account picker on the Data panel offers.
 
@@ -742,7 +777,7 @@ class UsersPgRepository:
         """
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"kind": SERVICE_ACCOUNT_KIND}).mappings().all()
-        out: List[Dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
         for row in rows:
             audience = row["artifact_audience_group_ids"]
             if isinstance(audience, str):

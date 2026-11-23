@@ -275,6 +275,7 @@ class WorkflowRun(Base):
     seeded_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     replayed_from_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     replay_context: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    rerun_of_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
     depth: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, nullable=False)
     activation_id: Mapped[str] = mapped_column(
@@ -315,6 +316,9 @@ class WorkflowRun(Base):
             ondelete="SET NULL",
             name="fk_workflow_runs_replayed_from",
         ),
+        ForeignKeyConstraint(
+            ["rerun_of_run_id"], ["workflow_runs.id"], ondelete="SET NULL", name="fk_workflow_runs_rerun_of"
+        ),
         Index(
             "uq_workflow_runs_child",
             "parent_run_id",
@@ -334,6 +338,16 @@ class WorkflowRun(Base):
         CheckConstraint("seeded_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_seeded_test"),
         CheckConstraint("replayed_from_run_id IS NULL OR mode = 'test'", name="ck_workflow_runs_replayed_test"),
         CheckConstraint("replay_context IS NULL OR mode = 'test'", name="ck_workflow_runs_replay_context_test"),
+        CheckConstraint(
+            "rerun_of_run_id IS NULL OR (mode = 'live' AND trigger_kind = 'rerun' AND parent_run_id IS NULL)",
+            name="ck_workflow_runs_rerun_live",
+        ),
+        Index(
+            "uq_workflow_runs_rerun_of",
+            "rerun_of_run_id",
+            unique=True,
+            postgresql_where=text("rerun_of_run_id IS NOT NULL"),
+        ),
         Index(
             "uq_workflow_runs_trigger",
             "activation_id",
@@ -537,6 +551,8 @@ class WorkflowApproval(Base):
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_code: Mapped[str | None] = mapped_column(String, nullable=True)
     escalated_from: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -587,6 +603,8 @@ class WorkflowHumanTask(Base):
     answer: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     answered_by_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

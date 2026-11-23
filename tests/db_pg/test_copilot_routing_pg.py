@@ -15,7 +15,15 @@ from app import instance_config
 from app.api import broker
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_runtime import CopilotBridge, _model_request_handler
-from app.chat.manager import ChatManager, LiveSession, get_current_chat_manager, set_current_chat_manager
+from app.chat.manager import (
+    ChatManager,
+    LiveSession,
+    daily_spend_usd,
+    frame_spend_usd,
+    get_current_chat_manager,
+    set_current_chat_manager,
+    turn_spend_usd,
+)
 from app.chat.runner import TurnStopSignal
 from app.chat.session_status import publish_executing_turn
 from app.chat.turn_context import TurnRecord, publish_turn
@@ -2272,7 +2280,8 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
     assert (frame["llm_calls"], frame["llm_duration_ms"], frame["llm_ttfb_ms"]) == (
         (2, 100, 20) if ledger_calls == 0 else (3, 900, None)
     )
-    saved = manager._repo.append_message(
+    frame["spend_usd"] = frame_spend_usd(frame)
+    manager._repo.append_message(
         session_id=session.id,
         role="assistant",
         turn_id="route-turn",
@@ -2288,13 +2297,21 @@ def test_partial_routed_usage_preserves_native_and_broker_usage_floor(routing_ap
                 "llm_calls",
                 "llm_duration_ms",
                 "llm_ttfb_ms",
+                "spend_usd",
             )
         },
     )
-    manager._record_daily_tokens(session.user_email, saved.tokens_in, saved.tokens_out, saved.cache_creation_tokens)
+    manager._record_daily_spend(session.user_email, frame["spend_usd"])
     manager._record_turn_usage(live, frame)
     assert manager._repo.session_total_tokens(session.id) == 60040
-    assert manager._daily_token_totals(session.user_email) == (60020, 20)
+    assert frame["spend_usd"] == pytest.approx(
+        turn_spend_usd("routed", tokens_in=60000, tokens_out=20, cache_read_tokens=300, cache_creation_tokens=20),
+        abs=1e-6,
+    )
+    assert daily_spend_usd(manager._repo, session.user_email) == pytest.approx(frame["spend_usd"])
+    assert [row["spend_usd"] for row in manager._repo.daily_usage_by_model(session.user_email)] == [
+        pytest.approx(frame["spend_usd"])
+    ]
     with engine.connect() as conn:
         usage_row = conn.execute(
             sa.text(

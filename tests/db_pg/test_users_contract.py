@@ -490,6 +490,33 @@ def test_consume_reset_token_matches_the_address_case_insensitively(users_repo):
     assert repo.get_by_id("user-mixed")["reset_token"] == "CONSUMED:abc"
 
 
+def test_an_admin_issued_reset_token_is_consumed_by_the_password_reset_cas(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_reset_token(repo, created=now)
+    repo.issue_admin_reset_token("user-1", "atok", now)
+    assert repo.get_by_id("user-1")["reset_token"] != "rtok"
+    won = repo.consume_password_reset_token(
+        email="u@example.com",
+        token="atok",
+        cutoff=now - timedelta(hours=24),
+        consume_id="CONSUMED:abc",
+    )
+    assert won == "user-1"
+    row = repo.get_by_id("user-1")
+    assert row["reset_token"] == "CONSUMED:abc"
+    assert row.get("admin_reset_token") is None
+    assert (
+        repo.consume_password_reset_token(
+            email="u@example.com",
+            token="rtok",
+            cutoff=now - timedelta(hours=24),
+            consume_id="CONSUMED:def",
+        )
+        is None
+    )
+
+
 def test_consume_reset_token_wrong_token_loses(users_repo):
     repo, _, _ = users_repo
     now = datetime.now(timezone.utc)

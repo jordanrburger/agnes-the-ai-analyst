@@ -124,15 +124,17 @@ class DataAppsPgRepository:
         self,
         *,
         owner_user_id: str | None = None,
+        owner_user_ids: builtins.list[str] | None = None,
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
         include_trashed: bool = False,
         trashed_only: bool = False,
         limit: int = 1000,
+        offset: int = 0,
     ) -> builtins.list[dict[str, Any]]:
         clauses: list[str] = []
-        params: dict[str, Any] = {"limit": limit}
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
         if trashed_only:
             clauses.append("trashed_at IS NOT NULL")
         elif not include_trashed:
@@ -143,6 +145,9 @@ class DataAppsPgRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = :owner_user_id")
             params["owner_user_id"] = owner_user_id
+        if owner_user_ids is not None:
+            clauses.append("owner_user_id = ANY(:owner_user_ids)")
+            params["owner_user_ids"] = builtins.list(owner_user_ids)
         if state is not None:
             clauses.append("state = :state")
             params["state"] = state
@@ -152,7 +157,9 @@ class DataAppsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(f"SELECT * FROM data_apps {where} ORDER BY created_at DESC LIMIT :limit"),
+                    sa.text(
+                        f"SELECT * FROM data_apps {where} ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset"
+                    ),
                     params,
                 )
                 .mappings()

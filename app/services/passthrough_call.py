@@ -149,7 +149,10 @@ def reader_context(
     principal: Any, attribution: Attribution | RunAttribution, *, max_response_bytes: int | None = None
 ) -> PassthroughContext:
     user_id = principal.get("id") if isinstance(principal, dict) else None
-    authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
+    if isinstance(principal, CallerAuthority):
+        authority = principal
+    else:
+        authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
     return PassthroughContext(
         authority=authority,
         reader_credential_only=True,

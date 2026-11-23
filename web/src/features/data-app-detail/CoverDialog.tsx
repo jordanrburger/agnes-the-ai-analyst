@@ -169,7 +169,7 @@ export function CoverDialog({
           <img
             src={preview ?? currentUrl ?? ''}
             alt=""
-            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            className="tw:w-full tw:h-full tw:object-cover"
           />
         ) : (
           <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>

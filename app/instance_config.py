@@ -1360,6 +1360,18 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
+def get_data_app_in_agnes_view_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_in_agnes_view"))
+
+
+def get_app_nav_pins_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("app_nav_pins")) and get_data_app_in_agnes_view_enabled()
+
+
 def get_unsaved_changes_guard_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1402,10 +1414,10 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_new_version_notice_enabled() -> bool:
+def get_texting_style_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("new_version_notice"))
+    return bool(switch_value("texting_style"))
 
 
 def get_inline_agent_output_enabled() -> bool:
@@ -2003,6 +2015,13 @@ def get_instance_name() -> str:
     return _GENERIC_INSTANCE_NAME
 
 
+def instance_name_is_generic() -> bool:
+    """True when :func:`get_instance_name` would answer the vendor placeholder,
+    because neither ``instance.name`` nor a customized brand is set. The
+    signed-out pages then name the product instead of a deployment nobody named."""
+    return get_instance_name() == _GENERIC_INSTANCE_NAME
+
+
 def _configured_instance_name() -> str:
     """``instance.name`` as a stripped string, or ``""`` when unset.
 
@@ -2352,41 +2371,6 @@ def get_instance_support() -> str:
     return (raw or "").strip()
 
 
-def get_hidden_login_features() -> frozenset[str]:
-    """Stable keys of the ``/login`` feature cards to hide on this instance.
-
-    The ``/login`` left panel renders a fixed set of feature-card tiles, each
-    tagged with a stable key (``data``, ``marketplace``, ``mcp``, ``memory``,
-    ``anywhere``). Listing a key here drops that card — a generic,
-    per-deployment way to trim the landing chrome without forking the
-    template.
-
-    Resolution: ``AGNES_INSTANCE_HIDE_LOGIN_FEATURES`` env (comma-separated,
-    e.g. ``"mcp,memory"``) > ``instance.hide_login_features`` in instance.yaml
-    (a YAML list *or* a comma-separated string) > empty. Values are split on
-    commas, stripped, lowercased, de-duplicated, and empties dropped, yielding
-    a ``frozenset`` the template membership-tests against.
-
-    The empty default hides nothing — the shipped OSS renders every card, so
-    the concrete choice of what to hide stays a deployment-level decision and
-    the public repo stays vendor-neutral. Mirrors :func:`get_instance_overview`
-    in the env-overrides-yaml shape.
-    """
-    raw = os.environ.get("AGNES_INSTANCE_HIDE_LOGIN_FEATURES")
-    if raw is None:
-        raw = get_value("instance", "hide_login_features", default="")
-    # Accept a YAML list (``["mcp", "memory"]``) or a comma-separated string
-    # (``"mcp, memory"``) interchangeably — split every piece on commas so
-    # either form normalizes the same way.
-    if isinstance(raw, (list, tuple)):
-        tokens: list[str] = []
-        for item in raw:
-            tokens.extend(str(item).split(","))
-    else:
-        tokens = str(raw or "").split(",")
-    return frozenset(token.strip().lower() for token in tokens if token.strip())
-
-
 def get_ssrf_allowed_hosts() -> frozenset[str]:
     """Deployer-trusted hostnames exempt from the private/reserved-network
     SSRF guard in ``app.api.admin._validate_url_not_private``.
@@ -2411,8 +2395,7 @@ def get_ssrf_allowed_hosts() -> frozenset[str]:
     Resolution: ``AGNES_SSRF_ALLOWED_HOSTS`` env (comma-separated) >
     ``security.ssrf_allowed_hosts`` in instance.yaml (a YAML list *or* a
     comma-separated string) > empty. Hostnames are split on commas, stripped,
-    and lowercased. Mirrors :func:`get_hidden_login_features` in accepting
-    either form.
+    and lowercased.
     """
     raw = os.environ.get("AGNES_SSRF_ALLOWED_HOSTS")
     if raw is None:
@@ -3085,7 +3068,9 @@ def get_mcp_source_url_strict() -> bool:
 
 
 def get_connect_page_enabled() -> bool:
-    return feature_enabled("features", "connect_page", default=False)
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
 
 
 def get_mcp_connector_ui_enabled() -> bool:
@@ -3745,6 +3730,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_concurrent_asset_uploads": 8,
     "asset_delete_grace_days": 7,
     "draft_retention_days": 30,
+    "response_receipt_retention_days": 90,
     "max_sections_per_revision": 2000,
     "max_media_conversions_per_call": 200,
     "max_concurrent_media_conversions": 2,
@@ -4493,6 +4479,7 @@ SESSION_SENSITIVITY_INT_BOUNDS: dict[tuple[str, ...], tuple[int, int, int]] = {
     ("triggers", "quiet_minutes"): (_SENSITIVITY_DEFAULTS.quiet_minutes, 1, 10_080),
     ("triggers", "min_tail_chars"): (_SENSITIVITY_DEFAULTS.min_tail_chars, 0, 200_000),
     ("error_after_attempts",): (_SENSITIVITY_DEFAULTS.error_after_attempts, 1, 1000),
+    ("concurrency",): (_SENSITIVITY_DEFAULTS.concurrency, 1, 64),
     ("builtin", "questions_version"): (_SENSITIVITY_DEFAULTS.builtin_questions_version, 1, 1_000_000),
 }
 SESSION_SENSITIVITY_FLOAT_BOUNDS: dict[tuple[str, ...], tuple[float, float, float]] = {
@@ -4598,6 +4585,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
         quiet_minutes=_sensitivity_int("triggers", "quiet_minutes"),
         min_tail_chars=_sensitivity_int("triggers", "min_tail_chars"),
         error_after_attempts=_sensitivity_int("error_after_attempts"),
+        concurrency=_sensitivity_int("concurrency"),
         builtin_categories=_sensitivity_builtin_categories(),
         builtin_questions_version=_sensitivity_int("builtin", "questions_version"),
     )
@@ -4876,10 +4864,6 @@ SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
 
 def get_session_analysis_failure_issues_config() -> dict | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_failure_issues"):
         return None
     return {
         key: clamped_int(

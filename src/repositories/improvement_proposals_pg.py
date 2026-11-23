@@ -255,6 +255,10 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
+def _captured_by(column: Any, conversation_end: datetime, earlier_ends: bool) -> Any:
+    return column <= conversation_end if earlier_ends else column == conversation_end
+
+
 class ImprovementProposalsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -413,13 +417,14 @@ class ImprovementProposalsPgRepository:
         conn: Connection,
         keep: Callable[[dict[str, Any]], bool] | None = None,
         subjects: Mapping[tuple[str, str], str | None] | None = None,
+        earlier_ends: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
         evidence = self._evidence
         candidates = sa.and_(
             evidence.c.source == source,
             evidence.c.thread_id == thread_id,
             evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
-            evidence.c.conversation_end == conversation_end,
+            _captured_by(evidence.c.conversation_end, conversation_end, earlier_ends),
             evidence.c.withdrawn_at.is_(None),
         )
         conn.execute(
@@ -447,7 +452,9 @@ class ImprovementProposalsPgRepository:
                 values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
                 values["statement"] = values["statement"] or ""
                 values["evidence_quote"] = values["evidence_quote"] or ""
-                if row["kept_reason"] is None and all(values[field] == row[field] for field in _REPOINTED_FIELDS):
+                if earlier_ends:
+                    values["conversation_end"] = conversation_end
+                if row["kept_reason"] is None and all(values[field] == row[field] for field in values):
                     continue
                 values["kept_reason"] = None
                 values["kept_subject"] = None
@@ -460,6 +467,13 @@ class ImprovementProposalsPgRepository:
                     )
                     held.pop(row["evidence_key"], None)
                     held[new_key] = {"id": row["id"], "withdrawn": False}
+                elif holder["withdrawn"] and earlier_ends and row["conversation_end"] != conversation_end:
+                    conn.execute(
+                        sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
+                    )
+                    held[row["evidence_key"]]["withdrawn"] = True
+                    out["withdrawn"].append(row)
+                    continue
                 else:
                     conn.execute(
                         sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
@@ -493,26 +507,83 @@ class ImprovementProposalsPgRepository:
         return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, statement=statement, conn=conn)
 
     def kept_signal_evidence(
-        self, *, source: str, thread_id: str, conversation_end: datetime, conn: Connection, reader: MemoryReader
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime,
+        conn: Connection,
+        reader: MemoryReader,
+        earlier_ends: bool = False,
     ) -> list[dict[str, Any]]:
         reader.require_organisation()
         evidence = self._evidence
         stmt = (
-            sa.select(evidence.c.signal_kind, evidence.c.kept_subject, evidence.c.statement)
+            sa.select(
+                evidence.c.signal_kind, evidence.c.kept_subject, evidence.c.statement, evidence.c.conversation_end
+            )
             .where(
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
-                evidence.c.conversation_end == conversation_end,
+                _captured_by(evidence.c.conversation_end, conversation_end, earlier_ends),
                 evidence.c.withdrawn_at.is_(None),
                 evidence.c.kept_reason.is_not(None),
             )
             .order_by(evidence.c.id)
         )
         return [
-            {"signal_kind": row.signal_kind, "subject": row.kept_subject, "statement": row.statement}
+            {
+                "signal_kind": row.signal_kind,
+                "subject": row.kept_subject,
+                "statement": row.statement,
+                "conversation_end": row.conversation_end,
+            }
             for row in conn.execute(stmt)
         ]
+
+    def give_way_kept_evidence(
+        self, proposal_id: str, incoming: Sequence[dict], *, conn: Connection
+    ) -> list[dict[str, Any]]:
+        evidence = self._evidence
+        withdrawn: list[dict[str, Any]] = []
+        for item in incoming:
+            if item.get("evidence_kind") != EVIDENCE_KIND_SIGNAL or item.get("conversation_end") is None:
+                continue
+            if not item.get("source") or not item.get("thread_id"):
+                continue
+            key = _evidence_key(item)
+            backed = conn.execute(
+                sa.select(evidence.c.id).where(
+                    evidence.c.proposal_id == proposal_id,
+                    evidence.c.evidence_key == key,
+                    evidence.c.withdrawn_at.is_(None),
+                    evidence.c.kept_reason.is_(None),
+                )
+            ).first()
+            if backed is None:
+                continue
+            withdrawn.extend(
+                dict(r._mapping)
+                for r in conn.execute(
+                    sa.update(evidence)
+                    .where(
+                        evidence.c.proposal_id == proposal_id,
+                        evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
+                        evidence.c.source == item["source"],
+                        evidence.c.thread_id == item["thread_id"],
+                        evidence.c.kept_reason == KEPT_QUOTE_IN_CONVERSATION,
+                        evidence.c.withdrawn_at.is_(None),
+                        evidence.c.conversation_end <= item["conversation_end"],
+                        evidence.c.evidence_key != key,
+                    )
+                    .values(withdrawn_at=sa.func.now())
+                    .returning(evidence)
+                )
+            )
+        if withdrawn:
+            self._refresh_support(conn, proposal_id)
+        return sorted(withdrawn, key=lambda row: row["id"])
 
     def restore_signal_evidence(self, evidence_ids: Sequence[str], *, conn: Connection) -> list[dict[str, Any]]:
         evidence = self._evidence

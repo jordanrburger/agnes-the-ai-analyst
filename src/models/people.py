@@ -65,6 +65,8 @@ class DirectoryCorrection(Base):
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'open'"))
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=sql_text("now()")
     )
@@ -107,6 +109,21 @@ class AgentUnit(Base):
     )
 
     __table_args__ = (CheckConstraint("char_length(btrim(name)) BETWEEN 1 AND 80", name="ck_agent_units_name"),)
+
+
+class AgentResponsibility(Base):
+    __tablename__ = "agent_responsibilities"
+
+    agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    text: Mapped[str] = mapped_column(String(300), nullable=False)
+    proposed_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    approved_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(text)) BETWEEN 1 AND 300", name="ck_agent_responsibilities_text"),
+    )
 
 
 class Capability(Base):

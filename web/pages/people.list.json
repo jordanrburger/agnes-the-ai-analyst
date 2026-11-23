@@ -11,5 +11,7 @@
     "guard": "people",
     "sheet": true
   },
-  "gate": {}
+  "gate": {
+    "skip": "Retired: the route only redirects to /people?view=list, keeping the search. /people is gated directly."
+  }
 }

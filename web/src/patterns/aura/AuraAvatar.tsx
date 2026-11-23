@@ -43,6 +43,7 @@ export function AuraAvatar({
   glow = false,
   flat = false,
   outline = false,
+  glass = false,
   look: lookOverride,
 }: {
   seed: string
@@ -54,11 +55,13 @@ export function AuraAvatar({
   glow?: boolean
   flat?: boolean
   outline?: boolean
+  glass?: boolean
   look?: LookHint | null
 }) {
   const uid = `av${useId().replace(/[^a-zA-Z0-9]/g, '')}`
   useSyncExternalStore(subscribeLooks, looksVersion, looksVersion)
-  const look = !agnes && glassEnabled() && gelSupported() ? lookFor(seed, lookOverride) : null
+  const look =
+    !agnes && (glass || glassEnabled()) && gelSupported() ? lookFor(seed, lookOverride) : null
   const vars = auraVars(seed, size, agnes)
   if (look) {
     vars['--a-main'] = GLASS_TONE[look.colour].main
@@ -69,7 +72,7 @@ export function AuraAvatar({
   useEffect(() => {
     if (track && !look && ref.current) return followCursor(ref.current)
   }, [track, look])
-  const unknown = Boolean(look) && !lookOverride?.accessory && !hasLook(seed)
+  const unknown = Boolean(look) && !glass && !lookOverride?.accessory && !hasLook(seed)
   useEffect(() => {
     if (unknown) void refreshLooks()
   }, [unknown])

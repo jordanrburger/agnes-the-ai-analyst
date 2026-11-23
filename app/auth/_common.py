@@ -158,19 +158,6 @@ def _has_seen_tool_setup(user_id: str) -> bool:
 
 
 def resolve_post_login_redirect(user_id: str | None = None) -> str:
-    """Post-login landing target, onboarding-aware.
-
-    A not-yet-onboarded user (``users.onboarded`` falsy) lands on
-    ``/home#connect`` (``/connect`` once the ``connect_page`` switch is on) —
-    the agent picker and setup walkthrough —
-    regardless of the configured home route, so a brand new analyst sees
-    the setup flow instead of an empty chat. An onboarded user (or one we
-    can't look up, e.g. ``user_id`` unset) gets the operator-configured
-    home route unchanged: this must never surprise an existing
-    `AGNES_HOME_ROUTE` / `instance.home_route` deployment.
-
-    Lazy-imported dependency, same rationale as `safe_next_path` below.
-    """
     from app.instance_config import get_connect_page_enabled, get_home_route
 
     if user_id:

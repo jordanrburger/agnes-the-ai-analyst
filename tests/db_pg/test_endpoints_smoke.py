@@ -277,6 +277,60 @@ class TestRecentArtifactsSmoke:
 
 
 @pytest.mark.pg_only
+class TestArtifactThumbsSmoke:
+    def test_list_thumb_and_bundle_revalidation(self, seeded_app_both, monkeypatch):
+        import base64
+        from io import BytesIO
+
+        from PIL import Image
+
+        from app import switches
+        from tests.artifacts.fakes import FakeObjectStore
+
+        store = FakeObjectStore()
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: True if name == "artifact_static_previews" else real(name)
+        )
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+        monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+        buffer = BytesIO()
+        Image.new("RGB", (1200, 630), (40, 120, 200)).save(buffer, format="PNG")
+        cover = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        made = c.post("/api/artifacts", json={"markdown": "# Smoke", "cover": cover}, headers=h)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        row = next(r for r in c.get("/api/artifacts", headers=h).json()["data"] if r["id"] == artifact_id)
+        assert row["thumb"]["widths"] == [720, 480, 240]
+        assert row["thumb"]["placeholder"].startswith("data:image/webp;base64,")
+        bundle = c.get(
+            "/api/artifacts/thumbs", params={"w": 480, "ids": f"{artifact_id},{artifact_id},missing"}, headers=h
+        )
+        assert bundle.status_code == 200, bundle.text
+        assert set(bundle.json()) == {artifact_id}
+        assert bundle.headers["cache-control"] == "private, no-cache"
+        assert bundle.json()[artifact_id]["sha"] == row["thumb"]["sha"]["480"]
+        assert base64.b64decode(bundle.json()[artifact_id]["webp"])[8:12] == b"WEBP"
+        again = c.get(
+            "/api/artifacts/thumbs",
+            params={"w": 480, "ids": f"missing,{artifact_id}"},
+            headers={**h, "If-None-Match": bundle.headers["etag"]},
+        )
+        assert again.status_code == 304 and again.content == b""
+        from src.repositories import audit_repo
+
+        audited, _ = audit_repo().query(action="artifact.thumbs.read", limit=10)
+        assert sorted(row["params"]["not_modified"] for row in audited) == [False, True]
+        assert all(artifact_id not in str(row["params"]) for row in audited)
+        anonymous = c.get("/api/artifacts/thumbs", params={"w": 480, "ids": artifact_id})
+        assert anonymous.status_code == 401 and anonymous.headers["cache-control"] == "no-store"
+        cover_copy = c.get(f"/api/artifacts/{artifact_id}/cover", params={"w": 480}, headers=h)
+        assert cover_copy.headers["content-type"] == "image/webp"
+
+
+@pytest.mark.pg_only
 class TestArtifactViewerStateSmoke:
     def test_viewer_state_routes_answer(self, seeded_app_both, monkeypatch):
         from app import switches
@@ -320,7 +374,8 @@ class TestDataAppTrashSmoke:
         instance_config._instance_config = None
         monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         try:
-            data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
+            binned = data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
+            data_apps_repo().create_draft(parent_app_id=binned, slug="binned--zs", branch="zs", owner_user_id="admin1")
             c, admin, analyst = (
                 seeded_app_both["client"],
                 _admin_headers(seeded_app_both),
@@ -329,6 +384,13 @@ class TestDataAppTrashSmoke:
             trashed = c.post("/api/data-apps/binned/trash", headers=admin)
             assert trashed.status_code == 200, trashed.text
             assert trashed.json()["trashed_at"] is not None
+            from app.api.data_apps import release_op_lease, try_acquire_op_lease
+
+            assert data_apps_repo().get_by_slug("binned--zs") is None
+            for leased in ("binned--zs", "binned"):
+                acquired, lease_holder = try_acquire_op_lease(leased)
+                assert acquired, leased
+                release_op_lease(leased, lease_holder)
             assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
             assert "binned" not in [a["slug"] for a in c.get("/api/data-apps", headers=admin).json()]
             in_trash = c.get("/api/data-apps", params={"trashed": "true"}, headers=admin).json()
@@ -742,6 +804,11 @@ class TestPeopleAndCapabilitiesSmoke:
             "people": c.get("/api/directory/people", params={"q": "analyst"}, headers=analyst),
             "units": c.get("/api/directory/units", headers=analyst),
             "lines": c.get("/api/directory/reporting-lines", headers=analyst),
+            "groups": c.get("/api/directory/groups", headers=analyst),
+            "group": c.get("/api/directory/groups/nope", headers=analyst),
+            "route": c.get("/api/directory/route", params={"topic": "analyst"}, headers=analyst),
+            "resolve": c.get("/api/directory/resolve", params={"address": "manager:analyst@test.com"}, headers=analyst),
+            "changes": c.get("/api/directory/changes", headers=analyst),
             "job": c.get("/api/directory/me/job-description", headers=analyst),
             "help": c.get("/api/v1/help-records", headers=analyst),
             "find": c.get("/api/directory/capabilities", params={"q": "refund"}, headers=analyst),
@@ -749,13 +816,87 @@ class TestPeopleAndCapabilitiesSmoke:
             "evidence": c.get("/api/v1/capability-evidence/unknown", headers=analyst),
             "corrections": c.get("/api/admin/directory/corrections", headers=admin),
             "orphans": c.get("/api/admin/directory/orphans", headers=admin),
+            "differences": c.get("/api/admin/directory/differences", headers=admin),
+            "unmatched": c.get("/api/admin/directory/unmatched", headers=admin),
+            "departed": c.get("/api/admin/directory/departed", headers=admin),
+            "main_source": c.get("/api/admin/directory/main-source", headers=admin),
+            "main_preview": c.post("/api/admin/directory/main-source/preview", json={"source": None}, headers=admin),
+            "only": c.get("/api/admin/directory/only-in-provider", headers=admin),
+            "notices": c.get("/api/admin/directory/provider-notices", headers=admin),
+            "alias": c.post(
+                "/api/admin/directory/people/analyst@test.com/aliases",
+                json={"email": "ana.old@test.com"},
+                headers=admin,
+            ),
+            "unalias": c.delete("/api/admin/directory/people/analyst@test.com/aliases/ana.old@test.com", headers=admin),
+            "link": c.post("/api/admin/directory/people/analyst@test.com/link", json={}, headers=admin),
+            "unlink": c.delete("/api/admin/directory/people/analyst@test.com/link", headers=admin),
+            "photo": c.get("/api/directory/people/analyst@test.com/photo", headers=analyst),
+            "edit": c.patch("/api/admin/directory/people/analyst@test.com", json={"title": "Lead"}, headers=admin),
+            "release": c.delete("/api/admin/directory/people/analyst@test.com/edits/title", headers=admin),
+            "rank": c.patch("/api/admin/directory/sources/hr", json={"rank": 1}, headers=admin),
+            "plan": c.post(
+                "/api/admin/directory/sources/hr/imports",
+                json={"rows": [{"email": "analyst@test.com", "unit": "Data"}]},
+                headers=admin,
+            ),
+            "history": c.get("/api/admin/directory/sources/hr/imports", headers=admin),
+            "absences": c.put(
+                "/api/admin/directory/sources/hr/absences",
+                json={"rows": [{"email": "analyst@test.com", "start_date": "2026-01-05", "end_date": "2026-01-09"}]},
+                headers=admin,
+            ),
         }
         if seeded_app_both["backend"] == "duckdb":
             for r in reads.values():
                 assert r.status_code == 501, r.text
             return
-        for name in ("people", "units", "lines", "job", "help", "find", "mine", "corrections", "orphans"):
+        for name in (
+            "people",
+            "units",
+            "lines",
+            "groups",
+            "route",
+            "changes",
+            "job",
+            "help",
+            "find",
+            "mine",
+            "corrections",
+            "orphans",
+            "differences",
+            "unmatched",
+            "departed",
+            "main_source",
+            "main_preview",
+            "only",
+            "notices",
+            "absences",
+        ):
             assert reads[name].status_code == 200, (name, reads[name].text)
+        assert reads["resolve"].status_code in (200, 404), reads["resolve"].text
+        assert reads["group"].status_code == 404
+        assert reads["group"].json()["detail"]["error"] == "people_group_not_found"
+        assert reads["alias"].status_code == 200 and reads["unalias"].status_code == 200
+        assert reads["link"].status_code == 422 and reads["unlink"].status_code in (200, 404)
+        assert reads["photo"].status_code == 404
+        assert reads["edit"].status_code == 200, reads["edit"].text
+        assert reads["edit"].json()["record"]["title"] == "Lead"
+        assert reads["release"].status_code == 200, reads["release"].text
+        assert reads["release"].json()["edits"] == []
+        assert (reads["rank"].status_code, reads["rank"].json()["detail"]["error"]) == (
+            404,
+            "directory_source_not_found",
+        )
+        assert (reads["plan"].status_code, reads["history"].status_code) == (201, 200)
+        plan_id = reads["plan"].json()["plan_id"]
+        imports = f"/api/admin/directory/sources/hr/imports/{plan_id}"
+        assert c.get(imports, headers=admin).status_code == 200
+        assert c.post(f"{imports}/apply", json={}, headers=admin).status_code == 200
+        reverted = c.post(f"{imports}/revert", headers=admin)
+        assert reverted.status_code == 201, reverted.text
+        removed = c.delete("/api/admin/directory/sources/hr", headers=admin)
+        assert (removed.status_code, removed.json()["removed_count"]) == (200, 1)
         assert isinstance(reads["people"].json()["data"], list)
         assert isinstance(reads["units"].json()["units"], list)
         assert isinstance(reads["lines"].json()["nodes"], list)
@@ -1555,6 +1696,33 @@ class TestArtifactsHandoverSmoke:
         assert c.post(f"{self._BASE}/reassign", json=body, headers=h).status_code == 403
 
 
+class TestArtifactsOverviewSmoke:
+    _BASE = "/api/admin/artifacts"
+
+    @pytest.fixture(autouse=True)
+    def _artifacts_on(self, monkeypatch):
+        monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+
+    def test_overview_and_interventions_answer_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        pg = seeded_app_both["backend"] != "duckdb"
+        overview = c.get(f"{self._BASE}/overview", params={"section": "services"}, headers=h)
+        retried = c.post(f"{self._BASE}/previews/retry-failed", json={"reason": "smoke"}, headers=h)
+        if pg:
+            assert (overview.status_code, retried.status_code) == (200, 200)
+            assert overview.json()["section"] == "services"
+            assert set(retried.json()) == {"requeued", "remaining", "cap"}
+        else:
+            assert {overview.status_code, retried.status_code} == {501}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get(f"{self._BASE}/overview", headers=h).status_code == 403
+        assert c.post(f"{self._BASE}/previews/retry-failed", json={"reason": "x"}, headers=h).status_code == 403
+        assert c.post(f"{self._BASE}/missing/public-link/off", json={"reason": "x"}, headers=h).status_code == 403
+
+
 class TestArtifactAccessRequestsSmoke:
     _BASE = "/api/artifacts/access-requests"
 
@@ -2174,25 +2342,14 @@ class TestServiceAccountsSmoke:
         assert client.put("/api/access-policies/t", json=policy, headers=headers).status_code == 403
 
 
-def _issue_connectors_on(tmp_path, monkeypatch, on: bool = True) -> None:
-    import yaml
-
-    from app import instance_config
-
-    (tmp_path / "state").mkdir(exist_ok=True)
-    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"features": {"issue_connectors": on}}))
-    monkeypatch.setattr(instance_config, "_instance_config", None)
-
-
 def _bearer(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
 class TestIssueConnectorsSmoke:
-    def test_admin_routes(self, seeded_app_both, tmp_path, monkeypatch):
+    def test_admin_routes(self, seeded_app_both):
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        _issue_connectors_on(tmp_path, monkeypatch)
         if s["backend"] != "pg":
             r = client.get("/api/admin/issue-connectors", headers=headers)
             assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
@@ -2210,12 +2367,11 @@ class TestIssueConnectorsSmoke:
         assert resynced.status_code == 200 and resynced.json()["cursor_epoch"] == 2, resynced.text
         assert client.get("/api/admin/issue-connectors/icn_missing", headers=headers).status_code == 404
 
-    def test_a_connector_token_reaches_only_the_connector_api(self, seeded_app_both, tmp_path, monkeypatch):
+    def test_a_connector_token_reaches_only_the_connector_api(self, seeded_app_both):
         s = seeded_app_both
         if s["backend"] != "pg":
             pytest.skip("Issue Connectors need Postgres app-state; test_admin_routes covers the DuckDB 501")
         client, admin = s["client"], _admin_headers(s)
-        _issue_connectors_on(tmp_path, monkeypatch)
         body = {"name": "Help desk", "match_email_domains": ["Example.com", "firma.xn--p1ai"]}
         created = client.post("/api/admin/issue-connectors", json=body, headers=admin)
         assert created.status_code == 201, created.text
@@ -2238,7 +2394,7 @@ class TestIssueConnectorsSmoke:
         assert refused.status_code == 403 and refused.json()["detail"]["error"] == "actor_cannot_resolve", refused.text
         answer = {"thread_ref": "T1", "verdict": "escalate"}
         unheld = client.post("/api/issue-connector/v1/answer", json=answer, headers=token)
-        assert unheld.status_code == 404 and unheld.json()["detail"]["error"] == "not_found", unheld.text
+        assert unheld.status_code == 409 and unheld.json()["detail"]["error"] == "not_held", unheld.text
         feed = client.get("/api/issue-connector/v1/feed", params={"from": "now"}, headers=token)
         assert feed.status_code == 200 and feed.json()["events"] == [], feed.text
         acks = {"acks": [{"event_id": "ice_missing", "message_id": "M3"}]}
@@ -2262,14 +2418,13 @@ class TestIssueConnectorsSmoke:
         disabled = client.get("/api/issue-connector/v1/me", headers=fresh)
         assert disabled.status_code == 403 and disabled.json()["detail"]["error"] == "connector_disabled"
 
-    def test_only_a_registered_connector_token_is_a_connector(self, seeded_app_both, tmp_path, monkeypatch):
+    def test_only_a_registered_connector_token_is_a_connector(self, seeded_app_both):
         from app.api.tokens import CreateTokenRequest, mint_pat
 
         s = seeded_app_both
         if s["backend"] != "pg":
             pytest.skip("Issue Connectors need Postgres app-state; test_admin_routes covers the DuckDB 501")
         client, admin = s["client"], _admin_headers(s)
-        _issue_connectors_on(tmp_path, monkeypatch)
         account = client.post("/api/admin/service-accounts", json={"name": "Bot", "slug": "plain-bot"}, headers=admin)
         assert account.status_code == 201, account.text
         scoped = mint_pat(
@@ -2287,28 +2442,6 @@ class TestIssueConnectorsSmoke:
             headers=admin,
         )
         assert by_hand.status_code in (409, 422), by_hand.text
-
-    def test_switch_off_hides_every_route(self, seeded_app_both, tmp_path, monkeypatch):
-        s = seeded_app_both
-        client, admin = s["client"], _admin_headers(s)
-        _issue_connectors_on(tmp_path, monkeypatch, on=False)
-        for method, path in (
-            ("GET", "/api/admin/issue-connectors"),
-            ("POST", "/api/admin/issue-connectors"),
-            ("PATCH", "/api/admin/issue-connectors/icn_x"),
-            ("POST", "/api/admin/issue-connectors/icn_x/token"),
-            ("POST", "/api/admin/issue-connectors/icn_x/resync"),
-            ("GET", "/api/issue-connector/v1/me"),
-            ("POST", "/api/issue-connector/v1/reports"),
-            ("POST", "/api/issue-connector/v1/comments"),
-            ("POST", "/api/issue-connector/v1/resolve"),
-            ("POST", "/api/issue-connector/v1/answer"),
-            ("GET", "/api/issue-connector/v1/feed"),
-            ("POST", "/api/issue-connector/v1/acks"),
-            ("GET", "/api/issue-connector/v1/links"),
-        ):
-            r = client.request(method, path, json={"name": "x"} if method != "GET" else None, headers=admin)
-            assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", (method, path, r.text)
 
 
 # ---------------------------------------------------------------------------
@@ -4646,7 +4779,6 @@ class TestIssueReportsSmoke:
             "categorizes",
             "mirror_gap",
             "responder_queue",
-            "shared_with_me",
         }
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
@@ -4673,12 +4805,8 @@ class TestIssueReportsSmoke:
         reply = s["client"].post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=_admin_headers(s))
         assert reply.status_code == 201 and reply.json()["author_kind"] == "admin", reply.text
 
-    def test_participants(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_participants(self, seeded_app_both):
         s = seeded_app_both
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_participants" or real(name))
         h = _analyst_headers(s)
         if s["backend"] != "pg":
             _assert_issue_501(s["client"].get("/api/issues/shared", headers=h))
@@ -4693,13 +4821,8 @@ class TestIssueReportsSmoke:
         gone = s["client"].delete(f"/api/issues/{row['id']}/participants/admin@test.com", headers=h)
         assert gone.status_code == 204, gone.text
 
-    def test_duplicate(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_duplicate(self, seeded_app_both):
         s = seeded_app_both
-        real = switches.switch_value
-        on = {"issue_participants", "issue_duplicates"}
-        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
         body = {"of": "1", "reason": "same", "version": 1}
         r = s["client"].post("/api/issues/iss_x/duplicate", json=body, headers=_admin_headers(s))
         if s["backend"] != "pg":
@@ -4707,12 +4830,8 @@ class TestIssueReportsSmoke:
             return
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
 
-    def test_awaiting_reporter(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_awaiting_reporter(self, seeded_app_both):
         s = seeded_app_both
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_awaiting_reporter" or real(name))
         h = _admin_headers(s)
         assigned = s["client"].post("/api/issues/iss_x/awaiting-reporter", json={"version": 1}, headers=h)
         if s["backend"] != "pg":
@@ -4724,19 +4843,13 @@ class TestIssueReportsSmoke:
         marked = s["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=h)
         assert marked.status_code == 200 and marked.json()["status"] == "awaiting_customer", marked.text
 
-    def test_escalate(self, seeded_app_both, monkeypatch):
-        from app import switches
-
+    def test_escalate(self, seeded_app_both):
         s = seeded_app_both
         h = _analyst_headers(s)
-        off = s["client"].post("/api/issues/iss_x/escalate", headers=h)
-        if s["backend"] != "pg":
-            _assert_issue_501(off)
-            return
-        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_answer_first" or real(name))
         r = s["client"].post("/api/issues/iss_x/escalate", headers=h)
+        if s["backend"] != "pg":
+            _assert_issue_501(r)
+            return
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
         row = self._file(s).json()
         unheld = s["client"].post(f"/api/issues/{row['id']}/escalate", headers=h)
@@ -4988,14 +5101,22 @@ class TestAgentSessionAnswerRoutesSmoke:
 
         class _OneCardManager:
             async def deliver_approval_decision(
-                self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
+                self,
+                chat_id,
+                request_id,
+                decision,
+                *,
+                sender_email=None,
+                by_person=False,
+                by_agent=False,
+                idempotency_key=None,
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None
+                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6778,7 +6899,9 @@ class TestNotificationInboxSmoke:
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
-        assert count.json() == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+        counts = count.json()
+        assert isinstance(counts.pop("needs_you_new_as_of"), int)
+        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert read_one.status_code == 404

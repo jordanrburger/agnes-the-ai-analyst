@@ -101,6 +101,21 @@ function facts(row: CorrectionOut): Fact[] {
       ),
     },
   ]
+  if (row.confirmed_by)
+    list.push({
+      label: 'Confirmed by',
+      value: (
+        <>
+          <Person person={row.confirmed_by} />
+          {row.confirmed_at && (
+            <>
+              {' · '}
+              <Timestamp value={row.confirmed_at} />
+            </>
+          )}
+        </>
+      ),
+    })
   if (row.note) list.push({ label: 'Note', value: row.note })
   return list
 }

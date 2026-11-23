@@ -127,3 +127,35 @@ def test_monitoring_cadence_uses_real_schedule_slots_and_time_zone():
     assert next_monitoring_due({"schedule": "every 2h"}, after) == after + timedelta(hours=2)
     with pytest.raises(MonitoringRefused):
         next_monitoring_due({"schedule": "invalid"}, after)
+
+
+def test_stored_assessments_with_fields_from_a_newer_build_still_read_but_model_output_stays_strict():
+    from pydantic import ValidationError
+
+    from app.api.monitoring_models import MonitoringResultOut
+
+    row = {
+        "indicator_id": "margin",
+        "status": "attention",
+        "headline": "Margin fell",
+        "explanation": "Costs rose.",
+        "evidence": ["source"],
+        "field_from_newer_build": "Ask finance",
+    }
+    stored = {
+        "summary": "Margin fell",
+        "observations": [],
+        "assessments": [row],
+        "evidence": [],
+        "evaluated_at": datetime.now(UTC).isoformat(),
+        "agent_id": "monitor",
+    }
+    read = MonitoringResultOut.model_validate(stored)
+    assert read.assessments[0].headline == "Margin fell"
+    assert "field_from_newer_build" not in read.model_dump()["assessments"][0]
+    with pytest.raises(ValidationError):
+        validated_assessment(
+            json.dumps({"summary": "Margin fell", "assessments": [row]}),
+            [{"indicator_id": "margin", "status": "ready"}],
+            [{"id": "source"}],
+        )

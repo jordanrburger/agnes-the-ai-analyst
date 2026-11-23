@@ -1,33 +1,90 @@
-import { Button } from '@keboola/design'
-import { ChevronDown, ChevronRight, X } from '@keboola/design/icons'
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { Button, Checkbox, Label, RadioGroup, ToggleGroup } from '@keboola/design'
+import { ChevronDown, ChevronRight, Minus, Plus, X } from '@keboola/design/icons'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { sessionFetch } from '../api/sessionExpiry'
 import { BranchItem, BranchList } from './BranchList'
+import { DialogShell } from './DialogShell'
 import { IconButton } from './IconButton'
+import { identityFor } from './identityColors'
 import { ListRow } from './ListRow'
+import { formatNumber } from './numberFormat'
+import { OrgChartMark } from './orgChartMark'
+import { pluralize } from './pluralize'
 import { StateView } from './StateView'
 import {
-  CARD_H,
-  CARD_W,
+  TOO_LARGE_FOR_PNG,
+  cropLayout,
+  exportChoiceProblem,
+  exportExtent,
+  exportSelection,
+  exportSize,
+  initialsOf,
+  layoutToSvg,
+  type ExportCard,
+  type ExportChoice,
+  type ExportFrame,
+  type ExportKey,
+  type ExportPalette,
+} from './orgChartExport'
+import {
   FRAME_HEAD_LINES,
+  METRICS,
   TOP_MORE_ID,
-  anchoredScroll,
   initialScroll,
   layoutOrgChart,
+  linkPath,
   moreId,
   pathExtent,
   pickAnchor,
+  spatialTarget,
   stubCount,
   stubId,
   stubReach,
   type ChartBox,
   type ChartFrame,
+  type NavDirection,
+  type OrgChartDensity,
   type OrgChartLayout,
   type OrgChartNode,
   type OrgChartTree,
+  type OrgChartDot,
 } from './orgChartLayout'
+import {
+  anchoredView,
+  clampView,
+  fitReadable,
+  fitView,
+  flyView,
+  minimapPoint,
+  minimapScale,
+  percent,
+  revealView,
+  viewFromScroll,
+  visibleRect,
+  zoomAt,
+  zoomStep,
+  type ChartView,
+} from './orgChartView'
+import { useChartGestures } from './useChartGestures'
 import './OrgChart.css'
 
-export type { OrgChartGroup, OrgChartKind, OrgChartNode, OrgChartTree } from './orgChartLayout'
+export type {
+  OrgChartDot,
+  OrgChartGroup,
+  OrgChartKind,
+  OrgChartNode,
+  OrgChartTree,
+} from './orgChartLayout'
 
 export interface OrgChartTop {
   moreLabel: string
@@ -35,6 +92,18 @@ export interface OrgChartTop {
   busy: boolean
   error?: string
   onMore: () => void
+}
+
+export interface OrgChartKeyRow {
+  label: string
+  main: string
+  mainDark: string
+  detail?: string
+}
+
+export interface OrgChartKey {
+  title: string
+  rows: readonly OrgChartKeyRow[]
 }
 
 export interface OrgChartProps {
@@ -50,14 +119,50 @@ export interface OrgChartProps {
   active?: string
   start?: string
   resetKey: string
-  stubs?: ReadonlyMap<string, string>
+  stubs?: ReadonlyMap<string, readonly string[]>
   onStub?: (id: string) => void
   top?: OrgChartTop
+  mine?: OrgChartMine
+  exportName?: string
+  summary?: ReactNode
+  selected?: string
+  exportAgentsLabel?: string
+  exportKey?: OrgChartKey
+  lensOn?: boolean
+  fit?: boolean
+}
+
+export interface OrgChartMine {
+  id: string
+  label: string
+  onFar?: () => void
 }
 
 interface Parts {
   props: OrgChartProps
   layout: OrgChartLayout
+  colour: boolean
+}
+
+const DIRECTIONS: Record<string, NavDirection> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+}
+
+function unitInk(unit: string, dark: boolean): string {
+  const color = identityFor(unit)
+  return dark ? color.mainDark : color.main
+}
+
+function unitVars(unit: string): CSSProperties {
+  const color = identityFor(unit)
+  return { '--oc-main': color.main, '--oc-main-dark': color.mainDark } as CSSProperties
+}
+
+function dotVars(dot: OrgChartDot): CSSProperties {
+  return { '--oc-main': dot.main, '--oc-main-dark': dot.mainDark } as CSSProperties
 }
 
 const boxStyle = (box: ChartBox): CSSProperties => ({
@@ -67,17 +172,65 @@ const boxStyle = (box: ChartBox): CSSProperties => ({
   height: box.h,
 })
 
-function Card({ node }: { node: OrgChartNode }) {
+function dotCells(dots: readonly OrgChartDot[]): readonly (OrgChartDot | undefined)[] {
+  if (!dots.some((dot) => dot.slot !== undefined)) return dots
+  return Array.from({ length: Math.max(...dots.map((dot) => dot.slot ?? 0)) + 1 }, (_, slot) =>
+    dots.find((dot) => dot.slot === slot),
+  )
+}
+
+export function OrgChartDots({
+  dots,
+  more,
+  label,
+}: {
+  dots: readonly OrgChartDot[]
+  more?: number
+  label?: string
+}) {
+  const cells = dotCells(dots)
+  return (
+    <span className="org-chart__dots">
+      {cells.map((dot, index) =>
+        dot ? (
+          <span
+            key={dot.id}
+            className="org-chart__dot"
+            aria-hidden
+            title={dot.label}
+            style={dotVars(dot)}
+          />
+        ) : (
+          <span key={`empty-${index}`} className="org-chart__dot" data-empty="" aria-hidden />
+        ),
+      )}
+      {more !== undefined && more > 0 && (
+        <span className="org-chart__dots-more" aria-hidden={label ? true : undefined}>
+          {`+${formatNumber(more)}`}
+        </span>
+      )}
+      {label && <span className="tw:sr-only">{label}</span>}
+    </span>
+  )
+}
+
+function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity }) {
   const shared = {
     card: true as const,
     size: 'large' as const,
-    clamp: 1,
+    clamp: density === 'compact' ? 1 : 2,
     'data-chart-id': node.id,
-    mark: node.avatar,
+    mark: <OrgChartMark avatar={node.avatar} photoUrl={node.photoUrl} />,
     title: (
       <span className="org-chart__title">
         <span className="org-chart__name">{node.title}</span>
         {node.badges}
+        {node.dots && node.dots.length > 0 && (
+          <>
+            {' '}
+            <OrgChartDots dots={node.dots} more={node.dotsMore} label={node.dotsLabel} />
+          </>
+        )}
       </span>
     ),
     sub: node.subtitle,
@@ -183,6 +336,7 @@ function MoreItem({
   posInSet,
   title,
   onClick,
+  muted,
 }: {
   itemKey: string
   box: ChartBox | undefined
@@ -191,10 +345,16 @@ function MoreItem({
   posInSet: number
   title: string
   onClick: () => void
+  muted?: boolean
 }) {
   return (
     <BranchItem tree={{ key: itemKey, level, setSize, posInSet }}>
-      <div className="org-chart__node" data-more="" style={box ? boxStyle(box) : undefined}>
+      <div
+        className="org-chart__node"
+        data-more=""
+        data-muted={muted || undefined}
+        style={box ? boxStyle(box) : undefined}
+      >
         <ListRow muted title={title} onClick={onClick} />
       </div>
     </BranchItem>
@@ -263,9 +423,13 @@ function Branch({
   const kept = props.stubs?.get(id)
   const stubbed = open && kept !== undefined
   const loaded = props.tree.children.get(id) ?? []
-  const shown = stubbed ? (props.tree.nodes.has(kept) ? [kept] : []) : loaded
+  const shown = stubbed ? kept.filter((child) => props.tree.nodes.has(child)) : loaded
   const missing = stubbed ? 0 : node.missing
   const extra = stubbed || missing > 0 ? 1 : 0
+  const foldedMatches = shown.reduce((left, child) => {
+    const shownNode = props.tree.nodes.get(child)
+    return left - (shownNode && !shownNode.muted ? 1 : 0) - (shownNode?.matchesBelow ?? 0)
+  }, node.matchesBelow ?? 0)
   return (
     <BranchItem
       current={props.path.has(id)}
@@ -279,12 +443,16 @@ function Branch({
     >
       <div
         className="org-chart__node"
-        style={boxStyle(box)}
+        style={node.unit ? { ...boxStyle(box), ...unitVars(node.unit) } : boxStyle(box)}
         data-kind={node.kind ?? 'card'}
+        data-unit={(parts.colour && node.unit) || undefined}
         data-lead={id === props.start || undefined}
         data-you={node.current || undefined}
+        data-muted={(node.muted && id !== props.selected) || undefined}
+        data-heat={node.heat}
+        data-selected={id === props.selected || undefined}
       >
-        <Card node={node} />
+        <Card node={node} density="detailed" />
         {node.childCount > 0 && <Toggle node={node} open={open} props={props} />}
       </div>
       {open && (
@@ -306,8 +474,9 @@ function Branch({
               level={level + 1}
               setSize={shown.length + 1}
               posInSet={shown.length + 1}
-              title={node.stubLabel ?? `+ ${stubCount(node)} more here`}
+              title={stubText(node, kept?.length ?? 0)}
               onClick={() => props.onStub?.(id)}
+              muted={Boolean(props.lensOn) && foldedMatches <= 0}
             />
           )}
           {missing > 0 && <Rest node={node} shown={shown.length} level={level + 1} parts={parts} />}
@@ -340,19 +509,167 @@ function Frame({ frame, node }: { frame: ChartFrame; node: OrgChartNode | undefi
   )
 }
 
+function itemFor(root: ParentNode | null, key: string): HTMLElement | null {
+  const wrap = root?.querySelector<HTMLElement>(`[data-tree-key="${CSS.escape(key)}"]`)
+  if (!wrap) return null
+  return wrap.getAttribute('role') === 'treeitem'
+    ? wrap
+    : wrap.querySelector<HTMLElement>('[role="treeitem"]')
+}
+
+function reducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+  )
+}
+
+function focusVisible(element: Element): boolean {
+  try {
+    return element.matches(':focus-visible')
+  } catch {
+    return true
+  }
+}
+
+function paletteOf(element: Element): ExportPalette {
+  const style = getComputedStyle(element)
+  const read = (name: string, fallback = 'currentColor') =>
+    style.getPropertyValue(name).trim() || fallback
+  return {
+    background: read('--ds-surface-sunken', 'none'),
+    surface: read('--ds-surface'),
+    accentSoft: read('--ds-kind-agent-soft'),
+    selected: read('--ds-state-selected-bg'),
+    border: read('--ds-border'),
+    borderStrong: read('--ds-border-strong'),
+    accent: read('--ds-accent'),
+    text: read('--ds-text-primary'),
+    muted: read('--ds-text-muted'),
+    warning: read('--ds-warn-ink'),
+    font: style.fontFamily || 'sans-serif',
+  }
+}
+
+function download(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+async function svgToPng(svg: string, size: ReturnType<typeof exportSize>): Promise<Blob> {
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
+  try {
+    const image = new Image()
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve()
+      image.onerror = () => reject(new Error('The chart could not be drawn.'))
+      image.src = url
+    })
+    const canvas = document.createElement('canvas')
+    canvas.width = size.pixelWidth
+    canvas.height = size.pixelHeight
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('The chart could not be drawn.')
+    context.scale(size.scale, size.scale)
+    context.drawImage(image, 0, 0, size.width, size.height)
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error('The chart is too large to export.'))),
+        'image/png',
+      ),
+    )
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+const EXPORT_SCOPES: { value: ExportChoice['scope']; label: string }[] = [
+  { value: 'all', label: 'The whole chart as it is open' },
+  { value: 'view', label: 'Only what is on screen' },
+  { value: 'branch', label: 'The branch from the selected card down' },
+]
+
+const DEFAULT_EXPORT: ExportChoice = {
+  format: 'png',
+  scope: 'all',
+  agents: true,
+  photos: true,
+  onlyHighlighted: false,
+  transparent: false,
+}
+
+async function photoData(url: string): Promise<string | undefined> {
+  try {
+    const response = await sessionFetch(url, { credentials: 'same-origin' })
+    if (!response.ok) return undefined
+    const blob = await response.blob()
+    return await new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined)
+      reader.onerror = () => resolve(undefined)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return undefined
+  }
+}
+
+const PHOTO_POOL = 6
+
+function stubText(node: OrgChartNode, kept: number): string {
+  return `+ ${formatNumber(stubCount(node, kept))} more here`
+}
+
+async function photosFor(urls: readonly string[]): Promise<Map<string, string | undefined>> {
+  const queue = [...new Set(urls)]
+  const found = new Map<string, string | undefined>()
+  const worker = async () => {
+    for (let url = queue.shift(); url !== undefined; url = queue.shift())
+      found.set(url, await photoData(url))
+  }
+  await Promise.all(Array.from({ length: Math.min(PHOTO_POOL, queue.length) }, worker))
+  return found
+}
+
 export function OrgChart(props: OrgChartProps) {
   const { tree, active, resetKey, top } = props
-  const layout = layoutOrgChart({
-    tree,
-    isOpen: props.isOpen,
-    hasMoreAtTop: top !== undefined,
-    stubs: props.stubs,
-  })
-  const parts: Parts = { props, layout }
+  const density: OrgChartDensity = 'detailed'
+  const colour = true
+  const [exporting, setExporting] = useState<string | undefined>(undefined)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [choice, setChoice] = useState<ExportChoice>(DEFAULT_EXPORT)
+  const [exportError, setExportError] = useState<string | undefined>(undefined)
+  const hasMoreAtTop = top !== undefined
+  const layout = useMemo(
+    () =>
+      layoutOrgChart({
+        tree,
+        isOpen: props.isOpen,
+        hasMoreAtTop,
+        stubs: props.stubs,
+        density,
+      }),
+    [tree, props.isOpen, hasMoreAtTop, props.stubs, density],
+  )
+  const zoomLabel = useRef<HTMLSpanElement>(null)
+  const parts: Parts = { props, layout, colour }
   const size = tree.roots.length + (top ? 1 : 0)
-  const scroller = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const viewport = useRef<HTMLDivElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const viewport_rect = useRef<SVGRectElement>(null)
+  const view = useRef<ChartView>({ k: 1, x: 0, y: 0 })
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
   const centred = useRef<string | undefined>(undefined)
-  const last = useRef<{ layout: OrgChartLayout; left: number; top: number } | undefined>(undefined)
+  const last = useRef<{ layout: OrgChartLayout; view: ChartView } | undefined>(undefined)
+  const pending = useRef<string | undefined>(undefined)
   const goal = props.start && layout.byId.has(props.start) ? props.start : active
   const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
@@ -363,66 +680,402 @@ export function OrgChart(props: OrgChartProps) {
   const reachMax = stubReach(layout, props.path)
   const targetX = target?.x
   const targetY = target?.y
+  const targetW = target?.w ?? 0
+  const targetH = target?.h ?? 0
+
+  const bounds = useCallback(() => {
+    const box = viewport.current
+    return { width: box?.clientWidth ?? 0, height: box?.clientHeight ?? 0 }
+  }, [])
+  const paintMini = useCallback(
+    (next: ChartView) => {
+      const rect = viewport_rect.current
+      const box = bounds()
+      if (!rect || box.width === 0) return
+      const seen = visibleRect(next, box)
+      rect.setAttribute('x', String(seen.x))
+      rect.setAttribute('y', String(seen.y))
+      rect.setAttribute('width', String(seen.w))
+      rect.setAttribute('height', String(seen.h))
+    },
+    [bounds],
+  )
+  const commit = useCallback(
+    (next: ChartView, animate = false) => {
+      const el = stage.current
+      const box = bounds()
+      if (!el || box.width === 0) return
+      const inside = clampView(
+        next,
+        { width: layoutRef.current.width, height: layoutRef.current.height },
+        box,
+      )
+      view.current = inside
+      el.style.transition =
+        animate && !reducedMotion() ? 'transform 340ms cubic-bezier(0.2, 0.7, 0.2, 1)' : 'none'
+      el.style.transform = `translate(${inside.x}px, ${inside.y}px) scale(${inside.k})`
+      if (zoomLabel.current) zoomLabel.current.textContent = `${percent(inside)}%`
+      paintMini(inside)
+    },
+    [bounds, paintMini],
+  )
+  const getView = useCallback(() => view.current, [])
+  useChartGestures({ viewport, view: getView, commit })
+
+  const fly = (id: string, animate = true) => {
+    const box = layout.byId.get(id)
+    if (!box) return false
+    commit(flyView(box, bounds(), Math.max(view.current.k, 0.8)), animate)
+    return true
+  }
+
   useEffect(() => {
-    const box = scroller.current
+    const box = viewport.current
     if (
       !box ||
       box.clientWidth === 0 ||
+      props.fit ||
       targetX === undefined ||
       targetY === undefined ||
       centred.current === resetKey
     )
       return
+    const first = centred.current === undefined
     centred.current = resetKey
-    box.scrollTo(
-      initialScroll(
-        {
-          target: { x: targetX, y: targetY, w: CARD_W, h: CARD_H },
-          parent:
-            parentX !== undefined && parentY !== undefined
-              ? { x: parentX, y: parentY, w: CARD_W, h: CARD_H }
-              : undefined,
-          pathMin,
-          pathMax,
-          reachMax,
-          centre,
-        },
-        { width: box.clientWidth, height: box.clientHeight },
-      ),
+    const plan = initialScroll(
+      {
+        target: { x: targetX, y: targetY, w: targetW, h: targetH },
+        parent:
+          parentX !== undefined && parentY !== undefined
+            ? { x: parentX, y: parentY, w: targetW, h: targetH }
+            : undefined,
+        pathMin,
+        pathMax,
+        reachMax,
+        centre,
+      },
+      { width: box.clientWidth, height: box.clientHeight },
     )
-  }, [resetKey, targetX, targetY, parentX, parentY, pathMin, pathMax, reachMax, centre])
+    commit(viewFromScroll(plan), !first)
+  }, [
+    props.fit,
+    resetKey,
+    targetX,
+    targetY,
+    targetW,
+    targetH,
+    parentX,
+    parentY,
+    pathMin,
+    pathMax,
+    reachMax,
+    centre,
+    commit,
+  ])
+
+  useEffect(() => {
+    const box = viewport.current
+    if (!props.fit || !box || box.clientWidth === 0 || centred.current === resetKey) return
+    const first = centred.current === undefined
+    centred.current = resetKey
+    commit(fitReadable({ width: layout.width, height: layout.height }, bounds()), !first)
+  }, [props.fit, resetKey, layout, bounds, commit])
+
   useLayoutEffect(() => {
-    const box = scroller.current
+    const box = viewport.current
     const before = last.current
-    last.current = { layout, left: box?.scrollLeft ?? 0, top: box?.scrollTop ?? 0 }
+    last.current = { layout, view: view.current }
     if (!box || !before || before.layout === layout || centred.current !== resetKey) return
     if (box.clientWidth === 0) return
-    const view = { width: box.clientWidth, height: box.clientHeight }
+    const current = view.current
+    const seen = bounds()
     const focused = document.activeElement?.closest<HTMLElement>('[data-chart-id]')
-    const id = pickAnchor(before.layout, before, view, focused?.dataset.chartId)
+    const id = pickAnchor(
+      before.layout,
+      { left: -current.x / current.k, top: -current.y / current.k },
+      { width: seen.width / current.k, height: seen.height / current.k },
+      focused?.dataset.chartId,
+    )
     const from = id ? before.layout.byId.get(id) : undefined
     const to = id ? layout.byId.get(id) : undefined
     if (!from || !to || (from.x === to.x && from.y === to.y)) return
-    last.current = { layout, ...anchoredScroll(from, to, before) }
-    box.scrollTo(last.current)
+    commit(anchoredView(from, to, current))
+    last.current = { layout, view: view.current }
   })
+
+  useEffect(() => {
+    const key = pending.current
+    if (!key || !props.isOpen(key)) return
+    const next = spatialTarget(layout, tree, key, 'down')
+    if (!next) return
+    pending.current = undefined
+    itemFor(root.current, next)?.focus()
+  })
+
+  useEffect(() => {
+    paintMini(view.current)
+  }, [layout, paintMini])
+
+  const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    const direction = DIRECTIONS[event.key]
+    if (!direction || event.altKey || event.ctrlKey || event.metaKey) return
+    const target = event.target as Element
+    const wrap = target.closest<HTMLElement>('[data-tree-key]')
+    const key = wrap?.dataset.treeKey
+    if (!key || !target.closest('[role="tree"]') || !layout.byId.has(key)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const node = tree.nodes.get(key)
+    const open = node !== undefined && node.childCount > 0 && props.isOpen(key)
+    if (event.shiftKey) {
+      if (direction === 'up' && open) props.onToggle(key, false)
+      return
+    }
+    if (direction === 'down' && node && node.childCount > 0 && !open) {
+      pending.current = key
+      props.onToggle(key, true)
+      return
+    }
+    const next = spatialTarget(layout, tree, key, direction)
+    if (next) itemFor(root.current, next)?.focus()
+  }
+
+  const onFocusCapture = (event: React.FocusEvent<HTMLDivElement>) => {
+    const box = viewport.current
+    if (!box || box.clientWidth === 0) return
+    box.scrollLeft = 0
+    box.scrollTop = 0
+    const key = (event.target as Element).closest<HTMLElement>('[data-tree-key]')?.dataset.treeKey
+    if (pending.current && key !== pending.current) pending.current = undefined
+    const at = key ? layout.byId.get(key) : undefined
+    if (!at) return
+    if (!focusVisible(event.target as Element)) return
+    const next = revealView(view.current, at, bounds())
+    if (next !== view.current) commit(next, true)
+  }
+
+  const lensOn = props.lensOn ?? [...tree.nodes.values()].some((node) => node.muted)
+  const exportPicked = (picked: ExportChoice) => {
+    const shown = visibleRect(view.current, bounds())
+    const rect = { x: shown.x, y: shown.y, width: shown.w, height: shown.h }
+    const ids = exportSelection(layout, tree.nodes, picked, rect, props.selected)
+    const scoped = picked.scope === 'all' && !picked.onlyHighlighted && picked.agents
+    return scoped ? layout : cropLayout(layout, ids)
+  }
+  const cardsIn = (drawn: OrgChartLayout) => drawn.boxes.filter((box) => box.kind === 'card').length
+  const exportFacts = (picked: ExportChoice) => {
+    const counts = new Map(
+      EXPORT_SCOPES.map((scope) => {
+        const drawn = exportPicked({ ...picked, scope: scope.value })
+        return [scope.value, { drawn, cards: cardsIn(drawn) }] as const
+      }),
+    )
+    const mine = counts.get(picked.scope)
+    return {
+      cards: (scope: ExportChoice['scope']) => counts.get(scope)?.cards ?? 0,
+      problem: exportChoiceProblem(picked, {
+        lensOn,
+        selected: props.selected,
+        size: exportSize(exportExtent(mine?.drawn ?? layout, props.exportKey)),
+        picked: mine?.cards ?? 0,
+      }),
+    }
+  }
+  const facts = exportOpen ? exportFacts(choice) : undefined
+
+  const exportChart = async (picked: ExportChoice) => {
+    const box = viewport.current
+    if (!box) return
+    const format = picked.format
+    setExportError(undefined)
+    setExporting(format)
+    try {
+      const dark = document.documentElement.dataset.theme === 'dark'
+      const drawn = exportPicked(picked)
+      const photos = picked.photos
+        ? await photosFor(
+            drawn.boxes.flatMap((at) => {
+              const url = at.kind === 'card' ? tree.nodes.get(at.id)?.photoUrl : undefined
+              return url ? [url] : []
+            }),
+          )
+        : new Map<string, string | undefined>()
+      const cards = new Map<string, ExportCard>()
+      for (const at of drawn.boxes) {
+        const node = tree.nodes.get(at.id)
+        if (!node || at.kind !== 'card') continue
+        cards.set(at.id, {
+          title: node.title,
+          sub: node.subtitle,
+          note: node.note,
+          noteTone: node.noteTone,
+          initials: initialsOf(node.title),
+          accent: node.kind === 'accent',
+          you: node.current,
+          muted: node.muted && at.id !== props.selected,
+          unit: colour && node.unit ? unitInk(node.unit, dark) : undefined,
+          photo: node.photoUrl ? photos.get(node.photoUrl) : undefined,
+          dots: node.dots?.length
+            ? dotCells(node.dots).map((dot) => (dot ? (dark ? dot.mainDark : dot.main) : null))
+            : undefined,
+          dotsMore: node.dotsMore,
+        })
+      }
+      const key: ExportKey | undefined = props.exportKey && {
+        title: props.exportKey.title,
+        rows: props.exportKey.rows.map((row) => ({
+          label: row.label,
+          colour: dark ? row.mainDark : row.main,
+          detail: row.detail,
+        })),
+      }
+      const frames = new Map<string, ExportFrame>()
+      for (const frame of drawn.frames) {
+        const group = tree.nodes.get(frame.id)?.group
+        if (group) frames.set(frame.id, group)
+      }
+      const more = new Map<string, string>()
+      for (const at of drawn.boxes) {
+        if (at.kind !== 'more') continue
+        const owner = at.id.slice(5)
+        const node = tree.nodes.get(owner)
+        more.set(
+          at.id,
+          at.id === TOP_MORE_ID
+            ? (top?.moreLabel ?? '')
+            : at.id.startsWith('stub:')
+              ? node
+                ? stubText(node, props.stubs?.get(owner)?.length ?? 0)
+                : ''
+              : (node?.moreLabel ?? ''),
+        )
+      }
+      const svg = layoutToSvg({
+        layout: drawn,
+        density,
+        palette: paletteOf(box),
+        cards,
+        frames,
+        more,
+        ink: props.path,
+        title: props.label,
+        transparent: picked.format === 'png' && picked.transparent,
+        key,
+      })
+      const name = props.exportName ?? 'org-chart'
+      if (format === 'svg') download(new Blob([svg], { type: 'image/svg+xml' }), `${name}.svg`)
+      else {
+        const size = exportSize(exportExtent(drawn, key))
+        if (!size.readable) throw new Error(TOO_LARGE_FOR_PNG)
+        download(await svgToPng(svg, size), `${name}.png`)
+      }
+      return true
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'The chart could not be exported.')
+      return false
+    } finally {
+      setExporting(undefined)
+    }
+  }
+
   const topBox = layout.byId.get(TOP_MORE_ID)
+  const mine = props.mine
+  const metrics = METRICS[density]
   return (
-    <div className="org-chart">
-      <div
-        ref={scroller}
-        className="org-chart__scroll"
-        tabIndex={-1}
-        onScroll={(event) => {
-          if (last.current)
-            last.current = {
-              ...last.current,
-              left: event.currentTarget.scrollLeft,
-              top: event.currentTarget.scrollTop,
+    <div className="org-chart" data-density={density} data-colour={colour || undefined} ref={root}>
+      {props.summary && <div className="org-chart__summary">{props.summary}</div>}
+      <div className="org-chart__bar" role="toolbar" aria-label="Chart view">
+        <span className="org-chart__bar-group">
+          <IconButton
+            variant="secondary"
+            size="icon-sm"
+            label="Zoom out"
+            onClick={() => commit(zoomStep(view.current, -1, bounds()), true)}
+          >
+            <Minus aria-hidden size={14} />
+          </IconButton>
+          <span className="org-chart__zoom" aria-live="polite" ref={zoomLabel}>
+            100%
+          </span>
+          <IconButton
+            variant="secondary"
+            size="icon-sm"
+            label="Zoom in"
+            onClick={() => commit(zoomStep(view.current, 1, bounds()), true)}
+          >
+            <Plus aria-hidden size={14} />
+          </IconButton>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() =>
+              commit(fitView({ width: layout.width, height: layout.height }, bounds()), true)
             }
+          >
+            Fit
+          </Button>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() => {
+              const box = bounds()
+              commit(zoomAt(view.current, 1, { x: box.width / 2, y: box.height / 2 }), true)
+            }}
+          >
+            100%
+          </Button>
+          {mine && (
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => {
+                if (!fly(mine.id)) mine.onFar?.()
+              }}
+            >
+              {mine.label}
+            </Button>
+          )}
+        </span>
+        <span className="org-chart__bar-group">
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={exporting !== undefined}
+            onClick={() => {
+              setExportError(undefined)
+              setExportOpen(true)
+            }}
+          >
+            {exporting ? 'Exporting…' : 'Export…'}
+          </Button>
+        </span>
+        {exportError && (
+          <span className="org-chart__export-error" role="status">
+            {exportError}
+          </span>
+        )}
+      </div>
+      <div
+        ref={viewport}
+        className="org-chart__viewport"
+        tabIndex={-1}
+        onKeyDownCapture={onKeyDownCapture}
+        onFocusCapture={onFocusCapture}
+        onScroll={(event) => {
+          const el = event.currentTarget
+          if (el.scrollLeft === 0 && el.scrollTop === 0) return
+          const dx = el.scrollLeft
+          const dy = el.scrollTop
+          el.scrollLeft = 0
+          el.scrollTop = 0
+          commit({ ...view.current, x: view.current.x - dx, y: view.current.y - dy })
         }}
       >
-        <div className="org-chart__canvas" style={{ width: layout.width, height: layout.height }}>
+        <div
+          ref={stage}
+          className="org-chart__canvas"
+          style={{ width: layout.width, height: layout.height }}
+        >
           <svg
             className="org-chart__links"
             width={layout.width}
@@ -430,16 +1083,13 @@ export function OrgChart(props: OrgChartProps) {
             aria-hidden
             focusable="false"
           >
-            {layout.links.map((link) => {
-              const bend = link.y1 + (link.y2 - link.y1) / 2
-              return (
-                <path
-                  key={link.to}
-                  d={`M${link.x1} ${link.y1}V${bend}H${link.x2}V${link.y2}`}
-                  data-ink={props.path.has(link.to) || undefined}
-                />
-              )
-            })}
+            {layout.links.map((link) => (
+              <path
+                key={link.to}
+                d={linkPath(link)}
+                data-ink={props.path.has(link.to) || undefined}
+              />
+            ))}
           </svg>
           {layout.frames.map((frame) => (
             <Frame key={frame.id} frame={frame} node={tree.nodes.get(frame.id)} />
@@ -486,7 +1136,141 @@ export function OrgChart(props: OrgChartProps) {
             ) : null}
           </BranchList>
         </div>
+        <svg
+          className="org-chart__mini"
+          data-chart-ui=""
+          aria-hidden
+          focusable="false"
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          preserveAspectRatio="xMidYMid meet"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect()
+            const scale = minimapScale(
+              { width: layout.width, height: layout.height },
+              { width: rect.width, height: rect.height },
+            )
+            const at = minimapPoint(scale, {
+              x: event.clientX - rect.left,
+              y: event.clientY - rect.top,
+            })
+            commit(flyView({ x: at.x, y: at.y, w: 0, h: 0 }, bounds(), view.current.k, 0.5), true)
+          }}
+        >
+          {layout.boxes.map((box) => (
+            <rect
+              key={box.id}
+              x={box.x}
+              y={box.y}
+              width={box.w}
+              height={Math.min(box.h, metrics.cardH)}
+              rx={6}
+              data-ink={props.path.has(box.id) || undefined}
+              data-more={box.kind === 'more' || undefined}
+            />
+          ))}
+          <rect ref={viewport_rect} className="org-chart__mini-view" rx={8} />
+        </svg>
       </div>
+      <DialogShell
+        open={exportOpen}
+        title="Export the chart"
+        error={exportError}
+        onDismiss={() => setExportOpen(false)}
+        actions={
+          <>
+            <Button variant="invisible" onClick={() => setExportOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={facts?.problem !== undefined || exporting !== undefined}
+              onClick={() => {
+                void exportChart(choice).then((done) => {
+                  if (done) setExportOpen(false)
+                })
+              }}
+            >
+              Export
+            </Button>
+          </>
+        }
+      >
+        <div className="org-chart__export">
+          <Label className="org-chart__export-field">
+            <span>Format</span>
+            <ToggleGroup
+              type="single"
+              value={choice.format}
+              onValueChange={(next) =>
+                next && setChoice({ ...choice, format: next as 'png' | 'svg' })
+              }
+            >
+              <ToggleGroup.Item value="png">PNG</ToggleGroup.Item>
+              <ToggleGroup.Item value="svg">SVG</ToggleGroup.Item>
+            </ToggleGroup>
+          </Label>
+          <div className="org-chart__export-field" role="group" aria-label="What to export">
+            <span>What to export</span>
+            <RadioGroup
+              orientation="vertical"
+              aria-label="What to export"
+              value={choice.scope}
+              onValueChange={(next) =>
+                next && setChoice({ ...choice, scope: next as ExportChoice['scope'] })
+              }
+            >
+              {EXPORT_SCOPES.map((scope) => (
+                <RadioGroup.Item key={scope.value} value={scope.value}>
+                  {scope.label} ·{' '}
+                  {scope.value === 'branch' && !props.selected
+                    ? 'pick a person first'
+                    : pluralize(facts?.cards(scope.value) ?? 0, 'card')}
+                </RadioGroup.Item>
+              ))}
+            </RadioGroup>
+          </div>
+          <div className="org-chart__export-field" role="group" aria-label="Include">
+            <span>Include</span>
+            {props.exportAgentsLabel && (
+              <Label className="org-chart__export-check">
+                <Checkbox
+                  checked={choice.agents}
+                  onCheckedChange={(on) => setChoice({ ...choice, agents: on === true })}
+                />
+                {props.exportAgentsLabel}
+              </Label>
+            )}
+            <Label className="org-chart__export-check">
+              <Checkbox
+                checked={choice.photos}
+                onCheckedChange={(on) => setChoice({ ...choice, photos: on === true })}
+              />
+              Photos
+            </Label>
+            <Label className="org-chart__export-check">
+              <Checkbox
+                checked={choice.onlyHighlighted}
+                onCheckedChange={(on) => setChoice({ ...choice, onlyHighlighted: on === true })}
+              />
+              Only highlighted cards and the path to them
+            </Label>
+            {choice.format === 'png' && (
+              <Label className="org-chart__export-check">
+                <Checkbox
+                  checked={choice.transparent}
+                  onCheckedChange={(on) => setChoice({ ...choice, transparent: on === true })}
+                />
+                Transparent background
+              </Label>
+            )}
+          </div>
+          {facts?.problem && (
+            <p className="org-chart__export-problem" role="status">
+              {facts.problem}
+            </p>
+          )}
+        </div>
+      </DialogShell>
     </div>
   )
 }
@@ -518,7 +1302,7 @@ export function OrgChartControls({
   onCollapseAll,
   display,
 }: {
-  chip: ReactNode
+  chip?: ReactNode
   onExpandAll: () => void
   onCollapseAll: () => void
   display?: ReactNode
@@ -535,4 +1319,8 @@ export function OrgChartControls({
       {display}
     </div>
   )
+}
+
+export function OrgChartReserve({ children }: { children: ReactNode }) {
+  return <div className="org-chart__reserve">{children}</div>
 }

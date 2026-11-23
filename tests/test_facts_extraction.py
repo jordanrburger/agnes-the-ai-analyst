@@ -255,6 +255,77 @@ def test_facts_outside_the_ontology_are_dropped_before_ingest():
     assert [e["dst"] for e in result.edges] == ["client:acme"]
 
 
+CATEGORY_ONTOLOGY = {
+    "model": {
+        "datasets": [
+            {"name": "product", "source": "ontology_node_type:product"},
+            {"name": "product_category", "source": "ontology_node_type:product_category"},
+        ],
+        "relationships": [{"name": "belongs_to_category", "from": "product", "to": "product_category"}],
+    }
+}
+
+
+def test_an_id_prefix_spelled_with_other_separators_is_kept_with_its_edges():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology, ontology_vocabulary
+
+    vocabulary = ontology_vocabulary([CATEGORY_ONTOLOGY])
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "product:eskmere-shell", "type": "product"},
+            {"id": "product_category:rain-shell", "type": "product_category", "evidence": [{"quote": "a"}]},
+            {"id": "product-category:rain-shell", "type": "product_category", "evidence": [{"quote": "b"}]},
+            {"id": "Product Category:fleece", "type": "product_category"},
+            {
+                "id": "product_category:fleece",
+                "type": "product_category",
+                "attrs": {"name": "Fleece"},
+                "evidence": [{"quote": "c"}],
+            },
+            {"id": ["malformed"], "type": "supplier"},
+        ],
+        edges=[
+            {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-category:rain-shell"},
+            {"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "Product Category:fleece"},
+        ],
+    )
+
+    assert canonicalise_id_prefixes(result, vocabulary[0]) == 2
+    assert drop_off_ontology(result, vocabulary) == 1
+    assert [n["id"] for n in result.nodes] == [
+        "product:eskmere-shell",
+        "product_category:rain-shell",
+        "product_category:fleece",
+    ]
+    assert [q["quote"] for q in result.nodes[1]["evidence"]] == ["a", "b"]
+    assert result.nodes[2]["attrs"] == {"name": "Fleece"}
+    assert [q["quote"] for q in result.nodes[2]["evidence"]] == ["c"]
+    assert [e["dst"] for e in result.edges] == ["product_category:rain-shell", "product_category:fleece"]
+
+
+def test_an_off_ontology_type_or_another_types_prefix_is_still_dropped():
+    from types import SimpleNamespace
+
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology, ontology_vocabulary
+
+    vocabulary = ontology_vocabulary([CATEGORY_ONTOLOGY])
+    result = SimpleNamespace(
+        nodes=[
+            {"id": "product:eskmere-shell", "type": "product"},
+            {"id": "supplier:acme", "type": "supplier"},
+            {"id": "product-line:rain-shell", "type": "product_category"},
+        ],
+        edges=[{"src": "product:eskmere-shell", "type": "belongs_to_category", "dst": "product-line:rain-shell"}],
+    )
+
+    assert canonicalise_id_prefixes(result, vocabulary[0]) == 0
+    assert drop_off_ontology(result, vocabulary) == 3
+    assert [n["id"] for n in result.nodes] == ["product:eskmere-shell"]
+    assert result.edges == []
+
+
 def test_the_gate_uses_the_ontology_the_pass_prompted_with():
     from connectors.sharepoint.facts_extraction import _Report
     from connectors.sharepoint.facts_ontology import vocabulary_for
@@ -1494,12 +1565,7 @@ def _config(monkeypatch, mapping: dict):
     "config, expected",
     [
         pytest.param({}, "batch", id="defaults_to_batch"),
-        pytest.param({("extraction", "facts", "batch_by_default"): False}, "sync", id="defaults_to_sync_when_off"),
-        pytest.param(
-            {("extraction", "facts", "batch_by_default"): True, ("extraction", "facts", "transport"): "sync"},
-            "sync",
-            id="a_saved_transport_wins",
-        ),
+        pytest.param({("extraction", "facts", "transport"): "sync"}, "sync", id="a_saved_transport_wins"),
         pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
         pytest.param(
             {("extraction", "facts", "transport"): "carrier-pigeon"}, "batch", id="falls_back_to_batch_on_garbage"
@@ -1774,6 +1840,21 @@ def test_the_seam_refuses_to_spend_tokens_when_the_facts_surface_is_off(monkeypa
     assert called == []
 
 
+def test_the_seam_skips_the_pass_and_spends_nothing_while_no_ontology_is_saved(monkeypatch):
+    from connectors.sharepoint.facts_extraction import maybe_run_after_crawl
+    from connectors.sharepoint.facts_gate import facts_waiting_for_ontology
+
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [])
+    called = []
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction.run_facts_extraction", lambda *a, **k: called.append(1))
+
+    assert maybe_run_after_crawl({"id": "conn1"}) is None
+    assert called == []
+    assert facts_waiting_for_ontology() is True
+
+
 def test_the_crawl_seam_skips_quietly_when_a_facts_pass_already_holds_the_lock(monkeypatch, caplog):
     """The standalone pass and the chained tail share one per-connection
     lock (issue: horizontal-scale extraction workers). When the lock is
@@ -1784,6 +1865,7 @@ def test_the_crawl_seam_skips_quietly_when_a_facts_pass_already_holds_the_lock(m
 
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [{"name": "x"}])
     called = []
     monkeypatch.setattr(
         "connectors.sharepoint.facts_extraction.run_facts_extraction",
@@ -1804,6 +1886,7 @@ def test_the_crawl_seam_still_runs_for_a_different_connection_while_one_is_locke
 
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
     monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+    monkeypatch.setattr("connectors.sharepoint.facts_extraction._ontology_models", lambda: [{"name": "x"}])
     called = []
 
     def _fake_run(connection_id, **kwargs):

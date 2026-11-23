@@ -43,6 +43,7 @@ function legacySel(view: unknown, sel: string | undefined): string | undefined {
 export const FACET_KEYS = [
   'kind',
   'hosting',
+  'type',
   'tags',
   'state',
   'data',
@@ -351,6 +352,19 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const spaces = splitValues(search.space)
   if (spaces.length === 1 && spaces[0]) query.space = spaces[0]
   return query
+}
+
+export const ARTIFACT_LIST_PAGE_SIZE = 50
+export const ARTIFACT_DISPLAY_STORAGE_KEY = 'agnes.artifacts-filters.display'
+
+export function pagedListQuery(search: FiltersSearch, spacesFirst: boolean): ListQuery {
+  const query = listQuery(search)
+  if (isFiltered(search)) return query
+  return {
+    ...query,
+    limit: ARTIFACT_LIST_PAGE_SIZE,
+    sort: spacesFirst ? 'spaces_first' : query.sort,
+  }
 }
 
 export function originFacetQuery(query: ListQuery): FacetQuery {

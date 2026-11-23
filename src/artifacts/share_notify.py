@@ -34,7 +34,8 @@ def _reader_url(artifact: dict) -> str | None:
     from src.artifacts.service import service
 
     try:
-        return service().reader_urls(artifact).get("url")
+        urls = service().reader_urls(artifact)
+        return urls.get("share_url") or urls.get("url")
     except Exception:
         logger.warning("share-notify: could not build a reader url for %s", artifact.get("id"), exc_info=True)
         return None

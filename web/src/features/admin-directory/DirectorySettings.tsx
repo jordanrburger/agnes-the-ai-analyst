@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, IndexSection, ResourceName, TagChip, type QueryLike } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { StackedName } from './StackedName'
 import { peopleApi, unitsKey } from '../people/api'
 import { flattenUnits, isAgentLed, type UnitNode } from '../people/model'
 
@@ -64,6 +65,14 @@ function settingRows(values: ReadonlyMap<string, unknown>): SettingRow[] {
       about:
         'Show help counts on cards. Counts are for everyone; the records only for the two people involved.',
       value: onOff(values.get('capabilities.help_counts'), true),
+    })
+  if (values.get('features.people') === true && values.has('directory.sync.enabled'))
+    rows.push({
+      key: 'directory.sync.enabled',
+      title: 'Directory sync',
+      about:
+        'Sweeps Microsoft Entra ID, Okta or Google Workspace on a schedule, adds people who never signed in and follows renames and departures. It fills only what an import or an admin edit leaves empty.',
+      value: onOff(values.get('directory.sync.enabled'), false),
     })
   return rows
 }
@@ -144,9 +153,22 @@ function SettingsSection({
           {
             id: 'setting',
             header: 'Setting',
-            cell: (row) => <ResourceName title={row.title} meta={row.about} />,
+            cell: (row, shown) =>
+              shown.has('value') ? (
+                <ResourceName title={row.title} meta={row.about} />
+              ) : (
+                <StackedName title={row.title}>
+                  {row.value} · {row.about}
+                </StackedName>
+              ),
           },
-          { id: 'value', header: 'Now', cell: (row) => row.value, col: { width: '260px' } },
+          {
+            id: 'value',
+            header: 'Now',
+            cell: (row) => row.value,
+            col: { width: '260px' },
+            compact: 'hide',
+          },
         ],
         rowKey: (row) => row.key,
         ...(change

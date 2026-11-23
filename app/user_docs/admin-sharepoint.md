@@ -134,6 +134,33 @@ Under *Document*, share each SharePoint collection with *Everyone* to mean
 Also note that an admin in the web chat sees only what SharePoint allows
 them, while the browser pages still show an admin everything.
 
+## What must be in place for SharePoint permissions to apply
+
+Taking over SharePoint's own permissions, so that people see in {{ brand }}
+what they can open in SharePoint, is the *Document* read model. {{ brand }}
+only reads the permissions; it never changes them in SharePoint. All of the
+following must hold. With the *Document* model on, a missing item (3 to 6)
+hides documents instead of exposing them. Left at *Collection* (2), permissions
+are read but not used, and everyone who can read a collection reads all of its
+documents.
+
+| # | What | Why | Set up or check |
+|---|---|---|---|
+| 1 | **Postgres app-state database** | SharePoint permissions and memberships are stored there. On any other backend, saving the *Document* model is refused with `requires_postgres_backend`. | Ask whoever runs the instance. |
+| 2 | **Read model set to *Document*** | The default *Collection* model reads permissions but does not use them. | **How SharePoint access is decided** in [Instance settings](/admin/server-config) → Privacy. |
+| 3 | **An app with a certificate and read access** | Reading permissions and group members. Needs Microsoft Graph `Sites.Selected` and SharePoint `Sites.Selected` (site role `read`), `User.Read.All`, and `GroupMember.Read.All` for group changes within minutes. {{ brand }} cannot read whether the sites use *Restricted site access*, *Restricted content discovery* or permission levels without "Open Items", so IT confirms they do not (see [SharePoint read model](#sharepoint-read-model)). | [What to ask your IT for](#what-to-ask-your-it-for), points 3 and 4; `agnes admin sharepoint access consent-check <connection-id>`. |
+| 4 | **Microsoft sign-in, and every reader signed in once** | A person is matched to SharePoint through the Microsoft account linked to their account, which is linked at their first Microsoft sign-in. Someone who never signed in with Microsoft has no link and reads no SharePoint document. | Set up Microsoft sign-in for the same tenant; ask each person to sign in once. |
+| 5 | **A permission walk of every connection** | It loads who may open each folder and file. A library that was never walked is hidden from everyone. Nothing is walked until you start it. | Start it with `agnes admin sharepoint access walk <connection-id>`, or, with the *Document* model on, *Read permissions now* on the connection's card. |
+| 6 | **Change notifications** | They make permission and group changes arrive within about a minute or two. They need a public HTTPS address for the instance, and the connection's webhook secret and subscriptions. Without them, changes still arrive, but later: from the next 5-minute check up to about 2 h 15 min for an Entra group change without `GroupMember.Read.All` (at the default `membership_refresh_interval_hours`, which sets that time), and a large library can need a re-walk (about 45 minutes per million items). Each change type is in *How changes arrive* and *How membership changes arrive* under [SharePoint document permissions](#sharepoint-document-permissions). | [Keeping it current](#keeping-it-current); `agnes admin sharepoint access status <connection-id>`. |
+| 7 | **The collection shared with *Everyone*** | A person must also be allowed to read the collection. *Everyone* means "SharePoint decides"; a narrower group limits it further. | **Edit sharing** on the source card. |
+
+`agnes admin sharepoint access status <connection-id>` shows for each library
+whether it is ready, the existing membership snapshots that are stale, never
+completed or disabled, and the state of change tracking. A person who never
+signed in with Microsoft has no snapshot and is not counted there. How each
+change travels, and what hides a document, is in
+[SharePoint document permissions](#sharepoint-document-permissions).
+
 ## Connect step by step
 
 1. **Turn it on.** In [Instance settings](/admin/server-config), turn on
@@ -188,6 +215,12 @@ them, while the browser pages still show an admin everything.
    so turn it on while only a small scope is connected. To try it first, run
    `agnes admin sharepoint facts-extract <connection-id> --doc-id <id>`: that
    reads only the documents you name and works with the setting off.
+   With the setting on and no ontology saved yet, a crawl still ends as
+   succeeded: the extraction pass is skipped, nothing is spent, and the
+   source card says it is waiting for an ontology. Build one on the
+   [Ontology](/admin/ontology) page; once it is saved, the next pass reads the
+   documents. Saving it does not start a pass by itself. The explicit
+   `facts-extract` command still refuses until an ontology exists.
 
 ### What fact extraction reads, and what limits it
 
@@ -356,13 +389,13 @@ causes it.
 
 ## Removing a connection
 
-Removing a SharePoint connection also removes its document permission data.
-Its collections that
-hold documents stay in the Library: under the *Collection* read model the
-groups you granted them to keep reading them, under the *Document* read model
-only admins do. Delete them in the Library when you no longer need them. Its
-empty collections are deleted. A collection another SharePoint connection
-still uses is left as it is.
+Removing a SharePoint connection also removes its document permission data and
+purges the documents it synced: their text, the stored files and the facts drawn
+only from them are deleted in the background, and the collections are deleted
+with them. A collection that still holds a file someone uploaded by hand stays in
+the Library with just those files: under the *Collection* read model the groups
+you granted it to keep reading it, under the *Document* read model only admins do.
+A collection another SharePoint connection still uses is left as it is.
 
 ## SharePoint read model
 
@@ -418,6 +451,19 @@ in [Instance settings](/admin/server-config), off by default) starts such a list
 from that type's own relationships instead. The answers are the same, and the
 list stays within the limit. For a person who can read most of a large type, it
 is a few seconds slower. It has no effect in `collection` mode.
+
+**Exact answers from the knowledge graph.** In `document` mode, exact counts,
+sums and averages (`graph.exact_answers`) are refused unless **Exact answers
+when permissions are read per document** (`graph.exact_answers_document_mode`,
+under Knowledge → Knowledge Graph in [Instance settings](/admin/server-config),
+off by default) is on too. With it on, each number is worked out over the facts
+whose documents the person can open. It answers only while the graph's
+visibility mode is `any_evidence`, the default. Under `all_evidence` exact
+answers stay refused, because checking every piece of evidence against each
+person's documents doesn't finish in time for someone who can open most of
+them. The first answer about a large subject, such as every client using a
+common tool, can run past the time limit before {{ brand }} has it cached; the
+person gets no number, never a partial one, and a retry answers.
 
 **Content built from SharePoint documents follows the documents.** In
 `document` mode {{ brand }} remembers which SharePoint documents each piece of
@@ -572,7 +618,7 @@ it stopped.
 **First load of a scope.** On a connection in document mode, a scope on a library that has never been walked
 has no documents yet: the content delta only reads changes, and a crawl of the whole connection would stall the
 libraries that are already in sync.
-With `features.sharepoint_scope_load` on (off by default, in the admin server config),
+With `features.sharepoint_scope_load` on (the default; an admin can turn it off in the admin server config),
 `agnes admin sharepoint scope load <connection-id> <scope-id>` loads it without a crawl: it walks only that scope's
 library, then the content delta lists the library once and ingests what the connection's scopes on it cover. The
 listing keeps its place, so an interrupted load continues where it stopped, and the other libraries keep syncing
@@ -796,6 +842,44 @@ new identity. If you move the instance's SSO sign-in to another Entra
 tenant, every person who signed in before is refused until you relink them.
 With super admin mode on, only a super admin can relink an identity.
 
+## Keeping labelled files out
+
+If your organization marks files with Microsoft Purview sensitivity labels,
+{{ brand }} can leave the files carrying chosen labels out of its index. The
+crawl reads the label of each new or changed file before it downloads it. With
+`enforce`, a file with an excluded label is never stored, a copy {{ brand }}
+already holds is removed, and a file whose label could not be read is not stored
+until it is read: the crawl holds it back and tries again on its next run. The
+filter needs the Postgres app-state backend and is off until you turn it on.
+
+Set it on the [Server config page](/admin/server-config), in the `sharepoint.label_filter` section:
+
+- `mode`: `off` reads nothing. `audit` reads labels and records what would be
+  skipped, but skips nothing. `enforce` skips and removes.
+- `excluded_label_ids`: the label ids (GUIDs) that keep a file out. Your
+  Purview admin can give you the ids.
+- `connection_ids`: the connections the filter covers. Empty covers all of
+  them; name one to pilot there first.
+- `max_reads_per_run`: the most label reads one crawl run makes in `audit`
+  mode. Each read is one Microsoft Graph call, so use it to bound a pilot. `0`
+  is unlimited. `enforce` takes no cap, because a file left unread would be
+  stored.
+- `on_unreadable`: what to do with a file whose label cannot be read because
+  it is encrypted. `keep` crawls it as before, `skip` leaves it out.
+
+Start with `audit` on one connection and read the overview before you switch
+to `enforce`. The overview counts files by what the label read returned,
+by label and by library, lists the files whose label changed, and shows
+whether a label change also changed the file's change tag. It lists item ids
+and label ids only, never file names or paths.
+
+A file that is already stored and gains a label is only noticed when the file
+changes or when you ask for everything to be processed again, because
+SharePoint reports only changed files. Turning the filter on, or adding a label
+to the list, does not sweep files that are already stored. A file the crawl skips
+for an earlier reason, such as one over the size cap or of an unsupported type,
+is never read for its label.
+
 ## From the command line (technical)
 
 Find a connection's ID with `agnes admin connection list --source-type
@@ -811,4 +895,7 @@ agnes admin sharepoint access walk <connection-id>           # start a permissio
 agnes admin sharepoint scope load <connection-id> <scope-id> # first load of a scope on a library never walked
 agnes admin sharepoint access status <connection-id>         # permission state and readiness per library
 agnes collections reindex-folder <collection> <folder or link> --wait   # bring one folder up to date
+agnes admin sharepoint labels summary <connection-id>        # what the sensitivity-label reads found
+agnes admin sharepoint labels items <connection-id> --outcome unreadable_encrypted   # the files behind a count
+agnes admin sharepoint labels probe <connection-id> <drive-id> <item-id>   # read one file's labels now, store nothing
 ```

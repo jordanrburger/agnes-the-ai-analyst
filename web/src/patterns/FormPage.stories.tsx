@@ -130,6 +130,7 @@ function PackageSettingsPage({
               options: [
                 { value: 'eu', label: 'Europe' },
                 { value: 'us', label: 'United States' },
+                { value: 'ap', label: 'Asia Pacific', unavailable: 'Not offered on this plan' },
               ],
             },
             { kind: 'secret', name: 'token', label: 'Access token', state: 'set' },
@@ -295,6 +296,28 @@ function OntologyDraftPage() {
       ]}
       loading={<StateView state="loading" message="Loading draft…" />}
       failed={<StateView state="failed" message="Could not load the draft." />}
+    />
+  )
+}
+
+function InlineSavePage({ onSave }: { onSave: (values: FormValues) => Promise<unknown> }) {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={(s) => ({ eyebrow: 'Data package', title: `${s.name} settings` })}
+      sections={(s): FormSection[] => [
+        {
+          id: 'contact',
+          title: 'Contact',
+          description: 'Who analysts ask for access.',
+          inlineSubmit: true,
+          fields: [{ kind: 'text', name: 'contact', label: 'Contact email' }],
+          values: { contact: s.contact },
+          onSubmit: onSave,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading settings…" />}
+      failed={<StateView state="failed" message="Could not load the settings." />}
     />
   )
 }
@@ -624,6 +647,48 @@ export const CodeProblems: Story = {
   },
 }
 
+const BUDGET_TOO_HIGH = ['The budget is at most 50 USD for this workflow.']
+
+function CheckedStep() {
+  const forms = useFormSections()
+  const [shown, setShown] = useState<readonly string[]>(BUDGET_TOO_HIGH)
+  const check = useCallback((values: FormValues) => {
+    const usd = typeof values.usd === 'number' ? values.usd : 0
+    setShown(usd > 50 ? BUDGET_TOO_HIGH : NO_PROBLEMS)
+  }, [])
+  return forms.body(
+    {
+      id: 'checked-step',
+      title: 'Step',
+      fields: [
+        { kind: 'text', name: 'title', label: 'Title', maxLength: 80 },
+        {
+          kind: 'number',
+          name: 'usd',
+          label: 'Budget (USD)',
+          help: 'The most this step may spend.',
+          problems: shown,
+        },
+      ],
+      values: { title: 'Draft summary', usd: 80 },
+      hideSubmit: true,
+      onValuesChange: check,
+      onSubmit: async () => {},
+    },
+    'checked-step',
+  )
+}
+
+export const FieldProblems: Story = {
+  render: () => <CheckedStep />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText('The budget is at most 50 USD for this workflow.')).toBeVisible(),
+    )
+  },
+}
+
 interface Synonym {
   key: string
   word: string
@@ -757,5 +822,16 @@ export const TextSuggestions: Story = {
     await waitFor(() =>
       expect(document.getElementById(table.getAttribute('list') ?? '')?.children).toHaveLength(2),
     )
+  },
+}
+
+export const InlineSave: Story = {
+  render: () => <InlineSavePage onSave={() => Promise.resolve()} />,
+  play: async ({ canvasElement }) => {
+    const contact = within(within(canvasElement).getByRole('form', { name: 'Contact' }))
+    const field = contact.getByRole('textbox', { name: /^Contact email/ })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'data@example.com')
+    await expect(contact.getByRole('button', { name: 'Save' })).toBeEnabled()
   },
 }

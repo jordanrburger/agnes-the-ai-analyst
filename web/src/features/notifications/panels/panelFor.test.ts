@@ -160,4 +160,15 @@ describe('summaryFor', () => {
       action: null,
     })
   })
+
+  it.each(['chat_approval', 'chat_question'])(
+    '%s keeps its title as the headline and its body as the detail',
+    (kind) => {
+      const item = { kind, title: 'T', body: 'B', url: '/chat?session=s1' }
+      const view = summaryFor(item)
+      expect(view.headline).toBe(item.title)
+      expect(view.detail).toBe(item.body)
+      expect(view.action?.href).toBe(item.url)
+    },
+  )
 })

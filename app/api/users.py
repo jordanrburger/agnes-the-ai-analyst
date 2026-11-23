@@ -80,6 +80,7 @@ class CreateUserRequest(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     name: str = Field(min_length=1, max_length=120)
     send_invite: bool = False
+    confirm_outside_domain: bool = False
 
 
 class UpdateUserRequest(BaseModel):
@@ -320,6 +321,59 @@ def _link_withheld(actor: dict, conn: duckdb.DuckDBPyConnection | None = None) -
     return True
 
 
+OUTSIDE_DOMAIN_NEEDS_CONFIRMATION = "outside_domain_needs_confirmation"
+
+
+def _sign_in_domains_excluding(email: str) -> list[str]:
+    from app.auth.providers import sso
+    from app.instance_config import get_allowed_domains
+
+    allowed = list(get_allowed_domains())
+    if not allowed or email.rpartition("@")[2] in allowed or sso.sso_forced_for_email(email):
+        return []
+    return allowed
+
+
+def _outside_domain_notice(email: str, allowed: list[str]) -> str:
+    return (
+        f"{email} is outside this instance's sign-in domains "
+        f"({', '.join(allowed)}). They will not be able to sign in with "
+        f"Google, Microsoft or a magic link — only with a provider that "
+        f"does not check the domain."
+    )
+
+
+def _refuse_token_outside_domain(request: Request, email: str, allowed: list[str]) -> None:
+    from app.auth.dependencies import non_interactive_credential_kind
+
+    kind = non_interactive_credential_kind(request)
+    if kind is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "interactive_session_required",
+                "message": (
+                    f"{email} is outside this instance's sign-in domains ({', '.join(allowed)}). "
+                    f"An account for someone outside them needs an admin's confirmation in the web UI, "
+                    f"which {kind} cannot give."
+                ),
+            },
+        )
+
+
+def _guard_outside_domain(request: Request, email: str, allowed: list[str], confirmed: bool) -> None:
+    _refuse_token_outside_domain(request, email, allowed)
+    if not confirmed:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": OUTSIDE_DOMAIN_NEEDS_CONFIRMATION,
+                "message": _outside_domain_notice(email, allowed),
+                "allowed_domains": allowed,
+            },
+        )
+
+
 def _super_admin_people(search: str | None, active: bool | None, limit: int) -> list[dict]:
     from src.repositories.users import filter_people
     from src.service_accounts import SYSTEM_IDENTITY_KIND
@@ -423,28 +477,11 @@ async def create_user(
     guard_listed_email(email, user, conn)
     if repo.get_by_email_ci(email):
         raise HTTPException(status_code=409, detail="User with this email already exists")
-    # Outside the sign-in allowlist? Say so, but do NOT refuse. Google,
-    # Microsoft and the magic-link provider all enforce `auth.allowed_domain`,
-    # so such an account cannot sign in through any of them — but the keboola,
-    # password and sso providers do not check it, so an out-of-domain account
-    # is legitimate on an instance offering one of those. Refusing here would
-    # break that configuration; saying nothing is how an admin completes the
-    # whole invite flow, ticks the checklist, and creates an account that can
-    # never authenticate.
     domain_warning = None
-    try:
-        from app.instance_config import get_allowed_domains
-
-        allowed = get_allowed_domains()
-        if allowed and domain.lower() not in allowed:
-            domain_warning = (
-                f"{email} is outside this instance's sign-in domains "
-                f"({', '.join(allowed)}). They will not be able to sign in with "
-                f"Google, Microsoft or a magic link — only with a provider that "
-                f"does not check the domain."
-            )
-    except Exception:
-        logger.exception("allowed-domain check failed for %s", email)
+    allowed = _sign_in_domains_excluding(email)
+    if allowed:
+        _guard_outside_domain(request, email, allowed, payload.confirm_outside_domain)
+        domain_warning = _outside_domain_notice(email, allowed)
     import secrets
 
     from app.auth.provider_registry import sign_in_door_for_email
@@ -471,7 +508,7 @@ async def create_user(
     from app.auth.provisioning import ensure_default_agent
 
     ensure_default_agent(user_id)
-    _audit(conn, user["id"], "user.create", user_id, {"email": email})
+    _audit(conn, user["id"], "user.create", user_id, {"email": email, "outside_domain": bool(allowed)})
     product_events.record(
         "user.created",
         actor=email,
@@ -551,6 +588,10 @@ async def update_user(
             raise HTTPException(status_code=409, detail="Cannot deactivate yourself")
         if target_is_admin and payload.active is False and repo.count_admins(active_only=True) <= 1:
             raise HTTPException(status_code=409, detail="Cannot deactivate the last active admin")
+        if payload.active and not target.get("active", True):
+            allowed = _sign_in_domains_excluding(normalize_email(target["email"]))
+            if allowed:
+                _refuse_token_outside_domain(request, target["email"], allowed)
         updates["active"] = payload.active
         if payload.active is False:
             updates["deactivated_at"] = datetime.now(UTC)
@@ -934,11 +975,7 @@ async def reset_password(
     from app.auth.providers.password import build_reset_url, send_reset_email
 
     token = f"{ADMIN_RESET_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
-    repo.update(
-        id=user_id,
-        reset_token=hash_token(token),
-        reset_token_created=datetime.now(UTC),
-    )
+    repo.issue_admin_reset_token(user_id, hash_token(token), datetime.now(UTC))
     _audit(conn, user["id"], "user.reset_password", user_id, {"email": target["email"]})
     # Dedicated password-reset email/URL — points to /auth/password/reset where the
     # user sets a new password, NOT to the magic-link verify endpoint (which would

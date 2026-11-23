@@ -1969,6 +1969,17 @@ type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
 
+With the `extraction_facts_canonical_id_prefix` rollout switch on
+(`extraction.facts.canonical_id_prefix_enabled`), a node whose id prefix
+spells its own type with other separators or case
+(`product-category:rain-shell` on a `product_category` node) is kept: its
+id is rewritten to `product_category:rain-shell` before the check, the
+reply's edges to the old id follow it, and the pass report counts the
+rewritten ids as `facts_ids_canonicalised`. A node whose type is not an
+ontology type, or whose prefix is a different word, is still dropped.
+With the switch off the report has no `facts_ids_canonicalised` key and
+such a node is dropped as before.
+
 ## Parent folder suggestion
 
 One scope per subfolder never reaches a subfolder created later; a scope on

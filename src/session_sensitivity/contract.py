@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from src.session_sensitivity.events import SessionEvent
 
@@ -35,8 +36,34 @@ class Rating:
     chunks: list[ChunkRecord] = field(default_factory=list)
 
 
+def _ignore(_index: int, _value: Any) -> None:
+    return None
+
+
+@dataclass(frozen=True)
+class RatingPlan:
+    tasks: list[Callable[[], Any]]
+    finish: Callable[[list[Any]], Rating]
+    answered: Callable[[int, Any], None] = _ignore
+    keys: list[Hashable] = field(default_factory=list)
+
+    def key(self, index: int) -> Hashable | None:
+        return self.keys[index] if index < len(self.keys) else None
+
+
 class Provider(Protocol):
     name: str
+
+    def plan(
+        self,
+        *,
+        content_id: str,
+        source: str,
+        events: list[SessionEvent],
+        raw_lines: list[str],
+        previous: list[ChunkRecord],
+        origin: str | None = None,
+    ) -> RatingPlan: ...
 
     def rate(
         self,
@@ -52,6 +79,32 @@ class Provider(Protocol):
 
 def error_rating(reason: str) -> Rating:
     return Rating(status="error", error=reason)
+
+
+def failed_plan(reason: str) -> RatingPlan:
+    return RatingPlan(tasks=[], finish=lambda _results: error_rating(reason))
+
+
+def one_call(call: Callable[[], Rating]) -> RatingPlan:
+    def finish(results: list[Any]) -> Rating:
+        answer = results[0] if results else None
+        return answer if isinstance(answer, Rating) else error_rating("provider call did not finish")
+
+    return RatingPlan(tasks=[call], finish=finish)
+
+
+def run_plan(plan: RatingPlan) -> Rating:
+    results: list[Any] = [None] * len(plan.tasks)
+    for index, task in enumerate(plan.tasks):
+        try:
+            results[index] = task()
+        except Exception:
+            break
+        try:
+            plan.answered(index, results[index])
+        except Exception:
+            pass
+    return plan.finish(results)
 
 
 def _chunk_payload(chunk: ChunkRecord) -> dict:

@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-10 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
@@ -152,7 +152,16 @@ can open — `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`, `DATABASE_URL`,
 `AGNES_COORDINATION_BACKEND`, `AGNES_REDIS_URL`, `JWT_SECRET_KEY`,
 `SESSION_SECRET`, `AGNES_BOOTSTRAP_TOKEN` — when the PR description says why a
 new one cannot live in the store; an existing value keeping the sources it
-already has; environment reads in `cli/` (the analyst's laptop) and `tests/`.
+already has; environment reads in `cli/` (the analyst's laptop) and `tests/`;
+an input of the instance module's first-boot seed for a setting that already
+exists, when it is written into the `instance.yaml` overlay only while that
+file does not exist yet, adds no `.env` line, and its key is listed as
+`first-boot-seed` in
+[`docs/CONFIGURATION.md` → "Config ownership map"](docs/CONFIGURATION.md#config-ownership-map).
+Such an input gives a new instance its day-1 value and nothing else: no later
+apply can re-assert it, and the setting is changed afterwards the way it
+always was. An input that is written on every boot, or that introduces a
+setting, is still flagged.
 
 ## 4. Paved paths
 
@@ -341,3 +350,63 @@ Cite the PR body's `Ticket` section for these metadata findings. Judge the
 explanation using the available task and PR context; do not invent urgency
 or claim the agent skipped asking the user without evidence. An agent
 opening a PR through a bot account still follows this rule.
+
+## 10. No blocking work on the event loop
+
+**Rule.** On the asyncio event loop of a uvicorn server process (`app`, `api`,
+`gateway`, `worker`), a synchronous wait never runs, and CPU work that can take
+more than 10 ms on production-size input does not either; both are offloaded
+to a worker thread (or a subprocess for work that holds the GIL), and the PR
+description lists what moving it off the loop changes.
+Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
+
+**Flag** an added or changed line that runs on the loop — in an `async def`
+route, dependency, middleware, lifespan hook or background coroutine, without
+an offload — and:
+
+- waits synchronously, whatever the input size: calls DuckDB or Postgres (a
+  repository method included: the Postgres engine is synchronous), makes an
+  HTTP call through a synchronous client, waits on a subprocess, or acquires a
+  `threading.Lock` other threads hold;
+- does CPU work that can take more than 10 ms on the largest input production
+  can send it — building or serializing (`jsonable_encoder`, `json.dumps`,
+  `model_dump`, the OpenAPI schema), parsing, compressing or hashing (a request
+  body included: FastAPI decodes and validates body parameters on the loop
+  even for a `def` handler), a Python loop over data — when the PR gives no
+  measurement on production-size input showing it stays under 10 ms;
+- reads or writes a file;
+
+and also flag:
+
+- an offload to a thread of work that holds the GIL for more than 10 ms at a
+  stretch (a long `re` match over input the caller controls, a one-shot
+  `json.dumps` of a very large object: single native calls that the server's
+  1 ms GIL switch interval cannot interrupt), which still starves the loop;
+- an offload added without the PR description stating, for each guarantee the
+  loop gave that applies (atomicity between awaits, ordering, lock scope, where
+  a wait blocks, cancellation, context), how it holds after the move or what
+  replaces it when it is lost;
+- a `def` dependency that sets a `ContextVar` later code reads, or a sync
+  `yield` dependency that acquires a thread-affine resource before `yield` and
+  releases it after; a `def` WebSocket endpoint; a cheap handler that needs the
+  running loop (`asyncio.create_task`, loop-local state), or one that other
+  code awaits or passes to `asyncio.run`, moved to `def`; a
+  streamed response turned into a buffered one;
+- a body parameter replaced by a raw `Request`, or a model return replaced by
+  a returned `Response`, without the PR comparing the API contract before and
+  after as [`docs/event-loop.md`](docs/event-loop.md#how-to-offload) lists it (statuses and error envelopes, content types,
+  refusal order, response validation and filtering, headers, cookies, bodyless
+  statuses, the OpenAPI operation).
+
+**Do not flag:** CPU work that cannot reach 10 ms by construction (formatting
+a short string, a small dict already in memory, a page whose item count and
+per-item size are both capped small) or that the PR measured under 10 ms on
+production-size input; a synchronous wait or other
+blocking call in the body of a plain `def` HTTP route or dependency when
+FastAPI invokes it, since FastAPI runs it in the threadpool (a direct call from
+async code runs it on the loop and is judged like any other line; the GIL, context, response and on-loop
+serialization checks above still apply there); code that never runs on a
+uvicorn server loop (CLI, scheduler, a job body the worker runs in a
+subprocess, scripts, and connector code reached only that way; a connector
+helper a route awaits does run on the loop); a synchronous wait in a job body
+the worker runs in a thread (the GIL check above still applies to it); a line the diff does not add or change.

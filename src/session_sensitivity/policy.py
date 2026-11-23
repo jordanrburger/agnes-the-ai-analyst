@@ -79,6 +79,7 @@ class SensitivityConfig:
     quiet_minutes: int = 30
     min_tail_chars: int = 500
     error_after_attempts: int = 24
+    concurrency: int = 8
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
 
@@ -126,4 +127,6 @@ def provider_for(config: SensitivityConfig, deadline: float | None = None) -> Pr
         )
     from src.session_sensitivity.builtin import BuiltinProvider
 
-    return BuiltinProvider(config)
+    from src.repositories import session_classification_repo
+
+    return BuiltinProvider(config, deadline=deadline, answers=session_classification_repo())

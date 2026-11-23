@@ -72,9 +72,7 @@ export function SharePanel({
   const title = data.title || item.title
   const ability = role ? ROLE_ABILITY[role.toLowerCase()] : undefined
   const cover =
-    data.cover_url && (data.cover_source === 'author' || data.cover_source === 'extracted')
-      ? data.cover_url
-      : null
+    data.cover_url && data.cover_source && data.cover_source !== 'generated' ? data.cover_url : null
   return (
     <OutcomeView
       markShape={cover ? 'thumb' : 'icon'}

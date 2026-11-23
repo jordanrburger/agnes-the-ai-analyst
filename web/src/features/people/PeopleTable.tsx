@@ -1,23 +1,29 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Badge, HoverCard } from '@keboola/design'
+import { Badge, Button, HoverCard } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LogoOrMonogram } from '../../patterns/LogoOrMonogram'
 import {
   AppLink,
   FactList,
   ResourceName,
+  SkeletonBlock,
+  StateView,
   StatusMark,
   TagChip,
   type Column,
   type Fact,
 } from '../../patterns'
+import { humanError } from '../../api/errorMessages'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
+import { peopleApi, personKey } from './api'
+import { GroupChips } from './GroupChips'
+import { NOT_IN_DIRECTORY } from './peopleView'
 import {
-  agentHref,
   needsWord,
-  matchedCapability,
   personHref,
+  matchedCapability,
   personName,
   personStatusLabel,
   rowChips,
@@ -29,10 +35,9 @@ import {
   answersLabel,
 } from './model'
 
-export function rowHref(row: PeopleSearchRow, back?: string): string {
-  if (row.kind === 'agent') return agentHref(row.key)
-  const href = personHref(row.email ?? row.key)
-  return back ? `${href}?back=${encodeURIComponent(back)}` : href
+export interface PeopleLinks {
+  row: (row: PeopleSearchRow) => string
+  person: (email: string) => string
 }
 
 export function PersonFace({
@@ -84,18 +89,43 @@ function AnswersFor({ row }: { row: PeopleSearchRow }) {
   )
 }
 
-function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+export function PersonCardPreview({ row }: { row: PeopleSearchRow }) {
+  const email = row.kind === 'person' && row.email ? row.email : null
+  const card = useQuery({
+    queryKey: personKey(email ?? ''),
+    queryFn: () => peopleApi.person(email ?? ''),
+    enabled: email !== null,
+  })
   const facts: Fact[] = []
   if (row.title) facts.push({ label: 'Title', value: row.title })
   const unit = unitLabel(row.unit_path) || row.unit
-  facts.push({ label: 'Unit', value: unit || 'Not in the directory' })
+  if (unit) facts.push({ label: 'Unit', value: unit })
+  else if (!row.in_directory) facts.push({ label: 'Unit', value: NOT_IN_DIRECTORY })
   if (row.manager) facts.push({ label: 'Reports to', value: personName(row.manager) })
   const chips = rowChips(row, 3)
   if (chips.length > 0)
     facts.push({ label: answersLabel(chips), value: chips.map((chip) => chip.text).join(', ') })
   if (row.agent_count > 0)
     facts.push({ label: 'Agents', value: pluralize(row.agent_count, 'agent') })
-  return <FactList facts={facts} label={`About ${rowName(row)}`} />
+  const groups = card.data?.groups ?? []
+  if (email && groups.length > 0)
+    facts.push({
+      label: 'Groups',
+      value: <GroupChips groups={groups} max={3} moreHref={personHref(email)} />,
+    })
+  return (
+    <>
+      <FactList facts={facts} label={`About ${rowName(row)}`} />
+      {email && card.isPending && <SkeletonBlock label="Loading groups" lines={1} />}
+      {email && card.isError && (
+        <StateView
+          state="failed"
+          message={`Groups could not be loaded. ${humanError(card.error)}`}
+          action={<Button onClick={() => void card.refetch()}>Try again</Button>}
+        />
+      )}
+    </>
+  )
 }
 
 function PersonPreview({ row }: { row: PeopleSearchRow }) {
@@ -113,7 +143,7 @@ function PersonPreview({ row }: { row: PeopleSearchRow }) {
   )
 }
 
-function agentMeta(row: PeopleSearchRow): ReactNode {
+function agentMeta(row: PeopleSearchRow, links: PeopleLinks): ReactNode {
   const facts = [row.agent?.role, row.agent?.trust].filter(Boolean).join(' · ')
   const [lead] = matchedCapability(row) ? rowChips(row, 1) : []
   const chip = lead ? (
@@ -137,14 +167,14 @@ function agentMeta(row: PeopleSearchRow): ReactNode {
       {chip}
       {facts ? `${facts} · ` : null}
       <span>
-        answers for it: <AppLink href={personHref(row.accountable.email)}>{name}</AppLink>
+        answers for it: <AppLink href={links.person(row.accountable.email)}>{name}</AppLink>
       </span>
     </>
   )
 }
 
-function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
-  const href = rowHref(row, back)
+function NameCell({ row, links }: { row: PeopleSearchRow; links: PeopleLinks }) {
+  const href = links.row(row)
   if (row.kind === 'agent') {
     return (
       <ResourceName
@@ -152,7 +182,7 @@ function NameCell({ row, back }: { row: PeopleSearchRow; back?: string }) {
         title={rowName(row)}
         href={href}
         badge={<AgentBadge />}
-        meta={agentMeta(row)}
+        meta={agentMeta(row, links)}
         flags={<AgentMark row={row} />}
       />
     )
@@ -172,13 +202,38 @@ function ReportsTo({ row }: { row: PeopleSearchRow }) {
   return row.manager ? <>{personName(row.manager)}</> : null
 }
 
-export function peopleColumns(back?: string): Column<PeopleSearchRow>[] {
+export interface WhyColumn {
+  header: string
+  cell: (row: PeopleSearchRow) => ReactNode
+  width?: string
+}
+
+export type PeopleRowFacts = 'all' | 'placement'
+
+export function peopleColumns(
+  links: PeopleLinks,
+  why?: WhyColumn,
+  facts: PeopleRowFacts = 'all',
+): Column<PeopleSearchRow>[] {
+  const person: Column<PeopleSearchRow> = {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => <NameCell row={row} links={links} />,
+  }
+  const reason: Column<PeopleSearchRow>[] = why
+    ? [{ id: 'why', header: why.header, cell: why.cell, col: { width: why.width ?? '260px' } }]
+    : []
+  const unit: Column<PeopleSearchRow> = {
+    id: 'unit',
+    header: 'Unit',
+    cell: (row) => unitLabel(row.unit_path) || row.unit || '',
+    col: { width: '200px' },
+    compact: 'hide',
+  }
+  if (facts === 'placement') return [person, ...reason, unit]
   return [
-    {
-      id: 'person',
-      header: 'Person',
-      cell: (row) => <NameCell row={row} back={back} />,
-    },
+    person,
+    ...reason,
     {
       id: 'answers_for',
       header: ANSWERS_HEADER,
@@ -186,13 +241,7 @@ export function peopleColumns(back?: string): Column<PeopleSearchRow>[] {
       col: { width: '280px' },
       compact: 'hide',
     },
-    {
-      id: 'unit',
-      header: 'Unit',
-      cell: (row) => unitLabel(row.unit_path) || row.unit || '',
-      col: { width: '200px' },
-      compact: 'hide',
-    },
+    unit,
     {
       id: 'reports_to',
       header: 'Reports to',

@@ -388,8 +388,15 @@ head of a branch and cannot be written from a pull request.
 `scripts/ci/renumber_proven.py` follows it back from the head through every
 push by the `migration-renumber` bot to the last head someone else pushed, and
 checks each bot push: it is a merge whose first parent is the previous head
-and whose second parent is on `main`, and it changes no file outside
-`migrations/` that neither `main` nor the branch changed. Two places use it:
+and whose second parent is on `main`, and outside `migrations/` it differs
+from that `main` commit only in files the branch itself changed. A rename
+counts for both its old and its new path, so a file moved into `migrations/`
+still counts as gone from where it was. A file the branch changed and `main`
+then renamed counts under its new name; that is the one case that reads
+`main`'s side of the merge, and only when the first check found a stray path.
+Both file lists are as small as the pull request, so a branch far behind
+`main` stays under the compare API's 300-file cap; a list that reaches the cap
+refuses the proof. Two places use it:
 
 - The Devin approval bridge (`devin-clean-approves.yml`) keeps an approval it
   gave on one of those earlier heads instead of withdrawing it until Devin
@@ -991,20 +998,54 @@ These run on every PR and protect against the most dangerous mistakes:
 
 ## The People and Directory downgrade stash
 
-Rolling back to `0572_client_identity_hints` or any revision between it and
-`0593_directory_names` keeps what people and admins wrote. Each People downgrade
-(`0573`, `0574`, `0576`, `0578`, `0579`) copies every row and value it drops or
-rewrites into the table `directory_downgrade_stash (field, key, value jsonb)`:
-job descriptions, help records, directory corrections, Capabilities and their
-evidence, agent units, agent placement (`unit_path`, `parent_agent_id`), the
-contact flags and the correction field `name`. The matching upgrade restores
-them with the same ids, so references such as `directory_admin_edits.report_id`
-and `help_records.capability_id` come back. A row whose user, agent or holder was
-deleted while the database was rolled back is skipped, and each upgrade drops
-the stash table once it is empty. Main's code at `0572` runs on a rolled-back
-database that still holds the stash table. Pattern for a new revision: a
-`STASH_DOWNGRADE` that runs first in `downgrade()`, a `RESTORE_FROM_STASH` and a
-`DROP_STASH_IF_EMPTY` that run last in `upgrade()`, and a round-trip test in
+Rolling back to `0586_session_analysis_snapshots`, or to any revision between it and
+`0614_agent_responsibilities`, keeps what people and admins wrote. Each of these
+downgrades copies every row and value it drops or rewrites into the table
+`directory_downgrade_stash (field, key, value jsonb)`, and the matching upgrade
+restores them with the same ids:
+
+- `0587`–`0593`: job descriptions, help records, directory corrections,
+  Capabilities and their evidence and asks, agent units, agent placement
+  (`unit_path`, `parent_agent_id`), the contact flags and the correction field
+  `name`;
+- `0606`: the per-source rows, the admin edits, the stable person ids and the
+  source settings;
+- `0607`: the import history;
+- `0608`: linked unmatched records and the aliases an admin added;
+- `0609`: HR and SCIM sources with their headers, their source rows, unmatched
+  records, SCIM resources, webhook events, vendor identities and the people only
+  those sources held;
+- `0613`: the managers' confirmations of corrections (`confirmed_by`,
+  `confirmed_at`);
+- `0614`: the agents' approved Responsibilities, with who proposed and who
+  approved each line.
+
+References such as `directory_admin_edits.report_id` and
+`help_records.capability_id` come back with them. A row whose user, agent or
+holder was deleted while the database was rolled back is skipped. A downgrade
+with nothing to keep leaves no stash table behind, and each upgrade drops it once
+it is empty. Main's code at `0586` runs on a rolled-back database that still
+holds the stash table.
+
+A rollback below `0608_directory_identity_sync` keeps the aliases an admin added
+(stashed as `admin_alias`, restored by the `0608` upgrade once `0606` has rebuilt
+`directory_identities`) and drops provider data that the next full read brings
+back: the sync rows' `manager_external_id`, `aliases` and `account_status`, the
+sync cursors and `last_sweep_at`, and the photo cache.
+
+A rollback below `0618_directory_person_read_error` drops the last per-person
+read error, which the next read records again.
+
+`0623_artifact_previews_4x3` marks every finished artifact screenshot
+`superseded`, so the preview sweep takes each one again in the 4:3 shape at the
+`render.previews.backfill_per_hour` pace; cards show the page sheet until then.
+Its downgrade does nothing: the screenshots taken after it stay valid.
+
+Pattern for a new revision: a `STASH_DOWNGRADE` that runs first in
+`downgrade()` and a `DROP_STASH_IF_EMPTY` at its end, a `RESTORE_FROM_STASH` and
+a `DROP_STASH_IF_EMPTY` that run last in `upgrade()`, no import from `src.` or
+`app.` (freeze any app logic in the migration, as `0606` does with its
+re-derive), and a round-trip test on data named after what it keeps, such as
 `tests/db_pg/test_alembic_people_section_downgrade_keeps_data.py`.
 
 ## DuckDB → Postgres data migration

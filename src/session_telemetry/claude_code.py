@@ -42,7 +42,7 @@ def _agent(attrs: dict[str, Any]) -> str | None:
     return as_id(attrs.get("agent.name")) or source.rsplit(":", 1)[-1]
 
 
-def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | None:
+def event_from_log(record: LogRecord, client: str = CLIENT) -> SessionEvent | list[SessionEvent] | None:
     a = record.attrs
     sid = as_id(a.get("session.id"))
     name = a.get("event.name")
@@ -57,14 +57,14 @@ def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | No
         attrs = {"command_name": command} if command else {}
         prompt_id = as_id(a.get("prompt.id"))
         key = f"p:{prompt_id}" if prompt_id else _hash_key("p", name, at, sid)
-        return make_event(CLIENT, sid, key, "prompt", at, content=as_text(a.get("prompt")), attrs=attrs, seq=seq)
+        return make_event(client, sid, key, "prompt", at, content=as_text(a.get("prompt")), attrs=attrs, seq=seq)
     if name == "api_request":
         counts = tuple(
             as_count(a.get(k)) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
         )
         start = before(at, a.get("duration_ms"))
         return make_event(
-            CLIENT,
+            client,
             sid,
             usage_key(request_id, model, counts, start),
             "usage",
@@ -87,7 +87,7 @@ def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | No
         else:
             key = _hash_key("m", name, at, sid)
         return make_event(
-            CLIENT,
+            client,
             sid,
             key,
             "response",
@@ -107,7 +107,7 @@ def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | No
         tool_name = as_id(a.get("tool_name"))
         return [
             make_event(
-                CLIENT,
+                client,
                 sid,
                 f"t:{tool_id}",
                 "tool_call",
@@ -119,7 +119,7 @@ def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | No
                 seq=seq,
             ),
             make_event(
-                CLIENT,
+                client,
                 sid,
                 f"r:{tool_id}",
                 "tool_result",
@@ -133,7 +133,7 @@ def _event_from_log(record: LogRecord) -> SessionEvent | list[SessionEvent] | No
     if name == "api_error":
         sequence = as_id(a.get("event.sequence"))
         key = f"e:{sequence}" if sequence else _hash_key("e", name, at, sid)
-        return make_event(CLIENT, sid, key, "error", at, content=as_text(a.get("error")), model=model)
+        return make_event(client, sid, key, "error", at, content=as_text(a.get("error")), model=model)
     return None
 
 
@@ -142,7 +142,7 @@ def events_from_logs(records: Iterable[LogRecord]) -> list[SessionEvent]:
     for record in records:
         if not is_claude_code(record.service):
             continue
-        result = _event_from_log(record)
+        result = event_from_log(record)
         if result is None:
             continue
         out.extend(result if isinstance(result, list) else [result])
