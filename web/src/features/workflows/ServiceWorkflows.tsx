@@ -95,9 +95,9 @@ export const JOB_FACETS: Facet<BuiltInJob>[] = [
   },
 ]
 
-export function serviceWorkflowsEmpty(canCreate: boolean): string {
+export function serviceWorkflowsEmpty(canCreate: boolean, action = 'New service workflow'): string {
   return canCreate
-    ? 'No service workflows yet. A service workflow starts one job of a service app, on a schedule, as Agnes. Create one with New service workflow.'
+    ? `No service workflows yet. A service workflow starts one job of a service app, on a schedule, as Agnes. Create one with ${action}.`
     : 'No service workflows yet. A service workflow starts one job of a service app, on a schedule, as Agnes. An admin creates one once service workflows are turned on.'
 }
 

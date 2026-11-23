@@ -24,6 +24,7 @@ import {
 } from '../../features/workflows/ServiceWorkflows'
 import type { BuiltInJob, WorkflowListItem } from '../../features/workflows/types'
 import {
+  DisplayMenu,
   IndexPage,
   IndexSection,
   Note,
@@ -124,9 +125,13 @@ function WorkflowsRoute() {
     () => workflows.data?.rows.filter((row) => !row.instance),
     [workflows.data],
   )
+  const ordering = ORDERINGS.find((o) => o.id === (search.sort ?? 'updated')) ?? ORDERINGS[0]!
   const serviceRows = useMemo(
-    () => workflows.data?.rows.filter((row) => row.instance),
-    [workflows.data],
+    () =>
+      workflows.data?.rows
+        .filter((row) => row.instance)
+        .sort((a, b) => ordering.compare?.(a, b) ?? 0),
+    [workflows.data, ordering],
   )
   const jobRows = jobs.data?.rows
   const [collapsed, setCollapsed] = useState<ReadonlySet<string> | null>(null)
@@ -138,31 +143,31 @@ function WorkflowsRoute() {
     ? NONE_COLLAPSED
     : (collapsed ?? (maintenanceFailed ? NONE_COLLAPSED : MAINTENANCE_COLLAPSED))
 
+  const tabbed = viewer.isAdmin && canAuthor && workflowsOn
   const header = {
     title: workflowsOn ? 'Workflows' : 'Built-in jobs',
-    count: 'auto' as const,
+    count: service ? (serviceRows ? String(serviceRows.length) : undefined) : ('auto' as const),
     subtitle: !workflowsOn
       ? 'The jobs Agnes runs on its own schedule. Workflows are off on this server.'
-      : service
-        ? 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.'
-        : 'Processes written down as steps, checked before they can run and run with one person’s rights.',
+      : tabbed || !service
+        ? 'Processes written down as steps, checked before they can run and run with one person’s rights.'
+        : 'Automation that runs for the whole instance: service workflows admins operate, and the jobs Agnes runs on its own.',
   }
-  const views =
-    viewer.isAdmin && canAuthor && workflowsOn ? (
-      <ViewTabs
-        views={[
-          { id: 'people', label: 'Workflows', href: '/workflows' },
-          { id: 'service', label: 'Service workflows', href: '/workflows?view=service' },
-        ]}
-        activeId={service ? 'service' : 'people'}
-        onSelect={(id) =>
-          void navigate({
-            resetScroll: false,
-            search: id === 'service' ? { view: 'service' } : {},
-          })
-        }
-      />
-    ) : undefined
+  const views = tabbed ? (
+    <ViewTabs
+      views={[
+        { id: 'people', label: 'Workflows', href: '/workflows' },
+        { id: 'service', label: 'Service workflows', href: '/workflows?view=service' },
+      ]}
+      activeId={service ? 'service' : 'people'}
+      onSelect={(id) =>
+        void navigate({
+          resetScroll: false,
+          search: id === 'service' ? { view: 'service' } : {},
+        })
+      }
+    />
+  ) : undefined
   const dialogs = (
     <>
       {canAuthor ? (
@@ -214,7 +219,10 @@ function WorkflowsRoute() {
         views={views}
         primaryAction={
           canInstance && workflowsOn
-            ? { label: 'New service workflow', onClick: () => setSettingUp({ goal: '' }) }
+            ? {
+                label: tabbed ? 'New workflow' : 'New service workflow',
+                onClick: () => setSettingUp({ goal: '' }),
+              }
             : undefined
         }
         notice={
@@ -230,6 +238,15 @@ function WorkflowsRoute() {
           ) : undefined
         }
         sharedToolbar={{
+          display: workflowsOn ? (
+            <DisplayMenu
+              ordering={{
+                items: ORDERINGS.map((o) => ({ value: o.id, label: o.label })),
+                value: search.sort ?? 'updated',
+                onChange: (next) => update({ sort: next === 'updated' ? undefined : next }),
+              }}
+            />
+          ) : undefined,
           search: {
             label: workflowsOn
               ? 'Search service workflows and built-in jobs'
@@ -291,7 +308,15 @@ function WorkflowsRoute() {
                   isError: workflows.isError,
                   error: workflows.error,
                 }}
-                empty={<StateView state="empty" message={serviceWorkflowsEmpty(canInstance)} />}
+                empty={
+                  <StateView
+                    state="empty"
+                    message={serviceWorkflowsEmpty(
+                      canInstance,
+                      tabbed ? 'New workflow' : 'New service workflow',
+                    )}
+                  />
+                }
                 nothingFound="No service workflows match your search or filters."
                 body={{
                   columns: serviceColumns,

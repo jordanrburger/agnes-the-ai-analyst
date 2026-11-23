@@ -44,7 +44,7 @@ instance, in two sections under one search and Filter:
 
 - **Service workflows**: the workflows on this page, each marked with the
   service icon (a gear). Their page and their run cards carry the same icon.
-  **New service workflow** creates one.
+  **New workflow** on this tab creates a service workflow.
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
   The section starts collapsed; its header says how many jobs there are and,
