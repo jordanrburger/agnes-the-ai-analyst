@@ -245,13 +245,17 @@ def _kept_cadence(local: str, held: dict[str, Any] | None, shown: Any, now: date
     return {"schedule": held["schedule"], "timezone": held.get("timezone")} if asked in seen else None
 
 
-def _cadence_of(item: OwnScheduleItem, held: dict[str, Any] | None, zones: tuple[Any, Any], now: datetime) -> dict:
+def _cadence_of(
+    item: OwnScheduleItem, held: dict[str, Any] | None, zones: tuple[Any, Any], now: datetime, own_zone: str | None
+) -> dict:
     from src.agent_tasks.when import schedule_to_utc
 
     zone, shown = zones
     kept = _kept_cadence(item.schedule_local, held, shown, now)
     if kept is not None:
         return kept
+    if own_zone is not None:
+        return {"schedule": _validate_schedule(" ".join(item.schedule_local.split())), "timezone": own_zone}
     return {"schedule": _validate_schedule(schedule_to_utc(item.schedule_local, zone, now)), "timezone": None}
 
 
@@ -264,8 +268,11 @@ def _validated_schedules(
         return None
     if len(payload.schedules) > MAX_SCHEDULES_PER_AGENT:
         raise _err(400, "schedule_limit", f"an agent keeps at most {MAX_SCHEDULES_PER_AGENT} schedules")
-    _zone_name, zone = _own_zone(owner_id, payload.timezone)
-    _shown_name, shown = _own_zone(owner_id, None)
+    from app.chat.browser_zone import keeps_own_zone
+
+    zone_name, zone = _own_zone(owner_id, payload.timezone)
+    shown_name, shown = _own_zone(owner_id, None)
+    kept_zone = zone_name if keeps_own_zone(zone_name, shown_name) else None
     stored = {row["name"]: row for row in held}
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -275,7 +282,7 @@ def _validated_schedules(
             raise _err(400, "invalid_name", f"schedule name '{name}' is given twice")
         seen.add(name)
         try:
-            cadence = _cadence_of(item, stored.get(name), (zone, shown), now)
+            cadence = _cadence_of(item, stored.get(name), (zone, shown), now, kept_zone)
         except ScheduleNotConvertible as exc:
             raise _err(400, "invalid_schedule", f"schedule '{name}': {exc}")
         items.append(
@@ -448,10 +455,20 @@ def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_s
     return settings_view(agent, owner_id)
 
 
+def _with_chat_zone(payload: OwnSettingsPatch, owner_id: str, principal: tuple[str, str, str]) -> OwnSettingsPatch:
+    from app.chat.browser_zone import chat_schedule_zone
+
+    if payload.schedules is None:
+        return payload
+    zone = chat_schedule_zone(payload.timezone, owner_id, principal[0], principal[2])
+    return payload if zone == payload.timezone else payload.model_copy(update={"timezone": zone})
+
+
 @router.patch("", response_model=OwnSettingsOut, responses={202: {"model": AgentSettingsChangeOut}})
 def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)):
     """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC; a schedule sent back with the `schedule_local` the settings show, or its stored cadence, keeps its own time and time zone. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`)."""
     agent, owner_id = _own_agent(principal)
+    payload = _with_chat_zone(payload, owner_id, principal)
     now = datetime.now(UTC)
     fields: dict[str, Any] = {}
     instructions = _text_field(payload.instructions, name="instructions", limit=INSTRUCTIONS_MAX, required=True)

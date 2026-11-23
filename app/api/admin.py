@@ -12467,6 +12467,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "chat_schedule_browser_timezone": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_schedule_browser_timezone", False),
+            "hint": (
+                "Schedules set from the web chat for a person with no time zone of their own use their browser's "
+                "time zone. OFF by default. Takes effect on the next message."
+            ),
+        },
         "settings_follow_approval_level": {
             "kind": "bool",
             "default": _flag_default("features", "settings_follow_approval_level", False),

@@ -871,12 +871,17 @@ def set_own_schedule(
     """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when it changed at the same moment). While the agent chat setup switch is on, a call outside the owner's own live turn (a scheduled, triggered or delegated run) changes nothing and answers `202` with a settings-change proposal the owner confirms (`POST /api/v1/agent-settings-changes/{change_id}/confirm`)."""
     from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
 
+    from app.chat.browser_zone import chat_schedule_zone, keeps_own_zone
+
     agent, owner_id = _own_agent(principal)
-    zone_name, zone = _own_zone(owner_id, payload.timezone)
+    zone_name, zone = _own_zone(owner_id, chat_schedule_zone(payload.timezone, owner_id, principal[0], principal[2]))
+    shown_name, _shown = _own_zone(owner_id, None)
+    kept = {"timezone": zone_name} if keeps_own_zone(zone_name, shown_name) else {}
     now = datetime.now(UTC)
     name = _validate_name(name)
     try:
-        schedule = _validate_schedule(schedule_to_utc(payload.schedule, zone, now))
+        local = " ".join(payload.schedule.split())
+        schedule = _validate_schedule(local if kept else schedule_to_utc(payload.schedule, zone, now))
     except ScheduleNotConvertible as exc:
         raise _err(400, "invalid_schedule", str(exc))
     prompt = _validate_prompt(payload.prompt)
@@ -884,7 +889,7 @@ def set_own_schedule(
         principal[0],
         agent,
         owner_id,
-        {"name": name, "schedule": schedule, "prompt": prompt, "enabled": payload.enabled},
+        {"name": name, "schedule": schedule, "prompt": prompt, "enabled": payload.enabled, **kept},
     )
     if proposal is not None:
         return proposal
@@ -893,16 +898,22 @@ def set_own_schedule(
     existing = repo.get_by_name(agent["id"], name)
     if existing is None:
         schedule_id = str(uuid.uuid4())
-        _create_own_routine(agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled)
+        _create_own_routine(
+            agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled, **kept
+        )
     else:
         schedule_id = existing["id"]
+        moved = schedule != existing["schedule"] or kept.get("timezone", existing.get("timezone")) != existing.get(
+            "timezone"
+        )
         try:
             repo.update(
                 schedule_id,
-                reanchor_at=now if schedule != existing["schedule"] else None,
+                reanchor_at=now if moved else None,
                 schedule=schedule,
                 prompt=prompt,
                 enabled=payload.enabled,
+                **kept,
             )
         except ScheduleConflict as exc:
             raise _err(
@@ -1023,7 +1034,14 @@ def require_live_chat(session_id: str) -> None:
 
 
 def _create_own_routine(
-    agent_id: str, schedule_id: str, name: str, *, schedule: str, prompt: str, enabled: bool
+    agent_id: str,
+    schedule_id: str,
+    name: str,
+    *,
+    schedule: str,
+    prompt: str,
+    enabled: bool,
+    timezone: str | None = None,
 ) -> None:
     try:
         outcome = agent_schedules_repo().create_within_cap(
@@ -1034,6 +1052,7 @@ def _create_own_routine(
             schedule=schedule,
             prompt=prompt,
             enabled=enabled,
+            timezone=timezone,
         )
     except sa_exc.IntegrityError as exc:
         raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent") from exc

@@ -3969,6 +3969,19 @@
             "title": "Text",
             "type": "string"
           },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          },
           "type": {
             "const": "user_msg",
             "title": "Type",

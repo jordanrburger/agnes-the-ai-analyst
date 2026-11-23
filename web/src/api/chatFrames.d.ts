@@ -484,6 +484,7 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
             text?: string;
+            timezone?: string | null;
             type: "user_msg";
             working_copy?: components["schemas"]["WorkingCopy"] | null;
         };
