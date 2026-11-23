@@ -347,6 +347,25 @@ def _user_id(user: Any) -> str | None:
     return None
 
 
+def _group_target(ctx: _Ctx, ref: Any) -> Any | None:
+    uid = _user_id(ctx.user)
+    if not uid or not isinstance(ref, str) or not ref.strip():
+        return None
+    try:
+        from app.auth.access import is_user_admin
+        from app.services.library_sharing import share_targets
+        from src.group_refs import AmbiguousGroup, match_group
+
+        targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
+        try:
+            return targets.get(match_group(ref.strip(), [t.as_dict() for t in targets.values()]) or "")
+        except AmbiguousGroup:
+            return None
+    except Exception:
+        logger.debug("action approval preview: group lookup failed", exc_info=True)
+        return None
+
+
 def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     """A group id or name as the person knows it: its name when it is one
     of the audiences they may share into (the Share dialog's own list),
@@ -354,24 +373,8 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     a scoped agent sees the reference."""
     if not isinstance(ref, str) or not ref.strip():
         return None
-    ref = ref.strip()
-    uid = _user_id(ctx.user)
-    if uid:
-        try:
-            from app.auth.access import is_user_admin
-            from app.services.library_sharing import share_targets
-            from src.group_refs import AmbiguousGroup, match_group
-
-            targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
-            try:
-                match = match_group(ref, [t.as_dict() for t in targets.values()])
-            except AmbiguousGroup:
-                return _bounded(ref)
-            if match in targets:
-                return _bounded(targets[match].name or ref)
-        except Exception:
-            logger.debug("action approval preview: group lookup failed", exc_info=True)
-    return _bounded(ref)
+    target = _group_target(ctx, ref)
+    return _bounded((target.name if target else None) or ref.strip())
 
 
 def _user_label(ctx: _Ctx, user_id: Any) -> str | None:
@@ -441,14 +444,11 @@ def _share_outcome(ctx: _Ctx, raw_group: Any, people: list[str], level: Any) -> 
         from app.api.mcp.foundation_tools import _NO_END_ARG, _access_end_arg, _artifact_share_body
         from app.api.sharing import ShareOutcomeRequest, _artifact_levels, _share_users, share_outcome
         from app.artifacts.access import normalize_level
-        from app.auth.access import is_user_admin
-        from app.services.library_sharing import current_share_group_ids, share_targets
+        from app.services.library_sharing import current_share_group_ids
 
         artifact_id = str(artifact["id"])
-        wanted = str(raw_group or "").strip().lower()
-        uid = str(ctx.user["id"])
-        targets = share_targets(uid, is_admin=is_user_admin(uid)) if wanted else []
-        group = next((t.id for t in targets if wanted in (t.id.lower(), t.name.lower())), None)
+        target = _group_target(ctx, raw_group)
+        group = target.id if target else None
         state = {
             "users": _share_users(artifact_id),
             "group_ids": sorted(current_share_group_ids("artifact", artifact_id)),
