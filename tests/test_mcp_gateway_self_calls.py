@@ -57,7 +57,7 @@ def split(tmp_path, monkeypatch, shared_app):
         monkeypatch.setenv("AGNES_ROLE", role)
         reset_roles_cache()
 
-    yield {"gateway": gateway, "set_role": set_role, "app": shared_app}
+    yield {"gateway": gateway, "set_role": set_role}
     reset_roles_cache()
 
 
@@ -86,9 +86,9 @@ def test_agent_ask_on_an_all_in_one_process_stays_local(split):
     assert split["gateway"]["hits"] == []
 
 
-def test_agent_ask_when_chat_is_off_on_the_gateway_still_answers_chat_disabled(split):
+def test_agent_ask_when_chat_is_off_on_the_gateway_still_answers_chat_disabled(split, shared_app):
     split["set_role"]("api")
-    split["gateway"]["app"] = split["app"]
+    split["gateway"]["app"] = shared_app
 
     with pytest.raises(httpx.HTTPStatusError, match="chat_disabled"):
         _ask()

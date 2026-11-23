@@ -82,7 +82,7 @@ def _caddy_pattern(pattern: str) -> re.Pattern[str]:
 
 
 _GATEWAY_MATCHERS = tuple(_caddy_pattern(p) for p in GATEWAY_PATHS)
-_LOCAL_FAILURE_MATCHERS = (_caddy_pattern("/api/v1/agents/*/responses"),)
+_AGENT_RESPONSES = _caddy_pattern("/api/v1/agents/*/responses")
 
 
 def is_gateway_path(path: str) -> bool:
@@ -90,19 +90,23 @@ def is_gateway_path(path: str) -> bool:
 
 
 def gateway_origin(path: str) -> str | None:
-    if role_enabled(Role.GATEWAY) or not is_gateway_path(path):
+    if role_enabled(Role.GATEWAY):
         return None
     from app.instance_config import get_public_url, get_value
 
     configured = _bare_origin(get_value("server", "gateway_url", default=""))
-    if configured or not any(m.fullmatch(path) for m in _LOCAL_FAILURE_MATCHERS):
-        return configured
-    return _bare_origin(get_public_url())
+    if configured is None and _AGENT_RESPONSES.fullmatch(path):
+        return _bare_origin(get_public_url())
+    return configured
 
 
 def _bare_origin(raw: object) -> str | None:
     parts = urlsplit(str(raw or "").strip())
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password or port == 0:
         return None
     if parts.path.strip("/") or parts.query or parts.fragment:
         return None

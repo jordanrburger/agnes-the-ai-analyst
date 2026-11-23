@@ -46,8 +46,6 @@ def test_handle_errors_serves_static_html_maintenance_page_not_hard_503():
 
 _ROOT = Path(__file__).resolve().parent.parent
 
-_GATEWAY_SURFACES = set(GATEWAY_PATHS)
-
 
 def _gateway_paths(text: str) -> tuple[int, set[str]]:
     at = text.index("@gateway path ")
@@ -58,7 +56,7 @@ def _gateway_paths(text: str) -> tuple[int, set[str]]:
 def test_main_caddyfile_routes_every_chat_manager_surface_to_the_gateway_first():
     text = (_ROOT / "Caddyfile").read_text()
     matcher_at, paths = _gateway_paths(text)
-    assert paths == _GATEWAY_SURFACES, sorted(paths ^ _GATEWAY_SURFACES)
+    assert paths == set(GATEWAY_PATHS), sorted(paths ^ set(GATEWAY_PATHS))
     gateway_proxy = text.index("reverse_proxy @gateway {$AGNES_GATEWAY_UPSTREAM:app:8000} {", matcher_at)
     catch_all = text.index("reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {", gateway_proxy)
     assert matcher_at < gateway_proxy < catch_all
