@@ -5,7 +5,7 @@ import { ApiError } from '../../api/errors'
 import { sessionFetch } from '../../api/sessionExpiry'
 import { Segmented, StateView } from '../../patterns'
 import { computerKey, screenProbeKey, useStartComputer } from './api'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   COMPUTER_WORDS,
   OWN_ASLEEP_LINE,
@@ -74,21 +74,15 @@ export function ComputerScreen({
     ? screenSrc({ id: computer.id, view_path: shown.view_path }, false)
     : screenSrc(computer, Boolean(computer.held))
   const serving = useScreenServing(computer, src, reachable)
-  const frame = useRef<HTMLDivElement>(null)
   const [full, setFull] = useState(false)
   useEffect(() => {
-    const sync = () => setFull(document.fullscreenElement === frame.current)
-    document.addEventListener('fullscreenchange', sync)
-    return () => document.removeEventListener('fullscreenchange', sync)
-  }, [])
-  const canFill = typeof document !== 'undefined' && document.fullscreenEnabled === true
-  const toggleFull = () => {
-    if (full) void document.exitFullscreen()
-    else void frame.current?.requestFullscreen()
-  }
-  useEffect(() => {
-    if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })
-  }, [reachable, client, computer.id])
+    if (!full) return
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFull(false)
+    }
+    document.addEventListener('keydown', leave)
+    return () => document.removeEventListener('keydown', leave)
+  }, [full])
   const startButton = (label: string) => (
     <Button variant="primary" disabled={start.isPending} onClick={() => start.mutate(computer)}>
       {start.isPending ? 'Starting…' : label}
@@ -131,14 +125,15 @@ export function ComputerScreen({
   const waiting = status.label === COMPUTER_WORDS.starting || serving.isPending
   return (
     <div
-      ref={frame}
       style={
         full
           ? {
+              position: 'fixed',
+              inset: 0,
+              zIndex: 1000,
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
-              height: '100%',
               padding: 12,
               background: 'var(--ds-surface)',
             }
@@ -164,10 +159,10 @@ export function ComputerScreen({
             ))}
           </Segmented>
         ) : null}
-        {canFill && (full || (!waiting && !serving.isError)) ? (
+        {full || (!waiting && !serving.isError) ? (
           <span style={{ marginLeft: 'auto' }}>
-            <Button size="small" onClick={toggleFull}>
-              {full ? 'Exit full screen' : 'Full screen'}
+            <Button size="small" onClick={() => setFull(!full)}>
+              {full ? 'Back to the page' : 'Enlarge'}
             </Button>
           </span>
         ) : null}

@@ -20,7 +20,7 @@ Where an admin has limited how many computers can run at once, **Start** says so
 
 ## Watching the screen
 
-A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. A line beside it says who is driving. **Full screen** above the screen makes it fill your display, which helps when you work on it yourself; **Exit full screen** or Esc brings the page back. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
+A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. A line beside it says who is driving. **Enlarge** above the screen makes it fill the browser window, which helps when you work on it yourself; **Back to the page** brings the page back. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
 
 ## The computer in the conversation
 
