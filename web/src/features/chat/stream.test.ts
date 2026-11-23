@@ -103,12 +103,21 @@ const connected = async (overrides: Partial<StreamDeps> = {}) => {
   return t
 }
 
+const BROWSER_ZONE = 'Europe/Prague'
+
 beforeEach(() => {
   vi.useFakeTimers()
+  const real = Intl.DateTimeFormat.prototype.resolvedOptions
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat,
+  ) {
+    return { ...real.call(this), timeZone: BROWSER_ZONE }
+  })
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe('chat stream: connect and send', () => {
@@ -373,6 +382,7 @@ describe('chat stream: connect and send', () => {
           type: 'user_msg',
           client_msg_id: 'early',
           admission_protocol: 1,
+          timezone: BROWSER_ZONE,
         }),
       )
       t.serve({ type: 'runner_ready' })
@@ -396,6 +406,7 @@ describe('chat stream: connect and send', () => {
       client_msg_id: 'early',
       text: 'Save this question',
       admission_protocol: 1,
+      timezone: BROWSER_ZONE,
     })
     expect(await sent).toBe(true)
     expect(t.phase()).toBe('starting')
@@ -434,6 +445,7 @@ describe('chat stream: connect and send', () => {
         client_msg_id: 'early',
         text: 'Save this question',
         admission_protocol: 1,
+        timezone: BROWSER_ZONE,
       },
     ])
     expect(t.deps.onUndelivered).not.toHaveBeenCalled()
@@ -453,6 +465,7 @@ describe('chat stream: connect and send', () => {
       type: 'user_msg',
       client_msg_id: 'follow-up',
       text: 'Continue this conversation',
+      timezone: BROWSER_ZONE,
     })
     t.stream.close()
   })
@@ -506,6 +519,7 @@ describe('chat stream: connect and send', () => {
       client_msg_id: 'early',
       text: 'Save this question',
       admission_protocol: 1,
+      timezone: BROWSER_ZONE,
     })
     expect(await sent).toBe(true)
     t.stream.stop()
@@ -548,7 +562,12 @@ describe('chat stream: connect and send', () => {
     t.serve({ type: 'runner_ready' })
     expect(await sent).toBe(true)
     expect(t.last().sent.filter((row) => (row as { type: string }).type === 'user_msg')).toEqual([
-      { type: 'user_msg', client_msg_id: 'new-question', text: 'Continue here' },
+      {
+        type: 'user_msg',
+        client_msg_id: 'new-question',
+        text: 'Continue here',
+        timezone: BROWSER_ZONE,
+      },
     ])
     t.stream.close()
   })
@@ -617,7 +636,7 @@ describe('chat stream: connect and send', () => {
     expect(await sent).toBe(true)
     expect(t.last().sent).toEqual([
       { type: 'ping' },
-      { type: 'user_msg', text: 'hello', client_msg_id: 'm1' },
+      { type: 'user_msg', text: 'hello', client_msg_id: 'm1', timezone: BROWSER_ZONE },
     ])
     expect(t.phase()).toBe('open')
   })
@@ -751,7 +770,9 @@ describe('chat stream: background reconnect', () => {
               'type' in frame &&
               frame.type === 'user_msg',
           ),
-      ).toEqual([{ type: 'user_msg', text: 'calculate total', client_msg_id: 'm1' }])
+      ).toEqual([
+        { type: 'user_msg', text: 'calculate total', client_msg_id: 'm1', timezone: BROWSER_ZONE },
+      ])
       expect(t.deps.onUndelivered).not.toHaveBeenCalled()
       expect(t.deps.onSendFailure).not.toHaveBeenCalled()
     },
@@ -768,7 +789,7 @@ describe('chat stream: background reconnect', () => {
     expect(await sent).toBe(true)
     expect(t.last().sent).toEqual([
       { type: 'ping' },
-      { type: 'user_msg', text: 'kept draft', client_msg_id: 'm1' },
+      { type: 'user_msg', text: 'kept draft', client_msg_id: 'm1', timezone: BROWSER_ZONE },
     ])
     expect(t.deps.mintTicket).toHaveBeenCalledTimes(2)
     expect(t.deps.onOpenFailure).not.toHaveBeenCalled()
