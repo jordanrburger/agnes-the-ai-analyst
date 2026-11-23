@@ -1508,12 +1508,14 @@ to spare. Separate replicas let Caddy choose a process per request.
   response headers; Caddy's load balancer does not fail a POST that was
   already sent over to another replica. The parquet
   download check and the hosted data apps proxy have no retry window; they
-  retry at most twice, about 250 ms apart (`lb_retries 2`), under the same
-  rules, which also covers a turn-by-turn selection that finds no available
-  replica because concurrent requests took the healthy one's turn while
-  another replica is left out. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  retry at most twice, immediately (`lb_retries 2`), under the same rules,
+  which also covers a turn-by-turn selection that finds no available replica
+  because concurrent requests took the healthy one's turn while another
+  replica is left out. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream the policy has nothing to
-  choose from, so a deployment without replicas behaves as before.
+  choose from, so a deployment without replicas balances as before; only the
+  download check and the hosted data apps proxy now redial that upstream up
+  to twice after a refused connection.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
