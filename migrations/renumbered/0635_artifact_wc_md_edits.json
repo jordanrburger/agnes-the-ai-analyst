@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0634_artifact_section_templates"
+    "0634_artifact_section_templates",
+    "0635_session_facets_rule_version"
   ],
-  "stamp": "0636_artifact_wc_md_edits"
+  "stamp": "0637_artifact_wc_md_edits"
 }

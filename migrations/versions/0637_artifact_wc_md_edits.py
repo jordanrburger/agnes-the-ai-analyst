@@ -1,7 +1,7 @@
 """artifact_working_copy_md_edits: the Agnes edits kept on a Markdown working copy so each can be undone
 
-Revision ID: 0636_artifact_wc_md_edits
-Revises: 0635_artifact_html_wcopies
+Revision ID: 0637_artifact_wc_md_edits
+Revises: 0636_artifact_html_wcopies
 Create Date: 2026-11-20
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0636_artifact_wc_md_edits"
-down_revision: str | Sequence[str] | None = "0635_artifact_html_wcopies"
+revision: str = "0637_artifact_wc_md_edits"
+down_revision: str | Sequence[str] | None = "0636_artifact_html_wcopies"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
