@@ -144,7 +144,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: ConversationBackend, PushBackend, NeedsYouBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend {
   let origin: URL
   let token: String?
   let session: URLSession

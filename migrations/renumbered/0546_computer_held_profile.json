@@ -93,7 +93,8 @@
     "0636_outline_source_kind",
     "0637_search_section_origin",
     "0638_artifact_html_wcopies",
-    "0639_artifact_wc_md_edits"
+    "0639_artifact_wc_md_edits",
+    "0640_drop_co_sessions"
   ],
-  "stamp": "0640_computer_held_profile"
+  "stamp": "0641_computer_held_profile"
 }

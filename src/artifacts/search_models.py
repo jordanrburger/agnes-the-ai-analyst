@@ -322,6 +322,10 @@ def _builtin_config() -> EmbeddingsConfig | None:
     )
 
 
+def half_set(part: str) -> bool:
+    return bool(_text(part, "url")) != bool(_text(part, "model"))
+
+
 def embeddings_config() -> EmbeddingsConfig | None:
     url, model = _text("embeddings", "url"), _text("embeddings", "model")
     if not url and not model:
@@ -543,6 +547,13 @@ def embed(
             )
         out.extend(_vectors(config, payload, len(batch)))
     return out
+
+
+def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) -> list[float]:
+    if config.builtin:
+        return _builtin_vectors([text])[0]
+    payload = _post(config.url, {"model": config.model, "input": [text]}, time.monotonic() + timeout_s)
+    return _parse(payload, 1)[0]
 
 
 class PendingEmbedding:

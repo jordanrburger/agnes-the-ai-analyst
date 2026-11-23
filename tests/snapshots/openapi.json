@@ -104349,6 +104349,68 @@
         "title": "MissedOut",
         "type": "object"
       },
+      "ModelVerdict": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "returned_dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Returned Dimensions"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "detail"
+        ],
+        "title": "ModelVerdict",
+        "type": "object"
+      },
       "ModerationVerificationRequestItem": {
         "description": "One store entity whose author requested an organization verification\nreview \u2014 the ``/admin/store`` moderation hub's \"Verification requests\"\nrow. ``title`` falls back to ``name`` in the caller the same way the\nJinja twin's ``e.title or e.name`` does.",
         "properties": {
@@ -135234,6 +135296,27 @@
           "has_value"
         ],
         "title": "SearchKeyStatus",
+        "type": "object"
+      },
+      "SearchModelCheck": {
+        "properties": {
+          "embeddings": {
+            "$ref": "#/components/schemas/ModelVerdict"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reranker": {
+            "$ref": "#/components/schemas/ModelVerdict"
+          }
+        },
+        "required": [
+          "ready",
+          "embeddings",
+          "reranker"
+        ],
+        "title": "SearchModelCheck",
         "type": "object"
       },
       "SeatCallBody": {
@@ -208807,6 +208890,62 @@
           }
         },
         "summary": "Set Search Key",
+        "tags": [
+          "admin-search"
+        ]
+      }
+    },
+    "/api/admin/search/check": {
+      "get": {
+        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.",
+        "operationId": "check_search_models_api_admin_search_check_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchModelCheck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Search Models",
         "tags": [
           "admin-search"
         ]

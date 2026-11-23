@@ -5348,10 +5348,27 @@ and answers `{has_value}` (400 for an empty value, 409
 (204). Read on every model call, so a write applies with no restart. CLI:
 `agnes admin search-key status|set|clear` (the value comes from a hidden
 prompt or `--value-stdin`). Audit actions `search.api_key.set|clear|read`,
-params always empty. Deliberately not MCP-exposed. With the `better_search`
-switch off all three answer 404, and the CLI says the switch is off.
+params always empty. Deliberately not MCP-exposed. Works with the
+`better_search` switch off, so the key is stored before the switch goes on.
 
 - /api/admin/search/api-key
+
+### `/api/admin/search/check` - check the search models
+
+Admin-only, read-only. `GET` calls the saved embedding model, and the
+re-ranking model when `search.reranker.*` is set, once with a fixed sample
+text, using the stored key, and answers `{ready, embeddings, reranker}`. Each
+part is `{state, detail, model, ms}`; `state` is `ok`, `slow` (slower than its
+`timeout_ms`, so a search would skip it; not `ready`), `failed` (`detail` names the reason:
+host not allowlisted, no answer, a malformed answer, a vector length other than
+`search.embeddings.dimensions`, a re-ranker that scores an unrelated text above
+a matching one) or `off`. `embeddings` also carries `source` (`builtin` or
+`endpoint`) and `returned_dimensions`. Works with the `better_search` switch
+off, so a setup is checked before it is switched on. CLI:
+`agnes admin search-models check [--json]`, exit 1 when not `ready` (embeddings `ok` and the re-ranker `ok` or `off`). The probes run one after the other, as a search does (embeddings, then the re-ranker), at most 15 s each for an endpoint; the CLI waits up to 45 s. The built-in model has no probe limit: the first call loads it. Deliberately
+not MCP-exposed. Audit posture `exempt:health`.
+
+- /api/admin/search/check
 
 ### `/api/admin/push-secrets` - Apple push signing keys
 

@@ -483,6 +483,7 @@ export function useDiagramEditor({
           nodes={model.nodes}
           edges={model.edges}
           lanes={instance ? undefined : WORKFLOW_LANES}
+          wrap
           selectedId={selectedNode}
           onOpen={open}
           insertMenu={live ? structure.insertMenu : undefined}
