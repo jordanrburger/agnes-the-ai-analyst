@@ -2589,11 +2589,16 @@ results, `artifact_knowledge_spaces` (`404 artifact_knowledge_spaces_disabled` f
 sections, at most 64). `page_id`: that Page's sections. `heading`: one section, by its
 heading path as stored (`Plan > Risks`; `""` is text without a heading, which differs from
 omitting `heading`), of that Page with `page_id` or of the home document without it; the
-windows of its first occurrence are the source. An empty `page_id` answers
+windows of its first occurrence are the source. The heading is looked up as the exact
+stored path first (it includes the document's own `#` title, as in `Postmortem > Root
+cause`); otherwise the end of a path at a ` > ` boundary is enough (`Root cause`) when
+exactly one distinct path ends with it, and several such paths answer
+`409 ambiguous_heading` with the full paths in `candidates`. An empty `page_id` answers
 `422 invalid_page_id`, an unknown or trashed Page `404 page_not_found`, and a heading the
 indexed source does not have `404 section_not_found`. At the artifact and Page level a
 section whose text (without its title prefix) is under 200 characters is skipped, unless
-it is the source's only section.
+no section reaches that length: then every non-empty section is compared, and only a
+source with no text at all is `not_indexable`.
 
 **How it is computed.** Step one finds candidates: for every source section at once, the
 100 nearest sections of other artifacts (the source's own rows are left out before the limit
@@ -2641,7 +2646,7 @@ version just before it, and the targets are still revalidated before the respons
 **Statuses.** `ok`; `not_configured` (no embedding model); `pending` (the source is not
 indexed at its current head, Pages and model, the vector index is not ready, or the
 in-memory vectors are still loading); `model_changed` (the source was indexed with another
-model); `not_indexable` (a trashed source, no usable section, or a Page without a Markdown
+model); `not_indexable` (a trashed source, no indexed text, or a Page without a Markdown
 source); `deadline`; `unavailable` (the vectors exceed `search.memory_max_sections`, counted in SQL while
 the in-memory vectors are not loaded, or the
 dimensions exceed what the vector index supports). Any status but `ok` has empty `data`

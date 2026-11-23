@@ -177,6 +177,10 @@ def _fail(resp, *, ref: str | None = None) -> None:
         if isinstance(paths, list):
             for item in paths[:20]:
                 typer.echo(f"  edited: {_safe(item)}", err=True)
+        candidates = detail.get("candidates")
+        if isinstance(candidates, list):
+            for item in candidates[:20]:
+                typer.echo(f"  candidate: {_safe(item)}", err=True)
     elif isinstance(detail, str) and detail:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     elif isinstance(body, dict) and body.get("error"):
@@ -2774,7 +2778,9 @@ def nearby(
     artifact_id: str = _ARTIFACT_REF,
     page: str | None = typer.Option(None, "--page", help="Compare one Page of the artifact"),
     heading: str | None = typer.Option(
-        None, "--heading", help="Compare one section by its heading path; with --page, a section of that Page"
+        None,
+        "--heading",
+        help="Compare one section by its heading path or its last part; with --page, a section of that Page",
     ),
     limit: int = typer.Option(10, "--limit", min=1, max=25, help="At most this many results (1-25)"),
     as_json: bool = typer.Option(False, "--json"),
@@ -2782,8 +2788,9 @@ def nearby(
     """Find artifacts that cover a topic similar to this one.
 
     Compares the artifact, one Page (--page) or one section (--heading, a
-    heading path such as "Plan > Risks", or "" for text without a heading)
-    with every other artifact you may read, using the section index the
+    heading path such as "Plan > Risks", or just "Risks" when no other section
+    ends with it, or "" for text without a heading) with every other artifact
+    you may read, using the section index the
     search keeps. Each result shows how much of the source it covers, the
     sections that matched and where to read them. The score is not a
     duplicate check.

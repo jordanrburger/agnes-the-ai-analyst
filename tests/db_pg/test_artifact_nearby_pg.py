@@ -105,6 +105,50 @@ def _nearby(c, tok, artifact_id: str, **params):
     return c.get(f"/api/artifacts/{artifact_id}/nearby", params=params, headers=tok)
 
 
+def test_short_sections_still_count_and_a_heading_resolves_by_its_last_part():
+    from src.artifacts.nearby import SECTION, NearbyError, resolve_heading, select_sources
+
+    def row(heading: str, text: str, ordinal: int) -> dict:
+        return {
+            "page_id": "",
+            "ordinal": ordinal,
+            "heading_path": heading,
+            "text": text,
+            "page_title": None,
+            "embedding": [1.0, 0.0],
+        }
+
+    short = [row("Doc > A", "tiny", 0), row("Doc > B", "small", 1), row("Doc > C", "", 2)]
+    assert [s.heading for s in select_sources(short, level="artifact", title="", heading=None)] == [
+        "Doc > A",
+        "Doc > B",
+    ]
+    long = [*short, row("Doc > D", "x" * 300, 3)]
+    assert [s.heading for s in select_sources(long, level="page", title="", heading=None)] == ["Doc > D"]
+    assert select_sources([row("Doc > C", "", 0)], level="artifact", title="", heading=None) == []
+
+    paths = ["Doc > Plan > Risks", "Doc > Notes > Risks", "Doc > Root cause", "Doc"]
+    assert resolve_heading(paths, "Doc > Root cause") == "Doc > Root cause"
+    assert resolve_heading(paths, "Root cause") == "Doc > Root cause"
+    assert resolve_heading(paths, "Plan > Risks") == "Doc > Plan > Risks"
+    assert resolve_heading(paths, "Doc") == "Doc"
+    with pytest.raises(NearbyError) as ambiguous:
+        resolve_heading(paths, "Risks")
+    assert ambiguous.value.status == 409 and ambiguous.value.code == "ambiguous_heading"
+    assert ambiguous.value.detail()["candidates"] == ["Doc > Notes > Risks", "Doc > Plan > Risks"]
+    for missing in ("cause", "Root", ""):
+        with pytest.raises(NearbyError) as unknown:
+            resolve_heading(paths, missing)
+        assert unknown.value.code == "section_not_found"
+    picked = select_sources(
+        [row("Doc > Root cause", "why", 4), row("Doc > Root cause", "more", 5)],
+        level=SECTION,
+        title="",
+        heading="Root cause",
+    )
+    assert [s.heading for s in picked] == ["Doc > Root cause", "Doc > Root cause"]
+
+
 def test_coverage_counts_overlapping_windows_once_and_pairs_sections_one_to_one():
     from src.artifacts.nearby import Match, Target, score, section_id_for, weight
 
@@ -209,6 +253,8 @@ def test_nearby_compares_only_what_each_caller_may_read(state_backend, seeded_ap
     section = _nearby(c, other, source, heading="Field guide > Two").json()
     assert section["level"] == "section" and section["source"]["heading"] == "Field guide > Two"
     assert [(s["artifact_id"], len(s["pairs"])) for s in section["data"]] == [(shared, 1), (shared, 1)]
+    by_last_part = _nearby(c, other, source, heading="Two").json()
+    assert by_last_part["data"] == section["data"]
 
 
 def test_nearby_off_paths_and_statuses(state_backend, seeded_app_both, memory_index, monkeypatch):
@@ -219,14 +265,31 @@ def test_nearby_off_paths_and_statuses(state_backend, seeded_app_both, memory_in
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     source = _create(c, me, "Field guide", f"One|alpha{FILLER}", f"Two|alpha again{FILLER}")
     short = _create(c, me, "Stub", "A|alpha", "B|alpha")
+    empty = _create(c, me, "Empty")
+    twice = c.post(
+        "/api/artifacts",
+        json={
+            "title": "Plan",
+            "markdown": f"# Plan\n\n## A\n\n### Risks\n\nalpha{FILLER}\n\n## B\n\n### Risks\n\nalpha{FILLER}",
+        },
+        headers=me,
+    ).json()["id"]
     assert "artifact_nearby" not in feature_hidden_tool_names()
 
     assert _nearby(c, me, source).json()["index"]["status"] == "pending"
-    _indexed(source, short)
+    _indexed(source, short, empty, twice)
     memory_index()
 
     assert _nearby(c, me, source).json()["index"]["status"] == "ok"
-    assert _nearby(c, me, short).json()["index"]["status"] == "not_indexable"
+    only_short = _nearby(c, me, short).json()
+    assert only_short["index"]["status"] == "ok" and source in [i["artifact_id"] for i in only_short["data"]]
+    assert _nearby(c, me, empty).json()["index"]["status"] == "not_indexable"
+    ambiguous = _nearby(c, me, twice, heading="Risks")
+    assert ambiguous.status_code == 409
+    assert ambiguous.json()["detail"]["error"] == "ambiguous_heading"
+    assert ambiguous.json()["detail"]["candidates"] == ["Plan > A > Risks", "Plan > B > Risks"]
+    assert _nearby(c, me, twice, heading="A > Risks").json()["index"]["status"] == "ok"
+    assert _nearby(c, me, twice, heading="isks").json()["detail"]["error"] == "section_not_found"
     assert _nearby(c, me, source, heading="").status_code == 404
     assert _nearby(c, me, source, heading="").json()["detail"]["error"] == "section_not_found"
     assert _nearby(c, me, source, page_id="").json()["detail"]["error"] == "invalid_page_id"
@@ -481,6 +544,29 @@ def test_the_cli_and_the_mcp_tool_send_heading_and_page_only_when_given(monkeypa
         asyncio.run(mod.artifact_nearby("art_1", heading=""))
     nearby_calls = [params for url, params in calls if url.endswith("/nearby")]
     assert nearby_calls == [{"limit": 10}, {"limit": 10, "heading": ""}]
+
+
+def test_the_cli_lists_the_candidates_of_an_ambiguous_heading(monkeypatch):
+    import httpx
+
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    detail = {
+        "error": "ambiguous_heading",
+        "message": "More than one section ends with that heading",
+        "candidates": ["Plan > A > Risks", "Plan > B > Risks"],
+    }
+
+    def fake_get(path, **kwargs):
+        return httpx.Response(409, json={"detail": detail}, request=httpx.Request("GET", f"http://agnes.test{path}"))
+
+    monkeypatch.setattr(artifact_mod, "api_get", fake_get)
+    result = CliRunner().invoke(app, ["artifact", "nearby", "art_1", "--heading", "Risks"])
+    assert result.exit_code != 0
+    output = result.output + getattr(result, "stderr", "")
+    assert "Plan > A > Risks" in output and "Plan > B > Risks" in output
 
 
 def test_nearby_over_the_vector_index_skips_the_sources_own_sections_before_the_limit(

@@ -18665,7 +18665,9 @@ def register_foundation_tools(
             page_id:     Compare one Page of the artifact instead of the whole artifact.
             heading:     Compare one section: its heading path as in the results
                          (``Plan > Risks``; ``""`` for text without a heading), on
-                         ``page_id`` or, without it, in the home document.
+                         ``page_id`` or, without it, in the home document. The
+                         last part (``Risks``) is enough when only one path ends
+                         with it; otherwise the error lists the full paths.
             limit:       At most this many results, 1-25 (default 10).
 
         Returns ``{"level", "source", "index": {"status", "reason",

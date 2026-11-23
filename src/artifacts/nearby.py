@@ -52,11 +52,18 @@ _SLOTS = threading.BoundedSemaphore(MAX_COMPUTATIONS)
 
 
 class NearbyError(Exception):
-    def __init__(self, code: str, status: int, message: str):
+    def __init__(self, code: str, status: int, message: str, candidates: Sequence[str] = ()):
         super().__init__(message)
         self.code = code
         self.status = status
         self.message = message
+        self.candidates = list(candidates)
+
+    def detail(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"error": self.code, "message": self.message}
+        if self.candidates:
+            out["candidates"] = self.candidates
+        return out
 
 
 class _Stop(Exception):
@@ -212,13 +219,30 @@ def _remaining_ms(deadline: float) -> int:
     return remaining
 
 
+def resolve_heading(paths: Sequence[str], heading: str) -> str:
+    if heading in paths:
+        return heading
+    wanted = heading.strip()
+    suffix = HEADING_SEPARATOR + wanted
+    found = sorted({path for path in paths if wanted and path.endswith(suffix)})
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise NearbyError(
+            "ambiguous_heading",
+            409,
+            "More than one indexed section ends with that heading; send its full heading path",
+            found,
+        )
+    raise NearbyError("section_not_found", 404, "No indexed section has that heading path")
+
+
 def select_sources(
     rows: Sequence[Mapping[str, Any]], *, level: str, title: str, heading: str | None
 ) -> list[SourceSection]:
     if level == SECTION:
-        matching = [r for r in rows if r["heading_path"] == heading]
-        if not matching:
-            raise NearbyError("section_not_found", 404, "No indexed section has that heading path")
+        path = resolve_heading([r["heading_path"] for r in rows], heading or "")
+        matching = [r for r in rows if r["heading_path"] == path]
         run = [matching[0]]
         for row in matching[1:]:
             if row["page_id"] != run[-1]["page_id"] or int(row["ordinal"]) != int(run[-1]["ordinal"]) + 1:
@@ -231,7 +255,7 @@ def select_sources(
         picked.append((row, len(body)))
     if level != SECTION:
         long = [p for p in picked if p[1] >= SHORT_SECTION_CHARS]
-        picked = long if long or len(picked) != 1 else picked
+        picked = long or [p for p in picked if p[1] > 0]
     return [
         SourceSection(
             index=index,
@@ -625,7 +649,7 @@ def _run(req: _Request) -> list[dict[str, Any]]:
             raise _Stop(
                 NOT_INDEXABLE, "This Page has no indexed text; a Page without a Markdown source is not indexed."
             )
-        raise _Stop(NOT_INDEXABLE, "The artifact has no indexed section long enough to compare.")
+        raise _Stop(NOT_INDEXABLE, "The artifact has no indexed text to compare.")
     with req.bounded():
         in_database = req.sections.vector_enabled()
     matches, totals = _ann(req, sources) if in_database else _memory(req, sources)

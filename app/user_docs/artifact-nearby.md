@@ -24,7 +24,9 @@ say "is there already a write-up on this?". You can narrow the comparison:
 
 - `--page PAGE_ID` compares one page of the artifact.
 - `--heading "Plan > Risks"` compares one section, found by its heading and
-  the headings above it. Add `--page` for a section of a page; without it, the
+  the headings above it. Its own heading alone (`--heading Risks`) is enough
+  when no other section has that heading; otherwise you get the full paths to
+  choose from. Add `--page` for a section of a page; without it, the
   section is in the main document. `--heading ""` is the text before the first
   heading.
 - `--limit 5` shows at most five results (up to 25).
@@ -50,8 +52,7 @@ The answer then says why in one sentence:
 - No embedding model is connected on this instance. Ask an admin.
 - The artifact is not indexed yet, for example right after you published a new
   version. Try again in a few minutes.
-- The artifact has no section long enough to compare, or the page has no
-  Markdown text.
+- The artifact has no text to compare, or the page has no Markdown text.
 - The comparison ran out of time. Try again, or narrow it to one page or one
   section.
 

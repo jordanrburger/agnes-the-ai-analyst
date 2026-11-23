@@ -2034,9 +2034,10 @@ def get_nearby(
     Computed from the stored section index, never by calling a model. Without
     ``page_id`` or ``heading`` it compares the whole artifact (home document
     first, then its Pages); ``page_id`` compares one Page; ``heading`` (a
-    heading path such as ``Plan > Risks``, ``""`` for text without a heading)
-    compares one section, of that Page with ``page_id`` or of the home
-    document without it. Only artifacts the caller may read are compared, and
+    heading path such as ``Plan > Risks``, ``""`` for text without a heading;
+    the last part of a path such as ``Risks`` is enough when only one section
+    path ends with it) compares one section, of that Page with ``page_id`` or
+    of the home document without it. Only artifacts the caller may read are compared, and
     the source artifact itself is never a result. Each result names up to three
     matched section pairs with a snippet and the read tool that opens the
     place. ``index.status`` is ``ok``, ``not_configured``, ``pending``,
@@ -2045,7 +2046,9 @@ def get_nearby(
     Answers ``404 better_search_disabled`` while the ``better_search`` switch is
     off, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages
     are off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown
-    Page or heading and ``422 invalid_page_id`` for an empty ``page_id``.
+    Page or heading, ``409 ambiguous_heading`` with ``candidates`` (the full
+    paths) when several section paths end with the heading, and
+    ``422 invalid_page_id`` for an empty ``page_id``.
     """
     from app.artifacts.knowledge import enabled as pages_enabled
     from src.artifacts import nearby
@@ -2067,7 +2070,7 @@ def get_nearby(
             pages_on=pages_enabled(),
         )
     except nearby.NearbyError as exc:
-        raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
 
 @router.get("/{artifact_id}/context", response_model=ArtifactContextResponse, response_model_exclude_unset=True)

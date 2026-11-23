@@ -536,7 +536,11 @@ _NEARBY_JOINS = f"""
       LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
 """
 
-_NEARBY_QUERIES = "SELECT * FROM unnest(CAST(:qi AS int[]), CAST(:qv AS text[])) AS q(i, v)"
+
+def _nearby_queries(dims: int) -> str:
+    return (
+        f"SELECT q.i, CAST(q.v AS vector({dims})) AS v FROM unnest(CAST(:qi AS int[]), CAST(:qv AS text[])) AS q(i, v)"
+    )
 
 
 def _nearby_live(where: str, pages: bool) -> str:
@@ -548,15 +552,15 @@ def _nearby_live(where: str, pages: bool) -> str:
 
 def _nearby_ann_sql(where: str, dims: int, pages: bool) -> str:
     return f"""
-        WITH q AS MATERIALIZED ({_NEARBY_QUERIES}),
+        WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
         s AS MATERIALIZED (
           SELECT q.i, n.*
             FROM q CROSS JOIN LATERAL (
               SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint,
-                     1 - (s.embedding::vector({dims}) <=> CAST(q.v AS vector({dims}))) AS sim
+                     1 - (s.embedding::vector({dims}) <=> q.v) AS sim
                 FROM artifact_search_sections s
                WHERE vector_dims(s.embedding) = {dims} AND s.artifact_id <> :source
-               ORDER BY s.embedding::vector({dims}) <=> CAST(q.v AS vector({dims}))
+               ORDER BY s.embedding::vector({dims}) <=> q.v
                LIMIT :ann
             ) n
         )
@@ -601,10 +605,10 @@ def _nearby_pool_sql(page_level: bool) -> str:
 def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool) -> str:
     group = "s.artifact_id, s.page_id" if page_level else "s.artifact_id"
     return f"""
-        WITH q AS MATERIALIZED ({_NEARBY_QUERIES}),
+        WITH q AS MATERIALIZED ({_nearby_queries(dims)}),
         t AS MATERIALIZED (
           SELECT s.artifact_id, s.page_id, s.ordinal, s.heading_path, s.version_number, s.page_version, s.generation,
-                 s.embedding, count(*) OVER (PARTITION BY {group}) AS total
+                 s.embedding::vector({dims}) AS embedding, count(*) OVER (PARTITION BY {group}) AS total
             FROM artifact_search_sections s
             {_NEARBY_JOINS}
            WHERE {_nearby_pool_sql(page_level)} AND p.id <> :source AND vector_dims(s.embedding) = {dims}
@@ -614,7 +618,7 @@ def _nearby_exact_sql(where: str, dims: int, pages: bool, page_level: bool) -> s
                t.generation, t.total, d.sim
           FROM t CROSS JOIN q
           CROSS JOIN LATERAL (
-            SELECT 1 - (t.embedding::vector({dims}) <=> CAST(q.v AS vector({dims}))) AS sim
+            SELECT 1 - (t.embedding <=> q.v) AS sim
           ) d
          WHERE d.sim >= :threshold
     """
