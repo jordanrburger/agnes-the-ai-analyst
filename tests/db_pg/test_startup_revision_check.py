@@ -909,3 +909,31 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     assert _current_revision(pg_under_app) == script.get_current_head()
     assert "looks already applied" not in caplog.text
     assert "skips what already exists" not in caplog.text
+
+
+def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(pg_under_app):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0634_artifact_section_templates")
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision("0636_settings_change_withdrawn").module.upgrade()
+        conn.execute(sa.text("DROP INDEX ix_agent_settings_changes_session"))
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = '0635_settings_change_withdrawn'"))
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert {"reconcile_version", "agnes_release"} <= {c["name"] for c in inspector.get_columns("session_facets")}
+    assert "ix_agent_settings_changes_session" not in {
+        i["name"] for i in inspector.get_indexes("agent_settings_changes")
+    }
+    assert _current_revision(pg_under_app) == script.get_current_head()
