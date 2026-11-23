@@ -551,7 +551,7 @@ runs for a pull request.
    choose.
 2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
    make sure `com.keboola.agnes.ios` is an explicit App ID and has the
-   **Push Notifications** capability enabled. Without it the archive cannot
+   **Push Notifications** capability enabled. Without it the export cannot
    be signed with `aps-environment`. Only that capability is needed; leave
    **Broadcast Capability** off (it is for Live Activities broadcast
    channels, which the app does not use). Enabling the capability
@@ -564,10 +564,14 @@ runs for a pull request.
    that group on both App IDs. Cloud signing can create a missing App ID and
    switch the capability on, but it is not reliable at creating a new group
    container and assigning it, so do this by hand once before the first
-   archive with the extension. The workflow checks that the archive embeds
-   `AgnesNotificationService.appex` and that the app and the extension are
-   both signed with the group, and stops otherwise. The export uses automatic
-   signing, which provisions every embedded bundle.
+   archive with the extension. The workflow archives without a certificate and
+   signs the archive ad hoc with the entitlements files, so a run does not add
+   an Apple Development certificate to the account (the account allows only
+   a limited number). The export signs both bundles with the cloud-managed
+   distribution certificate. The workflow stops before the upload when the app
+   or the extension lacks the group, or the app lacks the production
+   `aps-environment`. An embedded framework or another extension needs its own
+   signing line in that step.
 4. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.
