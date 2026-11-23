@@ -95,13 +95,18 @@ class DirectoryAbsencesPgRepository:
                 transaction.commit()
         return {"stored": len(keys), "unmatched": sorted(unmatched), "removed": removed}
 
-    def periods(self, since: date, emails: list[str] | None = None) -> dict[str, list[tuple[date, date, bool, bool]]]:
+    def periods(
+        self, since: date, emails: list[str] | None = None, until: date | None = None
+    ) -> dict[str, list[tuple[date, date, bool, bool]]]:
         sql = (
             "SELECT lower(p.primary_email), a.start_date, a.end_date, a.start_half_day, a.end_half_day "
             "FROM directory_absences a JOIN directory_people p ON p.id = a.person_id "
             "WHERE a.end_date >= :since"
         )
         params: dict[str, Any] = {"since": since}
+        if until is not None:
+            sql += " AND a.start_date <= :until"
+            params["until"] = until
         if emails is not None:
             sql += " AND lower(p.primary_email) = ANY(:emails)"
             params["emails"] = emails
