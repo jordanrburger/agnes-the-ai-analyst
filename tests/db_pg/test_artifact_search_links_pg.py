@@ -968,6 +968,56 @@ def test_a_search_starts_the_pgvector_conversion_when_nothing_is_stale(
     assert sections.vector_enabled() and not sections.vector_pending()
 
 
+@pytest.mark.parametrize(
+    ("kind", "extension", "pending"),
+    [(None, True, False), ("vector(1024)", True, False), ("real[]", False, False), ("real[]", True, True)],
+)
+def test_the_conversion_is_pending_only_for_an_array_column_that_can_become_a_vector(kind, extension, pending):
+    from contextlib import contextmanager
+
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+
+        def scalar(self):
+            return self.value
+
+        def first(self):
+            return (1,) if self.value else None
+
+    class Conn:
+        def execute(self, clause, params=None):
+            return Result(extension if "pg_available_extensions" in str(clause) else kind)
+
+    class Engine:
+        @contextmanager
+        def connect(self):
+            yield Conn()
+
+    assert ArtifactSearchSectionsPgRepository(Engine()).vector_pending() is pending
+
+
+def test_a_reranked_search_reports_how_many_results_the_reranker_reread(monkeypatch):
+    import time
+
+    from src.artifacts import semantic_search
+    from src.artifacts.search_models import RerankerConfig
+
+    reranker = RerankerConfig(
+        url="http://127.0.0.1:9/rerank", model="m", prompt_template="none", timeout_ms=300, top_n=2
+    )
+    monkeypatch.setattr(semantic_search, "reranker_config", lambda: reranker)
+    monkeypatch.setattr(semantic_search, "rerank", lambda cfg, query, documents, timeout: [0.1, 0.9])
+    outcome = semantic_search.SearchOutcome(rows=[], total=0, mode="semantic")
+
+    ordered = semantic_search._reranked("q", ["a", "b", "c"], {}, {}, time.monotonic() + 10, outcome)
+
+    assert ordered == ["b", "a", "c"]
+    assert outcome.stats["reread"] == 2
+
+
 def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
