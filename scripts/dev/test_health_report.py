@@ -271,13 +271,15 @@ def file_seconds(durations: dict[str, float], files: set[str]) -> float:
 
 def hardware_scale(
     durations: dict[str, float], baseline: dict[str, float], excluded: set[str]
-) -> tuple[float | None, int]:
-    ratios = [
-        float(durations[key]) / float(baseline[key])
+) -> tuple[float | None, int, int]:
+    pairs = [
+        (float(durations[key]), float(baseline[key]))
         for key in durations.keys() & baseline.keys()
         if key.split("::", 1)[0] not in excluded and float(durations[key]) > 0 and float(baseline[key]) > 0
     ]
-    return (statistics.median(ratios) if ratios else None), len(ratios)
+    ratios = [end / start for end, start in pairs]
+    remeasured = sum(1 for end, start in pairs if end != start)
+    return (statistics.median(ratios) if ratios else None), len(ratios), remeasured
 
 
 def seconds_section(
@@ -294,21 +296,25 @@ def seconds_section(
         by_kind[category] = {"tests": len(nodeids), "measured": len(measured), "seconds": round(sum(measured), 1)}
     files = set(expensive["files"])
     seconds = file_seconds(durations, files)
+    measured_files = {key.split("::", 1)[0] for key in durations}
     expensive_set: dict[str, Any] = {
         "files": len(files),
+        "unmeasured_files": sorted(files - measured_files),
         "seconds": round(seconds, 1),
         "baseline_rev": expensive["baseline_rev"],
         "baseline_seconds": None,
         "hardware_scale": None,
         "compared_tests": 0,
+        "remeasured_tests": 0,
         "scaled_seconds": None,
         "delta_seconds": None,
     }
     if baseline is not None:
         baseline_seconds = file_seconds(baseline, files)
-        scale, compared = hardware_scale(durations, baseline, files)
+        scale, compared, remeasured = hardware_scale(durations, baseline, files)
         expensive_set["baseline_seconds"] = round(baseline_seconds, 1)
         expensive_set["compared_tests"] = compared
+        expensive_set["remeasured_tests"] = remeasured
         if scale:
             expensive_set["hardware_scale"] = round(scale, 4)
             expensive_set["scaled_seconds"] = round(seconds / scale, 1)
@@ -326,7 +332,16 @@ def seconds_report(repo: Path, end_rev: str) -> tuple[dict[str, Any] | None, lis
     if not isinstance(baseline, dict):
         baseline = None
         notes.append(f"no {DURATIONS_FILE} at the expensive-set baseline {expensive['baseline_rev'][:10]}")
-    return seconds_section(durations, detect(), expensive, baseline), notes
+    section = seconds_section(durations, detect(), expensive, baseline)
+    expensive_set = section["expensive_set"]
+    if baseline is not None and expensive_set["remeasured_tests"] == 0:
+        notes.append(
+            f"{DURATIONS_FILE} has not been re-measured since the baseline {expensive['baseline_rev'][:10]}: "
+            "the expensive-set change only counts added and removed tests"
+        )
+    if expensive_set["unmeasured_files"]:
+        notes.append("expensive-set files without a recorded duration: " + ", ".join(expensive_set["unmeasured_files"]))
+    return section, notes
 
 
 def iso(moment: datetime) -> str:
@@ -587,6 +602,7 @@ def render_seconds(seconds: dict[str, Any] | None) -> list[str]:
     for category, row in seconds["by_kind"].items():
         lines.append(f"| {category} | {row['tests']} | {row['measured']} | {fmt(row['seconds'])} |")
     expensive = seconds["expensive_set"]
+    scale = expensive["hardware_scale"]
     lines += [
         "",
         "## Expensive set",
@@ -599,8 +615,10 @@ def render_seconds(seconds: dict[str, Any] | None) -> list[str]:
         f"| Baseline seconds (`{expensive['baseline_rev'][:10]}`) | {fmt(expensive['baseline_seconds'])} |",
         (
             f"| Hardware scale, median end/baseline over {expensive['compared_tests']} tests outside the set "
-            f"| {fmt(expensive['hardware_scale'])} |"
+            f"| {fmt(scale if scale is None else str(scale))} |"
         ),
+        f"| Tests outside the set re-measured since the baseline | {fmt(expensive['remeasured_tests'])} |",
+        f"| Files in the set without a recorded duration | {fmt(len(expensive['unmeasured_files']))} |",
         f"| Seconds scaled to the baseline hardware | {fmt(expensive['scaled_seconds'])} |",
         f"| Change against the baseline | {signed(expensive['delta_seconds'])} |",
         "",

@@ -202,18 +202,20 @@ def test_seconds_by_kind_and_expensive_set_scaled_to_baseline_hardware() -> None
         "tests/test_y.py::test_c": 4.0,
     }
     kinds = {"subprocess_call": {"tests/test_x.py": ("tests/test_x.py::test_a", "tests/test_x.py::test_gone")}}
-    expensive = {"baseline_rev": "abc", "files": ["tests/test_x.py"]}
+    expensive = {"baseline_rev": "abc", "files": ["tests/test_x.py", "tests/test_renamed.py"]}
 
     section = seconds_section(durations, kinds, expensive, baseline)
 
     assert section["by_kind"] == {"subprocess_call": {"tests": 2, "measured": 1, "seconds": 24.0}}
     assert section["expensive_set"] == {
-        "files": 1,
+        "files": 2,
+        "unmeasured_files": ["tests/test_renamed.py"],
         "seconds": 24.0,
         "baseline_rev": "abc",
         "baseline_seconds": 10.0,
         "hardware_scale": 2.0,
         "compared_tests": 2,
+        "remeasured_tests": 2,
         "scaled_seconds": 12.0,
         "delta_seconds": 2.0,
     }
