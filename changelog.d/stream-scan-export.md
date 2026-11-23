@@ -4,5 +4,7 @@
   `agnes query --remote --auto-snapshot`) and the parquet format of
   `GET /api/admin/telemetry/export` now write their result batch by batch to a temporary
   file under `AGNES_TEMP_DIR` and stream it from there, instead of holding the whole body in
-  memory. The response bytes and headers are unchanged; a scan result can still take up to
-  `api.scan.max_result_bytes` of temporary disk while it is sent.
+  memory. Scan responses keep the same bytes and headers. The parquet export now arrives in
+  row groups of 50,000 rows and carries a `Content-Length`. While a scan is being sent it can
+  take about `api.scan.max_result_bytes` of temporary disk; a Databricks scan still collects
+  its result in memory before writing it.

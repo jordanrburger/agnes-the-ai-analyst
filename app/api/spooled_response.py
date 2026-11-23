@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 from typing import IO
 
+import anyio
 from fastapi.responses import StreamingResponse
 
 from connectors.keboola.storage_api import get_temp_root
@@ -10,8 +11,15 @@ from connectors.keboola.storage_api import get_temp_root
 SPOOL_CHUNK_BYTES = 64 * 1024
 
 
+class SpoolStorageError(RuntimeError):
+    pass
+
+
 def new_spool() -> IO[bytes]:
-    return tempfile.TemporaryFile(dir=get_temp_root(strict=True))
+    try:
+        return tempfile.TemporaryFile(dir=get_temp_root(strict=True))
+    except OSError as exc:
+        raise SpoolStorageError(f"cannot create a response spool file: {exc}") from exc
 
 
 class SpooledResponse(StreamingResponse):
@@ -30,4 +38,5 @@ class SpooledResponse(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self._spool.close()
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self._spool.close)

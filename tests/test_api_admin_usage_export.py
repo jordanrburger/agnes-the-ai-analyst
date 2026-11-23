@@ -183,19 +183,42 @@ def test_export_admin_only(seeded_app, analyst_user):
 def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
     import asyncio
 
+    import duckdb as ddb
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from app.api import admin_usage
 
+    def _refuse(*args, **kwargs):
+        raise AssertionError("the parquet export opened DuckDB")
+
+    monkeypatch.setattr(ddb, "connect", _refuse)
     monkeypatch.setattr(admin_usage, "_PARQUET_ROW_GROUP_ROWS", 2)
-    rows = [(1, None, []), (2, None, None), (3, "x", ["t"]), (4.5, "y", ["u", "v"]), (5, None, None)]
-    response, row_count = admin_usage._spooled_response("parquet", ["a", "b", "tags"], rows)
+    cols = ["a", "b", "tags", "meta"]
+    rows = [
+        (1, None, [], {"z": 1}),
+        (2, None, None, None),
+        (3, "x", ["t"], {"a": 2}),
+        (4.5, "y", ["u", "v"], None),
+        (5, None, None, {"z": 3, "a": 4}),
+    ]
+    response, row_count = admin_usage._spooled_response("parquet", cols, rows)
 
     async def _collect():
-        return b"".join([chunk async for chunk in response.body_iterator])
+        sent: list[bytes] = []
+
+        async def receive():
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                sent.append(message.get("body", b""))
+
+        await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+        return b"".join(sent)
 
     parquet = pq.ParquetFile(io.BytesIO(asyncio.run(_collect())))
+    whole = pa.Table.from_pylist([dict(zip(cols, row)) for row in rows])
     assert row_count == 5
     assert parquet.metadata.num_row_groups == 3
     schema = parquet.schema_arrow
@@ -204,7 +227,9 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         pa.string(),
         pa.string(),
     )
-    assert parquet.read().to_pylist()[3] == {"a": 4.5, "b": "y", "tags": ["u", "v"]}
+    assert schema.field("meta").type == whole.schema.field("meta").type
+    assert parquet.read().to_pylist() == whole.to_pylist()
+    assert response._spool.closed
 
 
 def test_export_parquet_empty_result_is_valid(seeded_app, admin_user, tmp_path):

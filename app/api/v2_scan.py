@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping, policied_remote_surfaces_enabled
-from app.api.spooled_response import SpooledResponse, new_spool
+from app.api.spooled_response import SpooledResponse, SpoolStorageError, new_spool
 from app.api.v2_arrow import CONTENT_TYPE, write_ipc_capped
 from app.api.v2_quota import (
     KIND_DAILY_BYTES,
@@ -254,6 +254,9 @@ def _spool_ipc(table, job_info: dict | None) -> IO[bytes]:
     try:
         truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), spool)
         spool.seek(0)
+    except OSError as exc:
+        spool.close()
+        raise SpoolStorageError(f"cannot write the scan result spool file: {exc}") from exc
     except BaseException:
         spool.close()
         raise
@@ -270,15 +273,20 @@ def _materialize_remote_select(
     from app.api.query import run_remote_select_to_arrow
 
     policy_info: dict = {}
-    spool = run_remote_select_to_arrow(
-        conn,
-        user,
-        sql,
-        bq=bq,
-        quota=quota,
-        policy_info=policy_info,
-        consume=lambda table: _spool_ipc(table, job_info),
-    )
+    spools: list[IO[bytes]] = []
+
+    def _consume(table) -> IO[bytes]:
+        spools.append(_spool_ipc(table, job_info))
+        return spools[-1]
+
+    try:
+        spool = run_remote_select_to_arrow(
+            conn, user, sql, bq=bq, quota=quota, policy_info=policy_info, consume=_consume
+        )
+    except BaseException:
+        for orphan in spools:
+            orphan.close()
+        raise
     if job_info is not None and policy_info.get("policied_table_ids"):
         job_info["policied_table_ids"] = policy_info["policied_table_ids"]
     return spool
@@ -1221,8 +1229,12 @@ def run_scan(
         spool = _spool_ipc(table, job_info)
 
         # Record bytes for daily quota
-        quota.record_bytes(user=user_id, n=spool.seek(0, 2))
-        spool.seek(0)
+        try:
+            quota.record_bytes(user=user_id, n=spool.seek(0, 2))
+            spool.seek(0)
+        except BaseException:
+            spool.close()
+            raise
         return spool
 
 

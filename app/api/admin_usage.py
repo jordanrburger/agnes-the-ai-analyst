@@ -115,7 +115,7 @@ def export_usage(
     JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
     Parquet: pyarrow, one row group per chunk of rows (engine-agnostic).
     Every format is written to an anonymous temporary file before the response
-    starts, so a failed read answers an error and never a short body. The
+    starts, so a failed database read answers an error, not a short body. The
     Postgres backend feeds that file from a server-side cursor.
     """
     audit_params = {
@@ -208,6 +208,25 @@ def _chunks(rows, size):
         yield chunk
 
 
+def _sorted_struct_type(data_type):
+    import pyarrow as pa
+
+    if pa.types.is_struct(data_type):
+        fields = sorted((data_type.field(i) for i in range(data_type.num_fields)), key=lambda f: f.name)
+        return pa.struct([f.with_type(_sorted_struct_type(f.type)) for f in fields])
+    if pa.types.is_list(data_type):
+        return pa.list_(data_type.value_field.with_type(_sorted_struct_type(data_type.value_type)))
+    if pa.types.is_large_list(data_type):
+        return pa.large_list(data_type.value_field.with_type(_sorted_struct_type(data_type.value_type)))
+    return data_type
+
+
+def _with_sorted_struct_fields(schema):
+    import pyarrow as pa
+
+    return pa.schema([f.with_type(_sorted_struct_type(f.type)) for f in schema], metadata=schema.metadata)
+
+
 def _spool_parquet(cols, rows, sink) -> int:
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -228,7 +247,7 @@ def _spool_parquet(cols, rows, sink) -> int:
         if not segments:
             pq.write_table(pa.table({c: pa.array([], type=pa.string()) for c in cols}), sink)
             return 0
-        schema = pa.unify_schemas(schemas, promote_options="permissive")
+        schema = _with_sorted_struct_fields(pa.unify_schemas(schemas, promote_options="permissive"))
         with pq.ParquetWriter(sink, schema) as parquet:
             for start, length in segments:
                 staging.seek(start)
@@ -250,14 +269,14 @@ def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
     spool = new_spool()
     try:
         row_count = spool_rows(cols, rows, spool)
+        response = SpooledResponse(
+            spool,
+            media_type=media_type,
+            headers={"Content-Disposition": f"attachment; filename={filename}"},
+        )
     except BaseException:
         spool.close()
         raise
-    response = SpooledResponse(
-        spool,
-        media_type=media_type,
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
     return response, row_count
 
 
