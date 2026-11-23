@@ -126,6 +126,66 @@ class Scorer:
         return out
 
 
+SCORE_CHUNK = 8
+
+
+def _queries(snapshot: Snapshot, queries: Sequence[Sequence[float]]) -> np.ndarray | None:
+    if not len(snapshot.ids) or not len(queries):
+        return None
+    block = np.asarray(queries, dtype=np.float32)
+    if block.ndim != 2 or block.shape[1] != snapshot.matrix.shape[1]:
+        return None
+    return _normalise(block)
+
+
+def nearest_rows(
+    snapshot: Snapshot,
+    queries: Sequence[Sequence[float]],
+    k: int,
+    allowed: np.ndarray,
+    check: Callable[[], None] | None = None,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    block = _queries(snapshot, queries)
+    if block is None:
+        return [(_empty_ints(), np.empty(0, dtype=np.float32)) for _ in queries]
+    take = max(0, min(int(k), int(np.count_nonzero(allowed))))
+    out: list[tuple[np.ndarray, np.ndarray]] = []
+    for start in range(0, len(block), SCORE_CHUNK):
+        if check is not None:
+            check()
+        sims = snapshot.matrix @ block[start : start + SCORE_CHUNK].T
+        sims[~allowed] = -np.inf
+        for column in sims.T:
+            if take == 0:
+                out.append((_empty_ints(), np.empty(0, dtype=np.float32)))
+                continue
+            top = np.argpartition(-column, take - 1)[:take] if take < len(column) else np.arange(len(column))
+            top = top[np.lexsort((top, -column[top]))]
+            out.append((top, column[top]))
+    if check is not None:
+        check()
+    return out
+
+
+def row_scores(
+    snapshot: Snapshot,
+    queries: Sequence[Sequence[float]],
+    rows: np.ndarray,
+    check: Callable[[], None] | None = None,
+) -> np.ndarray:
+    block = _queries(snapshot, queries)
+    if block is None or not len(rows):
+        return np.zeros((len(rows), len(queries)), dtype=np.float32)
+    parts = []
+    for start in range(0, len(block), SCORE_CHUNK):
+        if check is not None:
+            check()
+        parts.append(snapshot.matrix[rows] @ block[start : start + SCORE_CHUNK].T)
+    if check is not None:
+        check()
+    return np.concatenate(parts, axis=1)
+
+
 def _normalise(matrix: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
     norms[norms == 0] = 1.0

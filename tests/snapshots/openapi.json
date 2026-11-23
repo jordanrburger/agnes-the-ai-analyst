@@ -21698,6 +21698,297 @@
         "title": "ArtifactMentionablePerson",
         "type": "object"
       },
+      "ArtifactNearbyIndex": {
+        "properties": {
+          "partial": {
+            "description": "Some artifacts you may read were left out because their index is stale or built with another model.",
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "not_configured",
+              "pending",
+              "model_changed",
+              "not_indexable",
+              "deadline",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "partial"
+        ],
+        "title": "ArtifactNearbyIndex",
+        "type": "object"
+      },
+      "ArtifactNearbyItem": {
+        "properties": {
+          "already_linked": {
+            "description": "A reference or related link already joins the two artifacts.",
+            "title": "Already Linked",
+            "type": "boolean"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "matched": {
+            "description": "How many source sections found a close section in the result.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Page compared, at Page and section level.",
+            "title": "Page Id"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Title"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNearbyPair"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "score": {
+            "description": "Share of the source covered by the result, 0 to 1, weighted by section length. Directional, and not a probability of a duplicate.",
+            "title": "Score",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "score",
+          "matched",
+          "already_linked",
+          "pairs"
+        ],
+        "title": "ArtifactNearbyItem",
+        "type": "object"
+      },
+      "ArtifactNearbyOpen": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "tool": {
+            "description": "The read tool that opens the matched place: the exact Page section when its id is known, otherwise the Page or the home document, where the snippet says what to look for.",
+            "enum": [
+              "artifact_page_section_read",
+              "artifact_page_read",
+              "artifact_read"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "artifact_id"
+        ],
+        "title": "ArtifactNearbyOpen",
+        "type": "object"
+      },
+      "ArtifactNearbyPair": {
+        "properties": {
+          "heading": {
+            "description": "Heading path of the matched section of the result; empty without one.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ArtifactNearbyOpen"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The result section's Page; null for the home document.",
+            "title": "Page Id"
+          },
+          "snippet": {
+            "description": "The start of the result section as plain text, at most 240 characters.",
+            "title": "Snippet",
+            "type": "string"
+          },
+          "source_heading": {
+            "description": "Heading path of the matched section of the source; empty without one.",
+            "title": "Source Heading",
+            "type": "string"
+          },
+          "source_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source section's Page; null for the home document.",
+            "title": "Source Page Id"
+          }
+        },
+        "required": [
+          "source_heading",
+          "heading",
+          "snippet",
+          "open"
+        ],
+        "title": "ArtifactNearbyPair",
+        "type": "object"
+      },
+      "ArtifactNearbyResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNearbyItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "index": {
+            "$ref": "#/components/schemas/ArtifactNearbyIndex"
+          },
+          "level": {
+            "enum": [
+              "artifact",
+              "page",
+              "section"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ArtifactNearbySource"
+          }
+        },
+        "required": [
+          "level",
+          "source",
+          "index",
+          "data",
+          "has_more"
+        ],
+        "title": "ArtifactNearbyResponse",
+        "type": "object"
+      },
+      "ArtifactNearbySource": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "ArtifactNearbySource",
+        "type": "object"
+      },
       "ArtifactNotice": {
         "properties": {
           "code": {
@@ -236832,6 +237123,117 @@
           }
         },
         "summary": "Export Markdown",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/nearby": {
+      "get": {
+        "description": "Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.\n\nComputed from the stored section index, never by calling a model. Without\n``page_id`` or ``heading`` it compares the whole artifact (home document\nfirst, then its Pages); ``page_id`` compares one Page; ``heading`` (a\nheading path such as ``Plan > Risks``, ``\"\"`` for text without a heading)\ncompares one section, of that Page with ``page_id`` or of the home\ndocument without it. Only artifacts the caller may read are compared, and\nthe source artifact itself is never a result. Each result names up to three\nmatched section pairs with a snippet and the read tool that opens the\nplace. ``index.status`` is ``ok``, ``not_configured``, ``pending``,\n``model_changed``, ``not_indexable``, ``deadline`` or ``unavailable``; any\nstatus but ``ok`` comes with empty ``data`` and a one-sentence ``reason``.\nAnswers ``404 better_search_disabled`` while the ``better_search`` switch is\noff, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages\nare off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown\nPage or heading and ``422 invalid_page_id`` for an empty ``page_id``.",
+        "operationId": "get_nearby_api_artifacts__artifact_id__nearby_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "heading",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Heading"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 25,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactNearbyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Nearby",
         "tags": [
           "artifacts"
         ]

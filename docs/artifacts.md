@@ -2571,6 +2571,93 @@ stale rows, so a fresh upgrade becomes fully searchable within minutes
 without an operator step. Until a row exists, that artifact is still found by
 title, owner, tags, summary and keywords.
 
+### Nearby artifacts
+
+`GET /api/artifacts/{id}/nearby` (MCP `artifact_nearby`, CLI `agnes artifact nearby <id>
+[--page ID] [--heading PATH] [--limit N] [--json]`) answers which other artifacts cover a
+topic similar to an artifact, one of its Pages or one section, from the section index of
+semantic search above. It never calls a model: the source's vectors are its stored section
+rows. It needs the `better_search` switch (`404 better_search_disabled`, after the caller is
+authenticated, while it is off;
+the MCP tool is hidden then) and, for a Page or Page section as source and for Pages as
+results, `artifact_knowledge_spaces` (`404 artifact_knowledge_spaces_disabled` for
+`page_id`; the artifact level then compares home documents only and says so in
+`index.reason`). The caller needs Reader access to the source (the same `404` as
+`/links` otherwise), and the read is audited as `artifact.read`.
+
+**Levels.** No `page_id` or `heading`: the artifact (home sections first, then its Pages'
+sections, at most 64). `page_id`: that Page's sections. `heading`: one section, by its
+heading path as stored (`Plan > Risks`; `""` is text without a heading, which differs from
+omitting `heading`), of that Page with `page_id` or of the home document without it; the
+windows of its first occurrence are the source. An empty `page_id` answers
+`422 invalid_page_id`, an unknown or trashed Page `404 page_not_found`, and a heading the
+indexed source does not have `404 section_not_found`. At the artifact and Page level a
+section whose text (without its title prefix) is under 200 characters is skipped, unless
+it is the source's only section.
+
+**How it is computed.** Step one finds candidates: for every source section at once, the
+100 nearest sections of other artifacts (the source's own rows are left out before the limit
+on both paths: the HNSW index with `hnsw.ef_search` set, and with pgvector 0.8 or later (checked on each request)
+`hnsw.iterative_scan = relaxed_order` so the filtered scan keeps going until the limit is
+filled, one statement for all source sections; or, without the `vector` extension, one pass
+of the in-memory snapshot, eight source vectors at a time, keeping the 400 nearest once),
+then the caller's access predicate (`_list_view_where`,
+restricted agent and shared-session scope included, Admin rights never widening it), live
+head version and Page version, the current model fingerprint and non-trashed artifacts and
+Pages. A source section left with fewer than 20
+accepted neighbours is asked again once with 400; there is no full scan. Without a valid
+HNSW index for the configured dimensions the answer is `pending`, never a scan; in-memory
+candidates are checked in SQL against the stored rows and their generation. The 30 best
+candidates (artifacts, or `(artifact, Page)` pairs at the Page level) go to step two, which
+compares every source section with every live section of each candidate exactly: `m_i` is
+the best cosine similarity of source section `i` (0 below `NEARBY_MIN_SIMILARITY`, 0.5), and
+`score` = sum of `w_i * m_i` / sum of `w_i`, `w_i` = min(section length, 3,200) / 3,200.
+`matched` counts the source sections with a close section. When source and candidate both
+have two or more sections, a candidate needs two pairs above the threshold with different
+source sections and different target sections that are not neighbouring windows of one
+heading (same Page and heading path, ordinals one apart); each source section's four best
+targets are enough to decide it. The pairs shown are picked one to one, best
+similarity first. At the section level results are sections, at most two per artifact.
+The score is directional (how much of the source the result covers) and is not a
+probability that the two are duplicates. Results are ordered by score, then artifact id and
+Page id.
+
+**Response.** `{level, source: {artifact_id, page_id, heading}, index: {status, reason,
+partial}, data: [...], has_more: false, next_cursor: null}`; each item `{artifact_id, title,
+page_id, page_title, score, matched, already_linked, pairs}` with up to three pairs
+`{source_heading, source_page_id, heading, page_id, snippet, open}` (`page_id` null for
+the home document, `snippet` the section's plain text, 240 characters). `already_linked`
+says whether a reference or related link joins the two artifacts. `open` names the read
+call: `artifact_page_section_read` with the `section_id` found in the stored outline of the
+scored Page version (the heading path rebuilt through the outline's parents, one match
+required; no source is fetched and no outline stored), otherwise `artifact_page_read` for a
+Page or `artifact_read` for the home document. Right before answering, every target section
+a result's score, `matched` or eligibility rests on is checked again in one statement (still
+readable, same head, Page version and generation); a result with any section that fails is
+dropped. The source's index stamp and its rows are read in one repeatable-read transaction,
+so the source is always one consistent snapshot; during a concurrent edit that can be the
+version just before it, and the targets are still revalidated before the response.
+
+**Statuses.** `ok`; `not_configured` (no embedding model); `pending` (the source is not
+indexed at its current head, Pages and model, the vector index is not ready, or the
+in-memory vectors are still loading); `model_changed` (the source was indexed with another
+model); `not_indexable` (a trashed source, no usable section, or a Page without a Markdown
+source); `deadline`; `unavailable` (the vectors exceed `search.memory_max_sections`, counted in SQL while
+the in-memory vectors are not loaded, or the
+dimensions exceed what the vector index supports). Any status but `ok` has empty `data`
+and a one-sentence `reason`. Freshness is the same stamp the sweep uses (the home row's
+`index_stamp` against the live Pages), so a Page the indexer's caps left out does not keep
+the source pending. `partial` is true when an artifact the caller may read was skipped for a
+stale or other-model row; it never reflects artifacts the caller cannot read. Rows the caller cannot read are filtered
+after the nearest-neighbour limit, so they can still take up neighbour slots and reduce
+recall (the source's own rows cannot); the widening to 400 limits that.
+
+**Time and load.** `search.deadline_ms` bounds the request from after authorization:
+every statement runs under the time left, scoring checks it between chunks, and when it
+runs out the answer is empty with `deadline`, never a partial list. In-memory scoring runs
+at most two at a time per process; a request that cannot get a slot within its deadline
+answers `deadline` rather than queuing.
+
 ### Links between artifacts
 
 `artifact_links` records edges between artifacts, of two kinds:
@@ -6392,6 +6479,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
+| Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
 | Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 

@@ -1,0 +1,58 @@
+---
+title: Find nearby artifacts
+summary: See which other artifacts cover a topic similar to an artifact, one of its pages or one section, and where they match.
+section: Building with Agnes
+order: 33
+requires: better_search
+---
+
+Before you write something new, or when you want to link related work, ask
+{{ brand }} what already covers the same topic. **Nearby artifacts** compares
+an artifact with every other artifact you can open and lists the closest
+ones, with the sections that matched.
+
+## Ask for nearby artifacts
+
+In a terminal:
+
+```
+agnes artifact nearby ARTIFACT_ID
+```
+
+An agent asks the same with the `artifact_nearby` tool, for example when you
+say "is there already a write-up on this?". You can narrow the comparison:
+
+- `--page PAGE_ID` compares one page of the artifact.
+- `--heading "Plan > Risks"` compares one section, found by its heading and
+  the headings above it. Add `--page` for a section of a page; without it, the
+  section is in the main document. `--heading ""` is the text before the first
+  heading.
+- `--limit 5` shows at most five results (up to 25).
+- `--json` prints the full answer for a script.
+
+## Reading the results
+
+Each result shows a score from 0 to 1: how much of your artifact the other
+one covers, weighted by how long each section is. It is not a check for
+duplicates, and it is one-way: artifact A can cover most of B while B covers
+only a little of A. Under each result are up to three pairs of matching
+sections, your heading first and then theirs, with the start of
+their text. "(linked)" means the two are already joined by a link or a related
+link.
+
+Only artifacts you can open are compared, and your artifact itself never
+appears. An agent gets, with each pair, the call that opens that exact place.
+
+## When there are no results
+
+The answer then says why in one sentence:
+
+- No embedding model is connected on this instance. Ask an admin.
+- The artifact is not indexed yet, for example right after you published a new
+  version. Try again in a few minutes.
+- The artifact has no section long enough to compare, or the page has no
+  Markdown text.
+- The comparison ran out of time. Try again, or narrow it to one page or one
+  section.
+
+Pages are compared only where artifact pages are turned on.

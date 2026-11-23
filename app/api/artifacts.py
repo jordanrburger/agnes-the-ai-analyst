@@ -67,6 +67,7 @@ from app.api.artifacts_models import (
     ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
+    ArtifactNearbyResponse,
     ArtifactOut,
     ArtifactPageContext,
     ArtifactPeopleSearchResponse,
@@ -2004,6 +2005,69 @@ def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -
     """
     user, pub, _level = ctx
     return links_view.public_links(links_view.visible_links(svc.repo, user, pub["id"]))
+
+
+def _require_better_search() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("better_search"):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "better_search_disabled", "message": "Nearby artifacts are off on this instance"},
+        )
+
+
+@router.get(
+    "/{artifact_id}/nearby",
+    response_model=ArtifactNearbyResponse,
+    response_model_exclude_unset=True,
+)
+def get_nearby(
+    page_id: str | None = Query(default=None, max_length=200),
+    heading: str | None = Query(default=None, max_length=2000),
+    limit: int = Query(default=10, ge=1, le=25),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.
+
+    Computed from the stored section index, never by calling a model. Without
+    ``page_id`` or ``heading`` it compares the whole artifact (home document
+    first, then its Pages); ``page_id`` compares one Page; ``heading`` (a
+    heading path such as ``Plan > Risks``, ``""`` for text without a heading)
+    compares one section, of that Page with ``page_id`` or of the home
+    document without it. Only artifacts the caller may read are compared, and
+    the source artifact itself is never a result. Each result names up to three
+    matched section pairs with a snippet and the read tool that opens the
+    place. ``index.status`` is ``ok``, ``not_configured``, ``pending``,
+    ``model_changed``, ``not_indexable``, ``deadline`` or ``unavailable``; any
+    status but ``ok`` comes with empty ``data`` and a one-sentence ``reason``.
+    Answers ``404 better_search_disabled`` while the ``better_search`` switch is
+    off, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages
+    are off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown
+    Page or heading and ``422 invalid_page_id`` for an empty ``page_id``.
+    """
+    from app.artifacts.knowledge import enabled as pages_enabled
+    from src.artifacts import nearby
+    from src.repositories import artifact_search_sections_repo
+
+    _require_better_search()
+    user, pub, _level = ctx
+    filters = _list_filters(user, view="all", tag=None, keyword=None, watching=False, made_by_agents=False)
+    try:
+        return nearby.find(
+            svc.repo,
+            artifact_search_sections_repo(),
+            uid=human_id(user),
+            scope=filters,
+            artifact=pub,
+            page_id=page_id,
+            heading=heading,
+            limit=limit,
+            pages_on=pages_enabled(),
+        )
+    except nearby.NearbyError as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, "message": exc.message}) from exc
 
 
 @router.get("/{artifact_id}/context", response_model=ArtifactContextResponse, response_model_exclude_unset=True)

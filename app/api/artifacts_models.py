@@ -1702,6 +1702,65 @@ class ArtifactLinksResponse(_Out):
     referenced_by: list[ArtifactLinkItem]
 
 
+class ArtifactNearbyOpen(_Out):
+    tool: Literal["artifact_page_section_read", "artifact_page_read", "artifact_read"] = Field(
+        description="The read tool that opens the matched place: the exact Page section when its id is known, "
+        "otherwise the Page or the home document, where the snippet says what to look for."
+    )
+    artifact_id: str
+    page_id: str | None = None
+    section_id: str | None = None
+
+
+class ArtifactNearbyPair(_Out):
+    source_heading: str = Field(description="Heading path of the matched section of the source; empty without one.")
+    source_page_id: str | None = Field(
+        default=None, description="The source section's Page; null for the home document."
+    )
+    heading: str = Field(description="Heading path of the matched section of the result; empty without one.")
+    page_id: str | None = Field(default=None, description="The result section's Page; null for the home document.")
+    snippet: str = Field(description="The start of the result section as plain text, at most 240 characters.")
+    open: ArtifactNearbyOpen
+
+
+class ArtifactNearbyItem(_Out):
+    artifact_id: str
+    title: str
+    page_id: str | None = Field(default=None, description="The Page compared, at Page and section level.")
+    page_title: str | None = None
+    score: float = Field(
+        description="Share of the source covered by the result, 0 to 1, weighted by section length. "
+        "Directional, and not a probability of a duplicate."
+    )
+    matched: int = Field(description="How many source sections found a close section in the result.")
+    already_linked: bool = Field(description="A reference or related link already joins the two artifacts.")
+    pairs: list[ArtifactNearbyPair]
+
+
+class ArtifactNearbySource(_Out):
+    artifact_id: str
+    page_id: str | None = None
+    heading: str | None = None
+
+
+class ArtifactNearbyIndex(_Out):
+    status: Literal["ok", "not_configured", "pending", "model_changed", "not_indexable", "deadline", "unavailable"]
+    reason: str | None = None
+    partial: bool = Field(
+        description="Some artifacts you may read were left out because their index is stale or built "
+        "with another model."
+    )
+
+
+class ArtifactNearbyResponse(_Out):
+    level: Literal["artifact", "page", "section"]
+    source: ArtifactNearbySource
+    index: ArtifactNearbyIndex
+    data: list[ArtifactNearbyItem]
+    has_more: bool
+    next_cursor: str | None = None
+
+
 class ArtifactRelatedCreated(_Out):
     id: str
     title: str
