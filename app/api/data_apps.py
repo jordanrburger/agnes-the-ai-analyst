@@ -3599,25 +3599,22 @@ async def run_recorded_deploy(
 
     holder = await run_in_threadpool(_deploy_lease, slug, row)
     try:
-        owner_changed = await run_in_threadpool(_owner_changed_since, row)
+        if await run_in_threadpool(_owner_changed_since, row):
+            raise HTTPException(status_code=409, detail="app_ownership_changed")
+        deployment_id = await run_in_threadpool(
+            _begin_deployment,
+            row,
+            sha=payload.sha or "",
+            trigger=trigger,
+            triggered_by=user.get("email") or user["id"],
+            rollback_of=rollback_of,
+        )
+        if recorded_ids is not None:
+            recorded_ids.append(deployment_id)
     except BaseException:
         with anyio.CancelScope(shield=True):
             await run_in_threadpool(release_op_lease, slug, holder)
         raise
-    if owner_changed:
-        with anyio.CancelScope(shield=True):
-            await run_in_threadpool(release_op_lease, slug, holder)
-        raise HTTPException(status_code=409, detail="app_ownership_changed")
-    deployment_id = await run_in_threadpool(
-        _begin_deployment,
-        row,
-        sha=payload.sha or "",
-        trigger=trigger,
-        triggered_by=user.get("email") or user["id"],
-        rollback_of=rollback_of,
-    )
-    if recorded_ids is not None:
-        recorded_ids.append(deployment_id)
     try:
         with app_alerts.deploy_scope(deployment_id is not None):
             result = await _deploy_locked(

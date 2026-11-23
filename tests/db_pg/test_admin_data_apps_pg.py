@@ -142,6 +142,44 @@ def test_a_deploy_authorized_before_a_transfer_is_refused_and_frees_its_lease(en
     data_apps.release_op_lease("board", holder)
 
 
+def test_a_cancelled_deploy_frees_its_lease(env, monkeypatch):
+    import threading
+
+    import anyio
+
+    from app.api import data_apps
+    from src.repositories import data_apps_repo
+
+    started = threading.Event()
+    proceed = threading.Event()
+
+    def blocked_read(row):
+        started.set()
+        proceed.wait(10)
+        return False
+
+    monkeypatch.setattr(data_apps, "_owner_changed_since", blocked_read)
+    row = data_apps_repo().get_by_slug("board")
+
+    async def scenario():
+        async with anyio.create_task_group() as tg:
+
+            async def call():
+                await data_apps.run_recorded_deploy(
+                    "board", data_apps.DeployRequest(), {"id": "admin"}, None, row, trigger="manual"
+                )
+
+            tg.start_soon(call)
+            await anyio.to_thread.run_sync(started.wait, 10)
+            tg.cancel_scope.cancel()
+            proceed.set()
+
+    anyio.run(scenario)
+    acquired, holder = data_apps.try_acquire_op_lease("board")
+    assert acquired
+    data_apps.release_op_lease("board", holder)
+
+
 def test_cleanup_previews_first_and_deletes_only_with_confirmation(env):
     client, tokens = env["client"], env["tokens"]
     admin = _auth(tokens["admin"])
