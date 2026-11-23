@@ -224,6 +224,13 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
             for query in manifest.queries
             if getattr(query, "sql", None)
         }
+        certified = {
+            query.name: live.certified_fingerprint(query, identity, inputs=False)
+            for query in manifest.queries
+            if getattr(query, "certified", None) is not None
+        }
+        if certified:
+            data["certified"] = certified
         rows = live._current_rows(artifact, manifest)
         data["time_withheld"] = [
             query.name
@@ -237,6 +244,13 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
             for query in manifest.queries
             if getattr(query, "sql", None)
         }
+        certified = {
+            query.name: live.certified_fingerprint(query, person, inputs=True)
+            for query in manifest.queries
+            if getattr(query, "certified", None) is not None
+        }
+        if certified:
+            data["certified"] = certified
         data["withheld"] = {
             query.name: (live.snapshot(artifact, query.name, viewer=person) or {}).get("last_error")
             for query in manifest.queries

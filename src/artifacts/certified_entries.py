@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import lru_cache
-from typing import Any
+from typing import Any, TypeVar
 
 from src.artifacts import provenance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import MetricRefused, Query
-from src.request_memo import memoized, without_request_memo
+from src.request_memo import memoized
 from src.semantic import certified_query as binder
 from src.semantic import certified_query_inputs as query_inputs
 from src.semantic.certified_query import CertifiedQueryError
@@ -22,6 +24,7 @@ DEFINITION_CHANGED = "definition_changed"
 CERTIFICATION_SUPERSEDED = "certification_superseded"
 PARAMETERS_INCOMPATIBLE = "parameters_incompatible"
 INPUT_NEEDS_VIEWER_MODE = "input_needs_viewer_mode"
+INPUTS_INVALID = "inputs_invalid"
 CHECK_MISSING = "check_missing"
 CHECK_MISMATCH = "check_mismatch"
 CHECK_ERROR = "check_error"
@@ -38,6 +41,7 @@ WITHHOLDING_LAPSES = frozenset(
         CERTIFICATION_SUPERSEDED,
         PARAMETERS_INCOMPATIBLE,
         INPUT_NEEDS_VIEWER_MODE,
+        INPUTS_INVALID,
     }
 )
 LAPSE_TEXT = {
@@ -51,8 +55,31 @@ LAPSE_TEXT = {
         "this certified query now reads MCP inputs with each reader's own sign-in, "
         "so it needs the viewer data mode and no rows are shown"
     ),
+    INPUTS_INVALID: "the MCP inputs of this certified query cannot be used on this instance",
 }
 _CHECK_LAPSES = {"mismatch": CHECK_MISMATCH, "error": CHECK_ERROR, "overdue": CHECK_OVERDUE}
+
+
+T = TypeVar("T")
+_run_scope: ContextVar[dict[Any, Any] | None] = ContextVar("certified_run_scope", default=None)
+
+
+@contextmanager
+def run_scope() -> Iterator[None]:
+    token = _run_scope.set({})
+    try:
+        yield
+    finally:
+        _run_scope.reset(token)
+
+
+def scoped(key: Any, compute: Callable[[], T]) -> T:
+    store = _run_scope.get()
+    if store is None:
+        return memoized(key, compute)
+    if key not in store:
+        store[key] = compute()
+    return store[key]
 
 
 @dataclass(frozen=True)
@@ -121,9 +148,11 @@ def _bound(sql: str, parameters: str, params: str, input_bindings: frozenset[str
     return binder.bind(sql, binder.normalize_parameters(json.loads(parameters)), json.loads(params), input_bindings)
 
 
-def _bind(definition: dict[str, Any], params: dict[str, Any]) -> binder.BoundQuery:
-    specs = binder.normalize_parameters(definition["parameters"])
-    bindings = query_inputs.bound_names(definition.get("inputs"), specs)
+def _input_bindings(definition: dict[str, Any]) -> frozenset[str]:
+    return query_inputs.bound_names(definition.get("inputs"), binder.normalize_parameters(definition["parameters"]))
+
+
+def _bind(definition: dict[str, Any], params: dict[str, Any], bindings: frozenset[str]) -> binder.BoundQuery:
     return _bound(
         definition["sql"],
         json.dumps(definition["parameters"], sort_keys=True, default=str),
@@ -132,7 +161,7 @@ def _bind(definition: dict[str, Any], params: dict[str, Any]) -> binder.BoundQue
     )
 
 
-def pin_entry(query: Query) -> tuple[Query, str]:
+def pin_entry(query: Query) -> tuple[Query, str, frozenset[str]]:
     from app.api.query import resolve_table_dependencies
     from app.instance_config import get_metric_governance_enabled
     from src.artifacts.mcp_fetch_admission import CertifiedInputsDisabled
@@ -162,13 +191,12 @@ def pin_entry(query: Query) -> tuple[Query, str]:
             hint="ask its owner or an admin to certify it, then publish again",
         )
     try:
-        bound = _bind(definition, (query.certified or {}).get("params") or {})
+        bound = _bind(definition, (query.certified or {}).get("params") or {}, _input_bindings(definition))
     except CertifiedQueryError as exc:
         raise MetricRefused(exc.message) from exc
+    input_names = query_inputs.names(definition.get("inputs"))
     try:
-        tables = resolve_table_dependencies(
-            bound.sql, catalog=table_registry_repo(), skip_names=query_inputs.names(definition.get("inputs"))
-        )
+        tables = resolve_table_dependencies(bound.sql, catalog=table_registry_repo(), skip_names=input_names)
     except Exception as exc:
         raise MetricRefused(f"the tables of certified query {slug!r} could not be resolved") from exc
     pin = {
@@ -178,7 +206,7 @@ def pin_entry(query: Query) -> tuple[Query, str]:
         "reference_owner_user_id": cert["reference_owner_user_id"],
         "tables": sorted(tables),
     }
-    return replace(query, certified={"slug": slug, "params": dict(bound.values)}, pin=pin), bound.sql
+    return replace(query, certified={"slug": slug, "params": dict(bound.values)}, pin=pin), bound.sql, input_names
 
 
 def assess(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any] | None) -> Current:
@@ -189,7 +217,12 @@ def assess(query: Query, definition: dict[str, Any] | None, cert: dict[str, Any]
     ):
         return _lapsed(definition, DEFINITION_CHANGED)
     try:
-        bound = _bind(definition, dict((query.certified or {}).get("params") or {}))
+        bindings = _input_bindings(definition)
+    except CertifiedQueryError as exc:
+        text = f"{LAPSE_TEXT[INPUTS_INVALID]} ({exc.message}), so no rows are shown"
+        return _lapsed(definition, INPUTS_INVALID, text)
+    try:
+        bound = _bind(definition, dict((query.certified or {}).get("params") or {}), bindings)
     except CertifiedQueryError as exc:
         text = f"{LAPSE_TEXT[PARAMETERS_INCOMPATIBLE]} ({exc.message}), so no rows are shown"
         return _lapsed(definition, PARAMETERS_INCOMPATIBLE, text)
@@ -205,11 +238,14 @@ def query_id(query: Query) -> str:
 
 
 def current(query: Query) -> Current:
-    params = json.dumps((query.certified or {}).get("params") or {}, sort_keys=True, default=str)
-    return memoized(("certified_current", query_id(query), params), lambda: _read_current(query))
+    return scoped(("certified_current", *entry_key(query)), lambda: fresh(query))
 
 
-def _read_current(query: Query) -> Current:
+def entry_key(query: Query) -> tuple[str, str]:
+    return query_id(query), json.dumps((query.certified or {}).get("params") or {}, sort_keys=True, default=str)
+
+
+def fresh(query: Query) -> Current:
     from src.repositories import certified_queries_repo
 
     repo = certified_queries_repo()
@@ -254,17 +290,15 @@ def carryable(query: Any, prior: Any) -> bool:
         return True
     if not isinstance(prior, dict):
         return False
-    with without_request_memo():
-        try:
-            state = current(query)
-        except Exception:  # noqa: BLE001
-            return False
+    try:
+        state = fresh(query)
+    except Exception:  # noqa: BLE001
+        return False
     return not state.has_inputs and matches(prior.get("evidence"), state)
 
 
 def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
-    with without_request_memo():
-        state = current(query)
+    state = fresh(query)
     if state.lapse is not None:
         return Hold(state.lapse, str(state.message))
     if not state.same_as(certification):
@@ -273,7 +307,10 @@ def moved(query: Query, certification: dict[str, Any] | None) -> Hold | None:
 
 
 def hold(query: Query, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
-    state = current(query)
+    return hold_of(current(query), evidence, mode=mode, stored=stored)
+
+
+def hold_of(state: Current, evidence: Any, *, mode: str | None, stored: bool = False) -> Hold | None:
     if state.lapse is not None:
         return Hold(state.lapse, str(state.message))
     if state.has_inputs and mode == "shared":
@@ -297,8 +334,8 @@ def refreshable_on_open(
     state = current(query)
     if state.lapse is not None or state.has_inputs or state.certification is None:
         return False
-    evidence = (row or {}).get("evidence")
-    if _is_certified(evidence) and not matches(evidence, state):
+    evidence = (row or {}).get("evidence") or {}
+    if _is_certified(evidence) and (evidence.get("failed") or not matches(evidence, state)):
         return True
     if not (state.definition or {}).get("refresh_on_open"):
         return False
@@ -478,7 +515,7 @@ def evaluate(
     state = current(query)
     definition, cert = state.definition, state.certification
     assert cert is not None
-    check = memoized(("certified_check", cert["id"]), lambda: certified_queries_repo().get_check(cert["id"]))
+    check = scoped(("certified_check", cert["id"]), lambda: certified_queries_repo().get_check(cert["id"]))
     health = evaluate_health(definition, cert, check, now)
     view = health.as_dict()
     if health.state == MISSING:

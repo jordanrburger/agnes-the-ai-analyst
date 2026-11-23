@@ -1083,6 +1083,9 @@ class ArtifactsService:
         )
         self._check_retention(artifact_id, state)
 
+        from src.artifacts.mcp_fetch_admission import certified_input_entries
+
+        input_entries = certified_input_entries(queries)
         actor_key = self._actor_key(actor)
         with self.repo.engine.begin() as conn:  # transaction A
             from src.artifacts.composed_publish import enforce_look
@@ -1167,10 +1170,10 @@ class ArtifactsService:
 
                 enforce_look(conn, artifact_id, look)
             if queries is not None and locked is not None:
-                from src.artifacts.mcp_fetch_admission import require_certified_inputs, require_viewer_mode
+                from src.artifacts.mcp_fetch_admission import require_certified_inputs, require_fetch_mode
 
-                require_viewer_mode(locked.get("data_mode"), queries)
-                require_certified_inputs(locked.get("data_mode"), queries)
+                require_fetch_mode(locked.get("data_mode"), queries)
+                require_certified_inputs(locked.get("data_mode"), input_entries)
             if properties is not None:
                 refuse_when_off()
                 if locked is not None:
@@ -2009,10 +2012,14 @@ class ArtifactsService:
                 from src.artifacts.mcp_fetch_admission import require_publishable
 
                 require_publishable(manifest)
-        from src.artifacts.mcp_fetch_admission import require_certified_inputs, require_viewer_mode
+        from src.artifacts.mcp_fetch_admission import (
+            certified_input_entries,
+            require_certified_inputs,
+            require_fetch_mode,
+        )
 
-        require_viewer_mode(artifact.get("data_mode"), manifest)
-        require_certified_inputs(artifact.get("data_mode"), manifest)
+        require_fetch_mode(artifact.get("data_mode"), manifest)
+        require_certified_inputs(artifact.get("data_mode"), certified_input_entries(manifest))
         if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
             self._require_identity_reads(artifact["data_identity_user_id"], manifest)
         if checked["actions"] is None:
@@ -2813,6 +2820,9 @@ class ArtifactsService:
                 artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
             ):
                 require_approved_author(self._user_id(actor, required=False))
+            from src.artifacts.mcp_fetch_admission import certified_input_entries, require_certified_inputs
+
+            require_certified_inputs("viewer", certified_input_entries(manifest()))
         if effective_mode == "shared":
             if patch.get("data_mode") == "shared":
                 from src.artifacts.mcp_fetch_admission import require_viewer_mode
@@ -2853,7 +2863,11 @@ class ArtifactsService:
                 manifest=lambda: manifest_of(artifact),
                 grants=lambda: (self.share_group_ids(artifact_id), self.share_user_ids(artifact_id)),
             )
-            guard = self._fetch_free_head_guard(artifact_id) if patch.get("data_mode") == "shared" else None
+            guard = (
+                self._fetch_free_head_guard(artifact_id, artifact.get("head_version"))
+                if patch.get("data_mode") == "shared"
+                else None
+            )
             removed: list[str] = []
             if patch.get("data_mode") == "viewer":
                 guard = self._with_preview_revoke(artifact_id, guard, previews.DELETED_VIEWER_DATA, removed)
@@ -2932,12 +2946,14 @@ class ArtifactsService:
             return []
         return self.live_data.tables_unreadable_by(identity_user_id, manifest)
 
-    def _fetch_free_head_guard(self, artifact_id: str) -> Callable[[Connection], None]:
+    def _fetch_free_head_guard(self, artifact_id: str, checked_head: int | None) -> Callable[[Connection], None]:
         from src.artifacts.mcp_fetch_admission import require_viewer_mode
 
         def guard(conn: Connection) -> None:
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
             head = (locked or {}).get("head_version")
+            if head == checked_head:
+                return
             version = self.repo.get_version_in(conn, artifact_id, int(head)) if head is not None else None
             if version is not None:
                 require_viewer_mode("shared", self._inherited_queries(version))

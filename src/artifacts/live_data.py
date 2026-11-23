@@ -122,6 +122,15 @@ class _EntryLapsed(ArtifactError):
         self.reason = reason
 
 
+def _certified_run_scope(fn: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> Any:
+        with certified_entries.run_scope():
+            return fn(*args, **kwargs)
+
+    return run
+
+
 def _lapse_message(resolution: Any) -> str:
     return getattr(resolution, "message", None) or _LAPSE_TEXT[resolution.lapse]
 
@@ -445,6 +454,8 @@ class LiveDataService:
                 held = self._certified_hold(artifact, manifest.get(name), stored, "viewer")
                 if held is not None and held.reason == certified_entries.CERTIFICATION_SUPERSEDED:
                     return None
+            if self._failed_run_due(artifact, stored, now):
+                return None
             result = self._entitled(artifact, manifest, viewer, {name: result})[name]
             result = self._with_rows(artifact, viewer, {name: result})[name]
             if result is None:
@@ -566,7 +577,6 @@ class LiveDataService:
         mode = artifact.get("data_mode") or "none"
         interval = self._interval(artifact)
         last: datetime | None = None
-        due: datetime | None = None
         # The cadence only throttles a manifest that is WHOLE. When any
         # current query has no successful result, or its last attempt failed,
         # a refresh may run now: otherwise one succeeding sibling would stamp
@@ -588,37 +598,45 @@ class LiveDataService:
                 return None
             last = min(attempts) if attempts else None
         elif mode == "viewer" and viewer:
-            cached = self._viewer_cached(artifact, viewer)
-            manifest = self.manifest(artifact)
             # Judged on what the viewer may be SERVED: a cached result that
             # was withheld (access revoked, policy changed, rows expired) is
             # as good as a failed one and must not hold the refresh back.
-            stored = (cached or {}).get("results") or {}
-            results = self._entitled(artifact, manifest, viewer, stored) if cached else {}
-            input_names = certified_input_live.names(manifest)
-            plain = [name for name in manifest.names if name not in input_names]
-            if cached and any((res := results.get(name)) is None or res.get("error") for name in plain):
-                return None
-            due = certified_input_live.next_due(self, artifact, manifest, stored, results)
-            if due is not None and (due <= datetime.now(UTC) or not plain):
-                return due if due > datetime.now(UTC) else None
-            if cached and self._viewer_records_missing(artifact, viewer, stored):
-                return None
-            last = _aware_iso((cached or {}).get("refreshed_at"))
-            fetch_names = [q.name for q in manifest.queries if getattr(q, "over_fetches", False)]
-            if cached and fetch_names:
-                fetched_at = _aware_iso(cached.get("fetch_refreshed_at"))
-                if fetched_at is None:
-                    return None
-                has_catalog = len(fetch_names) < len(plain)
-                last = (
-                    min(last, fetched_at) if has_catalog and last is not None else (last if has_catalog else fetched_at)
-                )
+            groups = self._viewer_group_due(artifact, viewer)
+            nxt = min(groups.values()) if groups else None
+            return nxt if nxt is not None and nxt > datetime.now(UTC) else None
         if last is None:
             return None
         planned = last + timedelta(seconds=interval)
-        nxt = planned if due is None else min(planned, due)
-        return nxt if nxt > datetime.now(UTC) else None
+        return planned if planned > datetime.now(UTC) else None
+
+    def _viewer_group_due(self, artifact: dict, viewer: dict) -> dict[str, datetime]:
+        now = datetime.now(UTC)
+        interval = timedelta(seconds=self._interval(artifact))
+        manifest = self.manifest(artifact)
+        cached = self._viewer_cached(artifact, viewer)
+        stored = (cached or {}).get("results") or {}
+        results = self._entitled(artifact, manifest, viewer, stored) if cached else {}
+        input_names = certified_input_live.names(manifest)
+        fetches = [q.name for q in manifest.queries if getattr(q, "over_fetches", False)]
+        catalog = [name for name in manifest.names if name not in input_names and name not in fetches]
+
+        def due(names: list[str], stamp: Any) -> datetime:
+            if any((res := results.get(name)) is None or res.get("error") for name in names):
+                return now
+            last = _aware_iso(stamp)
+            return now if last is None else last + interval
+
+        groups: dict[str, datetime] = {}
+        if catalog:
+            groups["catalog"] = due(catalog, (cached or {}).get("refreshed_at"))
+            if cached and self._viewer_records_missing(artifact, viewer, stored):
+                groups["catalog"] = now
+        if fetches:
+            groups["fetches"] = due(fetches, (cached or {}).get("fetch_refreshed_at"))
+        inputs = certified_input_live.next_due(self, artifact, manifest, stored, results)
+        if inputs is not None:
+            groups["inputs"] = inputs
+        return groups
 
     def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
         if (artifact.get("data_mode") or "none") == "none":
@@ -688,6 +706,7 @@ class LiveDataService:
         return [q.name for q in manifest.queries if q.name in due]
 
     @read_fresh
+    @_certified_run_scope
     def refresh_shared(
         self,
         artifact: dict,
@@ -913,6 +932,7 @@ class LiveDataService:
         }
 
     @read_fresh
+    @_certified_run_scope
     def refresh_viewer(
         self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
     ) -> dict:
@@ -942,6 +962,9 @@ class LiveDataService:
                 "next_allowed_at": _iso(pending),
                 "refreshed": False,
             }
+        due_groups = {name for name, at in self._viewer_group_due(artifact, viewer).items() if at <= datetime.now(UTC)}
+        catalog_due = not input_names or "catalog" in due_groups
+        fetching = fetching and (not input_names or "fetches" in due_groups)
         self._charge_daily(pid)
         enforcement_mode = self._enforcement_mode(artifact)
         # The cache key carries the manifest hash, so this is always a prior
@@ -981,7 +1004,7 @@ class LiveDataService:
         queries = [
             query
             for query in manifest.queries
-            if not getattr(query, "over_fetches", False) and query.name not in input_names
+            if catalog_due and not getattr(query, "over_fetches", False) and query.name not in input_names
         ]
         entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
         ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
@@ -1033,11 +1056,13 @@ class LiveDataService:
                 previous=previous,
                 prior_refreshed_at=prior_cache.get("refreshed_at"),
                 inputs=inputs,
+                catalog_due=catalog_due,
             )
         finally:
             if batch is not None:
                 batch.release()
 
+    @_certified_run_scope
     def _commit_viewer_refresh(
         self,
         artifact: dict,
@@ -1053,8 +1078,14 @@ class LiveDataService:
         previous: dict[str, Any],
         prior_refreshed_at: str | None,
         inputs: dict[str, dict],
+        catalog_due: bool = True,
     ) -> dict:
         results = {query.name: ran[query.name] for query in manifest.queries if query.name in ran}
+        kept = {
+            query.name: previous[query.name]
+            for query in manifest.queries
+            if query.name in previous and not catalog_due and query.name not in inputs
+        }
         key = self._viewer_cache_key(artifact, viewer)
         finished = batch.finish() if batch is not None else {}
         retain = functools.partial(
@@ -1077,7 +1108,7 @@ class LiveDataService:
         with _viewer_cache_reachable(), self.data_repo.engine.begin() as conn:
             self.data_repo.lock_viewer_cache(conn, key)
             newer = self._viewer_entry_at(key)
-            catalog_newer = str((newer or {}).get("refreshed_at") or "") > attempt
+            catalog_newer = catalog_due and str((newer or {}).get("refreshed_at") or "") > attempt
             # Cached, never stored: a viewer-mode result belongs to one
             # reader, and an object in the bucket is one bug away from
             # belonging to all of them. Kept for two cadences, not one: the
@@ -1085,7 +1116,7 @@ class LiveDataService:
             # failure then would have no last-good rows to carry forward.
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
-            if not catalog_newer:
+            if catalog_due and not catalog_newer:
                 results = retain(conn, results=results)
                 catalog = {name: _catalog_entry(entry) for name, entry in results.items()}
                 payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": catalog}
@@ -1121,7 +1152,11 @@ class LiveDataService:
                 for name, entry in (current.get("results") or {}).items()
                 if not getattr(manifest.get(name), "over_fetches", False)
             }
-        latest = {**results, **inputs, **fetched}
+        if catalog_due and inputs and batch is None:
+            kept = {
+                name: entry for name, entry in previous.items() if getattr(manifest.get(name), "over_fetches", False)
+            }
+        latest = {**kept, **results, **inputs, **fetched}
         results = {query.name: latest[query.name] for query in manifest.queries if query.name in latest}
         _emit_refresh(
             artifact,
@@ -1135,7 +1170,7 @@ class LiveDataService:
             # Carried-forward rows pass the same serve-time check as cached
             # ones: a failed refresh is not a way around it.
             "results": self._served_results(artifact, manifest, viewer, results),
-            "refreshed_at": current.get("refreshed_at") if deferred else attempt,
+            "refreshed_at": current.get("refreshed_at") if deferred else attempt if catalog_due else prior_refreshed_at,
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": not catalog_newer,
         }
@@ -1289,14 +1324,9 @@ class LiveDataService:
         prefix = result_records.VIEWER_INDEX_PREFIX
         ledger_key = self._viewer_ledger_key(artifact, viewer)
         keep = min(50, max(1, int(self.limits.get("viewer_results_per_query", 5) or 5)))
-        cap = max(0, int(self.limits.get("max_viewer_cache_bytes_per_reader", VIEWER_CACHE_BYTES_DEFAULT) or 0))
-        if cap:
-            cap = max(cap, int(self.limits.get("max_result_bytes", 0) or 0))
+        cap = self._viewer_cache_cap()
         self.data_repo.lock_viewer_cache(conn, ledger_key)
-        try:
-            ledger = json.loads(self.cache.kv_get(ledger_key) or "{}").get("items") or []
-        except ValueError:
-            ledger = []
+        ledger, inline = self._viewer_ledger(ledger_key)
         now = datetime.now(UTC)
         stored = {item["id"]: item for item in ledger if item["expires"] > now.timestamp()}
         dropped = [item["id"] for item in ledger if item["id"] not in stored]
@@ -1309,7 +1339,7 @@ class LiveDataService:
                     held.add(rid)
                 else:
                     retained[name] = _viewer_carry_forward(None, None, entry["error"], entry.get("last_attempt_at"))
-        used = sum(_ledger_bytes(stored[rid]) for rid in held)
+        used = sum(_ledger_bytes(stored[rid]) for rid in held) + sum(map(_ledger_bytes, inline.values()))
         written: list[tuple[str, str, dict]] = []
         for name, entry in results.items():
             if not (entry.get("result_id") and not entry.get("error") and entry.get("binding")):
@@ -1360,8 +1390,56 @@ class LiveDataService:
         for rid, raw, _ in written:
             index.put(rid, raw, ttl_s)
         items = [*kept, *(item for _, _, item in written)]
-        self.cache.kv_set(ledger_key, json.dumps({"items": items}), ttl_s=ttl_s)
+        self._save_viewer_ledger(ledger_key, items, inline, ttl_s)
         return retained
+
+    def _viewer_cache_cap(self) -> int:
+        cap = max(0, int(self.limits.get("max_viewer_cache_bytes_per_reader", VIEWER_CACHE_BYTES_DEFAULT) or 0))
+        return max(cap, int(self.limits.get("max_result_bytes", 0) or 0)) if cap else 0
+
+    def _viewer_ledger(self, ledger_key: str) -> tuple[list[dict], dict[str, dict]]:
+        try:
+            ledger = json.loads(self.cache.kv_get(ledger_key) or "{}")
+        except ValueError:
+            ledger = {}
+        now = datetime.now(UTC).timestamp()
+        inline = {k: v for k, v in (ledger.get("inline") or {}).items() if v["expires"] > now}
+        return ledger.get("items") or [], inline
+
+    def _save_viewer_ledger(self, ledger_key: str, items: list[dict], inline: dict[str, dict], ttl_s: int) -> None:
+        longest = max([ttl_s, *(int(v["expires"] - datetime.now(UTC).timestamp()) + 1 for v in inline.values())])
+        body = {"items": items, **({"inline": inline} if inline else {})}
+        self.cache.kv_set(ledger_key, json.dumps(body), ttl_s=longest)
+
+    def reserve_inline_result(
+        self, conn: Any, ledger_key: str, catalog_key: str, key: str, size: int, ttl_s: int
+    ) -> ArtifactError | None:
+        self.data_repo.lock_viewer_cache(conn, ledger_key)
+        ledger, inline = self._viewer_ledger(ledger_key)
+        inline.pop(key, None)
+        now = datetime.now(UTC).timestamp()
+        items = [item for item in ledger if item["expires"] > now]
+        catalog = (self._viewer_entry_at(catalog_key) or {}).get("results") or {}
+        shown = {str(e["result_id"]) for e in catalog.values() if isinstance(e, dict) and e.get("result_id")}
+        used = sum(map(_ledger_bytes, inline.values())) + sum(_ledger_bytes(i) for i in items if i["id"] in shown)
+        cap = self._viewer_cache_cap()
+        refused = None
+        if size and cap and used and used + size > cap:
+            refused = _viewer_cache_full(used + size, cap)
+        elif size:
+            inline[key] = {"bytes": size, "expires": now + ttl_s}
+            used += size
+        kept: list[dict] = []
+        for item in reversed(items):
+            extra = 0 if item["id"] in shown else _ledger_bytes(item)
+            if item["id"] in shown or not cap or used + extra <= cap:
+                used += extra
+                kept.append(item)
+            else:
+                self.cache.kv_delete(f"{result_records.VIEWER_INDEX_PREFIX}:{item['id']}")
+        kept.reverse()
+        self._save_viewer_ledger(ledger_key, kept, inline, ttl_s)
+        return refused
 
     def _read_versions(self, dependencies: dict[str, Any]) -> dict[str, Any]:
         tables = dependencies["tables"]
@@ -1871,10 +1949,20 @@ class LiveDataService:
             checked.append(self._lapsed_write(query, reason, message))
         return checked
 
+    def _failed_run_due(self, artifact: dict, entry: dict, now: datetime) -> bool:
+        if not (entry.get("evidence") or {}).get("failed") or entry.get("refreshed_at"):
+            return False
+        attempted = _aware_iso(entry.get("last_attempt_at"))
+        return attempted is None or now - attempted >= timedelta(seconds=self._interval(artifact))
+
     def verification_detail(self, artifact: dict, name: str, user: dict | None, result_id: str | None) -> dict | None:
         manifest = self.manifest(artifact)
         query = manifest.get(name)
-        if query is None or (query.metric is None and query.certified is None) or user is None or not result_id:
+        if query is None or (query.metric is None and query.certified is None) or user is None:
+            return None
+        if artifact.get("data_mode") == "viewer" and certified_entries.reads_inputs(query):
+            return self._input_detail(artifact, query, user) if not result_id else None
+        if not result_id:
             return None
         if (artifact.get("data_mode") or "none") == "viewer":
             cached = self._viewer_cached(artifact, user) or {}
@@ -1885,12 +1973,21 @@ class LiveDataService:
             return None
         return self.evidence_detail((row or {}).get("evidence"), user)
 
-    def evidence_detail(self, evidence: Any, user: dict | None) -> dict | None:
+    def _input_detail(self, artifact: dict, query: Any, user: dict) -> dict | None:
+        with _viewer_cache_reachable():
+            entry = certified_input_live.cached(self, artifact, self.manifest(artifact), user).get(query.name)
+        if entry is None or not entry.get("refreshed_at"):
+            return None
+        if certified_input_live.served(self, artifact, query, user, entry).get("error"):
+            return None
+        return self.evidence_detail(entry.get("evidence"), user, tables_required=False)
+
+    def evidence_detail(self, evidence: Any, user: dict | None, *, tables_required: bool = True) -> dict | None:
         detail = verified_metrics.detail(evidence)
         if detail is None or user is None:
             return None
         tables = [str(d.get("table_id")) for d in detail["dependencies"]]
-        if not tables or not all(self._can_read(user, table) for table in tables):
+        if (tables_required and not tables) or not all(self._can_read(user, table) for table in tables):
             return None
         return detail
 
@@ -1956,6 +2053,7 @@ class LiveDataService:
                 hint="narrow the query (fewer columns, a filter) or lower its max_rows",
             )
 
+    @_certified_run_scope
     def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
         # Only what is servable now: a row from an earlier authority or query
         # set says nothing about this artifact's data.
@@ -2166,6 +2264,77 @@ class LiveDataService:
         if self._time_bound_passed(tables, computed_at):
             raise ValueError(_TIME_BOUND_TEXT)
         return {"tables": tables, "policies": {t: stored_policies[t] for t in tables}, "computed_at": computed_at}
+
+    def certified_binding(self, artifact: dict, query_name: str, found: dict, viewer: dict) -> dict[str, Any] | None:
+        manifest = self.manifest(artifact)
+        query = manifest.get(query_name)
+        if query is None or query.certified is None:
+            return None
+        result_id = found.get("result_id")
+        entry: dict | None = None
+        if artifact.get("data_mode") == "shared":
+            entry = self._current_rows(artifact, manifest).get(query_name)
+            same = (entry or {}).get("result_id") == result_id
+        elif result_id:
+            entry = self._viewer_record(result_id)
+            same = entry is not None
+        else:
+            entry = certified_input_live.cached(self, artifact, manifest, viewer).get(query_name)
+            same = (entry or {}).get("refreshed_at") == found.get("computed_at")
+        evidence = (entry or {}).get("evidence") or {}
+        state = certified_entries.fresh(query)
+        if not same or not isinstance(entry, dict) or not certified_entries.matches(evidence, state):
+            raise ValueError("the result carries no record of the certification it was computed under")
+        if state.has_inputs and not entry.get("access_binding"):
+            raise ValueError("the result carries no record of the sign-in it was computed with")
+        return {
+            "certification_id": evidence["certification_id"],
+            "definition_hash": evidence["definition_hash"],
+            "access_binding": entry.get("access_binding"),
+        }
+
+    def certified_denial(self, artifact: dict, query: Any, viewer: dict, recorded: Any) -> str | None:
+        if getattr(query, "certified", None) is None:
+            return None
+        if not isinstance(recorded, dict):
+            return "the certification behind these numbers could not be verified"
+        state = certified_entries.fresh(query)
+        evidence = {
+            "kind": certified_entries.KIND,
+            "certification_id": recorded.get("certification_id"),
+            "definition_hash": recorded.get("definition_hash"),
+        }
+        held = certified_entries.hold_of(state, evidence, mode=artifact.get("data_mode"), stored=True)
+        if held is not None:
+            return held.message
+        if not state.has_inputs:
+            return None
+        current = certified_input_live.access_binding(state, certified_input_live.person_id(viewer))
+        if recorded.get("access_binding") != current:
+            return "the connection or the tool settings behind these numbers changed"
+        failure = certified_input_live.gate_failure(state, viewer)
+        return failure.message if failure is not None else None
+
+    def certified_fingerprint(self, query: Any, principal: dict | None, *, inputs: bool) -> dict[str, Any]:
+        state = certified_entries.current(query)
+        out: dict[str, Any] = {
+            "lapse": state.lapse,
+            "certification": (state.certification or {}).get("id"),
+            "definition": (state.definition or {}).get("definition_hash"),
+        }
+        if state.lapse is not None:
+            return out
+        if principal is not None:
+            try:
+                out["tables"] = self._dependencies(str(state.sql), principal, state.input_names)
+            except Exception:
+                log.warning("artifacts: could not resolve the tables of certified entry %s", query.name, exc_info=True)
+                out["tables"] = None
+        if state.has_inputs and inputs:
+            refused = certified_input_live.scoped_gate(query, state, principal)
+            out["inputs"] = certified_input_live.access_binding(state, certified_input_live.person_id(principal))
+            out["refused"] = refused.reason if refused is not None else None
+        return out
 
     def entitlement_denial(self, viewer: dict, binding: Any) -> str | None:
         try:

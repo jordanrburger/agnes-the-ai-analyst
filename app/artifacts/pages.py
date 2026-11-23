@@ -2010,6 +2010,10 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
         " version with parameters that fit.",
         False,
     ),
+    "inputs_invalid": (
+        "The inputs of this certified query cannot be used on this instance. Its owner or an admin has to fix them.",
+        False,
+    ),
     "input_needs_viewer_mode": (
         "The certified query now reads data with each reader's own sign-in, which this document's shared data"
         " cannot do. Ask the author to use the viewer data mode.",

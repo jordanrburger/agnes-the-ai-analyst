@@ -352,7 +352,7 @@ EMPTY = Manifest(queries=())
 
 
 MetricPinner = Callable[[Query], tuple[Query, str]]
-CertifiedPinner = Callable[[Query], tuple[Query, str]]
+CertifiedPinner = Callable[[Query], tuple[Query, str, frozenset[str]]]
 
 _AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
 _METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
@@ -418,6 +418,7 @@ def validate_manifest(
     resolved: list[Query] = []
     for index, query in enumerate(manifest.queries):
         checked_sql = query.sql
+        input_names: set[str] = set()
         if query.parameters:
             try:
                 checked_sql = reader_params.table_sql(query)
@@ -435,6 +436,7 @@ def validate_manifest(
                         break
                 resolved.append(query)
                 continue
+            pinner: Callable[[Query], tuple[Any, ...]] | None
             pinner = metric_pinner if query.metric is not None else certified_pinner
             if pinner is None:
                 kind = "metric" if query.metric is not None else "certified query"
@@ -442,7 +444,8 @@ def validate_manifest(
                 resolved.append(query)
                 continue
             try:
-                query, checked_sql = pinner(query)
+                query, checked_sql, *named = pinner(query)
+                input_names = {n.casefold() for names in named for n in names}
             except MetricRefused as exc:
                 findings.append({"index": index, "name": query.name, "error": str(exc)})
                 resolved.append(query)
@@ -456,13 +459,15 @@ def validate_manifest(
                 findings.append({"index": index, "name": query.name, "error": error})
             continue
         if error is None and not remote_allowed:
+            visible = [row for row in remote_rows if not _named_like(row, input_names)]
             remote = _memoized_allowance(
                 _REMOTE_REFERENCE_CACHE,
-                (checked_sql, rows_fingerprint),
-                lambda sql=checked_sql: _remote_reference(sql, remote_rows),
+                (checked_sql, _rows_fingerprint(visible) if input_names else rows_fingerprint),
+                lambda sql=checked_sql, rows=visible: _remote_reference(sql, rows),
             )
             if remote is None:
-                pinned_remote = next((t for t in query.pinned_tables if t in remote_ids), None)
+                visible_ids = {str(row.get("id")) for row in visible} if input_names else remote_ids
+                pinned_remote = next((t for t in query.pinned_tables if t in visible_ids), None)
                 if pinned_remote is not None:
                     remote = f"{pinned_remote} is a remote table"
             if remote is not None:
@@ -475,6 +480,10 @@ def validate_manifest(
     if not trusted and checked.fetches:
         fetch_gate.admit(checked)
     return checked
+
+
+def _named_like(row: dict[str, Any], names: set[str]) -> bool:
+    return any(str(row.get(key) or "").casefold() in names for key in ("id", "name"))
 
 
 def remote_refusal(sql: str, tables: list[str], catalog: Any) -> str | None:

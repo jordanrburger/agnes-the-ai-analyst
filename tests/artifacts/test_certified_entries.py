@@ -200,7 +200,9 @@ def test_a_moved_check_time_shows_the_catch_up_sweep_as_due_now(svc, repos, cert
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.safe_dump({"certified_queries": {"check_time": "04:15"}}))
-    (state / "scheduler_last_run.json").write_text(json.dumps({"certified-queries-check": "2026-10-12T02:30:00+00:00"}))
+    (state / "scheduler_last_run.json").write_text(
+        json.dumps({"certified-queries-check": "2026-10-12T02:30:00+00:00"})
+    )
     reset_cache()
 
     now = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
@@ -321,7 +323,9 @@ def test_a_shared_entry_follows_a_new_certification_and_never_shows_the_old_rows
     assert live.tables_unreadable_by("svc", live.manifest(pub)) == ["orders_tbl"]
 
 
-def test_a_failed_run_after_a_new_certification_carries_no_old_rows(svc, repos, certified, live, runner, two_tables):
+def test_a_failed_run_after_a_new_certification_carries_no_old_rows_and_stays_due(
+    svc, repos, certified, live, runner, two_tables, monkeypatch
+):
     certified["certify"]()
     pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
     live.refresh_shared(pub, actor_user_id="u1")
@@ -331,6 +335,9 @@ def test_a_failed_run_after_a_new_certification_carries_no_old_rows(svc, repos, 
     row = repos["data"].get(pub["id"], "big")
     assert (row["object_key"], row["row_count"]) == ("", 0)
     assert live.snapshot(pub, "big")["rows"] == []
+    assert live.auto_refresh_candidates(pub) == []
+    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.auto_refresh_candidates(pub) == ["big"]
 
 
 @pytest.mark.parametrize("mode", ["shared", "viewer"])

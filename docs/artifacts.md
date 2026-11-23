@@ -1483,7 +1483,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   - `definition_changed`: the query or its owner changed and is not certified
     again yet; nothing runs;
   - `certification_superseded`: certified again, new version not computed yet.
-    Such a `shared` entry is refreshed on open whatever the query's
+    Such a `shared` entry, and one whose last run failed, is refreshed on open whatever the query's
     `refresh_on_open`, within the refresh interval and the daily cap; in
     `viewer` mode the stored result is a miss (`409 refresh_required`);
   - `parameters_incompatible`: the stored parameters no longer fit; nothing
@@ -1512,7 +1512,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   grants and sign-in, never the owner's, and joins the rows with the tables the
   SQL reads. Admission is that of the certified query run, so
   `artifacts.mcp_fetch_tools` and `artifact_mcp_live_data` do not apply; calls
-  count against the query's daily `max_fetch_calls_per_day`. View-as sessions
+  count against `max_fetch_calls_per_day` of the certified query, shared by every
+  artifact, reader, monitoring run and direct run of it. View-as sessions
   and principals that are not a person are refused, and Ask Agnes reads only
   what the reader's own refresh cached. Publishing with, pinning or switching
   to `shared` answers `409 input_needs_viewer_mode`; publishing while the
@@ -1525,8 +1526,18 @@ An entry may also carry `"reader_filters": ["country"]` and
   every serve, without calling the tool. Any failed, refused or incomplete
   input leaves no rows, not even earlier ones (unlike a query over fetches),
   with the refusal kinds of *Live data from MCP tools*; a failed entry is
-  retried after `min_refresh_interval_s` and never makes a fresh sibling fetch
-  again. `data_as_of` is the oldest of the tables and the inputs' fetch time.
+  retried after `min_refresh_interval_s`. In an artifact with such entries a
+  refresh runs only the groups that are due (catalog entries, queries over
+  fetches, and each entry with inputs on its own), so a failing entry never
+  re-runs a sibling before its interval. A result counts towards
+  `max_viewer_cache_bytes_per_reader`. A run reports no progress
+  (`/fetch-progress` covers fetches only). When the stored inputs break an
+  instance limit the entry is `lapsed` `inputs_invalid`. Frozen copies of a
+  certified number, in a prepared or finished report action and in a stored
+  monitoring evaluation, are re-checked against the current certification and,
+  for inputs, the switch, the reader's sign-in and admission; a copy that
+  recorded none of these is withheld. Refreshes by monitoring call the inputs
+  as the person it evaluates for and count against the same per-query budget. `data_as_of` is the oldest of the tables and the inputs' fetch time.
   The query engine refuses inputs together with internal tables or a remote
   engine, whatever `remote_allowed` says; that error is shown.
 

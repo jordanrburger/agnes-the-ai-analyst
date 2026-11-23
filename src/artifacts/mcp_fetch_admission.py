@@ -106,10 +106,9 @@ def certified_input_entries(manifest: Manifest | None) -> list[str]:
     return [q.name for q in manifest.queries if reads_inputs(q)] if manifest is not None else []
 
 
-def require_certified_inputs(data_mode: str | None, manifest: Manifest | None) -> None:
+def require_certified_inputs(data_mode: str | None, names: list[str]) -> None:
     from src.semantic.certified_query_inputs import enabled as inputs_enabled
 
-    names = certified_input_entries(manifest)
     if not names:
         return
     if not inputs_enabled():
@@ -122,9 +121,13 @@ def needs_viewer_mode_error() -> ArtifactError:
     return FetchNeedsViewerMode()
 
 
-def require_viewer_mode(data_mode: str | None, manifest: Manifest | None) -> None:
+def require_fetch_mode(data_mode: str | None, manifest: Manifest | None) -> None:
     if data_mode == "shared" and manifest is not None and manifest.fetches:
         raise needs_viewer_mode_error()
+
+
+def require_viewer_mode(data_mode: str | None, manifest: Manifest | None) -> None:
+    require_fetch_mode(data_mode, manifest)
     if data_mode == "shared":
         names = certified_input_entries(manifest)
         if names:

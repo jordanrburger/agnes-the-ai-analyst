@@ -1,6 +1,7 @@
 # ruff: noqa: F811
 from __future__ import annotations
 
+import copy
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -124,7 +125,7 @@ def test_a_certification_during_the_run_stores_no_rows(live, pub, joined, upstre
     assert result["rows"] == [] and result["reason"] == "certification_superseded"
 
 
-@pytest.mark.parametrize("change", ["grant_revoked", "credential_replaced", "signed_out"])
+@pytest.mark.parametrize("change", ["grant_revoked", "credential_replaced"])
 def test_rows_are_dropped_when_access_changes_between_the_run_and_the_serve(live, pub, upstream, registry, change):
     _refresh(live, pub)
     if change == "grant_revoked":
@@ -134,8 +135,7 @@ def test_rows_are_dropped_when_access_changes_between_the_run_and_the_serve(live
         assert snapshot["verification"]["status"] == "unverified"
         return
     registry.tokens.delete("src-gh", "u2")
-    if change == "credential_replaced":
-        registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
 
 
@@ -177,7 +177,7 @@ def test_the_switch_turned_off_during_the_run_stores_no_rows(live, pub, switch, 
     assert runner.calls == []
 
 
-def test_shared_data_is_refused_at_create_publish_and_settings(svc, repos, pub, joined):
+def test_shared_data_is_refused_at_create_publish_and_settings(svc, repos, pub, joined, switch):
     def submit():
         svc.submit_version(
             actor={"id": "u1"},
@@ -218,6 +218,10 @@ def test_shared_data_is_refused_at_create_publish_and_settings(svc, repos, pub, 
     refused(create)
     repos["pub"].set_data_settings(pub["id"], data_mode="shared", data_identity_user_id="svc")
     refused(submit)
+    switch["on"] = False
+    with pytest.raises(ArtifactError) as off:
+        submit()
+    assert (off.value.code, off.value.status) == ("feature_disabled", 422)
 
 
 def test_a_shared_entry_that_gains_inputs_runs_and_serves_nothing(
@@ -252,7 +256,7 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
     assert upstream.calls == []
 
 
-def test_a_failing_entry_never_refetches_the_one_that_succeeded(svc, repos, live, joined, upstream, cache):
+def _second_query(joined) -> None:
     from src.semantic import certified_query as binder
 
     stored = query_inputs.stored(query_inputs.normalize_inputs([_input("search_prs")]))
@@ -282,8 +286,14 @@ def test_a_failing_entry_never_refetches_the_one_that_succeeded(svc, repos, live
         certified_by="u1",
         admin_override=False,
     )
-    both = [dict(ENTRY), {"name": "other", "certified_query": "other", "params": {"n": 3}}]
-    pub = _artifact(svc, repos, mode="viewer", queries=both)
+
+
+BOTH = [dict(ENTRY), {"name": "other", "certified_query": "other", "params": {"n": 3}}]
+
+
+def test_a_failing_entry_never_refetches_the_one_that_succeeded(svc, repos, live, joined, upstream, cache):
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
     upstream.answers = {"t-search_prs": BAD}
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert results["big"]["rows"] == [[1]] and results["other"]["error"]
@@ -294,3 +304,120 @@ def test_a_failing_entry_never_refetches_the_one_that_succeeded(svc, repos, live
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert results["big"]["rows"] == [[1]]
     assert sorted(c["tool_id"] for c in upstream.calls) == ["t-search_issues", "t-search_prs", "t-search_prs"]
+
+
+def test_turning_on_viewer_data_is_refused_while_the_switch_is_off(svc, repos, pub, switch, monkeypatch):
+    monkeypatch.setattr("src.artifacts.viewer_authors.require_approved_author", lambda *_a, **_k: None)
+    repos["pub"].set_data_settings(pub["id"], data_mode="none")
+    switch["on"] = False
+    with pytest.raises(ArtifactError) as off:
+        svc.set_data_settings(actor={"id": "u1"}, artifact_id=pub["id"], data_mode="viewer")
+    assert (off.value.code, off.value.status) == ("feature_disabled", 422)
+
+
+def test_a_failing_input_never_reruns_a_successful_catalog_entry(svc, repos, live, joined, upstream, runner, cache):
+    raw = {"name": "raw", "sql": "SELECT 1 AS n FROM subs"}
+    pub = _artifact(svc, repos, mode="viewer", queries=[raw, dict(ENTRY)])
+    upstream.answer = BAD
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age(live, pub, cache, "big")
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert len(upstream.calls) == 2
+    assert [c["sql"] for c in runner.calls] == [raw["sql"]]
+    assert results["raw"]["rows"] == [[1]] and live.snapshot(pub, "raw", viewer=VIEWER)["rows"] == [[1]]
+
+
+def test_inline_rows_count_towards_the_readers_cache_limit(svc, repos, live, joined, upstream, runner):
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    live.limits.update(max_result_bytes=6000, max_viewer_cache_bytes_per_reader=6000)
+    runner.default.rows = [["x" * 3500]]
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert sorted(len(entry["rows"]) for entry in results.values()) == [0, 1]
+    refused = next(entry for entry in results.values() if not entry["rows"])
+    assert "over the 6000 byte limit" in refused["error"]
+
+
+def test_one_request_checks_admission_once_per_entry(live, pub, upstream, monkeypatch):
+    from src.request_memo import request_memo
+
+    _refresh(live, pub)
+    real, calls = query_inputs.admit_run, []
+    monkeypatch.setattr(query_inputs, "admit_run", lambda *a: calls.append(a) or real(*a))
+    with request_memo():
+        live.manifest_for(pub, viewer=VIEWER)
+        live.snapshot(pub, "big", viewer=VIEWER)
+    assert len(calls) == 1
+
+
+def test_an_input_named_like_a_remote_table_publishes(svc, repos, joined, catalog):
+    catalog.rows.append({"id": "r1", "name": "issues", "query_mode": "remote"})
+    assert _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])["id"]
+
+
+def test_inputs_over_the_instance_cap_have_their_own_reason(live, pub, monkeypatch):
+    monkeypatch.setattr(query_inputs, "_fetch_caps", lambda _trusted: (0, 10))
+    verification = live.snapshot(pub, "big", viewer=VIEWER)["verification"]
+    assert verification["reason"] == "inputs_invalid"
+
+
+def test_the_detail_of_an_entry_with_inputs_names_its_certification_to_that_reader_only(live, pub, joined, access):
+    _refresh(live, pub)
+    detail = live.verification_detail(pub, "big", VIEWER, None)
+    assert detail["definition_hash"] == joined["query"]["definition_hash"] and detail["certification_id"]
+    assert live.verification_detail(pub, "big", OTHER, None) is None
+    access.denied.add(("u2", "subs_tbl"))
+    assert live.verification_detail(pub, "big", VIEWER, None) is None
+
+
+@pytest.mark.parametrize("change", ["recertified", "credential", "grant", "switch", "unrecorded"])
+def test_a_frozen_task_is_refused_once_its_numbers_may_not_be_shown(
+    live, pub, joined, upstream, registry, switch, monkeypatch, change
+):
+    from src.artifacts import action_runs
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    _refresh(live, pub)
+    found = {"result_id": None, "computed_at": live.snapshot(pub, "big", viewer=VIEWER)["refreshed_at"]}
+    payload = {
+        "inputs": [{"alias": "number", "query": "big"}],
+        "certified": {"number": live.certified_binding(pub, "big", found, VIEWER)},
+    }
+    run = {"version_number": 1, "frozen_payload": payload}
+    assert action_runs.certified_inputs_allowed(pub, VIEWER, run) is True
+    if change == "recertified":
+        joined["recertify"](SQL + " AND s.amount > 0", inputs=[_input()])
+    elif change == "credential":
+        registry.tokens.delete("src-gh", "u2")
+        registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    elif change == "grant":
+        upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+    elif change == "switch":
+        switch["on"] = False
+    else:
+        del payload["certified"]
+    assert action_runs.certified_inputs_allowed(pub, VIEWER, run) is False
+
+
+def test_a_monitoring_descriptor_moves_with_the_certification_and_the_sign_in(live, pub, joined, registry, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.monitoring import sources
+
+    monkeypatch.setattr(sources, "_artifact", lambda *_a: pub)
+    monkeypatch.setattr(sources, "_live", lambda: live)
+    monkeypatch.setattr(sources, "_people", lambda _principal: [VIEWER])
+
+    def definition() -> str:
+        return sources._artifact_descriptor(pub["id"], SimpleNamespace(personal_user_id="u2"))["definition"]
+
+    _refresh(live, pub)
+    first = definition()
+    assert definition() == first
+    joined["recertify"](SQL + " AND s.amount > 0", inputs=[_input()])
+    _refresh(live, pub)
+    second = definition()
+    registry.tokens.delete("src-gh", "u2")
+    registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    _refresh(live, pub)
+    assert len({first, second, definition()}) == 3

@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
 from src.artifacts import action_inputs, actions
 from src.artifacts.errors import ArtifactError
+
+log = logging.getLogger(__name__)
 
 PREPARE_TTL_SECONDS = 600
 UNKNOWN_AFTER_SECONDS = 3600
@@ -188,6 +191,7 @@ def prepare(
     }
     if (artifact.get("data_mode") or "none") == "viewer":
         payload["bindings"] = {i.alias: i.bindings for i in resolved}
+    payload["certified"] = {i.alias: i.certified for i in resolved if i.certified is not None}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     if len(encoded.encode("utf-8")) > action_inputs.MAX_PAYLOAD_BYTES:
         raise _refuse("action_payload_too_large", 413, "the task with its numbers is too large to hand to an agent")
@@ -208,6 +212,33 @@ def prepare(
     return preview_view(run, artifact)
 
 
+def certified_inputs_allowed(artifact: dict, reader: dict, run: dict[str, Any]) -> bool:
+    from src.artifacts.live_data import live_data_service
+    from src.artifacts.queries import parse_manifest
+
+    payload = run.get("frozen_payload") or {}
+    recorded = payload.get("certified")
+    if recorded == {}:
+        return True
+    try:
+        live = live_data_service()
+        stored = live._stored_manifest({**artifact, "head_version": int(run["version_number"])})
+        if stored is None:
+            return False
+        manifest = parse_manifest(stored)
+        for item in payload.get("inputs") or []:
+            query = manifest.get(str(item.get("query")))
+            proof = (recorded or {}).get(item.get("alias"))
+            if query is None and proof is not None:
+                return False
+            if live.certified_denial(artifact, query, reader, proof) is not None:
+                return False
+        return True
+    except Exception:
+        log.warning("report actions: could not re-check the certification behind a task", exc_info=True)
+        return False
+
+
 def _recheck_entitlements(artifact: dict, reader: dict, run: dict[str, Any]) -> None:
     from src.artifacts.live_data import live_data_service
 
@@ -220,7 +251,7 @@ def _recheck_entitlements(artifact: dict, reader: dict, run: dict[str, Any]) -> 
         else:
             live = live_data_service()
             denial = next((d for d in (live.entitlement_denial(reader, b) for b in bindings.values()) if d), None)
-    if denial:
+    if denial or not certified_inputs_allowed(artifact, reader, run):
         raise _refuse(
             "action_input_unavailable",
             409,
@@ -317,7 +348,9 @@ def status(artifact: dict, reader: dict, run_id: str, http_request: Any = None) 
     owner = run["reader_user_id"] == _reader_id(reader)
     if not owner and not (run["scope_mode"] == "shared" and run["status"] in RESERVED + ("failed", "cancelled")):
         raise _refuse("action_run_not_found", 404, "no such action run")
-    reveal = not owner or payload_allowed(artifact, reader, http_request)
+    reveal = not owner or (
+        payload_allowed(artifact, reader, http_request) and certified_inputs_allowed(artifact, reader, run)
+    )
     settled = _settle(repo, run)
     out = view(settled, owner=owner, reveal=reveal)
     out["action_label"] = _frozen_label(settled)
