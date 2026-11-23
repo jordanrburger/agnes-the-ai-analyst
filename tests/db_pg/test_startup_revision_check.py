@@ -945,7 +945,16 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     assert "skips what already exists" not in caplog.text
 
 
-def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(pg_under_app):
+@pytest.mark.parametrize(
+    ("old_stamp", "base_revision"),
+    [
+        ("0635_settings_change_withdrawn", "0634_artifact_section_templates"),
+        ("0636_settings_change_withdrawn", "0635_session_facets_rule_version"),
+    ],
+)
+def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(
+    pg_under_app, old_stamp, base_revision
+):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
@@ -955,18 +964,31 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     from src.db_pg import ensure_pg_at_head
 
     cfg = _alembic_config(str(pg_under_app.url))
-    command.upgrade(cfg, "0634_artifact_section_templates")
+    command.upgrade(cfg, base_revision)
     script = ScriptDirectory.from_config(cfg)
     with pg_under_app.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision("0638_settings_change_withdrawn").module.upgrade()
-        conn.execute(sa.text("UPDATE alembic_version SET version_num = '0635_settings_change_withdrawn'"))
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
+    inspector = sa.inspect(pg_under_app)
+    assert not {"source_kind", "parser_settings"} & {
+        c["name"] for c in inspector.get_columns("artifact_revision_outlines")
+    }
+    assert not {"origin", "section_id", "section_sha256", "parser_version"} & {
+        c["name"] for c in inspector.get_columns("artifact_search_sections")
+    }
     withdrawal_objects_before = _settings_change_withdrawal_object_ids(pg_under_app)
 
     ensure_pg_at_head()
 
     inspector = sa.inspect(pg_under_app)
     assert {"reconcile_version", "agnes_release"} <= {c["name"] for c in inspector.get_columns("session_facets")}
+    assert {"source_kind", "parser_settings"} <= {
+        c["name"] for c in inspector.get_columns("artifact_revision_outlines")
+    }
+    assert {"origin", "section_id", "section_sha256", "parser_version"} <= {
+        c["name"] for c in inspector.get_columns("artifact_search_sections")
+    }
     assert {"name": "ix_agent_settings_changes_session", "column_names": ["session_id", "created_at"]} in [
         {"name": i["name"], "column_names": i["column_names"]} for i in inspector.get_indexes("agent_settings_changes")
     ]
@@ -976,7 +998,7 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
         if c["name"] == "ck_agent_settings_changes_status"
     )
     assert _settings_change_withdrawal_object_ids(pg_under_app) == withdrawal_objects_before
-    assert _current_revision(pg_under_app) == script.get_current_head()
+    assert _current_revision(pg_under_app) == script.get_current_head() == "0638_settings_change_withdrawn"
 
 
 def _settings_change_withdrawal_object_ids(engine):
