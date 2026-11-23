@@ -920,6 +920,18 @@ _Avoid_: Bin, recycle bin, archive, soft delete
 A table an App declares and fills with the rows it collects, such as a form's responses. Listed in the Library as its own kind beside Data packages and queryable by its catalog name once its catalog view refresh finishes, a few moments after it is declared or changed; only the App's owner, its Collaborators and Admins can see or query it, and sharing the App does not share it. Not a table of a Data package, and not something you add to or remove from your agents.
 _Avoid_: Data app table, app database, form table
 
+**View** (of an App):
+A read-only, named question an App declares in its deployed `agnes-config/views.json`, with optional typed parameters, a row limit and either one SELECT statement or a table. An agent reads an App through its Views and sees only what the App would show whoever the agent acts as, narrowed by the agent's own scope. Not a database view, and not the App's own page.
+_Avoid_: Query (alone), report, endpoint, saved query
+
+**Agent access** (of an App):
+The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
+_Avoid_: Agent permission, agent sharing, API access
+
+**App description** (for agents):
+What an App's owner writes in `agnes-config/views.json` so agents know how to read it: what the App is for, its metrics (with units and thresholds), what its charts show and the Views, and which tab of the App shows each of them. It states facts about the App, not the rules an agent applies. Not the App's description shown in the Library.
+_Avoid_: Manifest, agent prompt, metadata
+
 **Job** (of an App):
 A command an App's deployed `agnes-config/jobs.json` declares, with a schedule (an interval of at least 5 minutes, daily times, a cron expression, or by hand only) and a time limit. Each time it runs, Agnes starts a one-off container from the App's deployed code with the App's secrets, tokens made for that run only and the App's network limits. A Job of a Service app works with that account's grants; a Job of any other App runs as the App's owner. One run of a Job runs at a time. The Jobs come with the code: a deploy or a rollback replaces them with those of the version it deploys. Not a background job of the server (one unit of work in the job queue) and not an agent's scheduled run.
 _Avoid_: Cron job, task, scheduled task, worker job, background job
@@ -1498,6 +1510,14 @@ _Avoid_: Uncategorised, unclassified, other, not placed
 The tree of Conversation Themes, Categories and Topics on one instance, and the history of how it changed. It lasts across regroupings. An admin can rename, move, merge or retire any part of it, and every change is recorded with who or what made it.
 _Avoid_: Taxonomy (alone), topic tree, hierarchy, ontology (that is the semantic layer's)
 
+**Pinned app** (and Pinned tab):
+An App, or one declared tab of an App, that a person has pinned to their own left menu. It sits in the menu's Pinned group, opens the App inside Agnes (on that tab for a Pinned tab), belongs to that person alone and is hidden while they cannot open the App. At most 12 per person.
+_Avoid_: Favourite, bookmark, shortcut
+
+**Pin** (an App or tab) / **Unpin**:
+To add an App or one of its tabs to the person's left menu, and to take it off again. Unpinning offers Undo. Not the Home pins, which put a number or query result on Home.
+_Avoid_: Star, favourite, add to menu
+
 **Pinned name**:
 A name an admin gave to part of the Conversation Taxonomy. Later regroupings keep it and never rename it.
 _Avoid_: Locked, frozen, manual name
@@ -1613,6 +1633,10 @@ _Avoid_: Alert, push alert, push message
 An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
 _Avoid_: Registration, device token (alone), endpoint
 
+**Server**:
+In the iPhone app, one Agnes deployment the app is signed in to, named by its address. The app can be signed in to several Servers at once, shows one of them at a time, receives Push notifications from all of them and signs out of each separately. It is the same thing the web and the admin pages call the instance; in the iPhone app and its guide the word is Server.
+_Avoid_: Instance (in the iPhone app), account, workspace, tenant
+
 **Google Chat app**:
 The organization's own Chat app in Google Chat, named Agnes, through which Agnes sends a person direct messages about notices and their personal artifact agent's important messages. It only sends; replies in Google Chat are not read.
 _Avoid_: Google Chat bot, Google Chat integration, Google Chat webhook (the issue-report webhook is a different thing)
@@ -1654,7 +1678,7 @@ A Group with an owner, an admin or a service account, set when the group is crea
 _Avoid_: Protected group (super admin mode's protected groups are a different thing), synced group, account group
 
 **Service-managed group**:
-An Owned group whose owner is a Service account. Access lists these groups under Service-managed.
+An Owned group whose owner is a Service account. When Owned groups are enabled, Access lists these groups under Service-managed.
 _Avoid_: Synced group, system group
 
 **Unit group**:
@@ -2628,7 +2652,7 @@ _Avoid_: Status (that word is the editorial label), enabled, entitlement
 A person's own persistent machine that their agents work in.
 
 **Computer**:
-A person's own persistent machine their agents work in, with its own files, browser and Docker. Every agent has its own computer by default, created on its first run and named after it; several agents share one only when their owner assigns them to it, and **My computer** is the owner's own, used by conversations without an agent. Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
+A person's own persistent machine their agents work in, with its own files, browser and Docker. A person's agents share one computer by default, **My computer**, created the first time one of them needs it; an agent gets a computer of its own only when its owner asks for one, within the number of computers an admin lets a person have (one by default). Its states are **Asleep** (hibernated, or no machine yet; **Start** wakes it), **Starting**, **Running** and **Failed**. Its kind is **Full machine** (a virtual machine with its own kernel) or **Lightweight** (a system container). **Reset keeps your files and logins**: the machine is rebuilt from the current image and the home folder stays. **Remove** deletes the computer and its files.
 _Avoid_: Desk, sandbox, VM (as the user-facing name), Hibernated (the API's word for Asleep), Delete (for Remove)
 
 **Take control**:

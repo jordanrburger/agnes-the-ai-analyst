@@ -106,7 +106,6 @@ from app.chat.message_parts import (
     tool_history_at_or_before,
 )
 from app.chat.persistence import ChatRepository
-from app.chat.provider import SandboxCapacityError
 from app.chat.profile_context import (
     profile_subject_id,
     profile_subject_summary,
@@ -114,6 +113,7 @@ from app.chat.profile_context import (
     render_profile_context,
 )
 from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, get_profile
+from app.chat.provider import SandboxCapacityError
 from app.chat.record_sources import RecordClaimResolver, attach_record_sources
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.sandbox_runner_client import SandboxRunnerError, SandboxRunnerUnavailable
@@ -3973,6 +3973,7 @@ def _message_rows(
     history_rows: list[Any] | None = None,
     subject_ref: str | None = None,
     stamp_artifacts: bool = True,
+    stamp_any_row: bool = False,
     files_by_turn: dict[str, list[dict]] | None = None,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
@@ -4043,6 +4044,8 @@ def _message_rows(
         elif m.role == "assistant":
             prior_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
+    if last_assistant is None and stamp_any_row and out:
+        last_assistant = out[-1]
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
         # Always stamped, an empty list included — the client clears the
@@ -4122,14 +4125,22 @@ def _backward_page(s: Any, user: dict, *, cursor: str | None, limit: int | None)
             extend_tool_history(m, seed_tool_calls, seed_tool_results)
             if getattr(m, "role", None) == "assistant":
                 seed_artifact_uses.extend(read_uses(artifact_uses(getattr(m, "parts", None))))
+    newest = before_id is None
+    history_rows = None
+    if newest and rows and (more or len(rows) >= ARTIFACTS_WINDOW):
+        from src.repositories import chat_message_repo
+
+        history_rows = list(reversed(chat_message_repo().list_recent_messages(s.id, limit=ARTIFACTS_WINDOW)))
     page = _message_rows(
         rows,
         user,
         seed_tool_calls,
         seed_tool_results,
         seed_artifact_uses=seed_artifact_uses,
+        history_rows=history_rows,
         subject_ref=_artifact_subject_ref(s),
-        stamp_artifacts=False,
+        stamp_artifacts=newest,
+        stamp_any_row=newest,
         files_by_turn=_files_by_turn(s.id) if s.user_email == user["email"] else {},
     )
     body: dict[str, Any] = {
@@ -4880,9 +4891,9 @@ async def _computer_start_heartbeat(ws: WebSocket, mgr: Any, chat_id: str, stop:
         return
     while not stop.is_set():
         wait = 0.5
-        if starting(chat_id):
+        if starting(chat_id) is True:
             try:
-                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True})
+                await _send_answer_frame(ws, chat_id, {"type": "ready", "heartbeat": True, "computer_starting": True})
             except Exception:
                 return
             wait = _COMPUTER_START_HEARTBEAT_S
@@ -5640,19 +5651,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
             raise
 
     async def attach_and_replay() -> None:
-        stop = asyncio.Event()
-        heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, stop))
-        try:
-            await mgr.attach(chat_id_v, gate)
-        finally:
-            stop.set()
-            await heartbeat
+        await mgr.attach(chat_id_v, gate)
         await _flush_gap_replay(ws, gate, mgr, chat_id_v, last_seq)
         from app.chat.steering import steering_supported
 
         supported = await asyncio.to_thread(steering_supported, mgr, ws.app.state.chat_repo, chat_id_v, user_email)
         await _send_answer_frame(ws, chat_id_v, {"type": "ready", "steering_supported": supported})
 
+    computer_stop = asyncio.Event()
+    computer_heartbeat = asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
     try:
         if admission_advertised:
             await _send_answer_frame(ws, chat_id_v, {"type": "admission_ready", "protocol": 1})
@@ -5690,6 +5697,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     except TakeoverDeferred:
         await ws.close(code=1013, reason="takeover_deferred")
     finally:
+        computer_stop.set()
+        await computer_heartbeat
         await mgr.detach_sink(chat_id_v, gate)
 
 

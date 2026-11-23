@@ -479,6 +479,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="texting_style",
+        purpose="rollout",
+        issue=7993,
+        introduced="2026-11-22",
+        config_keys=("features", "texting_style"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents talk like a colleague texting. The workspace prompt and every agent's instructions gain a "
+            '"How to talk" section: a short line before the work, a short update when something worth saying '
+            "turns up, a plain-words description on every step, and a short answer with a view under it when a "
+            "number or chart helps. In the web chat every message is a bubble that arrives whole, one pulsing "
+            "line in the agent's words says what it is doing while it works, and finished steps are not listed. "
+            "Off: one flat message per turn and the existing step display."
+        ),
+    ),
+    Switch(
         name="short_answers",
         purpose="rollout",
         issue=6725,
@@ -1779,26 +1800,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="session_analysis_failure_issues",
-        purpose="rollout",
-        introduced="2026-10-14",
-        config_keys=("session_analysis", "failure_issues", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Files recurring platform failures (Agnes's own error codes, such as an approval nobody "
-            "could answer or a link to an internal host) and tool failures found by session "
-            "analysis as issue reports (/admin/issues), mirrored to the support tracker when one is "
-            "configured. One report per code or tool, each conversation in one report only, with "
-            "later failing conversations added as comments. Capability gaps are not filed. Needs "
-            "`session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
-        ),
-    ),
-    Switch(
         name="agent_instruction_proposals",
         purpose="rollout",
         issue=4330,
@@ -1933,28 +1934,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_group_scoped_knowledge",
-        purpose="rollout",
-        issue=6527,
-        introduced="2026-11-04",
-        default_on_since="2026-11-18",
-        config_keys=("features", "memory_group_scoped_knowledge"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
-            "someone in exactly one of them is scoped to that group and matched only against what that group can "
-            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
-            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
-            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
-            "`corporate_memory_v2` on. Read when a batch of signals starts."
-        ),
-    ),
-    Switch(
         name="memory_team_hint_scope",
         purpose="rollout",
         issue=7101,
@@ -1973,7 +1952,7 @@ SWITCHES: tuple[Switch, ...] = (
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
-            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
+            "lists groups, the listed groups decide instead. "
             "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
             "when a batch of signals starts and on each Review request."
         ),
@@ -1995,9 +1974,8 @@ SWITCHES: tuple[Switch, ...] = (
             "are on: the check reads what that group's members receive (items for everyone plus that group's), "
             "and nothing from other groups or anyone's personal notes. A group that was deleted or has no active "
             "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
-            "proposal waits for a person (`group_unavailable`). Off: a group item is checked only while "
-            "`memory_group_scoped_knowledge` or `memory_team_hint_scope` is on, as before. Read on every check "
-            "and recheck."
+            "proposal waits for a person (`group_unavailable`). Off: a group item is checked while its group exists, "
+            "as before. Read on every check and recheck."
         ),
     ),
     Switch(
@@ -6551,6 +6529,78 @@ SWITCHES: tuple[Switch, ...] = (
             "A draft of a bound app reads as its owner. Off: binding answers `409 data_app_service_identity_disabled`; "
             "an app already bound keeps running as its account and an admin can still unbind it. Postgres only. "
             "Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_data_app_access",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-16",
+        config_keys=("features", "agent_data_app_access"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents read what a hosted data app shows. An app declares read-only named views (and optional tabs) in "
+            "`agnes-config/views.json`; `GET /api/data-apps/{slug}/views` lists them and `POST "
+            "/api/data-apps/{slug}/views/{view}/read` runs one with bound parameters, a row cap and the access of "
+            "the principal the caller acts as: a person asking is that person, a schedule runs as the agent's "
+            "owner, and the app's data identity (owner, viewer or service account) decides whose reach applies, "
+            "always narrowed by the agent's own scope. Every read is audited as `data_app.agent_view_read` "
+            "without the rows. An app can also declare actions an agent calls through Agnes (`POST "
+            "/api/data-apps/{slug}/actions/{action}/call`), which calls the app with a signed viewer assertion "
+            "and the identity headers the app declares, set from the verified person and never by the agent, "
+            "audited as `data_app.agent_action_call`. The owner or an Admin who reaches the app turns agent "
+            "access on per app and may limit it to chosen agents (`403 agent_not_allowed` for the others). The "
+            "switch covers the agent access routes, the views, actions and agent info of the CLI and MCP tools, "
+            "and the Ask bar's reads. Off: all of them answer `404 agent_data_app_access_disabled`. Postgres "
+            "only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="data_app_in_agnes_view",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-19",
+        config_keys=("features", "data_app_in_agnes_view"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Open in Agnes: a hosted data app opens inside the Agnes page (left menu kept) at "
+            "`/apps/view/{slug}`, from the app page's menu, instead of only in its own tab. The page "
+            "shows the app in a frame under the per-app preview cookie that `POST "
+            "/api/data-apps/{slug}/preview-grant` sets, renewed before it expires. A person who can chat also gets an Ask bar at the "
+            "bottom of that page whose answers appear in a panel on the same page (the `data-app-ask` "
+            "chat profile, which also needs `agent_data_app_access`). Off: no menu item and the page "
+            "answers as not found. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="app_nav_pins",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-19",
+        config_keys=("features", "app_nav_pins"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Pin an app, or one tab of an app, to the left menu: the in-Agnes view's menu offers Pin and Unpin, "
+            "and the pinned entries appear in a Pinned group of the rail, per person, at most 12. `GET/POST "
+            "/api/nav-pins` and `DELETE /api/nav-pins/{id}` serve them. A pin whose app the person can no longer "
+            "open is hidden. Needs `data_app_in_agnes_view` on as well, because a pin opens that view. Off: "
+            "nothing is shown and the routes answer `404 app_nav_pins_disabled`. Postgres only. Read on every "
+            "request."
         ),
     ),
     Switch(

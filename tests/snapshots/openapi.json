@@ -2681,6 +2681,65 @@
         "title": "ActionPreviewRef",
         "type": "object"
       },
+      "ActionResultOut": {
+        "additionalProperties": true,
+        "properties": {
+          "acting_as": {
+            "additionalProperties": true,
+            "title": "Acting As",
+            "type": "object"
+          },
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "title": "Status Code",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app",
+          "action",
+          "acting_as",
+          "status_code",
+          "ok",
+          "truncated"
+        ],
+        "title": "ActionResultOut",
+        "type": "object"
+      },
       "ActionRun": {
         "properties": {
           "action_id": {
@@ -6171,6 +6230,123 @@
           "behaviour_unchanged"
         ],
         "title": "AgainstBase",
+        "type": "object"
+      },
+      "AgentAccessStateOut": {
+        "additionalProperties": true,
+        "properties": {
+          "about": {
+            "default": "",
+            "title": "About",
+            "type": "string"
+          },
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "allowed_agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
+            "title": "Allowed Agents"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "charts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Charts",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "problems": {
+            "items": {},
+            "title": "Problems",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "tabs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          },
+          "views": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "enabled",
+          "status"
+        ],
+        "title": "AgentAccessStateOut",
         "type": "object"
       },
       "AgentAccountability": {
@@ -51415,6 +51591,17 @@
               }
             ],
             "title": "Alerts Available"
+          },
+          "can_author": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Author"
           },
           "can_edit": {
             "title": "Can Edit",
@@ -105188,6 +105375,124 @@
         "title": "MyWatchesResponse",
         "type": "object"
       },
+      "NavPin": {
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "href": {
+            "description": "`/apps/view/<slug>`, with `?tab=<tab id>` for a tab pin.",
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "app",
+              "app_tab"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "tab_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tab Id"
+          },
+          "tab_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tab Label"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "app_slug",
+          "app_name",
+          "href"
+        ],
+        "title": "NavPin",
+        "type": "object"
+      },
+      "NavPinCreate": {
+        "properties": {
+          "app_slug": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "App Slug",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "app",
+              "app_tab"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "tab_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tab Id"
+          }
+        },
+        "required": [
+          "kind",
+          "app_slug"
+        ],
+        "title": "NavPinCreate",
+        "type": "object"
+      },
+      "NavPinList": {
+        "properties": {
+          "limit": {
+            "default": 12,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/NavPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pins"
+        ],
+        "title": "NavPinList",
+        "type": "object"
+      },
       "NavWaiting": {
         "properties": {
           "count": {
@@ -117543,6 +117848,24 @@
           "message"
         ],
         "title": "PreviewFieldIssue",
+        "type": "object"
+      },
+      "PreviewGrantRequest": {
+        "properties": {
+          "purpose": {
+            "anyOf": [
+              {
+                "const": "view",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          }
+        },
+        "title": "PreviewGrantRequest",
         "type": "object"
       },
       "PreviewIntrospectRequest": {
@@ -163696,6 +164019,17 @@
             "title": "Needs You New",
             "type": "integer"
           },
+          "needs_you_new_as_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs You New As Of"
+          },
           "updates_unread": {
             "default": 0,
             "title": "Updates Unread",
@@ -168677,6 +169011,133 @@
           "redirect"
         ],
         "title": "ViewAsStartResponse",
+        "type": "object"
+      },
+      "ViewReadOut": {
+        "additionalProperties": true,
+        "properties": {
+          "acting_as": {
+            "additionalProperties": true,
+            "title": "Acting As",
+            "type": "object"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          },
+          "view": {
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "view",
+          "acting_as",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated"
+        ],
+        "title": "ViewReadOut",
+        "type": "object"
+      },
+      "ViewsListOut": {
+        "additionalProperties": true,
+        "properties": {
+          "actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "app": {
+            "title": "App",
+            "type": "string"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "boolean"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "tabs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "untrusted_data": {
+            "default": true,
+            "title": "Untrusted Data",
+            "type": "boolean"
+          },
+          "views": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "app",
+          "declared"
+        ],
+        "title": "ViewsListOut",
         "type": "object"
       },
       "VisibilityUpdate": {
@@ -177034,6 +177495,38 @@
         "title": "WorkingCopyUpdate",
         "type": "object"
       },
+      "_AgentAccessBody": {
+        "properties": {
+          "allowed_agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
+            "title": "Allowed Agents"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "title": "_AgentAccessBody",
+        "type": "object"
+      },
       "_AppendRowsBody": {
         "properties": {
           "idempotency_key": {
@@ -177066,6 +177559,17 @@
           }
         },
         "title": "_AppendRowsBody",
+        "type": "object"
+      },
+      "_CallActionBody": {
+        "properties": {
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "title": "_CallActionBody",
         "type": "object"
       },
       "_ContentIn": {
@@ -177172,6 +177676,17 @@
           "reason"
         ],
         "title": "_OverrideRequest",
+        "type": "object"
+      },
+      "_ReadViewBody": {
+        "properties": {
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "title": "_ReadViewBody",
         "type": "object"
       },
       "_TakeIn": {
@@ -249937,6 +250452,289 @@
         ]
       }
     },
+    "/api/data-apps/{slug}/actions/{action}/call": {
+      "post": {
+        "operationId": "call_data_app_action_api_data_apps__slug__actions__action__call_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "title": "Action",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_CallActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Call Data App Action",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/agent-access": {
+      "get": {
+        "operationId": "get_data_app_agent_access_api_data_apps__slug__agent_access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data App Agent Access",
+        "tags": [
+          "data-apps"
+        ]
+      },
+      "put": {
+        "operationId": "set_data_app_agent_access_api_data_apps__slug__agent_access_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_AgentAccessBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Data App Agent Access",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/agent-access/sync": {
+      "post": {
+        "operationId": "sync_data_app_agent_access_api_data_apps__slug__agent_access_sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessStateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Data App Agent Access",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
     "/api/data-apps/{slug}/alerts": {
       "get": {
         "operationId": "get_alerts_api_data_apps__slug__alerts_get",
@@ -252653,6 +253451,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PreviewGrantRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -253801,6 +254616,153 @@
           }
         },
         "summary": "Get Data App Usage",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/views": {
+      "get": {
+        "operationId": "list_data_app_views_api_data_apps__slug__views_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewsListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Data App Views",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/views/{view}/read": {
+      "post": {
+        "operationId": "read_data_app_view_api_data_apps__slug__views__view__read_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/_ReadViewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Data App View",
         "tags": [
           "data-apps"
         ]
@@ -279500,6 +280462,191 @@
         ]
       }
     },
+    "/api/nav-pins": {
+      "get": {
+        "operationId": "list_nav_pins_api_nav_pins_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavPinList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Nav Pins",
+        "tags": [
+          "nav-pins"
+        ]
+      },
+      "post": {
+        "operationId": "create_nav_pin_api_nav_pins_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NavPinCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavPin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavPin"
+                }
+              }
+            },
+            "description": "The pin was created."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Nav Pin",
+        "tags": [
+          "nav-pins"
+        ]
+      }
+    },
+    "/api/nav-pins/{pin_id}": {
+      "delete": {
+        "operationId": "delete_nav_pin_api_nav_pins__pin_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin_id",
+            "required": true,
+            "schema": {
+              "title": "Pin Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Nav Pin",
+        "tags": [
+          "nav-pins"
+        ]
+      }
+    },
     "/api/news": {
       "get": {
         "description": "The latest published news, as sanitized HTML. 404 when news is off or nothing is published yet.",
@@ -279882,7 +281029,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new``, so a client can drop an older count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -297691,7 +298838,7 @@
     },
     "/api/v1/agents/{slug}/computer": {
       "get": {
-        "description": "The computer an agent you own works on, and why: `own` (its own computer), `shared` (a computer other agents of yours work on too), `owner_default` (it has none of its own yet and works on \"My computer\" until its first run creates one) or `none`. `computer` is null when there is none yet. `404 agent_not_found` for an agent you do not own, `404 computers_disabled` while the `computers` switch is off.",
+        "description": "The computer an agent you own works on, and why: `own` (its own computer), `shared` (a computer other agents of yours work on too), `owner_default` (no computer assigned; it works on your \"My computer\", which agents share by default) or `none`. `computer` is null when there is none yet. `404 agent_not_found` for an agent you do not own, `404 computers_disabled` while the `computers` switch is off.",
         "operationId": "get_agent_computer_api_v1_agents__slug__computer_get",
         "parameters": [
           {
@@ -297821,7 +298968,7 @@
     },
     "/api/v1/agents/{slug}/computer/start": {
       "post": {
-        "description": "Start the computer an agent you own works on, creating its own computer first when it has none (named after the agent). `409 computer_capacity` when every running slot is taken; runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. Audited as `computer.start`.",
+        "description": "Start the computer an agent you own works on: its assigned computer, or your \"My computer\" (created when you have none). `409 computer_capacity` when the server already runs as many computers as `computers.max_running` allows; runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. Audited as `computer.start`.",
         "operationId": "start_agent_computer_api_v1_agents__slug__computer_start_post",
         "parameters": [
           {

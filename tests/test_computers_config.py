@@ -5,7 +5,7 @@ def test_defaults_and_overrides(monkeypatch):
     monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
     s = config.settings()
     assert s.kind == "auto"
-    assert s.max_running == 5
+    assert (s.max_running, s.max_per_owner) == (0, 1)
     assert s.image.startswith("agnes-computer/")
     assert config.enabled() is False
 

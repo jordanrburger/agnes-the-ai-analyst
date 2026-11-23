@@ -442,6 +442,9 @@ SWEEP: dict[str, SweptFlag] = {
     "ai_settings_redesign": SweptFlag(("features", "ai_settings_redesign")),
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
+    "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
+    "data_app_in_agnes_view": SweptFlag(("features", "data_app_in_agnes_view")),
+    "app_nav_pins": SweptFlag(("features", "app_nav_pins")),
     "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
@@ -540,9 +543,6 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
     ),
-    "memory_group_scoped_knowledge": SweptFlag(
-        ("features", "memory_group_scoped_knowledge"), inert_while_off=("corporate_memory_v2",)
-    ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -611,6 +611,7 @@ SWEEP: dict[str, SweptFlag] = {
     "answer_card": SweptFlag(("features", "answer_card")),
     "chat_views": SweptFlag(("features", "chat_views")),
     "inline_agent_output": SweptFlag(("features", "inline_agent_output")),
+    "texting_style": SweptFlag(("features", "texting_style")),
     "agent_first_prompts": SweptFlag(("features", "agent_first_prompts")),
     "simple_agents_list": SweptFlag(("features", "simple_agents_list")),
     "compact_agent_panel": SweptFlag(("features", "compact_agent_panel")),
@@ -640,9 +641,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "report_actions": SweptFlag(("features", "report_actions_enabled")),
     "watch_channel_edit": SweptFlag(("features", "watch_channel_edit")),
-    "session_analysis_failure_issues": SweptFlag(
-        ("session_analysis", "failure_issues", "enabled"), inert_while_off=("session_analysis",)
-    ),
     "session_analysis_skill_proposals": SweptFlag(
         ("session_analysis", "skill_proposals", "enabled"),
         inert_while_off=("session_analysis",),

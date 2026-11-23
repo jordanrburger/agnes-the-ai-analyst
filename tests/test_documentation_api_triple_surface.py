@@ -542,6 +542,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
     "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
     "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
+    "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
+    "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
+    "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
+    "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -1741,6 +1745,10 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/data-apps/{slug}/agent-access/sync": (
+        "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
+        "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
+    ),
     "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/{group_id}": _UNIT_GROUPS_REASON,
@@ -3251,6 +3259,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
     "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
+    "/api/nav-pins": "caller's own pinned apps and app tabs in the left menu - a web-only arrangement of the rail, not data an agent reads or changes",
+    "/api/nav-pins/{pin_id}": "removes one of the caller's own pinned apps or tabs from the left menu - rail arrangement only, web only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",

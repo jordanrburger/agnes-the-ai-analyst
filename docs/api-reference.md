@@ -5331,7 +5331,7 @@ value, 400 `invalid_signing_key` when the value is not an EC P-256 private key,
 {environment}` clears it (204). Read on every send, so a write applies to the
 next alert without a restart. The team ID, topic and key IDs are settings in the
 `push.apns` section of `/admin/server-config`. CLI: `agnes admin push-secret
-status|set|clear` (the key comes from a hidden prompt or `--value-stdin`).
+status|set|clear` (`set` reads the key from stdin only: `--value-stdin < /path/to/apns-key.p8`).
 Audit actions `push.secret.set|clear|read`, params always empty. Deliberately
 not MCP-exposed.
 
@@ -10365,6 +10365,11 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/tables/{table}/rows
 - /api/data-apps/{slug}/usage
 - /api/data-apps/{slug}/query-cost
+- /api/data-apps/{slug}/views — `GET`: the read-only views and tabs the app declares in `agnes-config/views.json` at its deployed version, or `declared: false` with a message when it declares none. Needs the app to be viewable by the caller (and by the agent's owner for an agent session). `404 agent_data_app_access_disabled` while the `agent_data_app_access` switch is off, `409 agent_access_off` / `agent_access_not_ready` unless the app's agent access is on and synced.
+- /api/data-apps/{slug}/views/{view}/read — `POST` `{"parameters": {...}}`: runs one declared view through the `/api/query` path as the principal the caller acts as (a person asking is that person, a schedule runs as the agent's owner; the app's data identity `owner`, `viewer` or `service_account:<id>` decides whose reach applies, always narrowed by the agent's scope). Parameters are typed (`string`, `number`, `date`) and bound, never interpolated. Returns `{app, view, acting_as: {kind, label}, columns, rows, row_count, truncated, row_limit, untrusted_data: true, notice}`; the rows are untrusted data. `422` for an unknown, missing or ill-typed parameter or an invalid declaration, `404 no_views_declared` / `view_not_found`, `409` when the acting identity is unavailable, `501 requires_postgres_backend` for a viewer or service-account app on DuckDB app-state. Audited as `data_app.agent_view_read` (no rows, no SQL). CLI: `agnes app views list <slug>`, `agnes app views read <slug> <view> [--param name=value ...] [--json]`. MCP: `data_app_views_list(slug)`, `data_app_view_read(slug, view, parameters)`; both tools are hidden while the switch is off.
+- /api/data-apps/{slug}/actions/{action}/call — `POST` `{"parameters": {...}}`: calls one action the app declares in `agnes-config/views.json` (`actions` and `identity_headers`), so the app itself writes. Agnes calls the app's container as the person the caller acts for and sets the app's identity headers (a signed `X-Agnes-Viewer` plus the declared `identity_headers`, filled from `{email}`, `{name}`, `{id}`, `{agent}`, `{acting_as}`, and repeated in the assertion's `hdr` claim so the app can verify them), which the caller cannot set; the call carries no data token, and a non-ASCII value is percent-encoded. Parameters are typed and either fill `{parameter}` in the path or are sent as a JSON body (a query string for `DELETE`). Returns `{app, action, acting_as: {kind, label}, status_code, ok, body, truncated, untrusted_data: true, notice}`; `ok` is false when the app answered with an error status, `body` is capped at 64 KiB. `404 action_not_found`, `422` for an unknown, missing or ill-typed parameter, `409 app_waking` (the app was asleep: Agnes starts it and runs the call when it is up in time, otherwise call again after `Retry-After`) or `409 app_not_running` (stopped or failed) or `agent_access_off` / `agent_access_not_ready`, `403 agent_not_allowed` for an agent outside the app's list, `502 app_unreachable`. Audited as `data_app.agent_action_call` (no parameters, no answer). CLI: `agnes app actions call <slug> <action> [--param name=value ...]`. MCP: `data_app_action_call(slug, action, parameters)`; hidden while the switch is off.
+- /api/data-apps/{slug}/agent-access — `GET`: `{app, enabled, status, problems: [{code, detail}], synced_at, about, metrics, charts, views, tabs, actions}`; `status` is `off`, `needs_description`, `needs_sync` or `ready`. Each tab has an optional `description`; each metric, chart and view has an optional `tab` (a tab `id`), so clients group them by tab. Readable by anyone who can open the app. `allowed_agents` is `null` while every agent may read the app, otherwise a list of `{id, slug, name}`; only the app's owner and admins who reach it receive the list, everyone else sees `null`. `PUT` `{"enabled": bool, "allowed_agents": [agent id, ...] | null}` (send either or both; `null` lets every agent read, a list limits reading to those agents, `422 agent_not_found` for an id that is unknown or an agent you cannot run): owner or Admin only (a person, never an agent), audited as `data_app.agent_access_set`. An agent outside the list is refused with `403 agent_not_allowed` on every read route. CLI `agnes app agent-access <slug> --agent <slug>... | --all-agents`. `404 agent_data_app_access_disabled` while the `agent_data_app_access` switch is off, `501 requires_postgres_backend` on DuckDB app-state.
+- /api/data-apps/{slug}/agent-access/sync — `POST`: reads `agnes-config/views.json` from the deployed version, validates it (`about`, `metrics`, `charts` as well as `views`) and stores the synced version; owner or Admin only, audited as `data_app.agent_access_synced`. Returns the same shape as the `GET`; `422 agent_access_manifest_invalid` with `problems` when the file is missing or invalid.
 
 **Query cost.** Behind the `data_app_query_cost` rollout switch (off by default; "Track
 query cost per data app" in Server settings), every query a hosted app sends through
@@ -10453,7 +10458,8 @@ these routes are owner/Admin only - a view grantee does not see deploy logs. His
 is kept per app up to `data_apps.deployments_keep`
 (default 50, editable in `/admin/server-config`) and deleted with the app.
 `GET /{slug}` carries `last_deployment` `{id, sha, state, finished_at}` (viewers
-get no `id`). A DuckDB-backed instance answers `501 requires_postgres_backend`
+get no `id`). `GET /{slug}` also carries `can_author` for a caller who can edit a hosted app while the `data_app_discuss_chat`
+switch is on: whether they hold the Build apps permission, which the Discuss in Agnes chat needs. A DuckDB-backed instance answers `501 requires_postgres_backend`
 on these routes. CLI: `agnes app deployments ls|show|approve|unapprove|note|rollback`. MCP:
 `data_app_deployments_list`, `data_app_deployment_get`,
 `data_app_deployment_approve`, `data_app_deployment_unapprove`,
@@ -11665,6 +11671,21 @@ REST + web UI only: Home is a page a person arranges for themselves, so there is
 - /api/me/home/pins/{pin_id}
 - /api/me/home/tile-candidates
 - /api/me/home/usage/{key}
+
+### `/api/nav-pins` — apps and tabs pinned to the left menu
+
+Behind the `app_nav_pins` switch (default off), which also needs `data_app_in_agnes_view`: every route answers `404 app_nav_pins_disabled` while either is off. A person's own session or personal token only; an agent credential is refused. Postgres app-state only. Everything is scoped to the caller.
+
+`GET /api/nav-pins` — `200 {pins, limit}`: the caller's pins in order, at most `limit` (12). Each pin is `{id, kind, app_slug, app_name, tab_id, tab_label, href}`; `kind` is `app` or `app_tab`, `href` is `/apps/view/<slug>` or `/apps/view/<slug>?tab=<tab id>`, and `tab_label` is the label the app declares for the tab (the tab id when it no longer declares it). A pin whose app the caller can no longer open, or that is in the trash, is left out and its app is never named; a pin whose app was deleted is removed on this read.
+
+`POST /api/nav-pins` — body `{kind, app_slug, tab_id?}`: `201` with the pin, or `200` with the existing pin when it was already pinned. `tab_id` is required for `app_tab` and refused for `app` (`422 tab_id_mismatch`); `422 tab_not_found` when the app does not declare the tab; `404 data_app_not_found` for an app the caller cannot open (the same answer as for a missing one); `409 nav_pin_limit_reached` at 12. Audited as `nav_pin.created`.
+
+`DELETE /api/nav-pins/{pin_id}` — `204`, or `404 nav_pin_not_found` (not the caller's pin). Audited as `nav_pin.removed`.
+
+REST + web UI only: the left menu is arranged by each person for themselves, so there is no CLI or MCP surface.
+
+- /api/nav-pins
+- /api/nav-pins/{pin_id}
 
 ### `/api/page-data` — values one web page reads
 
@@ -14869,7 +14890,7 @@ A Computer is a person's own persistent machine that their agents work in. Behin
 
 `GET /api/v1/computers/{computer_id}` — `200` the Computer; for its owner `ready` and `status` come from the runner. An admin can read another person's Computer (audited as `computer.admin_read`) but cannot change it.
 
-`POST /api/v1/computers/{computer_id}/start`, `.../hibernate` — no body → `200` the Computer. `hibernate` keeps the files and refuses with `409 computer_busy` while sessions run on it; `start` refuses with `409 computer_capacity` when every running slot is taken.
+`POST /api/v1/computers/{computer_id}/start`, `.../hibernate` — no body → `200` the Computer. `hibernate` keeps the files and refuses with `409 computer_busy` while sessions run on it; `start` refuses with `409 computer_capacity` when `computers.max_running` is set and that many computers already run on the instance.
 
 `POST /api/v1/computers/{computer_id}/reset` — no body → `200` the Computer, recreated from the current image with its home kept; an interactive session only, `409 computer_busy` while sessions run. `DELETE /api/v1/computers/{computer_id}` — `204`, removes the Computer and its home; an interactive session only.
 
@@ -14891,13 +14912,13 @@ A Computer is a person's own persistent machine that their agents work in. Behin
 
 `GET /api/v1/computers/{computer_id}/services` — `200 [{name, image, status, ports}]`: the containers running on the Computer. `POST /api/v1/computers/{computer_id}/services/{container}/stop` — `204`, audited as `computer.service_stop`; `400 bad_container_name`.
 
-`GET /api/admin/computers` — admin only: `200 {computers: [... , owner_user_id, owner_email], capacity: {running, max}}` for every Computer.
+`GET /api/admin/computers` — admin only: `200 {computers: [... , owner_user_id, owner_email], capacity: {running, max}}` for every Computer; `max` is `computers.max_running`, 0 for no cap.
 
-Every agent has its own Computer by default: the agent's first run creates one named after the agent and assigns it, unless the owner is at `computers.max_per_owner` or the host's storage pool is below `computers.pool_min_free_gb`, in which case the agent works on "My computer". The owner's default agent works on "My computer". An owner shares one Computer between agents by assigning them to it; from the agent's side the assignment is a Settings Change (`computer` in `POST /api/v1/agent-settings-changes`), which the owner can undo.
+An owner's agents share "My computer" by default; it is created the first time one of them needs it. An agent gets a Computer of its own only on request (`own` in the field `computer`), refused with `409 computer_limit_per_owner` when the owner already has `computers.max_per_owner` computers (default 1) and with `409 computer_no_room` when the host's storage pool is below `computers.pool_min_free_gb`. An owner shares one Computer between agents by assigning them to it; from the agent's side the assignment is a Settings Change (`computer` in `POST /api/v1/agent-settings-changes`), which the owner can undo.
 
-`GET /api/v1/agents/{slug}/computer` — `200 {computer: <the Computer> | null, source, view_path}` for an agent you own. `source` is `own` (no other agent is assigned to it), `shared` (other agents are), `owner_default` (no assignment yet: the agent works on "My computer" until its first run creates its own) or `none`. `404 agent_not_found` for an agent you do not own. A session or a personal access token.
+`GET /api/v1/agents/{slug}/computer` — `200 {computer: <the Computer> | null, source, view_path}` for an agent you own. `source` is `own` (no other agent is assigned to it), `shared` (other agents are), `owner_default` (no assignment: the agent works on "My computer") or `none`. `404 agent_not_found` for an agent you do not own. A session or a personal access token.
 
-`POST /api/v1/agents/{slug}/computer/start` — no body → `200` the same shape. Creates the agent's own Computer first when it has none, then starts it; audited as `computer.start`. `POST /api/v1/agents/{slug}/computer/hibernate` — no body → `200` the same shape, `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it; audited as `computer.hibernate`. CLI `agnes agent computer`; MCP `agent_computer`, `agent_computer_start`, `agent_computer_hibernate` (not offered inside a chat sandbox).
+`POST /api/v1/agents/{slug}/computer/start` — no body → `200` the same shape. Starts the agent's assigned Computer, or "My computer" (created when the owner has none); `409 computer_capacity` when `computers.max_running` is set and reached; audited as `computer.start`. `POST /api/v1/agents/{slug}/computer/hibernate` — no body → `200` the same shape, `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it; audited as `computer.hibernate`. CLI `agnes agent computer`; MCP `agent_computer`, `agent_computer_start`, `agent_computer_hibernate` (not offered inside a chat sandbox).
 
 Runner trouble answers `503 computers_runner_unavailable` or `502 computers_runner_error`. The screen is served at `/computers/{computer_id}/view/...` for the owner's session only. CLI `agnes computer`.
 

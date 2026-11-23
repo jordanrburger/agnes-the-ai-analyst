@@ -111,6 +111,14 @@ When you are the one who handled it, the name reads "by you": "Approved by you".
 
 An access request that closes on its own, because the artifact was moved to the bin or deleted, the requester's account was deactivated or the requester got access another way, is marked handled too. If the artifact is restored from the bin while the request is still waiting, the notification comes back to Needs you as new.
 
+## When a conversation waits on you
+
+When an agent in one of your conversations asks for your approval or asks you a question, Needs you gets a row such as "Data analyst: Needs your approval" or "Data analyst: Needs your answer", with the conversation's title below. It appears five seconds after the card, so a card you answer straight away in the open chat never shows up here, and it counts on the bell and in the iPhone app. Opening it opens the conversation, where you answer the card.
+
+The row goes only to the person who sent the message that led to the card; in a shared conversation, a turn whose sender is not known gets none. Conversations in a team channel get none for now. It leaves Needs you as soon as the card is answered anywhere, in the chat, on the phone or through the API. It then stays in Updates as handled, with how it ended: "Approved", "Denied", "Answered", "Dismissed", "Timed out", "Cancelled" or "Conversation ended". A card you answered within those five seconds leaves nothing behind.
+
+A card that is never answered drops out of the Inbox when it would have timed out, or after 30 minutes if it has no time limit, and it never turns into an unread update. If the server restarts while a card waits, the card is cancelled; its row can stay in Needs you until that time runs out, and a card the agent asks again is a new row.
+
 ## If you own a metric
 
 When metric governance is on, each metric you own has at most one notification, such as "Monthly churn: 3 things wait on you" with "2 proposed changes · 1 report of a wrong answer" (a source gap that describes a fix to make counts as "fix to make"). It opens the metric. The title follows the current count, it counts on the bell as that many, and it comes back as new only when the count grows, so working through the list never makes it new again. It is marked **Handled** ("Nothing left") once nothing waits, "You no longer own this metric" when the owner changes, and "Metric governance is off" when an admin turns governance off. How to decide and resolve is in [Metrics, definitions and the glossary](/documentation/metrics-and-definitions).

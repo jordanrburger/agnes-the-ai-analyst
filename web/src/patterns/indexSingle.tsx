@@ -557,6 +557,7 @@ export function SingleList<T>({
         <div className="index-toolbar" data-slices={slices ? '' : undefined}>
           {slices}
           {searchNode}
+          {slices && !searchNode && <span className="fbar__grow" aria-hidden />}
           {facets && (
             <FacetMenuControl facets={facets} rows={all} menu={menu} trigger={triggerKind} />
           )}

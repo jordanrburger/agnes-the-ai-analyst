@@ -214,6 +214,18 @@ the step in plain words while it runs, such as "Querying orders…", and folds
 into a one-line summary such as "Queried data 3 times · 2 more steps" when the
 answer is done. It does not open into a list of steps.
 
+Your administrator can also have {{ brand }} talk the way a colleague texts.
+It then writes short messages, each in its own bubble: a line when it finds
+something worth telling you, such as the table it picked, and a short answer
+last, with a card, chart or view under it when a number says it best. Each
+message arrives whole, not word by word. While it works, one pulsing line in
+its own words says what it is doing, such as "Calculating MRR", and changes
+with each step; it disappears when the answer arrives, and the steps are not
+listed afterwards. When the work ended on a step that failed, or a
+step came back with a warning about a definition, a line with the reason or
+warning stays. Sources, questions and requests for permission show as
+before.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -370,6 +382,14 @@ keeps arriving below. Press **Retry** to load the earlier messages again; if
 an answer is still being written, they load once it finishes. {{ brand }} also
 tries again by itself after each answer finishes.
 
+### If the model for a chat can't be confirmed
+
+When the model a chat uses cannot be confirmed at the moment you send a
+message, {{ brand }} may check once more. If it still cannot be confirmed, that
+message is not run: the chat shows that the answer could not be finished, and
+you can send the message again. The chat itself keeps working, and the next
+message tries the model again.
+
 ### If the server restarts while an answer is being written
 
 On an instance with durable answers on, which is the default when {{ brand }} runs on
@@ -403,6 +423,10 @@ keeps what the stopped sandbox had done, marked "The sandbox stopped at this
 point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
+
+With durable answers on, an answer whose sandbox stops does not continue by
+itself: it ends as interrupted, the text written before the stop may not be
+kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 

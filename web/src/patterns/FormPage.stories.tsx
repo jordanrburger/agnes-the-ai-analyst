@@ -300,6 +300,28 @@ function OntologyDraftPage() {
   )
 }
 
+function InlineSavePage({ onSave }: { onSave: (values: FormValues) => Promise<unknown> }) {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={(s) => ({ eyebrow: 'Data package', title: `${s.name} settings` })}
+      sections={(s): FormSection[] => [
+        {
+          id: 'contact',
+          title: 'Contact',
+          description: 'Who analysts ask for access.',
+          inlineSubmit: true,
+          fields: [{ kind: 'text', name: 'contact', label: 'Contact email' }],
+          values: { contact: s.contact },
+          onSubmit: onSave,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading settings…" />}
+      failed={<StateView state="failed" message="Could not load the settings." />}
+    />
+  )
+}
+
 const meta = {
   title: 'Archetypes/FormPage',
   component: PackageSettingsPage,
@@ -800,5 +822,16 @@ export const TextSuggestions: Story = {
     await waitFor(() =>
       expect(document.getElementById(table.getAttribute('list') ?? '')?.children).toHaveLength(2),
     )
+  },
+}
+
+export const InlineSave: Story = {
+  render: () => <InlineSavePage onSave={() => Promise.resolve()} />,
+  play: async ({ canvasElement }) => {
+    const contact = within(within(canvasElement).getByRole('form', { name: 'Contact' }))
+    const field = contact.getByRole('textbox', { name: /^Contact email/ })
+    await userEvent.clear(field)
+    await userEvent.type(field, 'data@example.com')
+    await expect(contact.getByRole('button', { name: 'Save' })).toBeEnabled()
   },
 }

@@ -1360,6 +1360,18 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
+def get_data_app_in_agnes_view_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("data_app_in_agnes_view"))
+
+
+def get_app_nav_pins_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("app_nav_pins")) and get_data_app_in_agnes_view_enabled()
+
+
 def get_unsaved_changes_guard_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1400,6 +1412,12 @@ def get_simple_agents_list_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("simple_agents_list"))
+
+
+def get_texting_style_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("texting_style"))
 
 
 def get_inline_agent_output_enabled() -> bool:
@@ -4840,10 +4858,6 @@ SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
 
 def get_session_analysis_failure_issues_config() -> dict | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_failure_issues"):
         return None
     return {
         key: clamped_int(

@@ -22,6 +22,7 @@ export const JOB_RUN_QUERY_KEY = (slug: string, job: string, runId: string) => [
   job,
   runId,
 ]
+export const AGENT_ACCESS_QUERY_KEY = (slug: string) => ['data-app-agent-access', slug]
 export const READINESS_QUERY_KEY = (slug: string) => ['data-app-readiness', slug]
 export const FILES_QUERY_KEY = (slug: string) => ['data-app-files', slug]
 export const COLLABORATORS_QUERY_KEY = (slug: string) => ['data-app-collaborators', slug]

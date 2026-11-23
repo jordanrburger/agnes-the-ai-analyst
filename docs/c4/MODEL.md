@@ -51,7 +51,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `telegram` Telegram — Notifications and verification codes
   - → `googleChat` Google Chat — Notifications as direct messages from the Agnes Chat app
   - → `twilio` Twilio — Enrolment calls and workflow phone calls
-  - → `apns` Apple Push Notification service — Push notifications to the iPhone app
+  - → `apns` Apple Push Notification service — Push notifications and retracts to the iPhone app, signed with the team's APNs key, a copy of which each instance holds in its vault
   - → `smtpRelay` SMTP relay — Sends email
   - → `replyMailbox` Reply mailbox — Reads replies to workflow emails, read-only
   - → `publicWeb` Public web sites — Reads public pages named by a workflow, only from its bound domains or the hosts an agent step lists
@@ -207,6 +207,8 @@ Catalog table, package and recipe detail, semantic-layer objects, MCP connection
   - → `apiSourceConnections` Source connections — Personal source credentials [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — MCP connect, personal connections and documentation [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
+  - → `apiDataAppViews` Agent access to data apps — Agent access section, and the Ask bar that reads an app through its views [HTTPS]
+  - → `apiNavPins` Menu pins — Menu pins [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — Advanced setup guide [HTTPS]
 
@@ -730,6 +732,7 @@ POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution
   - ← `apiCatalog` Catalog and table metadata API — Reuses the query guards and quota for sample and scan [in-process]
   - ← `apiWorkflows` Workflows API — Runs a workflow's fixed agnes.query statement as the workflow owner through the same catalog query path as POST /api/query, after comparing the tables it reads with the identities pinned at activation [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — run_catalog_query with RBAC, policies and engine caps [in-process]
+  - ← `apiDataAppViews` Agent access to data apps — Runs a declared view as the principal the caller acts as, through the catalog query path [in-process]
   - ← `wkMonitoring` Indicator evaluation — Resolves and checks metric source dependencies [in-process]
   - ← `cliQuery` Query, catalog and snapshots — Server-side execution: POST /api/query [HTTPS]
   - ← `cliMcp` Stdio MCP server — Query tool [HTTPS]
@@ -1276,6 +1279,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Space and agent content grant tools using the caller's bearer [HTTP]
+  - → `apiDataAppViews` Agent access to data apps — data_app_agent_info, data_app_views_list, data_app_view_read and data_app_action_call over loopback [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
   - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
@@ -1403,7 +1407,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, human tasks, receipts, budget reservations and cross-run event keys. An armed workflow also takes signed webhook deliveries from an outside system and starts a live run per accepted delivery, with its own rate limit, open-run cap and 30-day dedupe. It also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input, and the web.fetch read action, which reads public https pages from the domains a workflow binds and hands their text to an agent step as input. Behind the agent_workflows switch; Postgres-only.
+/api/workflows: the declarative workflow language (JSON Schema, bounded expressions, agent, call, human, nested-workflow and dedupe steps joined by do, switch, fork and for), its pure validator, a BPMN 2.0 importer that turns an uploaded file into a draft and a mapping report without saving, the action contract registry (reviewed outside actions with destination fields, retry class and a schema fingerprint, checked for drift) and the workflow artifact kind: a validated definition and its digest are stored in the same transaction as the Artifact version through ArtifactsService, so saving a version never activates it. Owns the data model for activations, authority epochs, consents, deputies, runs, invocations, approvals, human tasks, receipts, budget reservations and cross-run event keys. A person's decision on a workflow approval or human task may carry an Idempotency-Key kept on the decided row, so a resend replays the recorded decision and a different answer under the same key is refused. An armed workflow also takes signed webhook deliveries from an outside system and starts a live run per accepted delivery, with its own rate limit, open-run cap and 30-day dedupe. It also holds the agnes.query and agnes.search_collection read actions, whose results reach an agent step as input, and the web.fetch read action, which reads public https pages from the domains a workflow binds and hands their text to an agent step as input. Behind the agent_workflows switch; Postgres-only.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Creates the workflow Artifact and its versions; the version row is written in the publish transaction [in-process]
@@ -1732,14 +1736,47 @@ The hosted data apps control plane (deploy, readiness, app-owned tables, idle re
   - → `stateDisk` Instance data disk — Bare git repositories of internal-mode apps [git]
   - → `appState` App state — Data app registry and linked apps [SQL]
   - → `apiDataAppTables` Data app tables write-back — App-owned table routes; applies the tables file on deploy [in-process]
+  - → `apiDataAppViews` Agent access to data apps — Mounts the agent access routes next to the app routes [in-process]
 - Used by:
   - ← `appsRunner` apps-runner — Reports data-app container lifecycle events for the audit log [HTTP]
   - ← `apiMiddleware` HTTP middleware — Rewrites \<slug>.\<subdomain> to /apps/\<slug> [in-process]
   - ← `apiBroker` Secret broker — Data-app control-plane replay [in-process]
   - ← `apiWorkflows` Workflows API — Starts the one granted service app job of an app.run_job step with its step key link in the same transaction, observes, stops and recovers it through that link [in-process]
+  - ← `apiDataAppViews` Agent access to data apps — Reads the app row and its deployed version [in-process]
   - ← `cliMcp` Stdio MCP server — Data app tools [HTTPS]
   - ← `cliPublish` Publishing commands — Hosted data apps [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — Hosted data apps [HTTPS]
+
+##### Agent access to data apps — `apiDataAppViews`
+
+*Component · FastAPI*
+
+What an agent may read of, and do through, a hosted app: the per-app opt-in with the agents allowed, the app's description and declared views read from its deployed version, one rule that picks the acting identity from the app's data identity (owner, the person asking, or a bound service account) always narrowed by the agent's own scope, and the declared actions an agent calls through Agnes with a signed viewer assertion and the identity headers the app declares, which the agent cannot set. Every read and call is audited without rows, parameters or answers.
+
+- Uses:
+  - → `apiDataApps` Hosted data apps — Reads the app row and its deployed version [in-process]
+  - → `apiQuery` Query API — Runs a declared view as the principal the caller acts as, through the catalog query path [in-process]
+  - → `dataApp` Hosted data app — Calls a declared action with a signed X-Agnes-Viewer assertion and the app's identity headers [HTTP]
+  - → `appState` App state — Agent access state: enabled, synced description, allowed agents [SQL]
+- Used by:
+  - ← `apiDataApps` Hosted data apps — Mounts the agent access routes next to the app routes [in-process]
+  - ← `apiNavPins` Menu pins — Reads the tabs an app declares [in-process]
+  - ← `apiMcp` MCP server — data_app_agent_info, data_app_views_list, data_app_view_read and data_app_action_call over loopback [HTTP]
+  - ← `cliMcp` Stdio MCP server — Data app read and action tools [HTTPS]
+  - ← `cliPublish` Publishing commands — agent-info, agent-access, views and actions commands [HTTPS]
+  - ← `spaCatalog` Catalog, connections and docs pages — Agent access section, and the Ask bar that reads an app through its views [HTTPS]
+
+##### Menu pins — `apiNavPins`
+
+*Component · FastAPI*
+
+Per-person pins of an app or one declared tab of an app on the left menu, listed only while the person can still open the app.
+
+- Uses:
+  - → `apiDataAppViews` Agent access to data apps — Reads the tabs an app declares [in-process]
+  - → `appState` App state — Pins [SQL]
+- Used by:
+  - ← `spaCatalog` Catalog, connections and docs pages — Menu pins [HTTPS]
 
 ##### Data app tables write-back — `apiDataAppTables`
 
@@ -2023,7 +2060,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiWalletPayments` Agent wallet payments — Owner notices [in-process]
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
   - ← `apiPeople` People API — A help_record Needs-you item for the helped person and a directory_correction_decided update for the reporter, resolved once decided [in-process]
-  - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
+  - ← `gwChatManager` ChatManager — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
   - ← `wkMonitoring` Indicator evaluation — Updates stable per-person finding notifications [in-process]
   - ← `wkRuntime` Job runtime — admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch and service-account-token-expiry [in-process]
@@ -2214,7 +2251,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
 
 *Component · FastAPI, SSE*
 
-The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
+The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), answers to a session's approval and question cards (POST /api/v1/sessions/{id}/approvals/{request_id} and /questions/{request_id}, first answer wins, optional Idempotency-Key), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
 
 - Uses:
   - → `gwChatManager` ChatManager — create_session, turns, cancel and handle_delegation [in-process]
@@ -2235,7 +2272,7 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
 
 *Component · Python*
 
-Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation, auto-title bounded untrusted context from unseen canonical agent posts with its cursor advanced only after delivery, and the renewal of an agent conversation's or topic's sandbox between turns when its time or token limit is reached. An optional fixed lightweight conversation contract keeps a pending role on the exact fenced sandbox references until actual readiness, orders scoped credential delivery before preparation and question dispatch, and requires verified retirement before that role changes. Enabled Copilot workspace preparation runs in cancellation-owned workers behind a per-user gate, letting the gateway receive questions during materialization; shutdown settles started preparation before resource teardown. Its Postgres pending dispatcher rechecks current authority, claims FIFO work under the durable owner generation and never replays a claimed input; committed pending work survives disconnection and gateway replacement. Disabling admission terminalizes pending work without dispatch and preserves its history and control receipts. Ordinary providers perform no admission polling. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease. Enabled fresh private Copilot preparation can create a zero-model-call executor before Send, deduplicate owned preparation and retire unused empty work without delaying question admission. Trusted background-job lineage selects the worker role before automatic API model choice; runtime update frames settle durable delivery receipts without granting a human witness to unattended work.
+Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation, auto-title bounded untrusted context from unseen canonical agent posts with its cursor advanced only after delivery, and the renewal of an agent conversation's or topic's sandbox between turns when its time or token limit is reached. An optional fixed lightweight conversation contract keeps a pending role on the exact fenced sandbox references until actual readiness, orders scoped credential delivery before preparation and question dispatch, and requires verified retirement before that role changes. Enabled Copilot workspace preparation runs in cancellation-owned workers behind a per-user gate, letting the gateway receive questions during materialization; shutdown settles started preparation before resource teardown. Its Postgres pending dispatcher rechecks current authority, claims FIFO work under the durable owner generation and never replays a claimed input; committed pending work survives disconnection and gateway replacement. Disabling admission terminalizes pending work without dispatch and preserves its history and control receipts. Ordinary providers perform no admission polling. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease. Enabled fresh private Copilot preparation can create a zero-model-call executor before Send, deduplicate owned preparation and retire unused empty work without delaying question admission. Trusted background-job lineage selects the worker role before automatic API model choice; runtime update frames settle durable delivery receipts without granting a human witness to unattended work. A person's answer to an approval or question card goes through CardAnswers: the first answer per card reaches the runner and a later one reports already_answered, a resend with the same Idempotency-Key returns the first result and a different answer under that key is refused; it is held in the memory of the gateway that runs the chat (settled answers capped at 4096, answers in flight at 1024, answers with an unconfirmed write kept uncapped until the card or session closes), so replay holds only while the entry is remembered and a restart loses it. An answer forwarded from another gateway is checked here at the owner, which suppresses a duplicate or a changed answer, but the forwarding gateway has already answered published, so its caller never sees already_answered, a replay or a 409.
 
 - Uses:
   - → `apiSharepointAccess` SharePoint read scope — Scopes chat document links and agent ingredients to the user [in-process]
@@ -2255,7 +2292,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
-  - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered [in-process]
+  - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `llmGateway` LLM gateway — Auto-title when chat runs on a gateway [HTTPS]
   - → `vertex` Google Vertex AI — Auto-title when the chat provider is Vertex [HTTPS]
@@ -2728,10 +2765,10 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
 
 *Component · Python, HTTPS*
 
-The push-deliver job: one APNs push notification per ledger row. At send time it reloads the device, the registering PAT, the user and the person's access to the session, then drops the alert if the binding generation changed, the PAT was revoked or expired, the card was answered or its deadline passed, or the person has the chat open on a screen that can answer it. Answer alerts to one device and session within 30 seconds coalesce. One HTTP/2 connection pool per environment signs ES256 provider tokens with the key from the vault (cached for 50 minutes). An unregistered response disables the binding only when newer than its registration; a rate limit or a server error is deferred without spending a job attempt. The claim, the 15-second-capped HTTP call and the settle run in one transaction that holds the device row lock, so a rebind waits for the send and a send never reaches a rebound binding; each claim writes a new claim token and only the holder's settle takes effect; a delivery claimed by a worker that then died is taken over after the job lease, and the push-maintenance job (every 5 minutes) queues a job for any delivery left without one and prunes ledger rows after 30 days.
+The push-deliver job: one APNs push notification per ledger row. When an approval or question card closes, or a card alert was sent after its card closed, a retract row per device that got the alert sends a background push (priority 5, agnes_kind retract with request_id and chat_id) that removes the notification. At send time it reloads the device, the registering PAT, the user and the person's access to the session, then drops the alert if the binding generation changed, the PAT was revoked or expired, the card was answered or its deadline passed, or the person has the chat open on a screen that can answer it. Answer alerts to one device and session within 30 seconds coalesce. One HTTP/2 connection pool per environment signs ES256 provider tokens with the key from the vault (cached for 50 minutes). An unregistered response disables the binding only when newer than its registration; a rate limit or a server error is deferred without spending a job attempt. The claim, the 15-second-capped HTTP call and the settle run in one transaction that holds the device row lock, so a rebind waits for the send and a send never reaches a rebound binding; each claim writes a new claim token and only the holder's settle takes effect; a delivery claimed by a worker that then died is taken over after the job lease, and the push-maintenance job (every 5 minutes) queues a job for any delivery left without one and prunes ledger rows after 30 days.
 
 - Uses:
-  - → `apns` Apple Push Notification service — One push request per device, signed with an ES256 provider token [HTTPS]
+  - → `apns` Apple Push Notification service — One push request per device, alert or silent retract, signed with an ES256 provider token from the instance's own vault copy of the team APNs key [HTTPS]
   - → `appState` App state — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
   - → `coordination` Coordination backend — Reads presence and pending-card markers [in-process or Redis]
 - Used by:
@@ -3499,7 +3536,7 @@ scripts/ops/agnes-computers-host.sh, run by every auto-upgrade tick while featur
 
 *Container · Incus*
 
-Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker.
+Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker.
 
 - Uses:
   - → `apiBroker` Secret broker — Every model call, ticket-gated [HTTP]
@@ -3602,6 +3639,7 @@ Analyst-authored Flask, Dash or static app next to the data, reached only throug
   - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
   - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container, and runs and removes the one-off containers of its jobs [Docker socket]
   - ← `apiDataApps` Hosted data apps — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
+  - ← `apiDataAppViews` Agent access to data apps — Calls a declared action with a signed X-Agnes-Viewer assertion and the app's identity headers [HTTP]
 
 ### Coordination backend — `coordination`
 
@@ -3728,6 +3766,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiStore` Store guardrails — Submissions, verdicts and Store entities [SQL]
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Template overrides and sync state [SQL]
   - ← `apiDataApps` Hosted data apps — Data app registry and linked apps [SQL]
+  - ← `apiDataAppViews` Agent access to data apps — Agent access state: enabled, synced description, allowed agents [SQL]
+  - ← `apiNavPins` Menu pins — Pins [SQL]
   - ← `apiDataAppTables` Data app tables write-back — Table declarations and audit rows [SQL]
   - ← `apiInstanceAdmin` Instance admin and operations — Registry, policies, jobs, usage and audit [SQL]
   - ← `apiVaultSecrets` Vault secret endpoints — Vault rows and audit [SQL]
@@ -4102,6 +4142,7 @@ The stdio MCP server: foundation tools (catalog, query, describe, collections, i
   - → `apiCollectionsApi` Collections and fact graph API — Collections tools [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue tools [HTTPS]
   - → `apiDataApps` Hosted data apps — Data app tools [HTTPS]
+  - → `apiDataAppViews` Agent access to data apps — Data app read and action tools [HTTPS]
   - → `apiMcpSources` MCP sources — Passthrough tools and the caller's own source credentials [HTTPS]
   - → `localAnalytics` Local analytics — Local-scope queries [DuckDB]
   - → `cliPull` Pull and distribution sync — pull tool runs the data pull [in-process]
@@ -4154,6 +4195,7 @@ agnes artifact (versions, access requests, decisions, watches), agnes workflow (
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
+  - → `apiDataAppViews` Agent access to data apps — agent-info, agent-access, views and actions commands [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Publishes content systems as Store entities [HTTPS]
 
 #### Admin
@@ -4312,7 +4354,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **Google Chat** — `googleChat`: Chat API: direct messages from the organization's Agnes Chat app; Admin SDK Directory API: a person's Workspace user by email; OAuth token endpoint for the service account. Outbound only. Linked to: `agnes`, `apiVaultSecrets`, `wkDeliveries`, `wkPersonalAgent`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.
 - **Twilio** — `twilio`: Phone calls: signed webhooks and media streams in, enrolment calls and workflow phone calls out. Linked to: `agnes`, `apiVoice`, `gwVoice`.
-- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content. Linked to: `agnes`, `iphoneApp`, `wkPush`.
+- **Apple Push Notification service** — `apns`: Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content, and silent retracts of answered cards. An APNs auth key of the Apple team that signs the app (one for both environments, or one per environment) serves every instance that pushes to that bundle ID; each instance holds its own copy in its vault with its own push.apns settings. Linked to: `agnes`, `iphoneApp`, `wkPush`.
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsReader`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
@@ -4325,6 +4367,6 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. Linked to: `analyst`, `apns`, `caddy`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Linked to: `analyst`, `apns`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.

@@ -5,6 +5,7 @@ import UIKit
 struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
+  var revision: Int? = nil
   @State private var path: [ArtifactRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
@@ -36,7 +37,18 @@ struct NeedsYouView: View {
     }
     .environment(\.pushArtifact) { route in path.append(route) }
     .tint(Paper.action)
-    .onDisappear { opener.cancel() }
+    .onAppear { app.setNeedsYouListShowing(path.isEmpty, revision: revision) }
+    .onChange(of: path.isEmpty) { _, empty in
+      app.setNeedsYouListShowing(empty, revision: revision)
+      if empty { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: app.push.explainerVisible) { _, visible in
+      if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
+    }
+    .onDisappear {
+      app.setNeedsYouListShowing(false, revision: revision)
+      opener.cancel()
+    }
   }
 
   @ViewBuilder
@@ -77,17 +89,20 @@ struct NeedsYouView: View {
 
   private func opensInSafari(_ item: NeedsYouItem) -> Bool {
     guard let api = app.api else { return true }
-    if case .web = NeedsYouAction.of(item, api: api) { return true }
+    if case .web = NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) { return true }
     return false
   }
 
   private func act(on item: NeedsYouItem) {
     guard let api = app.api else { return }
-    switch NeedsYouAction.of(item, api: api) {
-    case .artifact(let link, let url):
-      opener.open(link, url: url, app: app) { route in path.append(route) }
+    switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
+    case .artifact(_, let url):
+      opener.open(url, app: app) { route in path.append(route) }
     case .web(let url):
       UIApplication.shared.open(url)
+    case .conversation(let sessionID):
+      let webURL = item.url.flatMap(api.resolve)
+      Task { await app.openConversation(sessionID: sessionID, webURL: webURL) }
     case .unavailable:
       return
     }
@@ -117,7 +132,7 @@ struct NeedsYouRowView: View {
             .foregroundStyle(Paper.textSecondary)
             .lineLimit(3)
         }
-        Text(metaLine([item.reason, RelativeStamp.text(item.createdAt)]))
+        Text(metaLine([kindLabel, item.reason, RelativeStamp.text(item.createdAt)]))
           .font(.system(size: 13))
           .foregroundStyle(Paper.textMuted)
           .lineLimit(1)
@@ -136,9 +151,18 @@ struct NeedsYouRowView: View {
     .accessibilityHint(external ? PhoneText.appOpensInSafari : "")
   }
 
+  private var kindLabel: String? {
+    switch item.kind {
+    case NeedsYouItem.chatApprovalKind: PhoneText.needsYouChatApproval
+    case NeedsYouItem.chatQuestionKind: PhoneText.needsYouChatQuestion
+    default: nil
+    }
+  }
+
   private var symbol: String {
     switch item.kind {
-    case NeedsYouItem.questionKind: "questionmark.bubble"
+    case NeedsYouItem.questionKind, NeedsYouItem.chatQuestionKind: "questionmark.bubble"
+    case NeedsYouItem.chatApprovalKind: "hand.raised"
     case "workflow_approval": "checkmark.seal"
     case "workflow_task", "workflow_consent_request": "flowchart"
     case let kind where kind.hasPrefix("artifact_"): "doc.text"

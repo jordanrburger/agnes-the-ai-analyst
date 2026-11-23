@@ -820,6 +820,17 @@ def _purge_app_collaborators(app_id: str) -> None:
         logger.warning("_purge_app_collaborators: delete failed for app %s: %s", app_id, exc)
 
 
+def _purge_app_nav_pins(slug: str) -> None:
+    from src.repositories import RequiresPostgresBackend, nav_pins_repo
+
+    try:
+        nav_pins_repo().delete_for_app(slug)
+    except RequiresPostgresBackend:
+        return
+    except Exception as exc:
+        logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
+
+
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
 
@@ -2521,6 +2532,7 @@ class DataAppDetailOut(DataAppOut):
     visibility: Literal["private", "shared", "workspace"]
     last_deployment: DataAppLastDeploymentOut | None = None
     alerts_available: bool | None = None
+    can_author: bool | None = None
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -3497,6 +3509,11 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if out["can_edit"] and out["kind"] == "hosted":
+        from app.instance_config import get_data_app_discuss_chat_enabled
+
+        if get_data_app_discuss_chat_enabled():
+            out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
     if (
         out["kind"] == "hosted"
         and not row.get("is_draft")
@@ -3855,10 +3872,15 @@ async def mint_git_credential(
     return {"git_clone_url": url}
 
 
+class PreviewGrantRequest(BaseModel):
+    purpose: Literal["view"] | None = None
+
+
 @router.post("/{slug}/preview-grant", dependencies=[Depends(reject_keboola_header_credential)])
 async def create_preview_grant(
     slug: str,
     request: Request,
+    payload: PreviewGrantRequest | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -3878,6 +3900,11 @@ async def create_preview_grant(
     row = _get_row_or_404(slug, user=user)
     if not _can_view(user, row):
         raise HTTPException(status_code=403, detail="forbidden")
+    if payload is not None and payload.purpose == "view":
+        from app.instance_config import get_data_app_in_agnes_view_enabled
+
+        if not get_data_app_in_agnes_view_enabled() or _my_role(user, row) != "owner":
+            raise HTTPException(status_code=403, detail="preview_owner_only")
     _reject_linked(row)
     from app.auth.data_app_viewer import refuse_viewer_data_for_a_refused_session
     from app.auth.session_binding import request_chat_session_id
@@ -4514,6 +4541,7 @@ async def _delete_data_app_row(
                     raise HTTPException(status_code=409, detail="data_app_not_trashed")
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
+            await run_in_threadpool(_purge_app_nav_pins, slug)
             _audit(
                 conn,
                 user["id"],
@@ -4558,6 +4586,7 @@ async def _delete_data_app_row(
         files_outcome = await run_in_threadpool(_purge_app_files, row["id"])
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
+        await run_in_threadpool(_purge_app_nav_pins, slug)
 
         _audit(
             conn,
