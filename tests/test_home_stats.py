@@ -120,10 +120,10 @@ def _seed_session(
     conn.execute(
         f"""
         INSERT INTO usage_session_summary
-          (session_file, session_id, username, started_at, ended_at,
+          (session_file, session_id, username, user_id, started_at, ended_at,
            user_messages, input_tokens, output_tokens, cache_read_tokens,
            cache_creation_tokens, processor_version)
-        VALUES (?, ?, ?, {started_sql}, current_timestamp,
+        VALUES (?, ?, ?, 'u1', {started_sql}, {started_sql},
                 ?, ?, ?, ?, ?, 2)
         """,
         [session_file, session_file, username, prompts, input_tokens, output_tokens, cache_read, cache_creation],

@@ -249,10 +249,11 @@ turn has a `NULL` count, and a session with one counts its summary's
 `user_messages` on its start day when it started in the period, as before.
 The Activity strip, its daily chart and the leaderboard, and the Adoption
 KPIs, user table, drill-down and both 30-day trends take prompts from this
-read; sessions without a `user_id` keep their start-day prompts there.
-Sessions, hours and tokens in the Adoption trends, sessions and hours
-elsewhere on Adoption, the digest and the `/home` status frame still count by
-session start. `USAGE_PROCESSOR_VERSION` 16
+read, and both trends take tokens from it; sessions without a `user_id` keep
+their start-day prompts and tokens there. The `/home` status frame takes its
+sessions, prompts and tokens from it too, counting on the first day of its
+rolling window only the turns from the window's start. Sessions and hours on
+Adoption and the digest still count by session start. `USAGE_PROCESSOR_VERSION` 16
 re-reads every uploaded session once after the upgrade and fills the counts
 in; a telemetry session gets them on its next projection, or every one at once
 with `python scripts/backfill_usage_turn_days.py --reproject-telemetry`, which
