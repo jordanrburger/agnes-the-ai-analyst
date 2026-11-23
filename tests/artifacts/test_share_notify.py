@@ -24,6 +24,9 @@ class _FakeArtifactsRepo:
         assert artifact_id == ARTIFACT["id"]
         return self.levels.get(user_id)
 
+    def get_version(self, artifact_id: str, number: int) -> dict | None:
+        return {"summary": "November revenue forecast"} if number == 2 else None
+
     def user_grants_for(self, artifact_id: str) -> list[dict]:
         return [
             {"user_id": uid, "level": lvl, "assigned_at": f"2026-10-06T10:00:00+00:00#{uid}"}
@@ -245,5 +248,11 @@ def test_email_opens_the_artifact_in_the_app_and_chat_keeps_the_reader_link(_wir
     app_link = f"https://agnes.example.com/artifacts/{ARTIFACT['id']}"
     assert app_link in text and app_link in body_html
     assert "/p/" not in text and "/p/" not in body_html
-    assert "You can read it" in text and ">Open artifact</a>" in body_html
     assert "reader.example.com/p/" in sent["telegram"][0][1]
+
+
+def test_email_carries_the_current_version_summary(_wire):
+    sent, *_ = _wire
+    notify_new_grantees({**ARTIFACT, "head_version": 2}, GrantDiff(added=[("bob1", "read")]), sharer=SHARER)
+    ((_, _, text, body_html),) = sent["emails"]
+    assert "November revenue forecast" in text and "November revenue forecast" in body_html

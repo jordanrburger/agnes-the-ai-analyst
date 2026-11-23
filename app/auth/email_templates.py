@@ -1,28 +1,3 @@
-"""Copy + rendering for the account emails (invites, password reset, magic link,
-artifact guest invite, deployment-doctor test).
-
-One shared layout, built from a small set of blocks, so every email carries the
-same shape: the instance mark and name above a card, a heading that says who
-did what, short body blocks (paragraphs, numbered next steps, label/value
-facts), one primary button, the link validity, a plain-URL fallback, and a
-footer that says why the email arrived. Each builder returns
-``(subject, body_text, body_html)`` — the plaintext part is rendered from the
-same blocks as the HTML part, and ``app.auth._common.send_smtp_email`` sends
-them as ``multipart/alternative``.
-
-The HTML is email-safe on purpose: nested tables, inline styles, a system font
-stack, no images and no external resources — nothing for a mail client to
-block, which also keeps the spam score down. Colors are literal hex because
-email clients have no CSS variables. The primary button is near-black ink with
-white text (AA in light and dark); a ``prefers-color-scheme: dark`` block
-re-colors the frame for mail apps that honor it, and every other app keeps the
-light palette.
-
-Everything interpolated into the HTML goes through :func:`_esc` — the
-recipient address is caller-supplied text and the instance name is
-operator-supplied config, neither is markup.
-"""
-
 import html
 import re
 from collections.abc import Sequence
@@ -148,7 +123,6 @@ def human_ttl(ttl: timedelta) -> str:
 
 
 def human_moment(moment: datetime) -> str:
-    """``datetime`` → "Wed 9 Dec 2026, 14:00 UTC", the one date format every email uses."""
     at = moment.astimezone(UTC)
     return f"{at:%a} {at.day} {at:%b %Y}, {at:%H:%M} UTC"
 
@@ -204,13 +178,11 @@ _TONES = {
 
 
 def human_day(moment: datetime) -> str:
-    """``datetime`` → "Sat 21 Nov 2026", for deadlines that fall on a whole day."""
     at = moment.astimezone(UTC)
     return f"{at:%a} {at.day} {at:%b %Y}"
 
 
 def days_phrase(days: int) -> str:
-    """Whole days until something happens → "today", "tomorrow", "in 3 days"."""
     if days <= 0:
         return "today"
     return "tomorrow" if days == 1 else f"in {days} days"
@@ -374,12 +346,6 @@ def _render(
     badge: tuple[str, str] | None = None,
     host: str | None = None,
 ) -> tuple[str, str]:
-    """Shared layout → ``(body_text, body_html)``.
-
-    The header band is painted in the instance's own primary colour and names
-    the instance's AI analyst (the brand); the message sits below it as a
-    speech bubble, the way the analyst talks in the app.
-    """
     brand = _brand()
     accent = _accent()
     on_accent = _on_accent(accent)
@@ -489,11 +455,6 @@ def compose_email(
     badge: tuple[str, str] | None = None,
     kind: str = "",
 ) -> tuple[str, str]:
-    """Any notification email in the shared layout → ``(body_text, body_html)``.
-
-    ``cta`` and ``secondary`` are ``(label, absolute url)``; the footer's host
-    comes from the primary button's url.
-    """
     return _render(
         instance_name=_instance_name(),
         preheader=preheader,
@@ -522,12 +483,6 @@ def invite_email(
     inviter: str | None = None,
     self_requested: bool = False,
 ) -> tuple[str, str, str]:
-    """Account-setup invitation → ``(subject, body_text, body_html)``.
-
-    ``self_requested`` is the person asking for their own setup link (the
-    "Request access" form); otherwise an admin created the account, named by
-    ``inviter`` when known.
-    """
     name = _instance_name()
     connect = _connect_step_enabled()
     if self_requested:
@@ -610,22 +565,18 @@ def sign_in_invite_email(
 
 
 def reset_email(email: str, link: str, ttl: timedelta, *, reset_by: str | None = None) -> tuple[str, str, str]:
-    """Password reset → ``(subject, body_text, body_html)``.
-
-    ``reset_by`` names the admin who reset the password; without it the person
-    asked for the reset themselves.
-    """
     name = _instance_name()
     who = _one_line(reset_by or "", 120)
     if who:
         subject = f"Choose a new {name} password"
         heading = "Choose a new password"
-        preheader = f"{who} reset your password."
+        preheader = f"{who} sent you a link to choose a new password."
         intro = Text(
-            f"{who} reset the password for {email}. Choose a new one to sign in again.",
-            f"{_strong(who)} reset the password for {_strong(email)}. Choose a new one to sign in again.",
+            f"{who} sent a link to choose a new password for {email}. Your current password keeps working until you do.",
+            f"{_strong(who)} sent a link to choose a new password for {_strong(email)}. "
+            "Your current password keeps working until you do.",
         )
-        why = f"An admin at {name} reset your password. Questions? Ask {who}."
+        why = f"An admin at {name} asked you to choose a new password. Questions? Ask {who}."
     else:
         subject = f"Reset your {name} password"
         heading = "Reset your password"
@@ -678,7 +629,6 @@ def magic_link_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, s
 
 
 def doctor_test_email() -> tuple[str, str, str]:
-    """Deployment-doctor test message → ``(subject, body_text, body_html)``, in the real layout."""
     name = _instance_name()
     intro = (
         "This is a test from the new-instance deployment doctor. Every email people get from this "

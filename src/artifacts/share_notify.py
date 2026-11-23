@@ -61,11 +61,26 @@ def _app_url(artifact: dict) -> str:
     return f"{notify_base_url()}/artifacts/{artifact['id']}"
 
 
+def _head_summary(artifact: dict) -> str | None:
+    if artifact.get("summary"):
+        return artifact["summary"]
+    head = artifact.get("head_version")
+    if not head:
+        return None
+    from src.repositories import artifacts_repo
+
+    try:
+        version = artifacts_repo().get_version(artifact["id"], int(head))
+    except Exception:
+        return None
+    return (version or {}).get("summary")
+
+
 def _email_body(artifact: dict, sharer_name: str, title: str, role: str) -> tuple[str, str]:
     from app.auth.email_templates import Card, compose_email
 
     role_phrase = _ROLE_PHRASES.get(role, f"Your role is {role}")
-    summary = " ".join(str(artifact.get("summary") or "").split())
+    summary = " ".join(str(_head_summary(artifact) or "").split())
     return compose_email(
         kind="Shared with you",
         preheader=f"{role_phrase}.",
