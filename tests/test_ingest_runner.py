@@ -298,7 +298,7 @@ def test_zero_chunk_document_is_needs_review(e2e_env, tmp_path, monkeypatch):
     doc.write_text("", encoding="utf-8")
     file_id = _add_file(corpus_id, "blank.txt", "txt", str(doc))
 
-    monkeypatch.setattr(runner_mod, "extract_text", lambda p, t: "")
+    monkeypatch.setattr("src.ingest.document.extract_text", lambda p, t: "")
     assert runner_mod.ingest_file(file_id) == "needs_review"
     row = corpus_files_repo().get(file_id)
     assert row["processing_status"] == "needs_review"
@@ -378,7 +378,7 @@ def test_chunks_land_in_the_collection_the_file_is_in_when_they_are_written(e2e_
     doc.write_text("the body of a file that moves mid-ingest", encoding="utf-8")
     file_id = _add_file(src_id, "moving.txt", "txt", str(doc))
 
-    real_extract = __import__("src.ingest.runner", fromlist=["extract_text"]).extract_text
+    real_extract = __import__("src.ingest.document", fromlist=["extract_text"]).extract_text
 
     def _extract_then_move(path, file_type):
         # The move lands after the collection was read, before chunks exist.
@@ -386,7 +386,7 @@ def test_chunks_land_in_the_collection_the_file_is_in_when_they_are_written(e2e_
         corpus_chunks_repo().reassign_file_corpus(file_id, dst_id)
         return real_extract(path, file_type)
 
-    monkeypatch.setattr("src.ingest.runner.extract_text", _extract_then_move)
+    monkeypatch.setattr("src.ingest.document.extract_text", _extract_then_move)
     assert ingest_file(file_id) == "indexed"
 
     assert corpus_files_repo().get(file_id)["corpus_id"] == dst_id
@@ -655,7 +655,7 @@ def test_older_failing_run_does_not_touch_a_newer_indexed_run(e2e_env, tmp_path,
         corpus_files_repo().set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document"})
         raise UnsupportedDocument("older run fails late")
 
-    monkeypatch.setattr(runner_mod, "extract_text", _newer_run_finishes_first)
+    monkeypatch.setattr("src.ingest.document.extract_text", _newer_run_finishes_first)
 
     assert runner_mod.ingest_file(file_id) == "indexed"
     assert corpus_files_repo().get(file_id)["processing_status"] == "indexed"
