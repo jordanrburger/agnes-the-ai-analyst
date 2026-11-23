@@ -52,6 +52,10 @@ ALLOWLIST: dict[tuple[str, str, str], str] = {
         "policied jobs-API path gated inside _execute_policied_remote_bq, gated by the two-layer service-statement classifier: no passthrough object named in the parsed text, no passthrough base table in BigQuery's dry run (src/source_access/bq_references.py)"
     ),
     ("app/api/sync.py", "_run_sync", "get_bq_access"): "orchestrator rebuild, service identity",
+    ("app/api/query.py", "_visible_columns_for.columns_of", "get_bq_access"): (
+        "missing-column hint; _schema_is_read_locally skips every remote row before the call, so build_schema only "
+        "reads local parquet or the system DB and no BigQuery transport runs"
+    ),
     ("app/chat/data_overview_source.py", "_columns_for", "get_bq_access"): (
         "chat data overview schema, gated in _detailed: a passthrough, withheld-materialized or unresolvable "
         "BigQuery row never reaches it"

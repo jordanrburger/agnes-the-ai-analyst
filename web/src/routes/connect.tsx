@@ -41,8 +41,8 @@ function ConnectRoute() {
       title={`Use ${brand} in your AI tool`}
       lead={
         <p className="fact-line">
-          Ask about your company’s data and documents from the AI tool you already use. Every answer
-          shows its source, and you only see what you already have access to.
+          Ask about your company’s data and documents from the AI tool you already use. You only see
+          what you already have access to.
         </p>
       }
       hero={

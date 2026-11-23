@@ -74,7 +74,7 @@ import json
 import re
 from typing import Any
 
-from src.semantic.dialect import resolve_local_expression
+from src.semantic.dialect import expression_dialects, resolve_local_expression
 
 # Custom_extensions[].vendor_name under which Agnes-specific constraint data
 # travels (contract spec, "Background: Apache Ossie" -> custom_extensions).
@@ -399,9 +399,7 @@ def _declared_dialects(metric: dict[str, Any]) -> list[str]:
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return []
-    dialects = expression.get("dialects") or []
-    if not isinstance(dialects, list):
-        return []
+    dialects = expression_dialects(expression)
     # An entry must carry BOTH a label and an expression body: a label-only
     # entry has no fragment to compose, so counting it would claim the metric
     # runs on that engine when nothing can be built for it — and, for the
@@ -472,8 +470,8 @@ def _declares_unusable_expression(metric: dict[str, Any]) -> bool:
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return False
-    dialects = expression.get("dialects")
-    if not isinstance(dialects, list) or not dialects:
+    dialects = expression_dialects(expression)
+    if not dialects:
         return False
     return not _declared_dialects(metric)
 

@@ -34,9 +34,13 @@ A few things make it different from a general-purpose chatbot:
 
 Open your organization's {{ brand }} address and sign in with the method
 your organization set up — for example your work Google, Microsoft or Okta
-account, or a link sent to your email. If you are not sure which to use, ask
-whoever invited you. An emailed link opens a page that shows your address;
-choose **Sign In** there to finish.
+account, or a link sent to your email. The sign-in page shows the main ways
+in first and the others under **or**; when your organization signs people in
+only with email and password, or only with an email link, it opens that page
+straight away. If you are not sure which to use,
+ask whoever invited you, or the administrator the page names under **Need
+access?**. An emailed link opens a page that shows your address; choose
+**Sign In** there to finish.
 
 Depending on how your instance is configured, your first sign-in lands you
 either in the chat or on [Home](/home), which walks you through the setup. You
@@ -155,8 +159,10 @@ conversations with them by the agent (and by their last message where the
 agents list shows it), and, from two characters, words from your earlier plain
 chats with {{ brand }}; conversations with other agents are found by the agent,
 not by their words. Results come in three groups, **Agents**, **Conversations** and
-**Messages**; use the arrow keys to move through all of them and **Enter** to
-open one. An agent opens on the Agents page, and a conversation or a message
+**Messages**, followed by **Ask {{ brand }}: …** with what you typed; use the
+arrow keys to move through all of them and **Enter** to open one, or on the
+last row to start a new chat that asks your question. The dialog is called
+**Ask or search** when you can chat. An agent opens on the Agents page, and a conversation or a message
 opens the conversation it belongs to. Messages are not searched when you chose
 **Don't remember** in your memory settings or personal memory is off on your
 instance; quick search then says so under **Messages**.

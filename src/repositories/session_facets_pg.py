@@ -34,6 +34,7 @@ from src.repositories.session_taxonomy_pg import (
     started_by_sql,
 )
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
+from src.session_telemetry.clients import STORED_CLIENTS
 
 _DELETE_CHUNK = 1000
 
@@ -1414,7 +1415,7 @@ class SessionFacetsPgRepository:
             )
 
     def orphaned_analyst_threads(self, *, before: datetime, limit: int, after: str = "") -> list[str]:
-        params = {"before": before, "limit": limit, "after": after, "clients": ["claude_code", "codex"]}
+        params = {"before": before, "limit": limit, "after": after, "clients": list(STORED_CLIENTS)}
         with self._engine.connect() as conn:
             return list(conn.execute(_ORPHANED_ANALYST_THREADS, params).scalars())
 

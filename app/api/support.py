@@ -670,9 +670,9 @@ def apply_support_changes(payload: Any, *, fetch_attachments: bool = True) -> Ap
                 )
 
     if applied:
-        from app.services.admin_queue_notify import request_linked_report_refresh
+        from app.services.admin_queue_notify import request_refresh
 
-        request_linked_report_refresh()
+        request_refresh()
     if rejected:
         logger.warning(
             "support change push: %d change(s) rejected: %s",

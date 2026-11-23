@@ -8,11 +8,11 @@ from src.repositories import memory_domains_repo, metric_owners_repo, metric_rep
 logger = logging.getLogger(__name__)
 
 
-def _metrics(owner_id: str, caller: dict[str, Any]) -> list[dict[str, Any]]:
+def _metrics(owner_ids: set[str], caller: dict[str, Any]) -> list[dict[str, Any]]:
     from app.api.metrics import _first_inaccessible_table
     from src.rbac import get_accessible_tables
 
-    owned = [r["metric_id"] for r in metric_owners_repo().list_all() if r.get("owner_user_id") == owner_id]
+    owned = [r["metric_id"] for r in metric_owners_repo().list_all() if r.get("owner_user_id") in owner_ids]
     if not owned:
         return []
     accessible = get_accessible_tables(caller)
@@ -67,7 +67,7 @@ def also_owns(owner_id: str, caller: dict[str, Any]) -> list[dict[str, Any]]:
 
     items: list[dict[str, Any]] = []
     try:
-        items.extend(_metrics(owner_id, caller))
+        items.extend(_metrics({owner_id}, caller))
     except Exception:
         logger.exception("people: reading the metrics %s owns failed", owner_id)
     try:

@@ -120,6 +120,7 @@ from connectors.sharepoint.drive_paths import (
     under_prefix,
 )
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
+from connectors.sharepoint import purview_labels
 from connectors.sharepoint.listing_reconcile import (
     GRAPH_STABLE_ID_PREFIX,
     SCOPE_REL_ROOT_KEY,
@@ -1903,6 +1904,7 @@ def _skip_total(stats: "CrawlStats") -> int:
         + stats.permission_skips
         + stats.filtered_by_age
         + stats.skipped_doomed
+        + stats.label_skips
     )
 
 
@@ -2072,6 +2074,8 @@ class CrawlStats:
     convert_failed: int = 0
     anonymize_failed: int = 0
     excluded_subtree_skips: int = 0
+    label_skips: int = 0
+    label_reads: int = 0
     permission_skips: int = 0
     #: Files skipped by the ``extraction.crawl.min_modified`` age filter
     #: (strictly before the connection's cutoff) / kept because this crawl
@@ -2514,6 +2518,8 @@ class CrawlStats:
             # `skipped_unsupported_by_extension`'s docstring.
             "skipped_unsupported_by_extension": dict(self.skipped_unsupported_by_extension),
             "excluded_subtree_skips": self.excluded_subtree_skips,
+            "label_skips": self.label_skips,
+            "label_reads": self.label_reads,
             "permission_skips": self.permission_skips,
             "filtered_by_age": self.filtered_by_age,
             "age_unknown": self.age_unknown,
@@ -5533,13 +5539,6 @@ async def _process_item(
 
     name_suffix = Path(name).suffix.lower()
     if name_suffix.lstrip(".") in _unsupported_extensions():
-        # Known-in-advance dead end for the converter (see
-        # `_DEFAULT_UNSUPPORTED_EXTENSIONS`) — classified BEFORE the download
-        # that `convert_unsupported` below still pays for, so a media/BI/
-        # code file never enters the download queue OR the `failed_items`
-        # retry backlog (it would otherwise fail `markitdown` identically on
-        # every future run, forever). Same counters `convert_unsupported`
-        # uses, never `errors`/`convert_failed`.
         stats.note_skipped_unsupported(
             path=None if ctx.anonymize else path,
             item_id=str(item.get("id") or ""),
@@ -5550,13 +5549,10 @@ async def _process_item(
         logger.info("sharepoint crawl: skipping %s — unsupported file type, no download attempted", path)
         return
 
+    if await purview_labels.screen(item, target, ctx, transport, ingestor, pool, stats, state):
+        return
+
     mime = str((item.get("file") or {}).get("mimeType") or "")
-    # In flight from here to the end of the function — the download/convert/
-    # ingest span, i.e. the part slow enough to be worth SHOWING an admin
-    # watching live (owner-frustration fix, 2026-09-01). `outcome_label`
-    # names how it ended for the `activity.recent` list; the `finally`
-    # guarantees exactly one `exit_item_activity` per `enter_item_activity`,
-    # whatever branch below returns or raises.
     activity_token = stats.enter_item_activity(path)
     outcome_label = "error"
     #: Which conversion-rescue-chain rung succeeded for THIS item, if any —
@@ -7170,13 +7166,12 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     """
     from connectors.sharepoint.facts_extraction import (
         enqueue_facts_extraction_passes,
-        facts_extraction_readiness,
         streamed_pass_suppressed_by_provider_limit,
     )
+    from connectors.sharepoint.facts_gate import streamed_pass_ready
 
     try:
-        usable, _error = facts_extraction_readiness()
-        if not usable:
+        if not streamed_pass_ready():
             logger.debug(
                 "sharepoint crawl: connection %s — extraction.facts.stream_every is set but facts extraction "
                 "is not usable yet — not enqueueing a streamed pass",
@@ -9325,6 +9320,8 @@ _AGGREGATE_COUNTER_FIELDS = (
     "permission_skips",
     "delta_resyncs",
     "excluded_subtree_skips",
+    "label_skips",
+    "label_reads",
     "filtered_by_age",
     "age_unknown",
     "item_retry_given_up",

@@ -181,7 +181,7 @@ export function AskAgnesAboutComment({
     context.openPanel(ASSISTANT_TAB)
   }
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <div className="tw:flex tw:items-center tw:gap-2 tw:flex-wrap">
       <Button
         type="button"
         variant="invisible"

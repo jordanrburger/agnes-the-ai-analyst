@@ -3,17 +3,24 @@ import { humanError } from '../../api/errorMessages'
 import { ApiError, errorCode, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { sessionFetch } from '../../api/sessionExpiry'
-import type { ImportBody } from './importFile'
 import type { CorrectionList, CorrectionOut, OrphanList } from '../people/model'
 
 export type DirectorySource = components['schemas']['DirectorySource']
-export type DirectoryImportResult = components['schemas']['DirectoryImportResult']
-export type DirectoryImportDryRun = components['schemas']['DirectoryImportDryRun']
+export type DirectorySourceList = components['schemas']['DirectorySources']
+export type RemovedDirectorySource = components['schemas']['RemovedDirectorySource']
+export type ImportPlan = components['schemas']['ImportPlanOut']
+export type ImportChange = components['schemas']['ImportChange']
+export type ImportGuard = components['schemas']['ImportGuard']
+export type ImportHistory = components['schemas']['ImportHistory']
+export type ImportHistoryItem = components['schemas']['ImportHistoryItem']
+export type ImportMode = ImportPlan['mode']
+export type ImportChangeKind = ImportChange['kind'] | 'without_account'
 export type DirectorySourceRemoved = components['schemas']['DirectorySourceRemoved']
 export type AgentTransferred = components['schemas']['AdminAgentTransferred']
 
 export const ADMIN_DIRECTORY_KEY = ['admin-directory'] as const
 export const sourcesKey = [...ADMIN_DIRECTORY_KEY, 'sources'] as const
+export const revertPlanKey = ['admin-directory-revert-plan'] as const
 export const correctionsKey = [...ADMIN_DIRECTORY_KEY, 'corrections'] as const
 export const orphansKey = [...ADMIN_DIRECTORY_KEY, 'orphans'] as const
 export const CORRECTIONS_PAGE = 100
@@ -27,6 +34,7 @@ async function call<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const res = await sessionFetch(path, {
     method,
@@ -34,6 +42,7 @@ async function call<T>(
     headers: {
       Accept: 'application/json',
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
@@ -54,12 +63,54 @@ async function call<T>(
 
 const sourcePath = (source: string) => `/api/admin/directory/sources/${encodeURIComponent(source)}`
 
-export function previewImport(source: string, body: ImportBody): Promise<DirectoryImportDryRun> {
-  return call('PUT', sourcePath(source), { ...body, dry_run: true })
+export interface PlanRequest {
+  mode: ImportMode
+  generated_at?: string
+  rows?: unknown[]
+  csv?: string
+  columns?: Record<string, string | null>
+  unit_path_separator?: string
 }
 
-export function importSource(source: string, body: ImportBody): Promise<DirectoryImportResult> {
-  return call('PUT', sourcePath(source), { ...body, dry_run: false })
+export const IMPORT_CHANGES_PAGE = 50
+
+export function planImport(source: string, body: PlanRequest): Promise<ImportPlan> {
+  return call('POST', `${sourcePath(source)}/imports`, body)
+}
+
+export function readPlan(
+  source: string,
+  planId: string,
+  options: { kind?: ImportChangeKind; cursor?: string | null; limit?: number; q?: string } = {},
+): Promise<ImportPlan> {
+  const query = new URLSearchParams({ limit: String(options.limit ?? IMPORT_CHANGES_PAGE) })
+  if (options.kind) query.set('kind', options.kind)
+  if (options.cursor) query.set('cursor', options.cursor)
+  if (options.q) query.set('q', options.q)
+  return call('GET', `${sourcePath(source)}/imports/${encodeURIComponent(planId)}?${query}`)
+}
+
+export function applyPlan(source: string, planId: string, accept: string[]): Promise<ImportPlan> {
+  return call(
+    'POST',
+    `${sourcePath(source)}/imports/${encodeURIComponent(planId)}/apply`,
+    { accept },
+    { 'Idempotency-Key': `web-${planId}` },
+  )
+}
+
+export function revertImport(source: string, planId: string): Promise<ImportPlan> {
+  return call('POST', `${sourcePath(source)}/imports/${encodeURIComponent(planId)}/revert`)
+}
+
+export function importHistory(
+  source: string,
+  options: { cursor?: string | null; q?: string } = {},
+): Promise<ImportHistory> {
+  const query = new URLSearchParams({ limit: '20' })
+  if (options.cursor) query.set('cursor', options.cursor)
+  if (options.q) query.set('q', options.q)
+  return call('GET', `${sourcePath(source)}/imports?${query}`)
 }
 
 export function removeSource(source: string): Promise<DirectorySourceRemoved> {
@@ -68,8 +119,8 @@ export function removeSource(source: string): Promise<DirectorySourceRemoved> {
 
 export function adminDirectoryApi(api: ApiClient) {
   return {
-    sources: async (): Promise<DirectorySource[]> =>
-      (await unwrap(api.GET('/api/admin/directory/sources'))).sources,
+    sources: async (): Promise<DirectorySourceList> =>
+      unwrap(api.GET('/api/admin/directory/sources')),
     corrections: (cursor?: string | null): Promise<CorrectionList> =>
       call(
         'GET',
@@ -94,7 +145,7 @@ export function adminDirectoryApi(api: ApiClient) {
 
 export type AdminDirectoryApi = ReturnType<typeof adminDirectoryApi>
 
-function failureCode(error: unknown): string | undefined {
+export function failureCode(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined
   const detail = error.detail
   if (typeof detail === 'string') return detail
@@ -112,6 +163,26 @@ export function serverMessage(error: unknown): string | undefined {
   if (!detail || typeof detail !== 'object') return undefined
   const { message } = detail as { message?: unknown }
   return typeof message === 'string' && message.trim() !== '' ? message.trim() : undefined
+}
+
+export function unrecognisedHeaders(error: unknown): string[] | null {
+  if (failureCode(error) !== 'import_email_column_missing') return null
+  const detail = error instanceof ApiError ? error.detail : null
+  const header =
+    detail && typeof detail === 'object' ? (detail as { header?: unknown }).header : null
+  return Array.isArray(header) ? header.filter((h): h is string => typeof h === 'string') : null
+}
+
+export function guessedColumns(error: unknown): Record<string, string> {
+  const detail = error instanceof ApiError ? error.detail : null
+  const columns =
+    detail && typeof detail === 'object' ? (detail as { columns?: unknown }).columns : null
+  if (!columns || typeof columns !== 'object') return {}
+  return Object.fromEntries(
+    Object.entries(columns).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  )
 }
 
 export function directoryFailure(error: unknown): string {
@@ -136,6 +207,28 @@ const TRANSFER_FAILURES: Record<string, string> = {
   default_agent_untransferable: 'A built-in agent stays with its account.',
   system_agent_untransferable: 'This agent is part of the platform, not a person’s.',
   agent_changed: 'The agent changed while it was being transferred. Try again.',
+}
+
+const IDENTITY_FAILURES: Record<string, string> = {
+  directory_user_not_found: 'No account has that id or email. Check it and try again.',
+  directory_user_already_linked: 'Another person already holds that account.',
+  directory_unmatched_not_found:
+    'That record is no longer waiting. A later sweep paired it, so it leaves the list.',
+  directory_identity_taken: 'The provider’s id for this record already belongs to another person.',
+  directory_link_not_found: 'Nothing of that kind is linked to this person.',
+  directory_alias_taken: 'That address already belongs to another person.',
+  directory_alias_invalid: 'That is not an email address.',
+  directory_alias_not_found: 'This person has no such alias.',
+  directory_person_not_found: 'No person in the directory has that email or id.',
+}
+
+export function identityFailure(error: unknown): string {
+  const code = failureCode(error)
+  return (code && IDENTITY_FAILURES[code]) || directoryFailure(error)
+}
+
+export function identitySettled(error: unknown): boolean {
+  return failureCode(error) === 'directory_unmatched_not_found'
 }
 
 export function decideFailure(error: unknown): string {

@@ -160,45 +160,42 @@ export function ClaudeCodeInstallGuide({
   workspaceDir: string
 }) {
   return (
-<div className="tw:flex tw:flex-col tw:gap-4 tw:text-sm">
-          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
-            Install Claude Code
-          </h3>
-          <p className="tw:m-0">
-            Claude Code is the app that runs Claude in your terminal — that is what {brandShort}{' '}
-            plugs into. <strong>~3 min.</strong>
-          </p>
-          <ClaudeCodeInstall />
-          <Callout title="No terminal open yet?">
-            On macOS, press <Keys keys={['⌘', 'Space']} />, type <em>Terminal</em>, hit Enter. On
-            Windows, press the <Keys keys={['⊞']} /> key, type <em>PowerShell</em>, hit Enter.
-          </Callout>
-          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Pick a folder</h3>
-          <p className="tw:m-0">
-            This is where {brandShort} — and all your AI projects — will live. Keep it in your home
-            folder: Desktop and Documents are often cloud-synced, and this workspace holds company
-            data. <strong>~1 min.</strong>
-          </p>
-          <OsCommand
-            unix={`mkdir -p ~/${workspaceDir} && cd ~/${workspaceDir}`}
-            windows={`New-Item -ItemType Directory -Force -Path "$HOME\\${workspaceDir}" | Out-Null; Set-Location "$HOME\\${workspaceDir}"`}
-          />
-          <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
-            Open a terminal in that folder
-          </h3>
-          <p className="tw:m-0">
-            The <Code>cd</Code> above already put you there. Later, get back with the command below,
-            or type <Code>cd</Code> and a space and drag the <Code>{workspaceDir}</Code> folder onto
-            the terminal window.
-          </p>
-          <OsCommand
-            unix={`cd ~/${workspaceDir}`}
-            windows={`Set-Location "$HOME\\${workspaceDir}"`}
-          />
-          <Callout title="Claude Code is ready.">
-            Leave this terminal open and carry on with step 1 below.
-          </Callout>
-        </div>
+    <div className="tw:flex tw:flex-col tw:gap-4 tw:text-sm">
+      <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+        Install Claude Code
+      </h3>
+      <p className="tw:m-0">
+        Claude Code is the app that runs Claude in your terminal — that is what {brandShort} plugs
+        into. <strong>~3 min.</strong>
+      </p>
+      <ClaudeCodeInstall />
+      <Callout title="No terminal open yet?">
+        On macOS, press <Keys keys={['⌘', 'Space']} />, type <em>Terminal</em>, hit Enter. On
+        Windows, press the <Keys keys={['⊞']} /> key, type <em>PowerShell</em>, hit Enter.
+      </Callout>
+      <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Pick a folder</h3>
+      <p className="tw:m-0">
+        This is where {brandShort} — and all your AI projects — will live. Keep it in your home
+        folder: Desktop and Documents are often cloud-synced, and this workspace holds company data.{' '}
+        <strong>~1 min.</strong>
+      </p>
+      <OsCommand
+        unix={`mkdir -p ~/${workspaceDir} && cd ~/${workspaceDir}`}
+        windows={`New-Item -ItemType Directory -Force -Path "$HOME\\${workspaceDir}" | Out-Null; Set-Location "$HOME\\${workspaceDir}"`}
+      />
+      <h3 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">
+        Open a terminal in that folder
+      </h3>
+      <p className="tw:m-0">
+        The <Code>cd</Code> above already put you there. Later, get back with the command below, or
+        type <Code>cd</Code> and a space and drag the <Code>{workspaceDir}</Code> folder onto the
+        terminal window.
+      </p>
+      <OsCommand unix={`cd ~/${workspaceDir}`} windows={`Set-Location "$HOME\\${workspaceDir}"`} />
+      <Callout title="Claude Code is ready.">
+        Leave this terminal open and carry on with step 1 below.
+      </Callout>
+    </div>
   )
 }
 
@@ -221,31 +218,31 @@ export function RestrictedInstallGuide({ cliProfileName }: { cliProfileName: str
   const { os } = useOs()
   const origin = window.location.origin
   return (
-<div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
-          {os === 'unix' ? (
-            <>
-              <CopyValue label="Command" value={`curl -fsSL ${origin}/cli/install.sh | bash`} />
-              <p className="tw:m-0">
-                Already use the CLI for another instance? Install into a separate CLI profile, so
-                both keep working, and run its commands as{' '}
-                <Code>agnes --profile {cliProfileName} &lt;command&gt;</Code>:
-              </p>
-              <CopyValue
-                label="Command"
-                value={`curl -fsSL ${origin}/cli/install.sh | AGNES_PROFILE=${cliProfileName} bash`}
-              />
-            </>
-          ) : (
-            <p className="tw:m-0">
-              There is no one-line installer for Windows. Install <Code>uv</Code> first (
-              <Code>winget install --id=astral-sh.uv</Code>), then use step 2 — the script downloads
-              and installs the tools for you.
-            </p>
-          )}
-          <Callout title="agnes not found in a new shell?">
-            Add <Code>~/.local/bin</Code> to your <Code>PATH</Code>.
-          </Callout>
-        </div>
+    <div className="tw:flex tw:flex-col tw:gap-3 tw:text-sm">
+      {os === 'unix' ? (
+        <>
+          <CopyValue label="Command" value={`curl -fsSL ${origin}/cli/install.sh | bash`} />
+          <p className="tw:m-0">
+            Already use the CLI for another instance? Install into a separate CLI profile, so both
+            keep working, and run its commands as{' '}
+            <Code>agnes --profile {cliProfileName} &lt;command&gt;</Code>:
+          </p>
+          <CopyValue
+            label="Command"
+            value={`curl -fsSL ${origin}/cli/install.sh | AGNES_PROFILE=${cliProfileName} bash`}
+          />
+        </>
+      ) : (
+        <p className="tw:m-0">
+          There is no one-line installer for Windows. Install <Code>uv</Code> first (
+          <Code>winget install --id=astral-sh.uv</Code>), then use step 2 — the script downloads and
+          installs the tools for you.
+        </p>
+      )}
+      <Callout title="agnes not found in a new shell?">
+        Add <Code>~/.local/bin</Code> to your <Code>PATH</Code>.
+      </Callout>
+    </div>
   )
 }
 

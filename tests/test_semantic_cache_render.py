@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 import yaml
 
 from src.semantic.cache_render import (
-    DEFAULT_TTL_SECONDS,
     cache_is_stale,
     read_cache_header,
     render_semantic_cache,
@@ -128,10 +127,6 @@ def test_header_carries_generated_at_content_hash_slug_and_ttl():
     brief = files["retail/_brief.md"]
     assert f"generated_at: {GENERATED_AT}" in brief
     assert "content_hash: deadbeef" in brief
-
-
-def test_default_ttl_is_24_hours():
-    assert DEFAULT_TTL_SECONDS == 24 * 60 * 60
 
 
 def test_table_and_metric_files_are_valid_yaml_round_tripping_the_document():

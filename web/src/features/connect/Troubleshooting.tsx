@@ -41,8 +41,9 @@ export function Troubleshooting({
           summary: 'Claude keeps asking for permission',
           detail: detail(
             <p className="tw:m-0">
-              Open <strong>Customize › Connectors › {brand} › Tool permissions</strong> and set the
-              tools to <strong>Always allow</strong>.
+              Open <strong>Customize › Connectors › {brand}</strong> and set the read-only tools to{' '}
+              <strong>Always allow</strong>. Keep tools that change or delete things on{' '}
+              <strong>Needs approval</strong>, so Claude checks with you first.
             </p>,
           ),
         }

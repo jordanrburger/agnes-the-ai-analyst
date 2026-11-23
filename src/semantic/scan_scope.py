@@ -163,6 +163,9 @@ def _upload_scope(config: Dict[str, Any], cache: Dict[str, Any]) -> Optional[str
     which is worth saying out loud.
     """
     documents = config.get("documents") or []
+    files = config.get("files") or []
+    if files and not documents:
+        return f"uploaded files ({len(files)})"
     return f"uploaded documents ({len(documents)})"
 
 

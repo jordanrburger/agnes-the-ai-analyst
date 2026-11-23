@@ -85,6 +85,12 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   directory_person: {
     get: (api, p) => api.GET('/api/directory/person', { params: { query: { email: p.id ?? '' } } }),
   },
+  people_group: {
+    get: (api, p) =>
+      api.GET('/api/directory/groups/{group_id}', {
+        params: { path: { group_id: p.id ?? '' }, query: { limit: 1 } },
+      }),
+  },
   studio_domain: {
     get: (api, p) => api.GET('/api/studio/domains/{slug}', path({ slug: p.domain ?? '' })),
   },

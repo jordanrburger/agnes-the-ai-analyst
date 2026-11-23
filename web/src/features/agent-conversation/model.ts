@@ -13,27 +13,6 @@ import type { ConversationArtifact } from '../chat/model'
 import type { SavedEntry } from '../chat/useLibrarySaves'
 import type { SessionFile } from './api'
 
-export const PANEL_MESSAGE = 'agnes:agent-panel'
-export const PANEL_STATE_MESSAGE = 'agnes:agent-panel-state'
-export const PANEL_READY_MESSAGE = 'agnes:agent-panel-ready'
-export const PANEL_FOCUS_MESSAGE = 'agnes:agent-panel-focus'
-export const AGENT_CONTEXT_MESSAGE = 'agnes:agent-context'
-export const SESSION_MESSAGE = 'agnes:agent-conversation-session'
-export const SAVE_TEMPLATE_MESSAGE = 'agnes:agent-save-template'
-export const SHARE_MESSAGE = 'agnes:agent-share'
-export const DUPLICATE_MESSAGE = 'agnes:agent-duplicate'
-export const DELETE_MESSAGE = 'agnes:agent-delete'
-export const LOOK_MESSAGE = 'agnes:agent-look'
-export const SCHEDULES_CHANGED_MESSAGE = 'agnes:agent-schedules-changed'
-export const AGENT_CREATED_MESSAGE = 'agnes:agent-created'
-export const AGENT_DELETED_MESSAGE = 'agnes:agent-deleted'
-export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
-export const ARTIFACTS_MESSAGE = 'agnes:agent-conversation-artifacts'
-export const FILE_ACTION_MESSAGE = 'agnes:agent-conversation-file-action'
-export const CONNECTION_PICK_MESSAGE = 'agnes:agent-connection-pick'
-export const CONNECTIONS_CHANGED_MESSAGE = 'agnes:agent-connections-changed'
-export const CONNECTION_AVAILABLE_MESSAGE = 'agnes:agent-connection-available'
-
 export type PanelFileAction =
   | { action: 'preview' | 'save' | 'publish'; file: SessionFile }
   | { action: 'beside'; artifactId: string; shareId: string | null }
@@ -45,30 +24,6 @@ export interface PanelConversation {
   saves: readonly SavedEntry[]
 }
 
-const isSavedEntry = (value: unknown): value is SavedEntry => {
-  if (typeof value !== 'object' || value === null) return false
-  const state: unknown = Reflect.get(value, 'state')
-  if (typeof state !== 'object' || state === null) return false
-  const status = Reflect.get(state, 'status')
-  return (
-    typeof Reflect.get(value, 'path') === 'string' &&
-    typeof Reflect.get(value, 'stamp') === 'string' &&
-    (status === 'saving' || (status === 'saved' && typeof Reflect.get(state, 'url') === 'string'))
-  )
-}
-
-const isArtifactRow = (value: unknown): value is ConversationArtifact =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof Reflect.get(value, 'artifact_id') === 'string' &&
-  Array.isArray(Reflect.get(value, 'roles'))
-
-export const panelConversationOf = (message: Record<string, unknown>): PanelConversation => ({
-  sessionId: typeof message.sessionId === 'string' ? message.sessionId : null,
-  artifacts: Array.isArray(message.artifacts) ? message.artifacts.filter(isArtifactRow) : [],
-  beside: message.beside === true,
-  saves: Array.isArray(message.saves) ? message.saves.filter(isSavedEntry) : [],
-})
 export const PANEL_DOCK_QUERY = '(min-width: 1280px)'
 export const PANEL_DOCK_QUERY_NEXT = '(min-width: 1440px)'
 const PANEL_KEY = 'agnes.agent-conversation.panel'
@@ -161,15 +116,3 @@ export function rememberPanelChoice(open: boolean) {
     return
   }
 }
-
-export function tellParent(message: Record<string, unknown>) {
-  if (window.parent === window) return
-  try {
-    window.parent.postMessage(message, window.location.origin)
-  } catch {
-    return
-  }
-}
-
-export const SHOW_RUN_MESSAGE = 'agnes:show-run'
-export const RUN_DETAILS_MESSAGE = 'agnes:run-details'

@@ -1,10 +1,9 @@
 """Repository for user management."""
 
-from datetime import UTC, datetime, timezone
-from typing import Any, Optional, List, Dict
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
-
 
 # The report projects these columns and no others. `users` also carries
 # `password_hash`, `setup_token` and `reset_token`: a `SELECT *` here would put
@@ -45,7 +44,7 @@ _DUPLICATE_SELECT = ", ".join(DUPLICATE_REPORT_COLUMNS) + ", (password_hash IS N
 _DUPLICATE_SQL = f"SELECT {_DUPLICATE_SELECT} FROM users"
 
 
-def _order_key(row: Dict[str, Any]):
+def _order_key(row: dict[str, Any]):
     """``ORDER BY created_at NULLS LAST, id`` — the get_by_email_ci tie-break,
     in Python. The ``0`` stands in for a missing timestamp and is only ever
     compared against another ``0``: the leading flag differs first whenever one
@@ -54,7 +53,7 @@ def _order_key(row: Dict[str, Any]):
     return (ts is None, ts if ts is not None else 0, str(row.get("id") or ""))
 
 
-def _group_case_variants(rows) -> List[Dict[str, Any]]:
+def _group_case_variants(rows) -> list[dict[str, Any]]:
     """Fold a stream of user rows into duplicate groups.
 
     Shared by the DuckDB and Postgres repositories, and it does the whole job —
@@ -70,11 +69,11 @@ def _group_case_variants(rows) -> List[Dict[str, Any]]:
     A group where every row is padded has ``resolved_id = None``: nobody can
     sign in to that address.
     """
-    by_address: Dict[str, List[Dict[str, Any]]] = {}
+    by_address: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         by_address.setdefault((row.get("email") or "").strip().lower(), []).append(row)
 
-    groups: List[Dict[str, Any]] = [
+    groups: list[dict[str, Any]] = [
         {"email": folded, "users": sorted(rows_, key=_order_key)}
         for folded, rows_ in sorted(by_address.items())
         if len(rows_) > 1
@@ -96,7 +95,7 @@ def fold_text(value: Any) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
 
 
-def filter_people(rows: List[Dict[str, Any]], search: str) -> List[Dict[str, Any]]:
+def filter_people(rows: list[dict[str, Any]], search: str) -> list[dict[str, Any]]:
     terms = fold_text(search).split()
     if not terms:
         return rows
@@ -116,17 +115,17 @@ class UserRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def _row_to_dict(self, row) -> Optional[Dict[str, Any]]:
+    def _row_to_dict(self, row) -> dict[str, Any] | None:
         if not row:
             return None
         columns = [desc[0] for desc in self.conn.description]
         return dict(zip(columns, row))
 
-    def get_by_id(self, user_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_id(self, user_id: str) -> dict[str, Any] | None:
         result = self.conn.execute("SELECT * FROM users WHERE id = ?", [user_id]).fetchone()
         return self._row_to_dict(result)
 
-    def get_by_ids(self, user_ids: List[str]) -> Dict[str, Optional[str]]:
+    def get_by_ids(self, user_ids: list[str]) -> dict[str, str | None]:
         """Bulk map ``user_id → email`` for the given ids. Missing rows are
         absent from the dict; an empty input returns ``{}``. Used by callers
         that previously ran a raw ``SELECT id, email ... WHERE id IN (...)`` on
@@ -139,7 +138,7 @@ class UserRepository:
         rows = self.conn.execute(f"SELECT id, email FROM users WHERE id IN ({placeholders})", ids).fetchall()
         return {r[0]: r[1] for r in rows}
 
-    def get_info_by_ids(self, user_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def get_info_by_ids(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Bulk map ``user_id → {'email', 'name', 'active'}`` for the given ids. Missing
         rows are absent from the dict; an empty input returns ``{}``. Wider
         sibling of :meth:`get_by_ids` (which returns only ``{id: email}``) used
@@ -156,11 +155,11 @@ class UserRepository:
         ).fetchall()
         return {r[0]: {"email": r[1], "name": r[2], "active": r[3] is not False} for r in rows}
 
-    def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+    def get_by_email(self, email: str) -> dict[str, Any] | None:
         result = self.conn.execute("SELECT * FROM users WHERE email = ?", [email]).fetchone()
         return self._row_to_dict(result)
 
-    def get_by_email_ci(self, email: str) -> Optional[Dict[str, Any]]:
+    def get_by_email_ci(self, email: str) -> dict[str, Any] | None:
         """Resolve a user by email, case-insensitively.
 
         ``get_by_email`` is an exact string match (``=`` is case-sensitive on
@@ -189,7 +188,7 @@ class UserRepository:
         ).fetchone()
         return self._row_to_dict(result)
 
-    def list_by_email_ci(self, email: str) -> List[Dict[str, Any]]:
+    def list_by_email_ci(self, email: str) -> list[dict[str, Any]]:
         """Every row whose email matches case-insensitively, oldest first.
 
         ``get_by_email_ci`` answers "which account is this address" and so
@@ -203,7 +202,7 @@ class UserRepository:
         ).fetchall()
         return [d for d in (self._row_to_dict(r) for r in rows) if d is not None]
 
-    def active_person_emails(self) -> List[str]:
+    def active_person_emails(self) -> list[str]:
         """Distinct normalized emails of the active accounts a person signs in as."""
         from src.service_accounts import is_person
 
@@ -214,7 +213,7 @@ class UserRepository:
                 found.add(email)
         return sorted(found)
 
-    def list_by_emails_ci(self, emails: List[str]) -> List[Dict[str, Any]]:
+    def list_by_emails_ci(self, emails: list[str]) -> list[dict[str, Any]]:
         """Every row whose email matches any of ``emails`` case-insensitively,
         oldest first: ``list_by_email_ci`` for many addresses in one query."""
         wanted = sorted({(e or "").strip().lower() for e in emails if e and e.strip()})
@@ -226,7 +225,7 @@ class UserRepository:
         ).fetchall()
         return [d for d in (self._row_to_dict(r) for r in rows) if d is not None]
 
-    def list_case_variant_duplicates(self) -> List[Dict[str, Any]]:
+    def list_case_variant_duplicates(self) -> list[dict[str, Any]]:
         """Every address held by more than one account, grouped.
 
         The reconciliation report queued by :meth:`get_by_email_ci`. That
@@ -253,7 +252,7 @@ class UserRepository:
         rows = self.conn.execute(_DUPLICATE_SQL).fetchall()
         return _group_case_variants(d for d in (self._row_to_dict(r) for r in rows) if d is not None)
 
-    def get_by_email_prefix(self, local_part: str) -> Optional[Dict[str, Any]]:
+    def get_by_email_prefix(self, local_part: str) -> dict[str, Any] | None:
         """Resolve the single user whose email's local part (before ``@``)
         matches *local_part* exactly, picking the most recently updated when
         multiple domains share the same local part. Backs
@@ -268,7 +267,7 @@ class UserRepository:
         ).fetchone()
         return self._row_to_dict(result)
 
-    def get_by_slack_user_id(self, slack_user_id: str) -> Optional[Dict[str, Any]]:
+    def get_by_slack_user_id(self, slack_user_id: str) -> dict[str, Any] | None:
         """Resolve the account bound to a Slack ``user_id`` (NULL until the
         analyst redeems a /agnes verification code). Used by the Slack bot to
         map an incoming Slack identity to an Agnes user."""
@@ -286,7 +285,7 @@ class UserRepository:
             [slack_user_id, now, id],
         )
 
-    def list_all(self) -> List[Dict[str, Any]]:
+    def list_all(self) -> list[dict[str, Any]]:
         """Return EVERY user row. Used by bootstrap-lock + startup
         warning paths that need to inspect the whole table (see
         ``app/auth/router.py::bootstrap`` and ``app/main.py``'s
@@ -303,7 +302,7 @@ class UserRepository:
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, row)) for row in results]
 
-    def list_paginated(self, limit: int = 1000, offset: int = 0) -> List[Dict[str, Any]]:
+    def list_paginated(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
         """Paginated user listing for the admin API surface (#336
         ADV-009). Safe to bound — callers explicitly opt into the
         windowed shape and the API enforces ``limit <= 10000`` at
@@ -320,10 +319,10 @@ class UserRepository:
     def search_recent(
         self,
         limit: int = 10,
-        search: Optional[str] = None,
-        group_id: Optional[str] = None,
-        active: Optional[bool] = None,
-    ) -> List[Dict[str, Any]]:
+        search: str | None = None,
+        group_id: str | None = None,
+        active: bool | None = None,
+    ) -> list[dict[str, Any]]:
         """The N most recently registered users (``created_at`` DESC),
         optionally narrowed by a free-text ``search`` (email OR name; case and
         accent insensitive, every whitespace-separated term must match, any
@@ -349,8 +348,8 @@ class UserRepository:
         # Mirrors the PG sibling: service accounts stay in the picker, the
         # seeded system identities drop out (#2256). Matched by address here
         # for want of a `kind` column.
-        clauses: List[str] = [f"lower(u.email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})"]
-        params: List[Any] = list(SYSTEM_IDENTITY_EMAILS)
+        clauses: list[str] = [f"lower(u.email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})"]
+        params: list[Any] = list(SYSTEM_IDENTITY_EMAILS)
         if active is not None:
             clauses.append("COALESCE(u.active, TRUE) = ?")
             params.append(active)
@@ -398,7 +397,7 @@ class UserRepository:
         ).fetchone()
         return int(row[0]) if row else 0
 
-    def any_password_holder(self, exclude_email: Optional[str] = None) -> bool:
+    def any_password_holder(self, exclude_email: str | None = None) -> bool:
         """Whether at least one user row holds a password hash — a
         ``SELECT 1 … LIMIT 1`` existence probe, NOT an enumeration.
 
@@ -414,7 +413,7 @@ class UserRepository:
         both engines support with identical semantics).
         """
         sql = "SELECT 1 FROM users WHERE password_hash IS NOT NULL AND password_hash <> ''"
-        params: List[Any] = []
+        params: list[Any] = []
         if exclude_email is not None:
             sql += " AND email IS DISTINCT FROM ?"
             params.append(exclude_email)
@@ -426,7 +425,7 @@ class UserRepository:
         id: str,
         email: str,
         name: str,
-        password_hash: Optional[str] = None,
+        password_hash: str | None = None,
         must_change_password: bool = False,
     ) -> None:
         """Create a user. Group memberships are populated separately.
@@ -442,7 +441,7 @@ class UserRepository:
         the previous "every new user is in Everyone" behavior, add a
         ``system_seed`` row in the caller after ``create``.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.conn.execute(
             """INSERT INTO users (id, email, name, password_hash, must_change_password, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -480,12 +479,12 @@ class UserRepository:
         updates = {k: v for k, v in kwargs.items() if k in allowed}
         if not updates:
             return
-        updates["updated_at"] = datetime.now(timezone.utc)
+        updates["updated_at"] = datetime.now(UTC)
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [id]
         self.conn.execute(f"UPDATE users SET {set_clause} WHERE id = ?", values)
 
-    def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> Optional[str]:
+    def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
         """Atomically consume a password-reset token: stamp it with ``consume_id``
         iff it is the valid, unexpired token for an active ``email`` (matched
         case-insensitively, like every other identity read).
@@ -529,6 +528,12 @@ class UserRepository:
         ).fetchone()
         return row[0] if row else None
 
+    def issue_admin_reset_token(self, user_id: str, token: str, created: datetime) -> None:
+        self.update(user_id, reset_token=token, reset_token_created=created)
+
+    def consume_password_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
+        return self.consume_reset_token(email=email, token=token, cutoff=cutoff, consume_id=consume_id) or None
+
     def consume_setup_token(
         self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
     ) -> str | None:
@@ -540,7 +545,7 @@ class UserRepository:
                 f"must_change_password = FALSE, updated_at = ?{name_clause} "
                 "WHERE lower(email) = lower(?) AND setup_token = ? AND setup_token_created IS NOT NULL "
                 "AND setup_token_created >= ? AND active = TRUE RETURNING id",
-                [password_hash, datetime.now(timezone.utc), *name_params, email, token, cutoff],
+                [password_hash, datetime.now(UTC), *name_params, email, token, cutoff],
             ).fetchone()
         except Exception as exc:
             err = str(exc).lower()
@@ -575,7 +580,7 @@ class UserRepository:
         logins, so calling this method does not risk being overwritten by a
         future sign-in or group-sync run.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.conn.execute(
             "UPDATE users SET name = ?, updated_at = ? WHERE id = ?",
             [name, now, user_id],
@@ -652,7 +657,7 @@ class UserRepository:
 
         raise RequiresPostgresBackend("service_accounts")
 
-    def list_service_accounts(self) -> List[Dict[str, Any]]:
+    def list_service_accounts(self) -> list[dict[str, Any]]:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("service_accounts")
@@ -667,17 +672,17 @@ class UserRepository:
     # Postgres schema (migration 0154_artifacts_live_data), and a service
     # account cannot exist on this backend in the first place.
 
-    def set_artifact_audience(self, user_id: str, group_ids: Optional[List[str]]) -> None:
+    def set_artifact_audience(self, user_id: str, group_ids: list[str] | None) -> None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("artifact_audience")
 
-    def artifact_audience(self, user_id: str) -> Optional[List[str]]:
+    def artifact_audience(self, user_id: str) -> list[str] | None:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("artifact_audience")
 
-    def list_artifact_backing_accounts(self) -> List[Dict[str, Any]]:
+    def list_artifact_backing_accounts(self) -> list[dict[str, Any]]:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("artifact_audience")
@@ -686,7 +691,7 @@ class UserRepository:
     # -- PG-only for the same reason: the exclusion rule needs `kind`,
     # which lives only in the Postgres schema.
 
-    def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+    def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> list[dict[str, Any]]:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("artifact_people_search")

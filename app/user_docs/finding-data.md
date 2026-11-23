@@ -223,6 +223,8 @@ The value as written and its quote stay unchanged. Facts read before the setting
 
 A period is a value on the fact itself, such as a fiscal year, and it has to match exactly: `FY22` and `2022` are different. If the server is busy, or the read can't finish in 20 seconds, you get no number at all, never a partial one, so retry or narrow the question.
 
+Where SharePoint permissions are read per document, an exact answer counts only facts from documents you can open, and it needs an admin to have turned that on as well. The first answer about a large subject can take too long and answer on a retry.
+
 ### The knowledge map
 
 Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.

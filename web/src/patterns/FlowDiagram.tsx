@@ -9,6 +9,7 @@ import {
   ReactFlowProvider,
   getSmoothStepPath,
   getViewportForBounds,
+  useNodesInitialized,
   useReactFlow,
   type Edge,
   type EdgeProps,
@@ -18,7 +19,9 @@ import {
 import '@xyflow/react/dist/style.css'
 import {
   CheckIcon,
+  CircleAlertIcon,
   ClockIcon,
+  EllipsisIcon,
   LayersIcon,
   PlayIcon,
   RepeatIcon,
@@ -33,6 +36,16 @@ import {
   FileText,
   File,
   Lock,
+  PlusIcon,
+  AppWindowIcon,
+  DatabaseIcon,
+  PlugIcon,
+  GlobeIcon,
+  MailIcon,
+  PhoneIcon,
+  MessageSquareIcon,
+  TicketIcon,
+  ListTodoIcon,
 } from '@keboola/design/icons'
 import {
   useEffect,
@@ -43,11 +56,15 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
+import { IconButton } from './IconButton'
 import { LogoOrMonogram } from './LogoOrMonogram'
+import { formatNumber } from './numberFormat'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
 import {
   ANCHOR_SIZE,
+  BRACKET_HEADER,
   LANE_LABEL_W,
   LANE_PAD,
   MAX_FLOW_NODES,
@@ -62,12 +79,14 @@ import {
   overflowsNarrow,
   nextVertical,
   occupiedLanes,
+  readingOrder,
   roundedPath,
   type FlowEdgeSpec,
   type FlowGlyph,
   type FlowLane,
   type FlowLayout,
   type FlowNodeSpec,
+  type FlowProblem,
   type FlowStatus,
   type PlacedBracket,
   type PlacedEdge,
@@ -75,6 +94,12 @@ import {
   type PlacedRail,
 } from './flowLayout'
 import './FlowDiagram.css'
+
+const QUIET_DESCRIPTIONS = {
+  'node.a11yDescription.default': '',
+  'node.a11yDescription.keyboardDisabled': '',
+  'edge.a11yDescription.default': '',
+}
 
 const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: boolean }>> = {
   agent: SparklesIcon,
@@ -93,6 +118,16 @@ const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: b
   artifact: FileText,
   page: File,
   locked: Lock,
+  add: PlusIcon,
+  app: AppWindowIcon,
+  database: DatabaseIcon,
+  plug: PlugIcon,
+  globe: GlobeIcon,
+  mail: MailIcon,
+  phone: PhoneIcon,
+  message: MessageSquareIcon,
+  ticket: TicketIcon,
+  tasks: ListTodoIcon,
 }
 
 interface CardData extends Record<string, unknown> {
@@ -104,6 +139,9 @@ interface CardData extends Record<string, unknown> {
   laneLabel: string | undefined
   inLane: string | undefined
   onOpen: ((id: string) => void) | undefined
+  menu: readonly OverflowMenuItem[] | undefined
+  problem: FlowProblem | undefined
+  highlighted: boolean
 }
 
 interface BackdropData extends Record<string, unknown> {
@@ -113,12 +151,33 @@ interface BackdropData extends Record<string, unknown> {
   specs: ReadonlyMap<string, FlowNodeSpec>
   statuses: FlowDiagramProps['statuses']
   tracked: boolean
+  heads: ReadonlySet<string>
+  selectedId: string | null | undefined
+}
+
+interface SlotData extends Record<string, unknown> {
+  spec: FlowNodeSpec
+  vertical: boolean
+  onInsert: ((id: string) => void) | undefined
+  menu: readonly OverflowMenuItem[] | undefined
+}
+
+interface HeadData extends Record<string, unknown> {
+  spec: FlowNodeSpec
+  status: FlowStatus | undefined
+  selected: boolean
+  selectable: boolean
+  menu: readonly OverflowMenuItem[] | undefined
+  problem: FlowProblem | undefined
+  highlighted: boolean
 }
 
 type FlowCard = Node<CardData, 'card'>
 type FlowGroup = Node<CardData, 'group'>
 type FlowBackdrop = Node<BackdropData, 'lanes'>
 type FlowAnchor = Node<Record<string, unknown>, 'anchor'>
+type FlowSlot = Node<SlotData, 'slot'>
+type FlowHead = Node<HeadData, 'head'>
 
 function Mark({ spec }: { spec: FlowNodeSpec }) {
   if (spec.logo) {
@@ -161,10 +220,48 @@ function Handles({ vertical }: { vertical: boolean }) {
   )
 }
 
-function describe(spec: FlowNodeSpec, status: FlowStatus | undefined, inLane?: string): string {
-  return [spec.kindLabel, spec.title, spec.detail, status?.label, inLane && `in ${inLane}`]
+function describe(
+  spec: FlowNodeSpec,
+  status: FlowStatus | undefined,
+  inLane?: string,
+  problem?: FlowProblem,
+): string {
+  return [
+    spec.kindLabel,
+    spec.title,
+    spec.detail,
+    status?.label,
+    inLane && `in ${inLane}`,
+    problem?.label,
+  ]
     .filter(Boolean)
     .join(', ')
+}
+
+function CardMenu({ spec, items }: { spec: FlowNodeSpec; items: readonly OverflowMenuItem[] }) {
+  const label = `More for ${spec.title}`
+  return (
+    <span className="flow-diagram__menu nopan" data-shape={spec.shape} data-flow-control>
+      <OverflowMenu
+        label={label}
+        items={[...items]}
+        trigger={
+          <IconButton variant="invisible" size="icon-xs" label={label} tooltip="More actions">
+            <EllipsisIcon size={14} aria-hidden />
+          </IconButton>
+        }
+      />
+    </span>
+  )
+}
+
+function ProblemMark({ problem }: { problem: FlowProblem }) {
+  return (
+    <span className="flow-diagram__problem" title={problem.label} aria-hidden>
+      <CircleAlertIcon size={12} aria-hidden />
+      {formatNumber(problem.count)}
+    </span>
+  )
 }
 
 function CardBody({ spec, laneLabel }: { spec: FlowNodeSpec; laneLabel: string | undefined }) {
@@ -191,14 +288,29 @@ function CardBody({ spec, laneLabel }: { spec: FlowNodeSpec; laneLabel: string |
 }
 
 function CardNode({ data }: NodeProps<FlowCard>) {
-  const { spec, status, unreached, vertical, selected, laneLabel, inLane, onOpen } = data
+  const {
+    spec,
+    status,
+    unreached,
+    vertical,
+    selected,
+    laneLabel,
+    inLane,
+    onOpen,
+    menu,
+    problem,
+    highlighted,
+  } = data
   const classes = ['flow-diagram__node', `flow-diagram__node--${spec.shape}`]
+  const label = describe(spec, status, inLane, problem)
   const common = {
     className: classes.join(' '),
     'data-tone': spec.tone,
     'data-unreached': unreached || undefined,
     'data-skipped': status?.skipped || undefined,
     'data-selected': selected || undefined,
+    'data-highlighted': highlighted || undefined,
+    'data-menu': menu ? true : undefined,
     title: inLane ? `${spec.title}, in ${inLane}` : undefined,
   }
   return (
@@ -208,54 +320,149 @@ function CardNode({ data }: NodeProps<FlowCard>) {
         <a
           {...common}
           href={spec.href}
-          aria-label={describe(spec, status, inLane)}
+          aria-label={label}
           aria-current={selected ? 'page' : undefined}
         >
           <CardBody spec={spec} laneLabel={laneLabel} />
         </a>
       ) : spec.openable && onOpen ? (
-        <button
-          type="button"
-          {...common}
-          aria-label={describe(spec, status, inLane)}
-          aria-pressed={selected}
-        >
+        <button type="button" {...common} aria-label={label} aria-pressed={selected}>
           <CardBody spec={spec} laneLabel={laneLabel} />
         </button>
       ) : (
-        <div {...common} role="group" aria-label={describe(spec, status, inLane)}>
+        <div {...common} role="group" aria-label={label}>
           <CardBody spec={spec} laneLabel={laneLabel} />
         </div>
       )}
+      {menu ? <CardMenu spec={spec} items={menu} /> : null}
+      {problem ? <ProblemMark problem={problem} /> : null}
       {status && marksStatus(status) ? <Badge status={status} /> : null}
     </>
   )
 }
 
-function GroupNode({ data }: NodeProps<FlowGroup>) {
-  const { spec, status, unreached, vertical } = data
+function GroupTitle({ spec }: { spec: FlowNodeSpec }) {
   const Glyph = GLYPHS[spec.glyph]
+  return (
+    <>
+      <Glyph size={14} aria-hidden />
+      <span className="flow-diagram__group-title">{spec.title}</span>
+      {spec.detail ? <span className="flow-diagram__group-detail">{spec.detail}</span> : null}
+    </>
+  )
+}
+
+function GroupHead({
+  spec,
+  label,
+  selected,
+  selectable,
+  menu,
+}: {
+  spec: FlowNodeSpec
+  label: string
+  selected: boolean
+  selectable: boolean
+  menu: readonly OverflowMenuItem[] | undefined
+}) {
+  return (
+    <div className="flow-diagram__group-head">
+      {selectable ? (
+        <button
+          type="button"
+          className="flow-diagram__group-select nopan"
+          aria-label={label}
+          aria-pressed={selected}
+        >
+          <GroupTitle spec={spec} />
+        </button>
+      ) : (
+        <GroupTitle spec={spec} />
+      )}
+      {menu ? <CardMenu spec={spec} items={menu} /> : null}
+    </div>
+  )
+}
+
+function GroupNode({ data }: NodeProps<FlowGroup>) {
+  const { spec, status, unreached, vertical, selected, onOpen, menu, problem, highlighted } = data
+  const selectable = Boolean(spec.openable && onOpen)
+  const label = describe(spec, status, undefined, problem)
   return (
     <div
       className="flow-diagram__group"
       data-tone={spec.tone}
       data-unreached={unreached || undefined}
+      data-selected={(selectable && selected) || undefined}
+      data-highlighted={highlighted || undefined}
       role="group"
-      aria-label={describe(spec, status)}
+      aria-label={label}
     >
       <Handles vertical={vertical} />
-      <div className="flow-diagram__group-head">
-        <Glyph size={14} aria-hidden />
-        <span className="flow-diagram__group-title">{spec.title}</span>
-        {spec.detail ? <span className="flow-diagram__group-detail">{spec.detail}</span> : null}
-      </div>
+      <GroupHead
+        spec={spec}
+        label={label}
+        selected={selected}
+        selectable={selectable}
+        menu={menu}
+      />
+      {problem ? <ProblemMark problem={problem} /> : null}
       {status && marksStatus(status) ? <Badge status={status} /> : null}
     </div>
   )
 }
 
+function HeadNode({ data }: NodeProps<FlowHead>) {
+  const { spec, status, selected, selectable, menu, problem, highlighted } = data
+  const label = describe(spec, status, undefined, problem)
+  return (
+    <div
+      className="flow-diagram__bracket-head"
+      data-highlighted={highlighted || undefined}
+      role="group"
+      aria-label={label}
+    >
+      <GroupHead
+        spec={spec}
+        label={label}
+        selected={selected}
+        selectable={selectable}
+        menu={menu}
+      />
+      {problem ? <ProblemMark problem={problem} /> : null}
+      {status && marksStatus(status) ? <Badge status={status} /> : null}
+    </div>
+  )
+}
+
+function SlotNode({ data }: NodeProps<FlowSlot>) {
+  const { spec, vertical, onInsert, menu } = data
+  const button = (
+    <IconButton
+      variant="invisible"
+      size="icon-xs"
+      label={spec.title}
+      onClick={menu ? undefined : () => onInsert?.(spec.id)}
+    >
+      <PlusIcon size={14} aria-hidden />
+    </IconButton>
+  )
+  return (
+    <>
+      <Handles vertical={vertical} />
+      <span className="flow-diagram__slot nopan" data-flow-control>
+        {menu ? (
+          <OverflowMenu label={spec.title} items={[...menu]} align="start" trigger={button} />
+        ) : (
+          button
+        )}
+      </span>
+    </>
+  )
+}
+
 function LanesNode({ data }: NodeProps<FlowBackdrop>) {
-  const { lanes, brackets, rails, specs, statuses, tracked } = data
+  const { lanes, brackets, rails, specs, statuses, tracked, heads, selectedId } = data
   return (
     <div className="flow-diagram__lanes">
       {lanes.map((lane, index) => (
@@ -280,15 +487,17 @@ function LanesNode({ data }: NodeProps<FlowBackdrop>) {
       {brackets.map((bracket) => {
         const spec = specs.get(bracket.group)
         const status = statuses?.[bracket.group]
-        const Glyph = spec ? GLYPHS[spec.glyph] : null
+        const headed = heads.has(bracket.group)
+        const own = bracket.head && !headed
         return (
           <div
             key={`${bracket.group}:${bracket.y}`}
             className="flow-diagram__bracket"
             data-unreached={(tracked && !status) || undefined}
-            role={bracket.head && spec ? 'group' : undefined}
-            aria-label={bracket.head && spec ? describe(spec, status) : undefined}
-            aria-hidden={bracket.head ? undefined : true}
+            data-selected={(headed && selectedId === bracket.group) || undefined}
+            role={own && spec ? 'group' : undefined}
+            aria-label={own && spec ? describe(spec, status) : undefined}
+            aria-hidden={own ? undefined : true}
             style={{
               left: bracket.x,
               top: bracket.y,
@@ -296,16 +505,16 @@ function LanesNode({ data }: NodeProps<FlowBackdrop>) {
               height: bracket.height,
             }}
           >
-            {bracket.head && spec && Glyph ? (
-              <div className="flow-diagram__group-head">
-                <Glyph size={14} aria-hidden />
-                <span className="flow-diagram__group-title">{spec.title}</span>
-                {spec.detail ? (
-                  <span className="flow-diagram__group-detail">{spec.detail}</span>
-                ) : null}
-              </div>
+            {own && spec ? (
+              <GroupHead
+                spec={spec}
+                label=""
+                selected={false}
+                selectable={false}
+                menu={undefined}
+              />
             ) : null}
-            {bracket.head && status && marksStatus(status) ? <Badge status={status} /> : null}
+            {own && status && marksStatus(status) ? <Badge status={status} /> : null}
           </div>
         )
       })}
@@ -368,7 +577,14 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
   )
 }
 
-const NODE_TYPES = { card: CardNode, group: GroupNode, lanes: LanesNode, anchor: AnchorNode }
+const NODE_TYPES = {
+  card: CardNode,
+  group: GroupNode,
+  lanes: LanesNode,
+  anchor: AnchorNode,
+  slot: SlotNode,
+  head: HeadNode,
+}
 const EDGE_TYPES = { link: LinkEdge }
 const MIN_ZOOM = 0.3
 
@@ -382,6 +598,14 @@ export interface FlowDiagramProps {
   focusSelected?: boolean | 'auto'
   panOnDrag?: boolean
   onOpen?: (id: string) => void
+  onInsert?: (slotId: string) => void
+  insertMenu?: (slotId: string) => readonly OverflowMenuItem[]
+  cardMenu?: (id: string) => readonly OverflowMenuItem[]
+  problems?: Readonly<Record<string, FlowProblem>>
+  highlighted?: ReadonlySet<string>
+  coveredRight?: number
+  onBackgroundClick?: () => void
+  minHeight?: number
 }
 
 interface Overlay {
@@ -391,6 +615,18 @@ interface Overlay {
   lanes: FlowDiagramProps['lanes']
   titles: ReadonlyMap<string, string | undefined>
   references?: ReadonlySet<string>
+  onInsert?: FlowDiagramProps['onInsert']
+  insertMenu?: FlowDiagramProps['insertMenu']
+  cardMenu?: FlowDiagramProps['cardMenu']
+  problems?: FlowDiagramProps['problems']
+  highlighted?: FlowDiagramProps['highlighted']
+  reading?: ReadonlyMap<string, number>
+}
+
+function filled(
+  items: readonly OverflowMenuItem[] | undefined,
+): readonly OverflowMenuItem[] | undefined {
+  return items && items.length > 0 ? items : undefined
 }
 
 function toFlow(
@@ -398,9 +634,12 @@ function toFlow(
   specs: ReadonlyMap<string, FlowNodeSpec>,
   props: Overlay,
 ): { nodes: Node[]; edges: Edge[] } {
-  const ordered = layout.nodes
-    .filter((placed) => placed.anchor || specs.has(placed.id))
-    .sort((a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined))
+  const { reading } = props
+  const rankOf = (id: string) => reading?.get(id) ?? Number.MAX_SAFE_INTEGER
+  const shown = layout.nodes.filter((placed) => placed.anchor || specs.has(placed.id))
+  const ordered = reading
+    ? shown.sort((a, b) => rankOf(a.id) - rankOf(b.id))
+    : shown.sort((a, b) => Number(a.parent !== undefined) - Number(b.parent !== undefined))
   const tracked = props.statuses !== undefined
   const names = new Map((props.lanes ?? []).map((lane) => [lane.id, lane.label]))
   const banded = layout.lanes !== undefined
@@ -421,6 +660,28 @@ function toFlow(
       } satisfies FlowAnchor
     }
     const spec = specs.get(placed.id) as FlowNodeSpec
+    if (spec.shape === 'slot') {
+      return {
+        id: placed.id,
+        type: 'slot',
+        position: { x: placed.x, y: placed.y },
+        parentId: placed.parent,
+        extent: placed.parent ? 'parent' : undefined,
+        width: placed.width,
+        height: placed.height,
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        connectable: false,
+        deletable: false,
+        data: {
+          spec,
+          vertical: layout.vertical,
+          onInsert: props.onInsert,
+          menu: filled(props.insertMenu?.(placed.id)),
+        } satisfies SlotData,
+      } satisfies FlowSlot
+    }
     const status = props.statuses?.[placed.id]
     const inLane = spec.lane ? names.get(spec.lane) : undefined
     return {
@@ -445,9 +706,50 @@ function toFlow(
         laneLabel: banded ? undefined : inLane,
         inLane,
         onOpen: props.onOpen,
+        menu: filled(props.cardMenu?.(placed.id)),
+        problem: props.problems?.[placed.id],
+        highlighted: props.highlighted?.has(placed.id) === true,
       } satisfies CardData,
     }
   })
+  const heads: FlowHead[] = banded
+    ? (layout.brackets ?? []).flatMap((bracket) => {
+        const spec = specs.get(bracket.group)
+        if (!bracket.head || !spec) return []
+        const selectable = Boolean(spec.openable && props.onOpen)
+        const menu = filled(props.cardMenu?.(spec.id))
+        const problem = props.problems?.[spec.id]
+        if (!selectable && !menu && !problem) return []
+        return [
+          {
+            id: `~head:${spec.id}`,
+            type: 'head',
+            position: { x: bracket.x, y: bracket.y },
+            width: bracket.width,
+            height: BRACKET_HEADER,
+            draggable: false,
+            selectable: false,
+            focusable: false,
+            connectable: false,
+            deletable: false,
+            data: {
+              spec,
+              status: props.statuses?.[spec.id],
+              selected: props.selectedId === spec.id,
+              selectable,
+              menu,
+              problem,
+              highlighted: props.highlighted?.has(spec.id) === true,
+            },
+          } satisfies FlowHead,
+        ]
+      })
+    : []
+  const keyOf = (node: Node) => (node.type === 'head' ? (node as FlowHead).data.spec.id : node.id)
+  const front: Node[] =
+    heads.length > 0
+      ? [...cards, ...heads].sort((a, b) => rankOf(keyOf(a)) - rankOf(keyOf(b)))
+      : cards
   const nodes: Node[] = banded
     ? [
         {
@@ -469,11 +771,13 @@ function toFlow(
             specs,
             statuses: props.statuses,
             tracked,
+            heads: new Set(heads.map((head) => head.data.spec.id)),
+            selectedId: props.selectedId,
           } satisfies BackdropData,
         } satisfies FlowBackdrop,
-        ...cards,
+        ...front,
       ]
-    : cards
+    : front
   const edges: Edge[] = layout.edges.map((edge) => ({
     id: edge.id,
     type: 'link',
@@ -489,7 +793,10 @@ function toFlow(
       labelAt: edge.labelAt,
       title: props.titles.has(edge.id) ? props.titles.get(edge.id) : edge.title,
     } satisfies LinkData,
-    markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
+    markerEnd:
+      specs.get(edge.to)?.shape === 'slot'
+        ? undefined
+        : { type: MarkerType.ArrowClosed, width: 14, height: 14 },
   }))
   return { nodes, edges }
 }
@@ -517,6 +824,13 @@ function Canvas({
   focusSelected,
   panOnDrag,
   onOpen,
+  onInsert,
+  insertMenu,
+  cardMenu,
+  problems,
+  highlighted,
+  coveredRight = 0,
+  onBackgroundClick,
   narrow,
   layout,
   height,
@@ -532,6 +846,13 @@ function Canvas({
   | 'focusSelected'
   | 'panOnDrag'
   | 'onOpen'
+  | 'onInsert'
+  | 'insertMenu'
+  | 'cardMenu'
+  | 'problems'
+  | 'highlighted'
+  | 'coveredRight'
+  | 'onBackgroundClick'
 > & {
   height: number
   width: number
@@ -544,11 +865,64 @@ function Canvas({
     () => new Set(edges.flatMap((edge, index) => (edge.reference ? [`e${index}`] : []))),
     [edges],
   )
-  const flow = useMemo(
-    () => toFlow(layout, specs, { statuses, selectedId, onOpen, lanes, titles, references }),
-    [layout, specs, statuses, selectedId, onOpen, lanes, titles, references],
+  const reading = useMemo(
+    () =>
+      cardMenu !== undefined ||
+      problems !== undefined ||
+      nodes.some((node) => node.shape === 'slot' || (node.shape === 'group' && node.openable))
+        ? readingOrder(nodes)
+        : undefined,
+    [nodes, cardMenu, problems],
   )
-  const { fitView, setViewport } = useReactFlow()
+  const flow = useMemo(
+    () =>
+      toFlow(layout, specs, {
+        statuses,
+        selectedId,
+        onOpen,
+        lanes,
+        titles,
+        references,
+        onInsert,
+        insertMenu,
+        cardMenu,
+        problems,
+        highlighted,
+        reading,
+      }),
+    [
+      layout,
+      specs,
+      statuses,
+      selectedId,
+      onOpen,
+      lanes,
+      titles,
+      references,
+      onInsert,
+      insertMenu,
+      cardMenu,
+      problems,
+      highlighted,
+      reading,
+    ],
+  )
+  const { fitView, setViewport, getViewport } = useReactFlow()
+  const revealRef = useRef(() => {})
+  revealRef.current = () => {
+    if (coveredRight <= 0 || !selectedId || focusCurrent) return
+    const box = absoluteBox(layout, selectedId)
+    if (!box) return
+    const view = getViewport()
+    const left = box.x * view.zoom + view.x
+    const right = left + box.width * view.zoom
+    const edge = width - coveredRight - REVEAL_GAP
+    let shift = right > edge ? edge - right : 0
+    if (left + shift < REVEAL_GAP) shift = REVEAL_GAP - left
+    if (shift === 0) return
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+    void setViewport({ ...view, x: view.x + shift }, { duration: calm ? 0 : 200 })
+  }
   const overflowing = narrow && overflowsNarrow(width, layout.width)
   const focusCurrent =
     focusSelected === true ||
@@ -582,8 +956,12 @@ function Canvas({
         maxZoom: 1,
         minZoom: layout.lanes ? 0.6 : undefined,
         duration: 0,
-      })
+      }).then(() => revealRef.current())
   }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
+  const measured = useNodesInitialized()
+  useEffect(() => {
+    if (measured) revealRef.current()
+  }, [coveredRight, selectedId, measured, layout, width])
   return (
     <ReactFlow
       nodes={flow.nodes}
@@ -599,6 +977,8 @@ function Canvas({
       nodesFocusable={false}
       edgesFocusable={false}
       elementsSelectable={false}
+      disableKeyboardA11y
+      ariaLabelConfig={QUIET_DESCRIPTIONS}
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}
@@ -608,15 +988,26 @@ function Canvas({
       zoomOnDoubleClick={false}
       preventScrolling={false}
       proOptions={{ hideAttribution: true }}
-      onNodeClick={(_, node) => {
-        if (specs.get(node.id)?.openable) onOpen?.(node.id)
+      onNodeClick={(event, node) => {
+        const target = event.target
+        if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+        if (target.closest('[data-flow-control]')) return
+        const id = node.type === 'head' ? (node as FlowHead).data.spec.id : node.id
+        if (specs.get(id)?.openable) onOpen?.(id)
       }}
+      onPaneClick={onBackgroundClick}
       aria-label={label}
     >
-      <Controls showInteractive={false} position="bottom-right" />
+      <Controls
+        showInteractive={false}
+        position="bottom-right"
+        style={coveredRight > 0 ? { right: coveredRight } : undefined}
+      />
     </ReactFlow>
   )
 }
+
+const REVEAL_GAP = 24
 
 const FRAME_VARS = {
   '--flow-lane-label-w': `${LANE_LABEL_W}px`,
@@ -639,6 +1030,16 @@ interface RowMemo {
 
 function rowFor(memo: RowMemo | null, key: string): number | null {
   return memo && memo.key === key ? memo.width : null
+}
+
+function absoluteBox(layout: FlowLayout, id: string): { x: number; width: number } | null {
+  const byId = new Map(layout.nodes.map((node) => [node.id, node]))
+  const node = byId.get(id)
+  if (!node) return null
+  let x = node.x
+  for (let parent = node.parent; parent !== undefined; parent = byId.get(parent)?.parent)
+    x += byId.get(parent)?.x ?? 0
+  return { x, width: node.width }
 }
 
 function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
@@ -671,6 +1072,14 @@ function Diagram({
   focusSelected,
   panOnDrag,
   onOpen,
+  onInsert,
+  insertMenu,
+  cardMenu,
+  problems,
+  highlighted,
+  coveredRight,
+  onBackgroundClick,
+  minHeight = 0,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
@@ -687,7 +1096,7 @@ function Diagram({
   } | null>(null)
   const [failed, setFailed] = useState(false)
   const row = useRef<RowMemo | null>(null)
-  const tooBig = nodes.length > MAX_FLOW_NODES
+  const tooBig = nodes.filter((node) => node.shape !== 'slot').length > MAX_FLOW_NODES
   const measured = width > 0
   const key = layoutKey(nodes, edges, lanes)
   const banded = wantsBands(nodes, lanes)
@@ -745,7 +1154,7 @@ function Diagram({
   } else {
     const { layout } = drawn
     const current = drawn.key === key ? { nodes, edges, lanes } : drawn
-    const height = frameHeight(layout, width, narrow)
+    const height = Math.max(minHeight, frameHeight(layout, width, narrow))
     content = (
       <Frame height={height}>
         <Canvas
@@ -759,6 +1168,13 @@ function Diagram({
           focusSelected={focusSelected}
           panOnDrag={panOnDrag}
           onOpen={onOpen}
+          onInsert={onInsert}
+          insertMenu={insertMenu}
+          cardMenu={cardMenu}
+          problems={problems}
+          highlighted={highlighted}
+          coveredRight={coveredRight}
+          onBackgroundClick={onBackgroundClick}
           layout={layout}
           height={height}
           width={width}

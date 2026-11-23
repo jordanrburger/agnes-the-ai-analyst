@@ -140,7 +140,10 @@ and shown; only `decision` drives what happens.
 
 `covered_through_position` may stop before the last event, for example when
 your service rates only complete chunks. Agnes then treats the events up to
-it as checked and hides the rest from other people. The session stays due:
+it as checked and hides the rest from other people. An answer that covers no
+more events than the checked part already stored is a failed round (backoff
+and error mark apply), unless its `versions.model` or `versions.questions`
+differs from the stored rating's. The session stays due:
 Agnes asks again when its triggers fire, and once the session has been quiet
 for `quiet_minutes` it asks on every rating run until the whole session is
 covered. Cover the last event when the session is quiet, or the tail stays
@@ -152,18 +155,24 @@ hidden.
   vault. No token saved, an empty URL or a host outside the allowlist makes
   the round an error without a call.
 - Redirects are not followed: a `3xx` answer is an error.
-- Timeout: `timeout_s` per attempt, and never longer than what is left of
-  the rating run's budget.
+- Timeout: `timeout_s` per attempt, and never longer than what is left
+  before the rating run's call deadline, nine minutes into the run. The
+  limit covers the whole attempt, reading the answer included: an answer
+  still arriving when it passes is cut off and the attempt fails.
 - Retries: on `429`, `500`, `502`, `503`, `504` and network errors, up to
   `retries` more attempts, waiting 1, 2, 4, 8, then 16 seconds between them.
   A `Retry-After` header in whole seconds replaces the wait, up to 60
   seconds. Any other non-`200` status ends the round at once as an error.
 - Private addresses and plain `http` are allowed for an allowlisted host.
-- Agnes rates sessions one at a time within a budget of 8 minutes per rating
-  run. One round, its retries and waits included, never runs past that
-  budget: when the budget runs out the round is an error for that session
+- Agnes sends up to `session_analysis.sensitivity.concurrency` (default 8)
+  requests at once, one per session, and starts new ones for 8 minutes per
+  rating run. A round, its retries and waits included, never runs past nine
+  minutes into the run: a round cut short is an error for that session
   (counted like any other failure) and nothing opens. A slow provider rates
   fewer sessions per run; the rest waits for the next run.
+- Size the service and its rate limits for that many requests at once, or
+  lower `concurrency`: a `429` is retried as above, but every retry takes
+  time from the same run.
 - The answer body may be at most 5 MB; a larger one is an error.
 
 ## When Agnes calls
@@ -174,7 +183,9 @@ oldest unrated event is older than `tail_after_minutes` (60) and the unrated
 text is at least `min_tail_chars` (500), or when it has been quiet for
 `quiet_minutes` (30) with anything unrated. A session whose checked events
 changed (a re-upload, a compaction) is due at once. Each round sends the
-whole session, not only the new part.
+whole session, not only the new part. A run sends up to `concurrency`
+sessions at once, each in its own request, and asks each session at most
+once per run.
 
 ## Errors and backoff
 

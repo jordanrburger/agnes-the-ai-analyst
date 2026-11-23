@@ -78,6 +78,7 @@ from src.sharepoint_access.admin_surface import (
     subject_visible,
 )
 from src.sharepoint_access.scope import ReadScope
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -445,7 +446,7 @@ def facts_neighbors(
         params={"node_count": len(result.get("nodes", [])), "edge_count": len(result.get("edges", []))},
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/edges")
@@ -500,7 +501,7 @@ def facts_edges(
         },
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)
@@ -511,7 +512,9 @@ def facts_aggregate(
     was left out and a page of the rows behind it. Same posture as
     :func:`facts_edges`: any authenticated caller, all of the gate in SQL
     before any arithmetic. Answers ``404`` while ``graph.exact_answers`` is
-    off, ``409`` while the SharePoint read model is ``document``, ``429`` with
+    off, ``409`` while the SharePoint read model is ``document`` unless
+    ``graph.exact_answers_document_mode`` is on and the visibility mode is
+    ``any_evidence``, ``429`` with
     no queue past ``graph.aggregate_max_concurrent``, and ``504`` with no
     partial total when the read can't finish in time."""
     if not graph_aggregate.enabled():

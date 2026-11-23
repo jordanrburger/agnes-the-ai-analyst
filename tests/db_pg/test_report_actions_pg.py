@@ -523,10 +523,14 @@ def test_the_generic_session_routes_cannot_answer_an_action_approval():
 
     from app.chat.manager import ChatManager
 
+    from app.chat.card_answers import CardAnswers
+
     stub = SimpleNamespace(
         _live={},
         _repo=SimpleNamespace(get_session=lambda chat_id: SimpleNamespace(profile="agent-action")),
+        _card_answers=CardAnswers(),
     )
-    stub._is_action_chat = MethodType(ChatManager._is_action_chat, stub)
+    for name in ("_is_action_chat", "_runs_here", "_route_approval_decision", "_answered_delivery"):
+        setattr(stub, name, MethodType(getattr(ChatManager, name), stub))
     delivery = asyncio.run(ChatManager.deliver_approval_decision(stub, "chat-1", "appr-1", "allow"))
     assert delivery.outcome.value == "failed" and delivery.reason == "action_mode_approval_via_run"

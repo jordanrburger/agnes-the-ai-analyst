@@ -75,8 +75,8 @@ export function dataPut(
     return {
       body: null,
       problem: opts.hasAccounts
-        ? 'Choose the technical account the numbers are fetched with.'
-        : 'No technical account is available yet. Ask an admin to allow one for artifacts.',
+        ? 'Choose the shared account the numbers are fetched with.'
+        : 'No shared account is available yet. Ask an admin to allow one for artifacts.',
     }
   const body: Record<string, unknown> = {
     data_mode: draft.data_mode,

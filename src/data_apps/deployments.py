@@ -18,7 +18,7 @@ LIST_MAX_LIMIT = 200
 
 STATES = ("deploying", "succeeded", "failed", "superseded")
 APPROVAL_STATES = ("draft", "final")
-TRIGGERS = ("manual", "rollback", "wake-redeploy")
+TRIGGERS = ("manual", "rollback", "wake-redeploy", "publish")
 MODES = ("prod", "dev")
 
 

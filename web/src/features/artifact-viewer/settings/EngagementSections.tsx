@@ -179,13 +179,13 @@ export function AnalyticsRows({
       {publicUrl ? (
         <div>
           <Button variant="secondary" size="small" onClick={() => setUtmOpen(true)}>
-            Create UTM link
+            Create tracked link
           </Button>
           <UtmLinkDialog open={utmOpen} publicUrl={publicUrl} onClose={() => setUtmOpen(false)} />
         </div>
       ) : (
         <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm tw:text-muted-foreground">
-          UTM links need a public link.
+          Tracked links need a public link.
           {onShare && (
             <Button variant="invisible" size="small" onClick={onShare}>
               Open Share
@@ -527,7 +527,7 @@ export function LinkRows({
         <SettingRow
           label="New link"
           description="The old link stops working. People with access still open it from Agnes."
-          control={actionButton('Rotate link…', actions.rotate)}
+          control={actionButton('Reset link…', actions.rotate)}
         />
         {(hasPassword || isPublic) && (
           <SettingRow

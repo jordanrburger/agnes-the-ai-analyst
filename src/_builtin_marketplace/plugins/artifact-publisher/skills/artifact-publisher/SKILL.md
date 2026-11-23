@@ -95,6 +95,7 @@ Composed artifacts take more operations: **Versions**, `references/composed.md`.
 |---|---|
 | this file | always first: surfaces, publishing, access, versions, safety |
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
+| `references/bilingual.md` | the person asks for the document in two languages (or more), or you edit one that already has two |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
@@ -346,7 +347,8 @@ drafts one with the instance's model (show it to the user before applying).
 ### Cover image
 
 The cover is the picture on the artifact's card in the artifacts list, in
-Library tiles and in link previews (always shown at 1200x630). Only a public
+Library tiles and in link previews (shown at 1200x630; a screenshot Agnes
+takes when there is none is 1200x900). Only a public
 link without a password shows a link preview; a link that needs sign-in or a
 password shows none. Agnes never picks a cover from the pictures in the
 document, so supply it yourself:

@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from scripts.dev.test_health_report import build_report, compare_coverage, mutation_section, summarize_runs
+from scripts.dev.test_health_report import (
+    build_report,
+    compare_coverage,
+    mutation_section,
+    seconds_section,
+    summarize_runs,
+)
 
 
 def _git(repo: Path, *args: str, when: str = "2026-01-01T00:00:00Z") -> str:
@@ -185,3 +191,31 @@ def test_mutation_overview_skips_without_the_probe(tmp_path: Path) -> None:
         None,
         ["mutation overview skipped: scripts/dev/mutation_probe.py is not on this branch"],
     )
+
+
+def test_seconds_by_kind_and_expensive_set_scaled_to_baseline_hardware() -> None:
+    baseline = {"tests/test_x.py::test_a": 10.0, "tests/test_y.py::test_b": 1.0, "tests/test_y.py::test_c": 2.0}
+    durations = {
+        "tests/test_x.py::test_a[one]": 12.0,
+        "tests/test_x.py::test_a[two]": 12.0,
+        "tests/test_y.py::test_b": 2.0,
+        "tests/test_y.py::test_c": 4.0,
+    }
+    kinds = {"subprocess_call": {"tests/test_x.py": ("tests/test_x.py::test_a", "tests/test_x.py::test_gone")}}
+    expensive = {"baseline_rev": "abc", "files": ["tests/test_x.py", "tests/test_renamed.py"]}
+
+    section = seconds_section(durations, kinds, expensive, baseline)
+
+    assert section["by_kind"] == {"subprocess_call": {"tests": 2, "measured": 1, "seconds": 24.0}}
+    assert section["expensive_set"] == {
+        "files": 2,
+        "unmeasured_files": ["tests/test_renamed.py"],
+        "seconds": 24.0,
+        "baseline_rev": "abc",
+        "baseline_seconds": 10.0,
+        "hardware_scale": 2.0,
+        "compared_tests": 2,
+        "remeasured_tests": 2,
+        "scaled_seconds": 12.0,
+        "delta_seconds": 2.0,
+    }

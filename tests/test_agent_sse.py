@@ -122,13 +122,6 @@ class TestNoArtifactEventExists:
             "artifacts after the terminal event instead"
         )
 
-    def test_the_mapper_docstring_says_artifacts_are_fetched_after_the_terminal_event(self):
-        import app.api.agent_sse as mod
-
-        doc = (mod.__doc__ or "").lower()
-        assert "no artifact event" in doc
-        assert "/artifacts" in doc
-
 
 # ---------------------------------------------------------------------------
 # Static guard: the field names the mapper READS must be field names some

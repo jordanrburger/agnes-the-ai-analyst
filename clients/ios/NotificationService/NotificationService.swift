@@ -1,0 +1,33 @@
+import Foundation
+import UserNotifications
+
+final class NotificationService: UNNotificationServiceExtension {
+  private let lock = NSLock()
+  private var deliver: ((UNNotificationContent) -> Void)?
+  private var original: UNNotificationContent?
+
+  override func didReceive(
+    _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
+  ) {
+    lock.lock()
+    deliver = contentHandler
+    original = request.content
+    lock.unlock()
+    finish(BadgeDelivery.content(request.content, store: SQLiteBadgeStore.appGroup()))
+  }
+
+  override func serviceExtensionTimeWillExpire() {
+    lock.lock()
+    let content = original
+    lock.unlock()
+    if let content { finish(content) }
+  }
+
+  private func finish(_ content: UNNotificationContent) {
+    lock.lock()
+    let handler = deliver
+    deliver = nil
+    lock.unlock()
+    handler?(content)
+  }
+}

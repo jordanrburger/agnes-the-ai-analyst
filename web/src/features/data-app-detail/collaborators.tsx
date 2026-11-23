@@ -98,7 +98,7 @@ export function CollaboratorsEditor({ api, slug }: { api: ApiClient; slug: strin
           >
             <span className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
               <Users aria-hidden size={14} />
-              <span style={{ overflowWrap: 'anywhere' }}>{collaboratorLabel(c)}</span>
+              <span className="tw:wrap-anywhere">{collaboratorLabel(c)}</span>
               <Badge variant="pill" color="gray-inverse">
                 {c.type === 'user' ? 'Person' : 'Group'}
               </Badge>

@@ -1,7 +1,9 @@
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { Button } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import {
   AppLink,
+  GroupHeading,
+  InfoTip,
   ListRow,
   ResourceChip,
   StateView,
@@ -13,6 +15,10 @@ import {
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { ProseBlock } from '../../patterns/ProseView'
 import { pluralize } from '../../patterns/pluralize'
+import { awayLine } from './away'
+import { GroupChips } from './GroupChips'
+import { PersonTeam } from './PersonTeam'
+import { chartFromHref } from './peopleView'
 import { PersonFace } from './PeopleTable'
 import { QuickFilterRows } from './QuickFilter'
 import { capabilitiesSection, type MyCapabilitiesQuery } from './CapabilitiesSection'
@@ -22,14 +28,11 @@ import {
   askHref,
   firstName,
   needsWord,
-  personHref,
   personName,
   personStatusLabel,
   type AlsoOwnsItem,
   type DirectoryPerson,
-  type DirectoryPersonCard,
   type PersonAgent,
-  alsoOwnsEmpty,
 } from './model'
 
 export interface PersonActions {
@@ -37,6 +40,7 @@ export interface PersonActions {
   onReportCorrection: () => void
   myCapabilities?: MyCapabilitiesQuery
   onCapabilityDialog?: (mode: CapabilityDialogMode) => void
+  admin?: boolean
 }
 
 export function leadsCount(person: DirectoryPerson): number {
@@ -47,6 +51,8 @@ export function personMeta(person: DirectoryPerson): string {
   const parts: string[] = []
   const status = personStatusLabel(person)
   if (status) parts.push(status)
+  const away = awayLine(person.away)
+  if (away) parts.push(away)
   if (person.manager) parts.push(`Reports to ${personName(person.manager)}`)
   if (person.reports.length > 0) parts.push(pluralize(person.reports.length, 'direct report'))
   const leads = leadsCount(person)
@@ -58,7 +64,7 @@ export function personMeta(person: DirectoryPerson): string {
 
 export function askTarget(person: DirectoryPerson): { id: string; name: string } | null {
   if (person.ask_agent) return person.ask_agent
-  const ready = person.agents.find((agent) => agent.status === 'ready')
+  const ready = person.agents.find((agent) => agent.status === 'ready' && agent.mine)
   return ready ? { id: ready.id, name: ready.name } : null
 }
 
@@ -96,11 +102,19 @@ export function personHeader(person: DirectoryPerson, actions: PersonActions): D
       ...(person.is_self
         ? [{ label: 'Edit job description', onSelect: actions.onEditJobDescription }]
         : []),
+      ...(actions.admin
+        ? [
+            {
+              label: 'Aliases and account',
+              href: `/admin/directory?tab=review&person=${encodeURIComponent(person.email)}`,
+            },
+          ]
+        : []),
       ...(person.reports.length > 0
         ? [
             {
               label: 'Show their reporting line',
-              href: `/people?from=${encodeURIComponent(person.email)}`,
+              href: chartFromHref(person.email),
             },
           ]
         : []),
@@ -114,51 +128,20 @@ const OWNS_KIND: Record<AlsoOwnsItem['kind'], { kind: ResourceKind; glyph?: Kind
   curated_domain: { kind: 'memory' },
 }
 
-interface TeamMember {
-  card: DirectoryPersonCard
-  role?: string
-}
-
-const PEOPLE = { one: 'person', other: 'people' }
 const AGENTS = { one: 'agent', other: 'agents' }
-
-function teamRow({ card, role }: TeamMember) {
-  const sub = [role, card.title].filter(Boolean).join(' · ')
-  return (
-    <ListRow
-      key={card.email}
-      href={personHref(card.email)}
-      mark={<PersonFace person={card} size={32} />}
-      size="large"
-      title={personName(card)}
-      sub={sub || undefined}
-    />
-  )
-}
-
-function Team({ person }: { person: DirectoryPerson }) {
-  const members: TeamMember[] = [
-    ...(person.manager ? [{ card: person.manager, role: 'Reports to' }] : []),
-    ...person.reports.map((card) => ({ card })),
-  ]
-  return (
-    <QuickFilterRows
-      rows={members}
-      noun={PEOPLE}
-      searchText={({ card, role }) => [personName(card), card.email, card.title ?? '', role ?? '']}
-      nothingFound="Nobody in this team matches your search."
-    >
-      {(visible) => visible.map(teamRow)}
-    </QuickFilterRows>
-  )
-}
 
 function agentSub(agent: PersonAgent, names: ReadonlyMap<string, string>): string {
   const under = agent.under ? names.get(agent.under) : undefined
   return [agent.role, agent.trust, under ? `under ${under}` : null].filter(Boolean).join(' · ')
 }
 
-export function AgentRows({ person }: { person: DirectoryPerson }) {
+export function AgentRows({
+  person,
+  onPick,
+}: {
+  person: DirectoryPerson
+  onPick?: (id: string) => void
+}) {
   const names = new Map(person.agents.map((agent) => [agent.id, agent.name]))
   const owner = { email: person.email, user_id: person.user_id, name: person.name }
   return (
@@ -177,7 +160,9 @@ export function AgentRows({ person }: { person: DirectoryPerson }) {
                 <ListRow
                   key={agent.id}
                   size="large"
-                  href={agentHref(agent.id)}
+                  {...(onPick
+                    ? { onClick: () => onPick(agent.id) }
+                    : { href: agentHref(agent.id) })}
                   mark={
                     <AgentAvatar seed={agent.id} size={32} outline={agent.status === 'draft'} />
                   }
@@ -207,67 +192,92 @@ export function AgentRows({ person }: { person: DirectoryPerson }) {
   )
 }
 
+function cadenceWord(cadence: string | null | undefined): string | undefined {
+  const text = cadence?.trim()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : undefined
+}
+
 function Responsibilities({ person }: { person: DirectoryPerson }) {
   return (
     <>
-      {person.responsibilities.map((item) => (
-        <ListRow
-          key={item.text}
-          interactive={false}
-          title={item.text}
-          sub={[item.note, item.cadence].filter(Boolean).join(' · ') || undefined}
-        />
-      ))}
+      {person.responsibilities.map((item) => {
+        const cadence = cadenceWord(item.cadence)
+        return (
+          <ListRow
+            key={item.text}
+            interactive={false}
+            title={item.text}
+            sub={item.note ?? undefined}
+            meta={cadence ? <Badge color="gray-inverse">{cadence}</Badge> : undefined}
+          />
+        )
+      })}
     </>
   )
+}
+
+function jobHelp(person: DirectoryPerson, first: string): string {
+  return person.is_self
+    ? 'What you do and what colleagues can come to you for, written by you. These lines are your Responsibilities; agents and chat use them to find who handles a topic.'
+    : `What ${first} does and what colleagues can come to them for, written by ${first}. These lines are their Responsibilities; agents and chat use them to find who handles a topic.`
 }
 
 export function personSections(person: DirectoryPerson, actions: PersonActions): DetailSection[] {
   const sections: DetailSection[] = []
   const description = person.job_description?.trim()
-  if (description)
-    sections.push({
-      id: 'job-description',
-      title: '',
-      frame: false,
-      body: <ProseBlock source={description} />,
-    })
   const first = firstName(person)
-  if (person.responsibilities.length > 0)
+  const edit = person.is_self ? (
+    <Button variant="inline" onClick={actions.onEditJobDescription}>
+      Edit job description
+    </Button>
+  ) : undefined
+  const lines = person.responsibilities.length > 0
+  const wrote = Boolean(description) || lines
+  sections.push({
+    id: 'job-description',
+    title: wrote ? `Job description · written by ${first}` : 'Job description',
+    badges: <InfoTip label="About the Job description">{jobHelp(person, first)}</InfoTip>,
+    actions: wrote ? edit : undefined,
+    frame: false,
+    body: wrote ? (
+      <>
+        {description && <ProseBlock source={description} />}
+        {lines && (
+          <>
+            <GroupHeading
+              level="h3"
+              label={person.is_self ? 'Colleagues can ask you about' : `Ask ${first} about`}
+            />
+            <Responsibilities person={person} />
+          </>
+        )}
+      </>
+    ) : person.is_self ? (
+      <StateView
+        state="empty"
+        message="You have not written your Job Description yet: what you do and what colleagues can come to you for."
+        action={edit}
+      />
+    ) : (
+      <StateView
+        state="empty"
+        message={`${first} has not written a Job Description yet, so there is nothing to ask them about here.`}
+      />
+    ),
+  })
+  if (person.reports.length > 0)
     sections.push({
-      id: 'answers-for',
-      title: `Responsibilities · written by ${first}`,
-      actions: person.is_self ? (
-        <Button variant="inline" onClick={actions.onEditJobDescription}>
-          Edit job description
-        </Button>
-      ) : undefined,
+      id: 'team',
+      title: 'Direct reports',
       frame: false,
-      body: <Responsibilities person={person} />,
+      body: <PersonTeam person={person} showManager={false} />,
     })
-  else if (person.is_self)
+  if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
     sections.push({
-      id: 'answers-for',
-      title: 'Responsibilities',
+      id: 'agents',
+      title: `Agents · ${first} answers for them`,
       frame: false,
-      body: (
-        <StateView
-          state="empty"
-          message="No responsibilities yet"
-          action={
-            <Button variant="inline" onClick={actions.onEditJobDescription}>
-              Edit job description
-            </Button>
-          }
-        />
-      ),
-    })
-  else
-    sections.push({
-      id: 'answers-for',
-      title: 'Responsibilities',
-      frame: false,
-      body: <StateView state="empty" message="No Job Description yet." />,
+      body: <AgentRows person={person} />,
     })
   const capabilities = capabilitiesSection({
     person,
@@ -275,14 +285,19 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
     onDialog: actions.onCapabilityDialog,
   })
   if (capabilities) sections.push(capabilities)
-  sections.push({
-    id: 'also-owns',
-    title: 'Also owns in Agnes',
-    frame: false,
-    body:
-      person.also_owns.length === 0 ? (
-        <StateView state="empty" message={alsoOwnsEmpty(person, first)} />
-      ) : (
+  if ((person.groups ?? []).length > 0)
+    sections.push({
+      id: 'groups',
+      title: 'Groups',
+      frame: false,
+      body: <GroupChips groups={person.groups ?? []} size="md" />,
+    })
+  if (person.also_owns.length > 0)
+    sections.push({
+      id: 'also-owns',
+      title: 'Also owns in Agnes',
+      frame: false,
+      body: (
         <>
           {person.also_owns.map((item) => (
             <ResourceChip
@@ -296,20 +311,6 @@ export function personSections(person: DirectoryPerson, actions: PersonActions):
           ))}
         </>
       ),
-  })
-  if (person.manager || person.reports.length > 0)
-    sections.push({
-      id: 'team',
-      title: 'Team',
-      frame: false,
-      body: <Team person={person} />,
-    })
-  if (person.agents.length > 0 || (person.private_agent_count ?? 0) > 0)
-    sections.push({
-      id: 'agents',
-      title: `Agents · ${first} answers for them`,
-      frame: false,
-      body: <AgentRows person={person} />,
     })
   return sections
 }

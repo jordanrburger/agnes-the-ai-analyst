@@ -410,6 +410,8 @@ class SlackSinkBridge:
             lines = [":lock: *This command needs your approval*"]
             if command:
                 lines.append("```{}```".format(command[:400].replace("`", "'")))
+                if data.get("command_cut") or len(command) > 400:
+                    lines.append(_COMMAND_CUT_NOTE)
         if reason:
             lines.append(reason)
         # Only promise a web hand-off when there IS one. Without a configured
@@ -702,6 +704,7 @@ class EphemeralCommandSink:
 
 
 _SLACK_FACTS_MAX = 8
+_COMMAND_CUT_NOTE = "_Only the beginning of this command is shown here._"
 _LIVE_FIRST_POST_SECONDS = 1.0
 _LIVE_UPDATE_SECONDS = 2.0
 _WRITING_NOTE = "_Writing…_"

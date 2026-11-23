@@ -25,6 +25,7 @@ from app.auth.super_admin import guard_protected_account
 from app.cursor import MAX_OFFSET
 
 from src.audit_helpers import log_safe
+from src.plain_text import is_plain_text, to_plain_text
 from src.repositories import (
     access_token_repo,
     client_sessions_repo,
@@ -37,6 +38,7 @@ MAX_PAT_TTL_DAYS = 365
 DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
+TOKEN_NAME_MAX_LENGTH = 200
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -65,6 +67,10 @@ class CreateTokenRequest(BaseModel):
             "scope answers `422 token_scopes_service_accounts_only`."
         ),
     )
+
+
+def server_token_name(text: str) -> str:
+    return " ".join(to_plain_text(text).split())[:TOKEN_NAME_MAX_LENGTH].strip()
 
 
 MAX_ACTIVE_TELEMETRY_TOKENS = 20
@@ -182,7 +188,14 @@ def mint_pat(
     without a second token pipeline. Callers are responsible for their own
     authorization gate and audit call; this function only mints.
     """
-    if not payload.name.strip():
+    if len(payload.name.strip()) > TOKEN_NAME_MAX_LENGTH:
+        raise HTTPException(status_code=422, detail=f"name must be at most {TOKEN_NAME_MAX_LENGTH} characters")
+    if not is_plain_text(payload.name):
+        raise HTTPException(
+            status_code=422,
+            detail="name must be plain text: no line breaks, tabs, control or invisible formatting characters",
+        )
+    if not payload.name.replace("\u200d", "").strip():
         raise HTTPException(status_code=400, detail="name is required")
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
@@ -296,7 +309,7 @@ async def create_token(
         user["id"],
         "token.create",
         result.id,
-        {"name": payload.name, "scope": payload.scope, "surface": payload.surface},
+        {"name": result.name, "scope": payload.scope, "surface": payload.surface},
     )
     return result
 

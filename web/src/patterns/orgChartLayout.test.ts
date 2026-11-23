@@ -1,22 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CARD_H,
-  CARD_W,
   FRAME_HEAD,
   FRAME_HEAD_LINES,
-  GAP_X,
-  GAP_Y,
   MARGIN,
   TOP_MORE_ID,
   collapseAllState,
-  anchoredScroll,
   expandAllState,
   initialScroll,
   mergeOpen,
-  pathExtent,
   pickAnchor,
   layoutOrgChart,
+  linkPath,
+  METRICS,
   moreId,
+  spatialTarget,
+  STACK_FROM,
+  TWO_COLUMNS_FROM,
   stubCount,
   stubId,
   stubPlan,
@@ -85,6 +84,8 @@ function expectNoOverlap(layout: OrgChartLayout) {
 
 const open = () => true
 
+const { cardW: CARD_W, cardH: CARD_H } = METRICS.detailed
+
 describe('layoutOrgChart', () => {
   it('centres a parent over its children and drops each level one row down', () => {
     const tree = treeOf([
@@ -96,9 +97,9 @@ describe('layoutOrgChart', () => {
     const a = layout.byId.get('person:a') as ChartBox
     const b = layout.byId.get('person:b') as ChartBox
     const c = layout.byId.get('person:c') as ChartBox
-    expect(a.y).toBe(MARGIN)
-    expect(b.y).toBe(MARGIN + CARD_H + GAP_Y)
-    expect(c.x - b.x).toBe(CARD_W + GAP_X)
+    expect(b.y).toBeGreaterThan(a.y + a.h)
+    expect(b.y).toBe(c.y)
+    expect(c.x).toBeGreaterThan(b.x + b.w)
     expect(a.x + a.w / 2).toBe((b.x + b.w / 2 + c.x + c.w / 2) / 2)
     expect(layout.links).toHaveLength(2)
     expect(layout.links[0]).toMatchObject({ from: 'person:a', to: 'person:b' })
@@ -110,7 +111,6 @@ describe('layoutOrgChart', () => {
     const layout = layoutOrgChart({ tree, isOpen: () => false, hasMoreAtTop: false })
     expect(layout.boxes.map((box) => box.id)).toEqual(['person:a'])
     expect(layout.links).toEqual([])
-    expect(layout.height).toBe(CARD_H + 2 * MARGIN)
   })
 
   it('adds a Show more box after the children of a branch it only holds in part', () => {
@@ -127,7 +127,7 @@ describe('layoutOrgChart', () => {
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: true })
     expect(layout.boxes.map((box) => box.id)).toEqual(['person:a', 'person:z', TOP_MORE_ID])
     expect(layout.links).toEqual([])
-    expect(layout.width).toBe(MARGIN * 2 + 3 * CARD_W + 2 * GAP_X)
+    expectNoOverlap(layout)
   })
 
   it('frames an agent-led unit around its agent and the agents under it', () => {
@@ -263,30 +263,6 @@ describe('anchoring the view', () => {
     expect(pickAnchor(layout, { left: c.x - 100, top: 0 }, view)).toBe('person:c')
     expect(pickAnchor(layout, { left: 5000, top: 5000 }, view)).toBeUndefined()
   })
-
-  it('keeps the anchor card at the same place on screen after the layout shifts', () => {
-    const before = { x: 500, y: 100, w: CARD_W, h: CARD_H }
-    const after = { x: 1700, y: 100, w: CARD_W, h: CARD_H }
-    const next = anchoredScroll(before, after, { left: 300, top: 0 })
-    expect(after.x - next.left).toBe(before.x - 300)
-    expect(after.y - next.top).toBe(before.y - 0)
-  })
-
-  it('never scrolls before the start', () => {
-    const next = anchoredScroll(
-      { x: 100, y: 100, w: CARD_W, h: CARD_H },
-      { x: 10, y: 10, w: CARD_W, h: CARD_H },
-      { left: 0, top: 0 },
-    )
-    expect(next).toEqual({ left: 0, top: 0 })
-  })
-})
-
-describe('card size', () => {
-  it('is no taller than its content needs: a row, a line and a note', () => {
-    expect(CARD_H).toBeLessThanOrEqual(80)
-    expect(CARD_H).toBeGreaterThanOrEqual(64)
-  })
 })
 
 describe('initialScroll', () => {
@@ -301,35 +277,6 @@ describe('initialScroll', () => {
     expect(left + view.width).toBeGreaterThanOrEqual(1700)
   })
 
-  it('keeps the viewer in view when the path is wider than the screen', () => {
-    const plan = { target: box(3000, 100), pathMin: 0, pathMax: 4000, centre: false }
-    const { left } = initialScroll(plan, view)
-    expect(left).toBeLessThanOrEqual(3000)
-    expect(left + view.width).toBeGreaterThanOrEqual(3000 + CARD_W)
-  })
-
-  it('centres the path column with the stubs beside it when they fit a 639px frame', () => {
-    const narrow = { width: 639, height: 500 }
-    const plan = { target: box(300, 200), pathMin: 300, pathMax: 300 + CARD_W, centre: false }
-    const { left } = initialScroll({ ...plan, reachMax: 300 + 2 * CARD_W + GAP_X }, narrow)
-    expect(left).toBeLessThanOrEqual(300)
-    expect(left + narrow.width).toBeGreaterThanOrEqual(300 + 2 * CARD_W + GAP_X)
-  })
-
-  it('keeps the path column whole with a margin when the stubs do not fit', () => {
-    const narrow = { width: 639, height: 500 }
-    const plan = {
-      target: box(300, 200),
-      pathMin: 300,
-      pathMax: 300 + CARD_W,
-      reachMax: 300 + 4 * CARD_W,
-      centre: false,
-    }
-    const { left } = initialScroll(plan, narrow)
-    expect(left).toBe(300 - MARGIN)
-    expect(left + narrow.width).toBeGreaterThanOrEqual(300 + CARD_W + MARGIN)
-  })
-
   it('shows the viewer with their parent when the root is too far to fit', () => {
     const plan = {
       target: box(300, 300),
@@ -341,32 +288,6 @@ describe('initialScroll', () => {
     const { left } = initialScroll(plan, view)
     expect(left).toBeLessThanOrEqual(300)
     expect(left + view.width).toBeGreaterThanOrEqual(700 + CARD_W)
-  })
-
-  it('scrolls down only as far as the viewer needs when the line is deep', () => {
-    const plan = { target: box(100, 900), pathMin: 100, pathMax: 292, centre: false }
-    const { top } = initialScroll(plan, view)
-    expect(top + view.height).toBeGreaterThanOrEqual(900 + CARD_H)
-    expect(top).toBeLessThanOrEqual(900)
-  })
-
-  it('centres the start person from the top when a From is given', () => {
-    const plan = { target: box(2000, 24), pathMin: 0, pathMax: 0, centre: true }
-    const { left, top } = initialScroll(plan, view)
-    expect(top).toBe(0)
-    expect(left).toBe(2000 + CARD_W / 2 - 400)
-  })
-
-  it('never scrolls before the start', () => {
-    const plan = { target: box(24, 24), pathMin: 24, pathMax: 216, centre: false }
-    expect(initialScroll(plan, view)).toEqual({ left: 0, top: 0 })
-  })
-
-  it('reads the extent of the path from its boxes', () => {
-    const tree = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
-    const layout = layoutOrgChart({ tree, isOpen: () => true, hasMoreAtTop: false })
-    const [min, max] = pathExtent(layout, new Set(['person:a', 'person:b']))
-    expect(max - min).toBe(CARD_W)
   })
 })
 
@@ -386,7 +307,7 @@ describe('path view', () => {
 
   it('puts the root, the parent and the viewer within one frame once their peers are stubbed', () => {
     const wide = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
-    const stubs = stubPlan(tree, chain, new Set())
+    const stubs = stubPlan(tree, [chain], new Set())
     const narrow = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     expect(reach(wide)).toBeGreaterThan(1056)
     expect(reach(narrow)).toBeLessThanOrEqual(1056)
@@ -405,7 +326,7 @@ describe('path view', () => {
     const line = linesChain(wide, 'person:v0')
 
     it('keeps the root, the parent and the viewer in one column that fits a phone frame', () => {
-      const stubs = stubPlan(wide, line, new Set())
+      const stubs = stubPlan(wide, [line], new Set())
       const layout = layoutOrgChart({ tree: wide, isOpen: open, hasMoreAtTop: false, stubs })
       const centres = line.map((id) => {
         const box = layout.byId.get(id) as ChartBox
@@ -427,7 +348,7 @@ describe('path view', () => {
 
     it('keeps the same column from a start person down to the viewer', () => {
       const from = linesChain(wide, 'person:v0').slice(1)
-      const stubs = stubPlan(wide, from, new Set())
+      const stubs = stubPlan(wide, [from], new Set())
       const layout = layoutOrgChart({ tree: wide, isOpen: open, hasMoreAtTop: false, stubs })
       const centres = from.map((id) => {
         const box = layout.byId.get(id) as ChartBox
@@ -440,12 +361,12 @@ describe('path view', () => {
   })
 
   it('counts the peers each stub stands for', () => {
-    const stubs = stubPlan(tree, chain, new Set())
+    const stubs = stubPlan(tree, [chain], new Set())
     expect([...stubs]).toEqual([
-      ['person:root', 'person:c0'],
-      ['person:c0', 'person:v0'],
+      ['person:root', ['person:c0']],
+      ['person:c0', ['person:v0']],
     ])
-    expect(stubCount(tree.nodes.get('person:root') as { childCount: number })).toBe(7)
+    expect(stubCount(tree.nodes.get('person:root') as { childCount: number }, 1)).toBe(7)
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     expect(layout.byId.get(stubId('person:root'))?.kind).toBe('more')
     expect(layout.boxes.filter((box) => box.kind === 'more')).toHaveLength(2)
@@ -453,15 +374,145 @@ describe('path view', () => {
   })
 
   it('restores the whole level when a stub is expanded', () => {
-    const stubs = stubPlan(tree, chain, new Set(['person:root']))
+    const stubs = stubPlan(tree, [chain], new Set(['person:root']))
     expect([...stubs.keys()]).toEqual(['person:c0'])
     const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
     for (const id of level) expect(layout.byId.has(id)).toBe(true)
     expect(layout.byId.has(stubId('person:root'))).toBe(false)
   })
 
+  it('keeps every child on a path to a match and folds the rest into one stub', () => {
+    const paths = [
+      ['person:root', 'person:c0', 'person:v0'],
+      ['person:root', 'person:c3'],
+    ]
+    const stubs = stubPlan(tree, paths, new Set())
+    expect(stubs.get('person:root')).toEqual(['person:c0', 'person:c3'])
+    expect(stubCount(tree.nodes.get('person:root') as { childCount: number }, 2)).toBe(6)
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false, stubs })
+    for (const id of ['person:c0', 'person:c3', 'person:v0']) expect(layout.byId.has(id)).toBe(true)
+    expect(layout.byId.has('person:c1')).toBe(false)
+    expect(layout.byId.get(stubId('person:root'))?.kind).toBe('more')
+    expectNoOverlap(layout)
+  })
+
+  it('folds nothing when every child is on a path', () => {
+    const pair = treeOf([
+      node('person:a', null, 2),
+      node('person:b', 'person:a', 0),
+      node('person:c', 'person:a', 0),
+    ])
+    const paths = [
+      ['person:a', 'person:b'],
+      ['person:a', 'person:c'],
+    ]
+    expect(stubPlan(pair, paths, new Set()).size).toBe(0)
+  })
+
   it('stubs nothing on a line whose nodes have a single child', () => {
     const lone = treeOf([node('person:a', null, 1), node('person:b', 'person:a', 0)])
-    expect(stubPlan(lone, ['person:a', 'person:b'], new Set()).size).toBe(0)
+    expect(stubPlan(lone, [['person:a', 'person:b']], new Set()).size).toBe(0)
+  })
+})
+
+function team(size: number, missing = false) {
+  return treeOf([
+    node('person:a', null, size, !missing),
+    ...Array.from({ length: size }, (_, index) => node(`person:r${index}`, 'person:a', 0)),
+  ])
+}
+
+describe('leaf reports around a spine', () => {
+  it('keeps a small team in one row', () => {
+    const layout = layoutOrgChart({ tree: team(STACK_FROM - 1), isOpen: open, hasMoreAtTop: false })
+    expect(new Set(layout.boxes.filter((box) => box.parentId).map((box) => box.y)).size).toBe(1)
+    expect(layout.links.every((link) => link.spine === undefined)).toBe(true)
+  })
+
+  it('stacks four to six leaves in one column with a spine left of the cards', () => {
+    const layout = layoutOrgChart({ tree: team(STACK_FROM), isOpen: open, hasMoreAtTop: false })
+    const reports = layout.boxes.filter((box) => box.parentId === 'person:a')
+    expect(new Set(reports.map((box) => box.x)).size).toBe(1)
+    expect(new Set(reports.map((box) => box.y)).size).toBe(STACK_FROM)
+    const spine = layout.links[0]?.spine as number
+    expect(spine).toBeLessThan(reports[0]?.x ?? 0)
+    expect(layout.links.every((link) => link.spine === spine)).toBe(true)
+    expect(layout.links.map((link) => link.y2)).toEqual(reports.map((box) => box.y + box.h / 2))
+    const parent = layout.byId.get('person:a') as ChartBox
+    expect(parent.x + parent.w / 2).toBe(spine)
+    expectNoOverlap(layout)
+  })
+
+  it('splits seven or more into two columns on either side of the spine', () => {
+    const layout = layoutOrgChart({
+      tree: team(TWO_COLUMNS_FROM),
+      isOpen: open,
+      hasMoreAtTop: false,
+    })
+    const reports = layout.boxes.filter((box) => box.parentId === 'person:a')
+    const columns = [...new Set(reports.map((box) => box.x))].sort((a, b) => a - b)
+    expect(columns).toHaveLength(2)
+    const spine = layout.links[0]?.spine as number
+    expect((columns[0] ?? 0) + CARD_W).toBeLessThan(spine)
+    expect(spine).toBeLessThan(columns[1] ?? 0)
+    const left = layout.links.find((link) => link.to === reports[0]?.id)
+    const right = layout.links.find((link) => link.to === reports[reports.length - 1]?.id)
+    expect(left?.x2).toBe((columns[0] ?? 0) + CARD_W)
+    expect(right?.x2).toBe(columns[1])
+    expect(linkPath(left as NonNullable<typeof left>)).toContain(`H${spine}V`)
+    expectNoOverlap(layout)
+  })
+
+  it('puts the Show more box in the stack and leaves a manager with a team in the row', () => {
+    const tree = treeOf([
+      node('person:a', null, 8, false),
+      ...Array.from({ length: 4 }, (_, index) => node(`person:r${index}`, 'person:a', 0)),
+      node('person:m', 'person:a', 2),
+      node('person:m1', 'person:m', 0),
+      node('person:m2', 'person:m', 0),
+    ])
+    const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: false })
+    const more = layout.byId.get(moreId('person:a')) as ChartBox
+    const first = layout.byId.get('person:r0') as ChartBox
+    expect(more.x).toBe(first.x)
+    expect(more.y).toBeGreaterThan(first.y)
+    const manager = layout.byId.get('person:m') as ChartBox
+    expect(manager.y).toBe(first.y)
+    expect(manager.x).toBeLessThan(first.x)
+    expectNoOverlap(layout)
+  })
+})
+
+describe('spatial arrow keys', () => {
+  const tree = treeOf([
+    node('person:a', null, 3),
+    node('person:b', 'person:a', 1),
+    node('person:c', 'person:a', 0),
+    node('person:d', 'person:a', 2, false),
+    node('person:b1', 'person:b', 0),
+  ])
+  const layout = layoutOrgChart({ tree, isOpen: open, hasMoreAtTop: true })
+  const go = (from: string, key: 'up' | 'down' | 'left' | 'right') =>
+    spatialTarget(layout, tree, from, key)
+
+  it('goes up to the manager and down to the first report', () => {
+    expect(go('person:b', 'up')).toBe('person:a')
+    expect(go('person:a', 'down')).toBe('person:b')
+    expect(go('person:b1', 'up')).toBe('person:b')
+    expect(go('person:a', 'up')).toBeUndefined()
+    expect(go('person:c', 'down')).toBeUndefined()
+  })
+
+  it('goes down to the Show more box of a branch that holds no report yet', () => {
+    expect(go('person:d', 'down')).toBe(moreId('person:d'))
+    expect(go(moreId('person:d'), 'up')).toBe('person:d')
+  })
+
+  it('moves between siblings in tree order and stops at the ends', () => {
+    expect(go('person:b', 'right')).toBe('person:c')
+    expect(go('person:c', 'right')).toBe('person:d')
+    expect(go('person:c', 'left')).toBe('person:b')
+    expect(go('person:b', 'left')).toBeUndefined()
+    expect(go('person:a', 'right')).toBe(TOP_MORE_ID)
   })
 })

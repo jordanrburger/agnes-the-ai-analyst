@@ -19,6 +19,7 @@
     var el = document.documentElement;
     try {
       var mode = el.dataset.lookMode;
+      if (mode === 'always') { return; }
       if (mode !== 'preview' && mode !== 'on') { delete el.dataset.look; return; }
       var params = new URLSearchParams(window.location.search);
       var allowed = {

@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+import typer
+
+from cli.client import api_put
+from cli.lib.user_input import read_user_text
+
+FIELDS = ("email", "start_date", "end_date", "start_half_day", "end_half_day", "status")
+
+absences_app = typer.Typer(help="Import who is away, so People shows it.")
+
+
+def _fail(resp) -> None:
+    try:
+        body = resp.json()
+        msg = body.get("detail") or body.get("error") or resp.text
+    except (ValueError, AttributeError):
+        msg = resp.text
+    if isinstance(msg, dict):
+        msg = msg.get("message") or msg.get("error") or resp.text
+    typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
+    raise typer.Exit(1)
+
+
+def _keep(row: dict) -> dict:
+    kept = {}
+    for key, value in row.items():
+        name = str(key or "").strip().lower()
+        if name not in FIELDS or value is None:
+            continue
+        if isinstance(value, str):
+            value = value.strip()
+            if not value and name != "status":
+                continue
+        kept[name] = value
+    return kept
+
+
+def read_absences(path: Path) -> list[dict]:
+    text = read_user_text(path)
+    if path.suffix.lower() == ".csv":
+        return [_keep(row) for row in csv.DictReader(io.StringIO(text.lstrip("﻿")))]
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {path} is not valid JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
+    rows = data.get("rows") if isinstance(data, dict) else data
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        typer.echo("Error: the JSON file must be a list of rows or an object with a `rows` list.", err=True)
+        raise typer.Exit(1)
+    return [_keep(row) for row in rows]
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+@absences_app.command("import")
+def import_absences(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
+    source: str = typer.Option(..., "--source", help="Where the absences come from, e.g. hr"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what the import would do; nothing is written"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Replace one source's approved absences around today from FILE.
+
+    FILE is JSON (a list of rows, or an object with `rows`) or CSV with a header. Each row needs `email`,
+    `start_date` and `end_date` (ISO dates, the first and last day away); `start_half_day` and `end_half_day`
+    (true or false) mark an absence that starts or ends at midday. Export approved absences only: a row whose
+    `status` is not `approved` is skipped. Every other column, such as a reason, a type of leave or a comment,
+    stays on this computer and is never sent. Agnes keeps the window from 30 days ago to 30 days ahead: rows
+    outside it are dropped, the source's absences in it are replaced, and absences that ended before it are
+    deleted for every source. An empty file clears the source. --dry-run shows the counts and writes nothing.
+    """
+    rows = read_absences(file)
+    resp = api_put(
+        f"/api/admin/directory/sources/{quote(source, safe='')}/absences",
+        json={"rows": rows, "dry_run": dry_run},
+        timeout=300.0,
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    verb = "Would store" if body["dry_run"] else "Stored"
+    typer.echo(
+        f"{verb} {_count(body['stored'], 'absence', 'absences')} for {body['source']} "
+        f"({body['window_start']} to {body['window_end']}); "
+        f"{body['removed']} removed, {body['expired']} expired."
+    )
+    if body["outside_window"]:
+        typer.echo(f"  {_count(body['outside_window'], 'row', 'rows')} outside the window, dropped.")
+    if body["not_approved"]:
+        typer.echo(f"  {_count(body['not_approved'], 'row', 'rows')} not approved, skipped.")
+    if body["unmatched"]:
+        typer.echo(f"  {_count(body['unmatched'], 'email', 'emails')} the directory does not know, skipped:")
+        for email in body["unmatched_emails"]:
+            typer.echo(f"    {email}")
+        hidden = body["unmatched"] - len(body["unmatched_emails"])
+        if hidden > 0:
+            typer.echo(f"    … and {hidden} more (use --json)")
+    if body["dry_run"]:
+        typer.echo(f"Import for real with: agnes admin directory absences import {file} --source {body['source']}")

@@ -290,7 +290,7 @@ def test_a_group_check_reads_as_that_group_and_never_as_the_organisation(world, 
         "switch_value",
         lambda name: (
             name == "memory_group_checks"
-            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
+            or (name != "memory_team_hint_scope" and real(name))
         ),
     )
     granted = frozenset({"md_company"})

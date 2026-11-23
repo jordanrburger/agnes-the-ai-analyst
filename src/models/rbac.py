@@ -40,6 +40,8 @@ class User(Base):
     setup_token_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reset_token: Mapped[str | None] = mapped_column(String, nullable=True)
     reset_token_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_reset_token: Mapped[str | None] = mapped_column(String, nullable=True)
+    admin_reset_token_created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("TRUE"))
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deactivated_by: Mapped[str | None] = mapped_column(String, nullable=True)

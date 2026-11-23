@@ -1092,7 +1092,7 @@ def space_index_page(
 .pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
-.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; object-position: top center; }
 .pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
 .pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
@@ -1141,6 +1141,7 @@ def reader_menu_script_tag(
     pages_url: str | None = None,
     open_comments: int | None = None,
     xlsx: bool = False,
+    share_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1268,6 +1269,8 @@ def reader_menu_script_tag(
         attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
+    if share_url:
+        attrs += f' data-share-url="{html.escape(share_url, quote=True)}"'
     if open_comments is not None:
         count = str(int(open_comments))
         attrs += f' data-open-comments="{html.escape(count, quote=True)}"'
@@ -2185,6 +2188,7 @@ def review_page(
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
     draft_reader: str = "",
+    lang: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2219,6 +2223,8 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    if lang:
+        frame_src += ("&" if "?" in frame_src else "?") + html.escape(urlencode({"lang": lang}), quote=True)
     who = html.escape(
         identity
         if identity
@@ -2395,6 +2401,7 @@ def render_respond_page(
     reader_name: str,
     audience: str,
     max_bytes: int,
+    reader: str = "",
 ) -> str:
     safe_id = html.escape(share_id, quote=True)
     if state == "ready":
@@ -2411,7 +2418,7 @@ def render_respond_page(
         actions = '<button type="button" class="btn" id="rs-cancel">Close</button>'
     max_bytes_text = str(int(max_bytes))
     body = f"""<div class="rs" id="rs-root" data-state="{html.escape(state, quote=True)}" data-share="{safe_id}"
-  data-max-bytes="{html.escape(max_bytes_text, quote=True)}">
+  data-max-bytes="{html.escape(max_bytes_text, quote=True)}"{_html_attr("data-reader", reader) if reader else ""}>
 <div class="rule">answer to {html.escape(title)}</div>
 <h1>Send your answer</h1>
 <p id="rs-lead">{lead}</p>

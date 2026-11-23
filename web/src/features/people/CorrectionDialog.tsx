@@ -1,8 +1,9 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { placeErrors } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
+import { Timestamp } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { peopleApi } from './api'
 import { personName, type CorrectionField, type DirectoryPerson } from './model'
@@ -48,6 +49,48 @@ function current(person: DirectoryPerson, field: CorrectionField): string {
   return ''
 }
 
+const FIELD_NOUN: Record<CorrectionField, string> = {
+  manager: 'Manager',
+  unit: 'Unit',
+  title: 'Title',
+  name: 'Name',
+  other: '',
+}
+
+const SOURCE_KEY: Partial<Record<CorrectionField, string>> = {
+  manager: 'manager_email',
+  unit: 'unit',
+  title: 'title',
+  name: 'name',
+}
+
+export function sourcePhrase(source: string): string {
+  if (source === 'admin') return 'an admin edit'
+  if (source === 'account') return 'the Agnes account'
+  if (source.startsWith('sync:')) return `the ${source.slice(5)} sync`
+  return `the ${source} import`
+}
+
+function readVerb(source: string): string {
+  return source.startsWith('sync:') ? 'read' : 'updated'
+}
+
+export function fieldOrigin(person: DirectoryPerson, field: CorrectionField): ReactNode {
+  const key = SOURCE_KEY[field]
+  if (!key || !person.in_directory) return null
+  const source = person.field_sources?.[key] ?? person.source
+  if (!source) return null
+  const phrase = sourcePhrase(source)
+  const noun = FIELD_NOUN[field]
+  if (source === 'admin' || source === 'account' || !person.updated_at)
+    return `${noun} comes from ${phrase}.`
+  return (
+    <>
+      {noun} comes from {phrase}, {readVerb(source)} <Timestamp value={person.updated_at} />.
+    </>
+  )
+}
+
 export function CorrectionDialog({
   person,
   open,
@@ -89,6 +132,7 @@ export function CorrectionDialog({
     note: [],
   })
   const now = current(person, field)
+  const origin = fieldOrigin(person, field)
   const trimmed = proposed.trim()
   const reason =
     trimmed === ''
@@ -115,7 +159,9 @@ export function CorrectionDialog({
     <DialogShell
       open={open}
       title="Report a correction"
-      body={`Tell the admins what is wrong on ${personName(person)}’s card. They check it and fix the directory.`}
+      body={`Tell the admins what is wrong on ${personName(person)}’s card. They check it and fix the directory.${
+        person.manager_email ? ' Their manager is told too and can confirm it.' : ''
+      }`}
       initialFocusId={proposedId}
       dirty={trimmed !== '' || note.trim() !== ''}
       error={limited ? CORRECTION_LIMIT_MESSAGE : server.rest}
@@ -148,6 +194,7 @@ export function CorrectionDialog({
           }}
         />
         {now && <FormGroup.Help>{`Now: ${now}`}</FormGroup.Help>}
+        {origin && <FormGroup.Help>{origin}</FormGroup.Help>}
       </FormGroup>
       <FormGroup state={server.at('proposed') ? 'error' : 'default'}>
         <Label htmlFor={proposedId}>What it should be</Label>
@@ -172,6 +219,11 @@ export function CorrectionDialog({
           placeholder="Optional: where you know it from"
           onValueChange={setNote}
         />
+        <FormGroup.Help>
+          {person.manager_email
+            ? 'Only the admins read the note. Their manager sees your name and what you propose.'
+            : 'Only the admins read the note.'}
+        </FormGroup.Help>
         {server.at('note') && <FormGroup.Error role="alert">{server.at('note')}</FormGroup.Error>}
       </FormGroup>
     </DialogShell>

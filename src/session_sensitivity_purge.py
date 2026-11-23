@@ -68,7 +68,7 @@ def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
             decision = never_looser(
                 row["decision"],
                 decide(rated, config.actions),
-                running=_running(row["last_event_at"], config.quiet_minutes, now),
+                running=_running(row["last_event_at"], config.quiet_minutes, now) or row["content_seen_at"] is None,
             )
             if repo.redecide(
                 row["source"],

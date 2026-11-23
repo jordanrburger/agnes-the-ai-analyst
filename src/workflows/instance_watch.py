@@ -40,6 +40,7 @@ LASTING_CODES = frozenset(
         "service_account_changed",
         "job_not_found",
         "job_params_changed",
+        "job_params_invalid",
         "app_not_runnable",
         "job_link_irreconcilable",
         "job_stop_unconfirmed",

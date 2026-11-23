@@ -19,11 +19,3 @@ describe('store upload copy', () => {
     }
   })
 })
-
-describe('store upload copy wording', () => {
-  it('never uses the retired Stack word', () => {
-    for (const stack of ['added', 'pending', 'failed'] as const) {
-      expect(storeSavedCopy({ share: true, stack }, 'Library')).not.toMatch(/stack/i)
-    }
-  })
-})

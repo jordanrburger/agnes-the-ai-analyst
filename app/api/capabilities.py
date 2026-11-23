@@ -238,6 +238,11 @@ def declare_capability(
     return _out(row, user_id)
 
 
+def finish_acceptance(accepted: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    linked = _link_topic_evidence(accepted)
+    return linked, caps.recompute(str(accepted["id"])) or accepted
+
+
 @router.put("/me/capabilities/{capability_id}", response_model=CapabilityOut)
 def update_capability(
     capability_id: str,
@@ -279,8 +284,7 @@ def update_capability(
         )
     linked = 0
     if body.accept:
-        linked = _link_topic_evidence(updated)
-        updated = caps.recompute(capability_id) or updated
+        linked, updated = finish_acceptance(updated)
     log_safe(
         user_id=user_id,
         action="capability.update",

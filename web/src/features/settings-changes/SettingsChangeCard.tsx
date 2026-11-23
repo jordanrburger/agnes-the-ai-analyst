@@ -22,7 +22,7 @@ export function SettingsChangeCard({
   client: SettingsChangesClient
   changeId: string
 }) {
-  const { query, act } = useSettingsChange(client, changeId)
+  const { query, act, stale } = useSettingsChange(client, changeId)
   const row = query.data
   if (!row) {
     return (
@@ -75,7 +75,12 @@ export function SettingsChangeCard({
           </p>
         ),
       )}
-      {pending && (
+      {pending && stale && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          Changed since this was proposed. Ask the agent again.
+        </p>
+      )}
+      {pending && !stale && (
         <ChatCardActions>
           <Button
             type="button"

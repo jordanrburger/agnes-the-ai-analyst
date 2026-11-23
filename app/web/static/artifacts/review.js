@@ -63,6 +63,7 @@
   var threads = [];
   var drafts = {};
   var anchored = {};
+  var anchoredKey = null;
   var selection = null;
   var activeId = null;
   var headVersion = null;
@@ -1703,11 +1704,22 @@
     return true;
   }
 
+  function frameLanguage(src) {
+    var found = [];
+    try { found = new URL(String(src || ""), location.origin).searchParams.getAll("lang"); } catch (err) { return ""; }
+    var value = found.length === 1 ? found[0] : "";
+    return /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}$/.test(value) ? value : "";
+  }
+
   function reloadFrame() {
     var frame = $("rv-frame");
     frameDirty = false;
     if (frame) {
-      frame.src = REVIEW_PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
+      var lang = frameLanguage(frame.src);
+      var query = [];
+      if (headVersion) { query.push("v=" + headVersion); }
+      if (lang) { query.push("lang=" + encodeURIComponent(lang)); }
+      frame.src = REVIEW_PATH + "/review/frame" + (query.length ? "?" + query.join("&") : "");
       docScrollY = null;
       docLoadedAt = Date.now();
     }
@@ -1763,7 +1775,16 @@
       return;
     }
     if (data.type === "pub-dirty") { frameDirty = data.dirty === true; return; }
-    if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
+    if (data.type === "pub-anchored") {
+      var next = readAnchored(data);
+      var key = Object.keys(next).sort().join(",") + "|" + headVersion;
+      anchored = next;
+      if (key !== anchoredKey) {
+        anchoredKey = key;
+        renderThreads();
+      }
+      return;
+    }
     if (data.type === "pub-select-clear") {
       if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }
       copyable = "";

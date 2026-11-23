@@ -90,6 +90,9 @@ class _PgChatFacade:
     def turn_has_message(self, session_id, turn_id, message_id):
         return self._messages.turn_has_message(session_id, turn_id, message_id)
 
+    def daily_usage_by_model(self, user_email):
+        return self._messages.daily_usage_by_model(user_email)
+
 
 def _make_pg_repo(pg_engine_at_head):
     return _PgChatFacade(pg_engine_at_head)
@@ -421,3 +424,14 @@ def test_delete_message_removes_only_that_message_and_restores_the_session_summa
         tzinfo=first.created_at.tzinfo or UTC
     )
     assert repo.get_session(other.id).message_count == 1
+
+
+def test_daily_usage_by_model_groups_today_by_model_for_the_owner(repo):
+    mine = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="v@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=mine.id, role="assistant", content="a", tokens_in=10, tokens_out=1, model="m-a")
+    repo.append_message(session_id=mine.id, role="assistant", content="b", tokens_in=20, tokens_out=2, model="m-a")
+    repo.append_message(session_id=mine.id, role="assistant", content="c", tokens_in=5, tokens_out=3, model="m-b")
+    repo.append_message(session_id=other.id, role="assistant", content="d", tokens_in=99, tokens_out=99, model="m-a")
+    rows = {row["model"]: (row["tokens_in"], row["tokens_out"]) for row in repo.daily_usage_by_model("u@x.com")}
+    assert rows == {"m-a": (30, 3), "m-b": (5, 3)}

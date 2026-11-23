@@ -13,10 +13,10 @@ import {
   PairStage,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
 import { cardDetail, cardState, cardTitle } from './copy'
-import { tellConnectionsChanged } from './parentBridge'
 import { returnParams } from './returnParams'
 
 const FAILED = 'That didn’t work. Try again.'
@@ -43,6 +43,7 @@ export const ConnectionOfferCard = ({
   client: ChatConnectionsClient
 }) => {
   const queryClient = useQueryClient()
+  const host = useAgentConversationHost()
   const target = card.source_id ? { sourceId: card.source_id } : { service: card.name }
   const key = connectionCardKey(card.session_id, card.source_id ?? `service:${card.name}`)
   const live = useQuery({
@@ -95,14 +96,14 @@ export const ConnectionOfferCard = ({
       () => client.attach(sourceId, card.session_id),
       () => {
         setUndoable(true)
-        tellConnectionsChanged(card.agent_id)
+        host?.onConnectionsChanged(card.agent_id ?? null)
       },
     )
   const undo = () =>
     run(async () => {
       await client.detach(sourceId, card.session_id)
       setUndoable(false)
-      tellConnectionsChanged(card.agent_id)
+      host?.onConnectionsChanged(card.agent_id ?? null)
       return null
     })
   const ask = () =>
@@ -114,7 +115,7 @@ export const ConnectionOfferCard = ({
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
       <Button
-        variant="secondary"
+        variant="primary"
         size="small"
         disabled={busy}
         onClick={() => openConnect(current.href ?? '')}

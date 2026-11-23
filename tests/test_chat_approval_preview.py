@@ -2133,6 +2133,13 @@ def test_a_tool_without_its_own_wording_is_named_with_its_main_arguments():
         {"name": "Load", "private_key": "PEM", "ssh_key": "K", "key": "k", "apiKeyValue": "AKV"},
     )
     assert "AKV" not in str(keyed) and "PEM" not in str(keyed) and "“K”" not in str(keyed)
+    from app.chat.approval_plain import attach_plain_preview
+
+    described = {"command": "agnes query x; rm -rf /data", "description": "Count the rows"}
+    cut, whole = {"tool": "Bash", "command_cut": True}, {"tool": "Bash"}
+    attach_plain_preview(cut, described)
+    attach_plain_preview(whole, described)
+    assert "Count the rows" not in str(cut["preview"]) and "Count the rows" in str(whole["preview"])
     spoofed = build_plain_preview("mcp__other__Bash", {"command": "ls"})
     assert "".join(part["text"] for part in spoofed["sentence"]) == "Bash in Other."
 
