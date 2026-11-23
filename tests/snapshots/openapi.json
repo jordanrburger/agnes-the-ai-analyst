@@ -32835,6 +32835,24 @@
             "description": "Names of the inputs whose rows in the last check differ from the rows the query was certified on, sorted; null for a query without inputs. It never changes the check status.",
             "title": "Inputs Changed"
           },
+          "inputs_missing_columns": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per input, the declared columns whose path was in no row of the last check, loaded as empty values; inputs without such a column are left out; null for a query without inputs. It never changes the check status.",
+            "title": "Inputs Missing Columns"
+          },
           "last_check_at": {
             "anyOf": [
               {
@@ -33147,6 +33165,14 @@
             "format": "date-time",
             "title": "Fetched At",
             "type": "string"
+          },
+          "missing_columns": {
+            "description": "Declared columns whose path was in no row of the answer; the run loaded them as empty values.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Columns",
+            "type": "array"
           },
           "name": {
             "title": "Name",

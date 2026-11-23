@@ -730,7 +730,9 @@ def test_a_non_owner_runs_a_query_with_their_own_login_alike_on_rest_cli_and_mcp
     assert answers[0]["rows"] == KEYED_ROWS
     assert (answers[0]["truncated"], answers[0]["certification"]["state"]) == (False, "certified")
     assert (answers[0]["source"], answers[0]["row_scope"]) == ("server", None)
-    assert answers[0]["inputs_meta"] == [{"name": "crm_mrr", "row_count": 2, "pages": 1, "complete": True}]
+    assert answers[0]["inputs_meta"] == [
+        {"name": "crm_mrr", "row_count": 2, "pages": 1, "complete": True, "missing_columns": []}
+    ]
 
     assert upstream.await_count == 3
     assert {(c.kwargs["caller_user_id"], c.kwargs["reader_credential_only"]) for c in upstream.await_args_list} == {
@@ -906,7 +908,9 @@ def test_a_sum_over_a_decimal_input_certifies_against_a_decimal_string_with_no_t
     assert (saved.status_code, saved.json()["detail"]["code"]) == (422, "input_spec_invalid")
 
 
-def test_a_declared_column_missing_in_every_row_fails_certify_and_the_check_by_name(env, analytics_subs):
+def test_a_declared_column_missing_in_every_row_fails_certify_and_is_named_by_a_check_and_a_run(
+    env, analytics_subs, monkeypatch
+):
     client, admin_token, _ = env
     query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
     renamed = {
@@ -934,6 +938,29 @@ def test_a_declared_column_missing_in_every_row_fails_certify_and_the_check_by_n
 
     cert_id = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]["id"]
     with _upstream(renamed):
-        assert checks.run_check(cert_id)["status"] == "error"
+        assert checks.run_check(cert_id)["status"] == "ok"
+        ran = _run(client, admin_token, query["slug"])
     stored = certified_queries_repo().get_check(cert_id)["detail"]
-    assert (stored["reason"], stored["input"], stored["column"]) == ("input_column_missing", "crm_mrr", "new_accounts")
+    assert stored["inputs"]["crm_mrr"]["missing_columns"] == ["new_accounts"]
+    assert ran.status_code == 200, ran.text
+    assert ran.json()["rows"] == [["2026-01", 100, None], ["2026-02", 200, None]]
+    assert [meta["missing_columns"] for meta in ran.json()["inputs_meta"]] == [["new_accounts"]]
+
+    named = {"crm_mrr": ["new_accounts"]}
+    rest = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(admin_token)).json()
+    assert rest["check"]["inputs_missing_columns"] == named
+    assert _mcp_get(monkeypatch, client, admin_token, query["slug"])["check"]["inputs_missing_columns"] == named
+    from cli.main import app as cli_app
+    from tests._cli import CliRunner
+    from tests.test_cli_api_parity import _patch_cli_to_testclient
+
+    _patch_cli_to_testclient(monkeypatch, ["cli.commands.certified_query"], client, admin_token)
+    shown = CliRunner().invoke(cli_app, ["certified-query", "show", query["slug"]])
+    assert shown.exit_code == 0, shown.output
+    assert "Input crm_mrr: no row had new_accounts in the last check" in shown.output
+
+    with _upstream(nulls):
+        assert checks.run_check(cert_id)["status"] == "ok"
+    assert "missing_columns" not in certified_queries_repo().get_check(cert_id)["detail"]["inputs"]["crm_mrr"]
+    rest = client.get(f"/api/certified-queries/{query['slug']}", headers=_h(admin_token)).json()
+    assert rest["check"]["inputs_missing_columns"] == {}

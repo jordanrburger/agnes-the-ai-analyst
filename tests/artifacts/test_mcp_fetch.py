@@ -1208,17 +1208,28 @@ def _throttled(retry_after):
     return PassthroughOutcome("throttled", "upstream_rate_limited", "slow down", retry_after=retry_after)
 
 
-def test_a_throttled_page_is_called_again_after_its_wait_only_when_the_run_honours_it():
+def test_a_throttled_page_is_called_again_after_its_wait_only_when_the_run_honours_it(monkeypatch):
+    import src.artifacts.mcp_fetch as mcp_fetch
+
     answer = _ok({"items": [{"id": 1}]})
     spent: list[str] = []
+    waits: list[float] = []
+    sleep = asyncio.sleep
+
+    async def record(delay, *args, **kwargs):
+        waits.append(delay)
+        await sleep(0)
+
+    monkeypatch.setattr(mcp_fetch.asyncio, "sleep", record)
 
     def budget(key, cap):
         spent.append(key)
         return True
 
-    upstream = Upstream(_throttled(0.01), _throttled(0), answer)
+    upstream = Upstream(_throttled(2.5), _throttled(0), answer)
     result = _run([_fetch()], upstream, budget=budget, honour_retry_after=True).fetches["issues"]
     assert (result.kind, result.rows, len(upstream.calls), len(spent)) == ("ok", ((1, None),), 3, 3)
+    assert [wait for wait in waits if wait] == [2.5, mcp_fetch.MIN_RETRY_WAIT_S]
 
     upstream = Upstream(_throttled(0.01), answer)
     result = _run([_fetch()], upstream).fetches["issues"]

@@ -613,6 +613,7 @@ def reserve_fetch_call(budget_key: str, cap: int, *, repo: Any = None, timeout_m
 
 GLOBAL_FETCH_WORKERS = 32
 WORKER_SLOT_WAIT_S = 1.0
+MIN_RETRY_WAIT_S = 1.0
 _GLOBAL_SLOTS = threading.BoundedSemaphore(GLOBAL_FETCH_WORKERS)
 
 
@@ -690,7 +691,7 @@ class _RunState:
     def retry_wait(self, outcome: Any) -> float | None:
         if not self.honour_retry_after or outcome.kind != THROTTLED or outcome.retry_after is None:
             return None
-        wait = max(0.0, float(outcome.retry_after))
+        wait = max(MIN_RETRY_WAIT_S, float(outcome.retry_after))
         return wait if self.clock() + wait < self.deadline else None
 
 

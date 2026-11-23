@@ -161,6 +161,12 @@ class CertifiedQueryCheckHealth(BaseModel):
         description="Names of the inputs whose rows in the last check differ from the rows the query was certified "
         "on, sorted; null for a query without inputs. It never changes the check status.",
     )
+    inputs_missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Per input, the declared columns whose path was in no row of the last check, loaded as empty "
+        "values; inputs without such a column are left out; null for a query without inputs. It never changes "
+        "the check status.",
+    )
 
 
 class CertifiedQueryDetail(CertifiedQuerySummary):
@@ -191,6 +197,10 @@ class CertifiedQueryInputMeta(BaseModel):
     pages: int
     complete: bool = Field(description="Always true: a run never uses an input whose whole answer did not arrive.")
     fetched_at: datetime
+    missing_columns: list[str] = Field(
+        default_factory=list,
+        description="Declared columns whose path was in no row of the answer; the run loaded them as empty values.",
+    )
 
 
 class CertifiedQueryRunResult(BaseModel):
@@ -411,6 +421,7 @@ def _check_health(query: dict[str, Any], cert: dict[str, Any] | None) -> dict[st
     health["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], now)
     if query.get("inputs"):
         health["inputs_changed"] = query_inputs.inputs_changed(check)
+        health["inputs_missing_columns"] = query_inputs.inputs_missing_columns(check)
     return health
 
 
@@ -1032,6 +1043,7 @@ def run_certified_query(
                 "pages": fetched.detail[name]["pages"],
                 "complete": True,
                 "fetched_at": fetched.fetched_at,
+                "missing_columns": fetched.detail[name].get("missing_columns", []),
             }
             for name in fetched.detail
         ]

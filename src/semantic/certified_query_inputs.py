@@ -241,7 +241,7 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
 @dataclass(frozen=True)
 class FetchedInputs:
     relations: dict[str, InputRelation]
-    detail: dict[str, dict[str, int]]
+    detail: dict[str, dict[str, Any]]
     fetched_at: datetime
     fingerprints: dict[str, dict[str, Any]]
 
@@ -301,6 +301,18 @@ def inputs_changed(check: dict[str, Any] | None) -> list[str]:
     if not isinstance(inputs, dict):
         return []
     return sorted(name for name, entry in inputs.items() if isinstance(entry, dict) and entry.get("changed") is True)
+
+
+def inputs_missing_columns(check: dict[str, Any] | None) -> dict[str, list[str]]:
+    detail = (check or {}).get("detail")
+    inputs = detail.get("inputs") if isinstance(detail, dict) else None
+    if not isinstance(inputs, dict):
+        return {}
+    return {
+        name: list(entry["missing_columns"])
+        for name, entry in sorted(inputs.items())
+        if isinstance(entry, dict) and entry.get("missing_columns")
+    }
 
 
 def via(query_id: str) -> str:
@@ -383,12 +395,13 @@ def _failure(result: Any) -> CertifiedQueryError | None:
     return CertifiedQueryError(code, message, **extra)
 
 
-def _missing_columns(spec: Fetch, result: Any) -> CertifiedQueryError | None:
+def _missing_columns(spec: Fetch, result: Any) -> list[str]:
     if not result.row_count:
-        return None
-    missing = [str(column["name"]) for column in spec.columns if column["name"] not in result.present_columns]
-    if not missing:
-        return None
+        return []
+    return [str(column["name"]) for column in spec.columns if column["name"] not in result.present_columns]
+
+
+def _column_missing(spec: Fetch, missing: list[str]) -> CertifiedQueryError:
     listed = ", ".join(missing)
     noun = "column" if len(missing) == 1 else "columns"
     return CertifiedQueryError(
@@ -429,13 +442,18 @@ def fetch(
         )
     fetched_at = datetime.now(UTC)
     relations: dict[str, InputRelation] = {}
-    detail: dict[str, dict[str, int]] = {}
+    detail: dict[str, dict[str, Any]] = {}
     for spec in declared:
         result = run.fetches[spec.name]
-        failure = _failure(result) or _missing_columns(spec, result)
+        failure = _failure(result)
         if failure is not None:
             raise failure
+        missing = _missing_columns(spec, result)
+        if missing and run_kind == RUN_CERTIFY:
+            raise _column_missing(spec, missing)
         relations[spec.name] = InputRelation(columns=result.columns, rows=result.rows)
         detail[spec.name] = {"rows": result.row_count, "pages": result.pages}
+        if missing:
+            detail[spec.name]["missing_columns"] = missing
     fingerprints = {name: _fingerprint(relation, fetched_at) for name, relation in relations.items()}
     return FetchedInputs(relations, detail, fetched_at, fingerprints)

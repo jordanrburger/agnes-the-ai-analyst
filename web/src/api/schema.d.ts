@@ -32004,6 +32004,9 @@ export interface components {
         CertifiedQueryCheckHealth: {
             health: "healthy" | "missing" | "lapsed";
             inputs_changed?: string[] | null;
+            inputs_missing_columns?: {
+                [key: string]: string[];
+            } | null;
             last_check_at?: string | null;
             next_sweep_at?: string | null;
             reason?: string | null;
@@ -32056,6 +32059,7 @@ export interface components {
         CertifiedQueryInputMeta: {
             complete: boolean;
             fetched_at: string;
+            missing_columns?: string[];
             name: string;
             pages: number;
             row_count: number;
