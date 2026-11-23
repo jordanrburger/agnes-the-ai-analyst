@@ -1215,6 +1215,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
+    "artifact_review": "List Artifacts For Clean-up Review",
+    "artifact_review_trash": "Move Artifacts To The Trash",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
     "artifact_edit": "Update An Artifact With Edit Operations",
     "artifact_outline": "Read The Editable Text Of An Artifact Version",

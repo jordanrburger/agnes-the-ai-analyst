@@ -183,6 +183,66 @@ _EDITS = (
 )
 _OPENS_VISIBLE = f"(:opens_for_all OR (p.readership_enabled AND {_EDITS}))"
 
+REVIEW_SORT_KEYS = ("oldest", "newest", "inbound", "opens", "title")
+_REVIEW_SORTS = {
+    "oldest": "f.effective_updated ASC NULLS LAST",
+    "newest": "f.effective_updated DESC NULLS LAST",
+    "inbound": "f.inbound_references ASC, f.effective_updated ASC NULLS LAST",
+    "opens": "f.opens_total ASC NULLS LAST, f.effective_updated ASC NULLS LAST",
+    "title": "lower(f.title) ASC",
+}
+REVIEW_AGE_BUCKETS = ("under_90_days", "90_to_365_days", "1_to_3_years", "over_3_years", "unknown")
+REVIEW_SAME_TITLE_CAP = 5
+REVIEW_SPACE_SUMMARY_CAP = 20
+REVIEW_LINKED_FROM_CAP = 10
+
+
+def _review_json(value: Any) -> Any:
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _review_summary(raw: Any) -> dict[str, Any]:
+    body = _review_json(raw) or {}
+    by_age = {bucket: 0 for bucket in REVIEW_AGE_BUCKETS}
+    by_age.update({k: int(v) for k, v in (body.get("by_age") or {}).items()})
+    return {
+        "total": int(body.get("total") or 0),
+        "by_origin": {k: int(v) for k, v in (body.get("by_origin") or {}).items()},
+        "owner_active": int(body.get("owner_active") or 0),
+        "owner_inactive": int(body.get("owner_inactive") or 0),
+        "by_age": by_age,
+        "zero_inbound_references": int(body.get("zero_inbound_references") or 0),
+        "with_same_title": int(body.get("with_same_title") or 0),
+        "by_space": [
+            {"id": s["id"], "title": s["title"], "count": int(s["count"])} for s in (body.get("by_space") or [])
+        ],
+    }
+
+
+def _review_row(r: Any) -> dict[str, Any]:
+    same_count = int(r["same_title_count"] or 0)
+    same_ids = list(r["same_title_ids"] or [])
+    opens = None
+    if r["opens_total"] is not None:
+        opens = {"total": int(r["opens_total"]), "unique": int(r["opens_unique"] or 0)}
+    return {
+        "id": r["id"],
+        "title": r["title"],
+        "origin": r["origin"],
+        "owner": {"id": r["owner_user_id"], "name": r["owner_name"], "active": bool(r["owner_active"])},
+        "spaces": [{"id": s["id"], "title": s["title"]} for s in (_review_json(r["spaces"]) or [])],
+        "original_updated_at": r["original_updated_at"],
+        "last_edit_in_agnes": r["last_edit_in_agnes"],
+        "effective_updated_at": r["effective_updated"],
+        "age_bucket": r["age_bucket"],
+        "inbound_references": int(r["inbound_references"] or 0),
+        "related_links": int(r["related_links"] or 0),
+        "opens_180d": opens,
+        "same_title": {"count": same_count, "ids": same_ids, "truncated": same_count > len(same_ids)},
+        "can_trash": bool(r["caller_manages"]),
+    }
+
+
 #: The caller watches this artifact through any of their channels — the list
 #: page's "Watching" filter and each row's Watch toggle.
 _I_WATCH = "EXISTS (SELECT 1 FROM artifact_watches aw WHERE aw.artifact_id = p.id AND aw.user_id = :uid)"
@@ -2326,6 +2386,315 @@ class ArtifactsPgRepository:
             params["qraw"] = q.strip()
         return where, params, personal
 
+    def _review_universe(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        include_everyone: bool,
+        is_admin: bool,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+    ) -> tuple[str, dict[str, Any], str]:
+        where, params, _personal = self._list_view_where(
+            user_id,
+            group_ids=group_ids,
+            include_everyone=include_everyone,
+            view="all",
+            is_admin=is_admin,
+            tag=None,
+            keyword=None,
+            status=None,
+            include_trashed=False,
+            has_live_data=None,
+            watching=False,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
+        )
+        if principal_ids is None:
+            manages = _EDITS
+        elif principal_agent_id:
+            manages = "(p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
+        else:
+            manages = "FALSE"
+        return where, params, manages
+
+    def review_view(
+        self,
+        user_id: str,
+        *,
+        group_ids: list[str],
+        include_everyone: bool,
+        is_admin: bool = False,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+        opens_for_all: bool = False,
+        origin: str | None = None,
+        space: str | None = None,
+        owner_inactive: bool | None = None,
+        older_than_days: int | None = None,
+        max_inbound: int | None = None,
+        q: str | None = None,
+        sort: str = "oldest",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        if sort not in REVIEW_SORT_KEYS:
+            raise ValueError(f"unknown sort: {sort!r}")
+        where, params, manages = self._review_universe(
+            user_id,
+            group_ids=group_ids,
+            include_everyone=include_everyone,
+            is_admin=is_admin,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
+        )
+        params.update(
+            opens_for_all=bool(opens_for_all),
+            limit=max(1, min(int(limit), 200)),
+            offset=max(0, int(offset)),
+            space_cap=REVIEW_SPACE_SUMMARY_CAP,
+        )
+        base = ["TRUE"]
+        if origin is not None:
+            base.append("p.origin = :origin")
+            params["origin"] = origin
+        if q is not None:
+            base.append("p.title ILIKE :q ESCAPE '\\'")
+            params["q"] = f"%{_escape_like(q.strip())}%"
+        if space is not None:
+            base.append(
+                "EXISTS (SELECT 1 FROM artifact_space_members sm JOIN readable rs ON rs.id = sm.space_artifact_id "
+                "WHERE sm.member_artifact_id = p.id AND sm.space_artifact_id = :space)"
+            )
+            params["space"] = space
+        signal = ["TRUE"]
+        if owner_inactive is not None:
+            signal.append("d.owner_active = :owner_active")
+            params["owner_active"] = not owner_inactive
+        if older_than_days is not None:
+            signal.append("d.effective_updated < now() - make_interval(days => :older_than_days)")
+            params["older_than_days"] = int(older_than_days)
+        if max_inbound is not None:
+            signal.append("d.inbound_references <= :max_inbound")
+            params["max_inbound"] = int(max_inbound)
+        opens_gate = "(:opens_for_all OR (c.readership_enabled AND c.caller_manages))"
+        sql = f"""
+            WITH readable AS MATERIALIZED (
+              SELECT p.id FROM artifacts p WHERE {where}
+            ),
+            cand AS MATERIALIZED (
+              SELECT p.id, p.title, p.origin, p.owner_user_id, p.original_created_at, p.original_updated_at,
+                     p.last_edited_at, p.readership_enabled, hv.finalized_at AS home_finalized_at,
+                     u.name AS owner_name,
+                     (u.id IS NOT NULL AND u.active AND u.deactivated_at IS NULL) AS owner_active,
+                     {manages} AS caller_manages
+                FROM artifacts p
+                JOIN readable r ON r.id = p.id
+                LEFT JOIN users u ON u.id = p.owner_user_id
+                {_HEAD_VERSION_JOIN}
+               WHERE {" AND ".join(base)}
+            ),
+            page_edits AS (
+              SELECT ap.artifact_id AS id, MAX(pv.finalized_at) AS page_finalized_at
+                FROM artifact_pages ap
+                JOIN cand c ON c.id = ap.artifact_id
+                JOIN artifact_page_versions pv
+                  ON pv.page_id = ap.id AND pv.number = ap.head_version AND pv.state = 'live'
+               WHERE ap.kind = 'page' AND ap.trashed_at IS NULL
+               GROUP BY ap.artifact_id
+            ),
+            inbound AS (
+              SELECT l.target_artifact_id AS id, COUNT(DISTINCT l.source_artifact_id) AS n
+                FROM artifact_links l
+                JOIN cand c ON c.id = l.target_artifact_id
+                JOIN readable rs ON rs.id = l.source_artifact_id
+               WHERE l.kind = 'reference' AND l.source_artifact_id <> l.target_artifact_id
+               GROUP BY l.target_artifact_id
+            ),
+            related AS (
+              SELECT e.id, COUNT(DISTINCT e.other_id) AS n
+                FROM (
+                  SELECT l.source_artifact_id AS id, l.target_artifact_id AS other_id
+                    FROM artifact_links l JOIN cand c ON c.id = l.source_artifact_id
+                   WHERE l.kind = 'related'
+                  UNION ALL
+                  SELECT l.target_artifact_id, l.source_artifact_id
+                    FROM artifact_links l JOIN cand c ON c.id = l.target_artifact_id
+                   WHERE l.kind = 'related'
+                ) e
+                JOIN readable ro ON ro.id = e.other_id
+               WHERE e.other_id <> e.id
+               GROUP BY e.id
+            ),
+            opens AS (
+              SELECT rd.artifact_id AS id, COUNT(*) AS total,
+                     COUNT(DISTINCT rd.user_id) FILTER (WHERE NOT rd.anonymous) AS uniq
+                FROM artifact_reads rd
+                JOIN cand c ON c.id = rd.artifact_id
+               WHERE rd.read_at >= now() - interval '180 days'
+                 AND (:opens_for_all OR rd.named)
+                 AND {opens_gate}
+               GROUP BY rd.artifact_id
+            ),
+            spaces AS (
+              SELECT sm.member_artifact_id AS id,
+                     jsonb_agg(jsonb_build_object('id', sp.id, 'title', sp.title) ORDER BY lower(sp.title), sp.id)
+                       AS items
+                FROM artifact_space_members sm
+                JOIN cand c ON c.id = sm.member_artifact_id
+                JOIN readable rsp ON rsp.id = sm.space_artifact_id
+                JOIN artifacts sp ON sp.id = sm.space_artifact_id
+               GROUP BY sm.member_artifact_id
+            ),
+            titles AS (
+              SELECT lower(btrim(p.title)) AS title_key, COUNT(*) AS n,
+                     (ARRAY_AGG(p.id ORDER BY p.id))[1:{REVIEW_SAME_TITLE_CAP + 1}] AS ids
+                FROM artifacts p
+                JOIN readable r ON r.id = p.id
+               WHERE btrim(p.title) <> ''
+               GROUP BY lower(btrim(p.title))
+              HAVING COUNT(*) > 1
+            ),
+            same AS (
+              SELECT c.id, t.n - 1 AS n, (array_remove(t.ids, c.id))[1:{REVIEW_SAME_TITLE_CAP}] AS ids
+                FROM cand c
+                JOIN titles t ON t.title_key = lower(btrim(c.title))
+            ),
+            signals AS (
+              SELECT c.id, c.title, c.origin, c.owner_user_id, c.owner_name, c.owner_active,
+                     c.original_updated_at, c.caller_manages, c.home_finalized_at,
+                     CASE WHEN c.original_created_at IS NOT NULL OR c.original_updated_at IS NOT NULL
+                          THEN c.last_edited_at
+                          ELSE GREATEST(c.home_finalized_at, pe.page_finalized_at) END AS last_edit_in_agnes,
+                     COALESCE(ib.n, 0) AS inbound_references,
+                     COALESCE(rl.n, 0) AS related_links,
+                     CASE WHEN {opens_gate} THEN COALESCE(op.total, 0) END AS opens_total,
+                     CASE WHEN {opens_gate} THEN COALESCE(op.uniq, 0) END AS opens_unique,
+                     COALESCE(sa.n, 0) AS same_title_count,
+                     COALESCE(sa.ids, ARRAY[]::text[]) AS same_title_ids,
+                     COALESCE(sp.items, '[]'::jsonb) AS spaces
+                FROM cand c
+                LEFT JOIN page_edits pe ON pe.id = c.id
+                LEFT JOIN inbound ib ON ib.id = c.id
+                LEFT JOIN related rl ON rl.id = c.id
+                LEFT JOIN opens op ON op.id = c.id
+                LEFT JOIN spaces sp ON sp.id = c.id
+                LEFT JOIN same sa ON sa.id = c.id
+            ),
+            dated AS (
+              SELECT s.*, COALESCE(s.last_edit_in_agnes, s.original_updated_at, s.home_finalized_at)
+                       AS effective_updated
+                FROM signals s
+            ),
+            filtered AS MATERIALIZED (
+              SELECT d.*,
+                     CASE WHEN d.effective_updated IS NULL THEN 'unknown'
+                          WHEN d.effective_updated >= now() - interval '90 days' THEN 'under_90_days'
+                          WHEN d.effective_updated >= now() - interval '365 days' THEN '90_to_365_days'
+                          WHEN d.effective_updated >= now() - interval '3 years' THEN '1_to_3_years'
+                          ELSE 'over_3_years' END AS age_bucket
+                FROM dated d
+               WHERE {" AND ".join(signal)}
+            ),
+            summary AS (
+              SELECT jsonb_build_object(
+                       'total', (SELECT COUNT(*) FROM filtered),
+                       'owner_active', (SELECT COUNT(*) FROM filtered WHERE owner_active),
+                       'owner_inactive', (SELECT COUNT(*) FROM filtered WHERE NOT owner_active),
+                       'zero_inbound_references', (SELECT COUNT(*) FROM filtered WHERE inbound_references = 0),
+                       'with_same_title', (SELECT COUNT(*) FROM filtered WHERE same_title_count > 0),
+                       'by_origin', COALESCE(
+                         (SELECT jsonb_object_agg(o.origin, o.n) FROM
+                           (SELECT origin, COUNT(*) AS n FROM filtered GROUP BY origin) o), '{{}}'::jsonb),
+                       'by_age', COALESCE(
+                         (SELECT jsonb_object_agg(a.age_bucket, a.n) FROM
+                           (SELECT age_bucket, COUNT(*) AS n FROM filtered GROUP BY age_bucket) a), '{{}}'::jsonb),
+                       'by_space', COALESCE(
+                         (SELECT jsonb_agg(jsonb_build_object('id', t.id, 'title', t.title, 'count', t.n)
+                                           ORDER BY t.n DESC, lower(t.title), t.id)
+                            FROM (
+                              SELECT sp.id, sp.title, COUNT(DISTINCT f.id) AS n
+                                FROM filtered f
+                                JOIN artifact_space_members sm ON sm.member_artifact_id = f.id
+                                JOIN readable rsp ON rsp.id = sm.space_artifact_id
+                                JOIN artifacts sp ON sp.id = sm.space_artifact_id
+                               GROUP BY sp.id, sp.title
+                               ORDER BY n DESC, lower(sp.title), sp.id
+                               LIMIT :space_cap
+                            ) t), '[]'::jsonb)
+                     ) AS body
+            )
+            SELECT s.body AS summary, pg.*
+              FROM summary s
+              LEFT JOIN LATERAL (
+                SELECT f.* FROM filtered f
+                 ORDER BY {_REVIEW_SORTS[sort]}, f.id
+                 LIMIT :limit OFFSET :offset
+              ) pg ON TRUE
+        """
+        with self._engine.connect() as conn:
+            result = conn.execute(sa.text(sql), params).mappings().all()
+        summary = _review_summary(result[0]["summary"] if result else None)
+        rows = [_review_row(r) for r in result if r["id"] is not None]
+        return rows, summary
+
+    def review_linked_from(
+        self,
+        user_id: str,
+        artifact_ids: list[str],
+        *,
+        group_ids: list[str],
+        include_everyone: bool,
+        is_admin: bool = False,
+        principal_ids: Collection[str] | None = None,
+        principal_agent_id: str | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {aid: {"items": [], "total": 0} for aid in artifact_ids}
+        if not artifact_ids:
+            return out
+        where, params, _manages = self._review_universe(
+            user_id,
+            group_ids=group_ids,
+            include_everyone=include_everyone,
+            is_admin=is_admin,
+            principal_ids=principal_ids,
+            principal_agent_id=principal_agent_id,
+        )
+        params.update(targets=list(artifact_ids), cap=REVIEW_LINKED_FROM_CAP)
+        sql = f"""
+            WITH readable AS MATERIALIZED (
+              SELECT p.id FROM artifacts p WHERE {where}
+            ),
+            link_edges AS (
+              SELECT l.target_artifact_id AS target_id, l.source_artifact_id AS other_id, l.kind
+                FROM artifact_links l WHERE l.target_artifact_id = ANY(:targets)
+              UNION ALL
+              SELECT l.source_artifact_id, l.target_artifact_id, l.kind
+                FROM artifact_links l WHERE l.kind = 'related' AND l.source_artifact_id = ANY(:targets)
+            ),
+            visible AS (
+              SELECT e.target_id, e.other_id, MIN(e.kind) AS kind
+                FROM link_edges e JOIN readable r ON r.id = e.other_id
+               WHERE e.other_id <> e.target_id
+               GROUP BY e.target_id, e.other_id
+            ),
+            ranked AS (
+              SELECT v.target_id, v.other_id, v.kind, a.title,
+                     COUNT(*) OVER (PARTITION BY v.target_id) AS total,
+                     ROW_NUMBER() OVER (PARTITION BY v.target_id ORDER BY lower(a.title), v.other_id) AS rn
+                FROM visible v JOIN artifacts a ON a.id = v.other_id
+            )
+            SELECT target_id, other_id, kind, title, total FROM ranked WHERE rn <= :cap
+             ORDER BY target_id, rn
+        """
+        with self._engine.connect() as conn:
+            for r in conn.execute(sa.text(sql), params).mappings().all():
+                entry = out[r["target_id"]]
+                entry["total"] = int(r["total"])
+                entry["items"].append({"id": r["other_id"], "title": r["title"], "kind": r["kind"]})
+        return out
+
     def graph_record_rows(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -3572,6 +3941,34 @@ class ArtifactsPgRepository:
                 {"groups": list(group_ids)},
             )
             return [r[0] for r in rows]
+
+    def grant_facts_in(self, conn: Connection, artifact_id: str, user_id: str) -> dict[str, Any]:
+        row = conn.execute(
+            sa.text(
+                "WITH member AS (SELECT group_id FROM user_group_members WHERE user_id = :uid) "
+                "SELECT ARRAY(SELECT g.level FROM artifact_grants g JOIN member m ON m.group_id = g.group_id "
+                "WHERE g.artifact_id = :pid) AS group_levels, "
+                "EXISTS (SELECT 1 FROM resource_grants r WHERE r.resource_type = 'artifact' AND r.resource_id = :pid "
+                "AND r.group_id IN (SELECT group_id FROM member) AND r.scope IS DISTINCT FROM 'everyone') "
+                "AS read_by_group, "
+                "EXISTS (SELECT 1 FROM resource_grants r WHERE r.resource_type = 'artifact' AND r.resource_id = :pid "
+                "AND r.scope = 'everyone') AS read_by_everyone, "
+                "(SELECT level FROM artifact_user_grants WHERE artifact_id = :pid AND user_id = :uid) AS user_level, "
+                "(SELECT jsonb_build_object('email', u.email, 'kind', u.kind) FROM users u WHERE u.id = :uid) "
+                "AS user_row"
+            ),
+            {"pid": artifact_id, "uid": user_id},
+        ).one()
+        user_row = row.user_row
+        if isinstance(user_row, str):
+            user_row = json.loads(user_row)
+        return {
+            "group_level": max(list(row.group_levels or []), key=lambda lv: _LEVEL_RANK.get(lv, 0), default=None),
+            "read_by_group": bool(row.read_by_group),
+            "read_by_everyone": bool(row.read_by_everyone),
+            "user_level": row.user_level,
+            "user_row": user_row,
+        }
 
     def level_for_groups(self, artifact_id: str, group_ids: list[str]) -> str | None:
         """The STRONGEST level these groups give, or ``None``.

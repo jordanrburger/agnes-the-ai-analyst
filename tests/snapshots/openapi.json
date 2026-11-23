@@ -24208,6 +24208,532 @@
         "title": "ArtifactRelatedCreated",
         "type": "object"
       },
+      "ArtifactReviewLinkedFrom": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "reference",
+              "related"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind"
+        ],
+        "title": "ArtifactReviewLinkedFrom",
+        "type": "object"
+      },
+      "ArtifactReviewOpens": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unique": {
+            "title": "Unique",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "unique"
+        ],
+        "title": "ArtifactReviewOpens",
+        "type": "object"
+      },
+      "ArtifactReviewOwner": {
+        "properties": {
+          "active": {
+            "description": "False when the owner's account is deactivated.",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "ArtifactReviewOwner",
+        "type": "object"
+      },
+      "ArtifactReviewResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass back as cursor for the next page; null at the end.",
+            "title": "Next Cursor"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "sort": {
+            "enum": [
+              "oldest",
+              "newest",
+              "inbound",
+              "opens",
+              "title"
+            ],
+            "title": "Sort",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ArtifactReviewSummary"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "total",
+          "limit",
+          "offset",
+          "has_more",
+          "sort",
+          "summary"
+        ],
+        "title": "ArtifactReviewResponse",
+        "type": "object"
+      },
+      "ArtifactReviewRow": {
+        "properties": {
+          "age_bucket": {
+            "enum": [
+              "under_90_days",
+              "90_to_365_days",
+              "1_to_3_years",
+              "over_3_years",
+              "unknown"
+            ],
+            "title": "Age Bucket",
+            "type": "string"
+          },
+          "can_trash": {
+            "description": "You may move it to the trash.",
+            "title": "Can Trash",
+            "type": "boolean"
+          },
+          "effective_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Updated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inbound_references": {
+            "description": "References found in the home documents of other artifacts you may read. Pages are not scanned, so zero does not prove that nothing links here.",
+            "title": "Inbound References",
+            "type": "integer"
+          },
+          "last_edit_in_agnes": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last change made in Agnes: for an imported artifact null until someone publishes here; otherwise the latest of the home document and its Pages.",
+            "title": "Last Edit In Agnes"
+          },
+          "opens_180d": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactReviewOpens"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opens in the last 180 days; null where you may not see the artifact's readership."
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "original_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source system's last change, for an imported artifact.",
+            "title": "Original Updated At"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ArtifactReviewOwner"
+          },
+          "related_links": {
+            "description": "Related links to or from other artifacts you may read.",
+            "title": "Related Links",
+            "type": "integer"
+          },
+          "same_title": {
+            "$ref": "#/components/schemas/ArtifactReviewSameTitle"
+          },
+          "spaces": {
+            "description": "The Spaces it is in that you may read.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewSpace"
+            },
+            "title": "Spaces",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "origin",
+          "owner",
+          "spaces",
+          "age_bucket",
+          "inbound_references",
+          "related_links",
+          "same_title",
+          "can_trash"
+        ],
+        "title": "ArtifactReviewRow",
+        "type": "object"
+      },
+      "ArtifactReviewSameTitle": {
+        "properties": {
+          "count": {
+            "description": "Other artifacts you may read with the same title, ignoring case and spaces.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "ids": {
+            "description": "Up to 5 of their ids.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "count",
+          "ids",
+          "truncated"
+        ],
+        "title": "ArtifactReviewSameTitle",
+        "type": "object"
+      },
+      "ArtifactReviewSpace": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "ArtifactReviewSpace",
+        "type": "object"
+      },
+      "ArtifactReviewSpaceCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "count"
+        ],
+        "title": "ArtifactReviewSpaceCount",
+        "type": "object"
+      },
+      "ArtifactReviewSummary": {
+        "properties": {
+          "by_age": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Age",
+            "type": "object"
+          },
+          "by_origin": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Origin",
+            "type": "object"
+          },
+          "by_space": {
+            "description": "The 20 Spaces you may read holding most rows.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewSpaceCount"
+            },
+            "title": "By Space",
+            "type": "array"
+          },
+          "owner_active": {
+            "title": "Owner Active",
+            "type": "integer"
+          },
+          "owner_inactive": {
+            "title": "Owner Inactive",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "with_same_title": {
+            "title": "With Same Title",
+            "type": "integer"
+          },
+          "zero_inbound_references": {
+            "title": "Zero Inbound References",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_origin",
+          "owner_active",
+          "owner_inactive",
+          "by_age",
+          "zero_inbound_references",
+          "with_same_title",
+          "by_space"
+        ],
+        "title": "ArtifactReviewSummary",
+        "type": "object"
+      },
+      "ArtifactReviewTrashItem": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "linked_from": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactReviewLinkedFrom"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry run only: up to 10 artifacts you may read that link to it.",
+            "title": "Linked From"
+          },
+          "linked_from_error": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dry run only: true when the links could not be read; linked_from is then null.",
+            "title": "Linked From Error"
+          },
+          "linked_from_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked From Truncated"
+          },
+          "result": {
+            "enum": [
+              "trashed",
+              "would_trash",
+              "already_trashed",
+              "forbidden",
+              "not_found",
+              "error"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryable"
+          }
+        },
+        "required": [
+          "id",
+          "result"
+        ],
+        "title": "ArtifactReviewTrashItem",
+        "type": "object"
+      },
+      "ArtifactReviewTrashRequest": {
+        "description": "``ids`` (1-100, unique) to move to the trash; ``dry_run`` reports what would happen and changes nothing.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "ids": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "ArtifactReviewTrashRequest",
+        "type": "object"
+      },
+      "ArtifactReviewTrashResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReviewTrashItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dry_run",
+          "data",
+          "counts"
+        ],
+        "title": "ArtifactReviewTrashResponse",
+        "type": "object"
+      },
       "ArtifactSearchStats": {
         "properties": {
           "candidates": {
@@ -231040,6 +231566,292 @@
           }
         },
         "summary": "Search People",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/review": {
+      "get": {
+        "description": "Content review: the artifacts you may read, with the signals that help decide what to keep.\n\nEvery row carries ``origin``, ``owner`` ``{id, name, active}``, the readable\n``spaces`` it is in, ``original_updated_at`` (imports),\n``last_edit_in_agnes`` (null for an untouched import; for an artifact made\nhere the latest of the home document and its Pages),\n``effective_updated_at`` and its ``age_bucket``, ``inbound_references``\n(references found in the home documents of other artifacts you may read;\nPages are not scanned, so zero does not prove nothing links here),\n``related_links``, ``opens_180d`` ``{total, unique}`` (null where you may\nnot see the readership), ``same_title`` ``{count, ids, truncated}`` (other\nreadable artifacts with the same title) and ``can_trash``. Filters:\n``origin`` (read from the artifact, without needing the Confluence import),\n``space`` (a Space you may read; any other id gives an empty result),\n``owner_inactive``, ``older_than_days`` (artifacts of unknown age are left\nout), ``max_inbound_links`` and ``q`` (title only). Counts always use every\nartifact you may read, whatever the filters. ``summary`` counts every\nfiltered row, also when ``offset`` is past the end; ``sort`` is\n``oldest`` (default), ``newest``, ``inbound`` (fewest first), ``opens``\n(fewest first, hidden counts last) or ``title``, each ending on the id.\n``has_more`` says whether more rows follow; pass ``next_cursor`` back as\n``cursor`` for the next page (it takes the place of ``offset``; a cursor\nthis route did not issue answers ``400 invalid_cursor``). Answers ``404 better_search_disabled`` while the ``better_search`` switch is\noff and ``422 invalid_origin`` for an origin that is not a lowercase slug.",
+        "operationId": "review_artifacts_api_artifacts_review_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Space"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner_inactive",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner Inactive"
+            }
+          },
+          {
+            "in": "query",
+            "name": "older_than_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 36500,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Older Than Days"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_inbound_links",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Inbound Links"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest",
+                "inbound",
+                "opens",
+                "title"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Artifacts",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/review/trash": {
+      "post": {
+        "description": "Move up to 100 artifacts to the trash at once, or with ``dry_run`` see what would happen.\n\nAuthorization is per artifact, checked again right before each one moves:\neach item answers ``trashed``, ``would_trash`` (dry run, with\n``linked_from``: up to 10 artifacts you may read that link to it, and\n``linked_from_truncated``; when the links could not be read,\n``linked_from`` is null and ``linked_from_error`` true), ``already_trashed`` (it is in the trash and you\nmay still see it, or it was moved by someone else just before this call), ``forbidden`` (you may read it but not edit it) or\n``not_found`` (missing or not readable by you, never told apart), or\n``error`` with ``code`` and ``retryable`` (``trash_failed`` when the move\nfailed unexpectedly; the other items still run). A retry is safe: what was\nalready moved answers ``already_trashed`` to its owner and admins, and\n``not_found`` to an Editor, who no longer sees a trashed artifact. Only an\nactual move writes ``artifact.trash`` to the audit log; the request itself\nis logged as ``artifact.review.trash`` with counts. ``ids`` holds 1-100\nunique ids (``422 duplicate_ids`` otherwise). Answers\n``404 better_search_disabled`` while the ``better_search`` switch is off.",
+        "operationId": "review_trash_api_artifacts_review_trash_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactReviewTrashRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactReviewTrashResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Review Trash",
         "tags": [
           "artifacts"
         ]
