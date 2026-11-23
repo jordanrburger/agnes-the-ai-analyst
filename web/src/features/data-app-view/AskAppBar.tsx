@@ -64,21 +64,19 @@ export function AskAppBar({
           onStop={onStop}
           disabled={!enabled}
           maxRows={4}
-          actions={
-            fullChatHref ? (
+        />
+        {(fullChatHref || responder) && (
+          <div className="tw:flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
+            {fullChatHref && (
               <IconButton asChild label={`Open in ${brand} chat`} variant="invisible" size="icon-sm">
                 <AppLink href={fullChatHref}>
-                  <ExternalLink aria-hidden size={16} />
+                  <ExternalLink aria-hidden size={14} />
                 </AppLink>
               </IconButton>
-            ) : undefined
-          }
-          footer={
-            responder ? (
-              <span className="tw:text-xs tw:text-muted-foreground">Responded by {responder}</span>
-            ) : undefined
-          }
-        />
+            )}
+            {responder && <span>Responded by {responder}</span>}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -14,8 +14,9 @@
   Agnes**, the answer appears in a panel under the app that holds the Ask bar at
   its foot, so the bar reads as part of the conversation, without divider
   lines. The
-  conversation has a row of tabs for your earlier conversations about the app, a
-  button for a new one and a close button; **Show conversation** brings it back.
+  conversation has a row of small chat icons for your earlier conversations about
+  the app (a cross on hover or focus forgets one), a button for a new one and a
+  close button; **Show conversation** brings it back.
 - **The panel can be made taller or shorter.** Drag the edge between the app and
   the panel, use the up and down arrow keys on it, or double-click it to go back
   to the default height; the height is remembered.

@@ -342,9 +342,10 @@ An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
 the page, when you can use chat. Type a question about what the app shows and
 send it. The answer is written in a panel under the app, which stays visible above it,
 and you can keep asking in the bar at the foot of the panel. The conversation
-has a row of tabs for your earlier conversations about this app, a button for
-a new one and a close button. Next to the send arrow, an icon opens the
-conversation in the full chat; **Show
+has a row of small chat icons for your earlier conversations about this app
+(hover one for its title, and for a cross that forgets it), a button for a new
+one and a close button. Under the bar, an icon opens the conversation in the
+full chat, followed by which agent responded; **Show
 conversation** opens it again. Drag the edge between the app and the
 panel to make it taller or shorter, or double-click it for the default height; the
 height is remembered. The chat knows which app, and which tab, you were on
