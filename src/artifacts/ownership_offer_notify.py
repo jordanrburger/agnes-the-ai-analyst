@@ -52,7 +52,7 @@ def _answer_elsewhere(url: str, readable: bool) -> str:
     where = "Needs you in your Inbox"
     if readable:
         where += " or the banner on the artifact page"
-    return f"You can also answer in {site}: open {where}, or use the command agnes artifact transfer list."
+    return f"You can also answer in {site}: open {where}."
 
 
 def _can_read(user: dict, artifact: dict) -> bool:
