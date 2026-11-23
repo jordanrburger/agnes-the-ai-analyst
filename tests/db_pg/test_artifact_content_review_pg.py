@@ -729,6 +729,12 @@ def test_the_review_commands_warn_about_author_text_and_drop_terminal_controls(m
     monkeypatch.setattr(artifact_mod, "api_get", fake)
     monkeypatch.setattr(artifact_mod, "api_post", fake)
     runner = CliRunner()
-    for args in (["artifact", "review"], ["artifact", "review-trash", "art_1", "--dry-run"]):
-        output = runner.invoke(app, args).output
-        assert "UNTRUSTED" in output and "\x1b" not in output and "\x07" not in output
+    for args, shown in (
+        (["artifact", "review"], "Plan"),
+        (["artifact", "review-trash", "art_1", "--dry-run"], "Doc"),
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert "UNTRUSTED" in result.output and shown in result.output
+    assert artifact_mod._printable("Plan\x1b[31m") == "Plan [31m"
+    assert artifact_mod._printable("Dana\x07") == "Dana "

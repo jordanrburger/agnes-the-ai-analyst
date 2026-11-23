@@ -46,7 +46,10 @@ Above the list is a summary of everything that matches, not only the page
 you see: how many artifacts in total, per origin, per age group, with an
 inactive owner, with no links to them, with a namesake, and per Space. The
 terminal list prints the totals; `agnes artifact review --json` and the
-`artifact_review` tool carry the split per origin, age group and Space.
+`artifact_review` tool carry the split per origin, age group and Space. In the
+JSON and the tool, titles and owner names are wrapped in untrusted-content
+markers so an agent treats them as data; the terminal list prints a warning
+instead.
 
 The list holds the artifacts you own and those shared with you, the same ones
 your artifacts list shows. It is not every artifact on the instance, also for

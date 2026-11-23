@@ -18781,7 +18781,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             from src.artifacts.agent_access import fence_review
 
-            return {**fence_review(r.json()), "source": "server"}
+            return {**await asyncio.to_thread(fence_review, r.json()), "source": "server"}
 
     @tool(read_only=True, title="Get Artifact Knowledge")
     async def artifact_knowledge(artifact_id: str, max_chars: int = 30000) -> dict:

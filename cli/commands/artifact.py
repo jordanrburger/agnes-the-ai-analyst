@@ -2899,7 +2899,7 @@ def review(
     resp = api_get(f"{_BASE}/review", params=params, timeout=60.0)
     if resp.status_code != 200:
         _fail(resp)
-    from src.artifacts.agent_access import REVIEW_UNTRUSTED_NOTICE, fence_review
+    from src.artifacts.agent_access import REVIEW_TEXT_NOTICE, fence_review
 
     body = resp.json()
     if as_json:
@@ -2915,7 +2915,7 @@ def review(
     if not rows:
         typer.echo("No artifacts match.")
     else:
-        typer.echo(REVIEW_UNTRUSTED_NOTICE)
+        typer.echo(REVIEW_TEXT_NOTICE)
     for row in rows:
         owner = row.get("owner") or {}
         who = _printable(owner.get("name") or owner.get("id") or "") + ("" if owner.get("active") else " (inactive)")
@@ -2951,11 +2951,11 @@ def review_trash(
     resp = api_post(f"{_BASE}/review/trash", json={"ids": ids, "dry_run": dry_run}, timeout=120.0)
     if resp.status_code != 200:
         _fail(resp)
-    from src.artifacts.agent_access import REVIEW_UNTRUSTED_NOTICE
+    from src.artifacts.agent_access import REVIEW_TEXT_NOTICE
 
     body = resp.json()
     if any(item.get("linked_from") for item in body.get("data") or []):
-        typer.echo(REVIEW_UNTRUSTED_NOTICE)
+        typer.echo(REVIEW_TEXT_NOTICE)
     for item in body.get("data") or []:
         line = f"{item.get('id', ''):<24} {item.get('result', '')}"
         if item.get("code"):
