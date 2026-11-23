@@ -411,7 +411,7 @@ def test_offer_text_is_escaped_for_email_and_neutralised_for_chat_and_capped(env
     assert recipient == "bob1"
     assert "Acme <Analyst> (acme.example.com:8443)" in text
     assert html.escape("Acme <Analyst> (acme.example.com:8443)") in html_body
-    assert "agnes artifact transfer" not in text
+    assert "agnes artifact transfer list" in text
     assert "<script>" not in html_body and "&lt;script&gt;" in html_body
     assert "<b>Boss</b>" not in html_body and "&lt;b&gt;Boss&lt;/b&gt;" in html_body
     ((chat_to, chat_text, slack_text),) = sent["chat"]
