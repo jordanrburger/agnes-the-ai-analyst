@@ -1035,56 +1035,6 @@
           }
         ]
       },
-      "ComputerFallbackFrame": {
-        "additionalProperties": false,
-        "description": "This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do.",
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Id"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seq"
-          },
-          "type": {
-            "const": "computer_fallback",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type",
-          "reason",
-          "message"
-        ],
-        "title": "ComputerFallbackFrame",
-        "type": "object"
-      },
       "ConfirmationRequiredFrame": {
         "additionalProperties": false,
         "properties": {
@@ -2425,7 +2375,6 @@
             "attachment_progress": "#/components/schemas/AttachmentProgressFrame",
             "cancel_result": "#/components/schemas/CancelResultFrame",
             "cancelled": "#/components/schemas/CancelledFrame",
-            "computer_fallback": "#/components/schemas/ComputerFallbackFrame",
             "confirmation_required": "#/components/schemas/ConfirmationRequiredFrame",
             "context_cleared": "#/components/schemas/ContextClearedFrame",
             "done": "#/components/schemas/DoneFrame",
@@ -2549,9 +2498,6 @@
           },
           {
             "$ref": "#/components/schemas/ContextClearedFrame"
-          },
-          {
-            "$ref": "#/components/schemas/ComputerFallbackFrame"
           }
         ]
       },

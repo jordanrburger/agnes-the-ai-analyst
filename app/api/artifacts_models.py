@@ -1789,6 +1789,117 @@ class ArtifactNearbyResponse(_Out):
     next_cursor: str | None = None
 
 
+class ArtifactReviewOwner(_Out):
+    id: str
+    name: str | None = None
+    active: bool = Field(description="False when the owner's account is deactivated.")
+
+
+class ArtifactReviewSpace(_Out):
+    id: str
+    title: str
+
+
+class ArtifactReviewOpens(_Out):
+    total: int
+    unique: int
+
+
+class ArtifactReviewSameTitle(_Out):
+    count: int = Field(description="Other artifacts you may read with the same title, ignoring case and spaces.")
+    ids: list[str] = Field(description="Up to 5 of their ids.")
+    truncated: bool
+
+
+class ArtifactReviewRow(_Out):
+    id: str
+    title: str
+    origin: str
+    owner: ArtifactReviewOwner
+    spaces: list[ArtifactReviewSpace] = Field(description="The Spaces it is in that you may read.")
+    original_updated_at: datetime | None = Field(
+        default=None, description="The source system's last change, for an imported artifact."
+    )
+    last_edit_in_agnes: datetime | None = Field(
+        default=None,
+        description="The last change made in Agnes: for an imported artifact null until someone publishes here; "
+        "otherwise the latest of the home document and its Pages.",
+    )
+    effective_updated_at: datetime | None = None
+    age_bucket: Literal["under_90_days", "90_to_365_days", "1_to_3_years", "over_3_years", "unknown"]
+    inbound_references: int = Field(
+        description="References found in the home documents of other artifacts you may read. Pages are not "
+        "scanned, so zero does not prove that nothing links here."
+    )
+    related_links: int = Field(description="Related links to or from other artifacts you may read.")
+    opens_180d: ArtifactReviewOpens | None = Field(
+        default=None, description="Opens in the last 180 days; null where you may not see the artifact's readership."
+    )
+    same_title: ArtifactReviewSameTitle
+    can_trash: bool = Field(description="You may move it to the trash.")
+
+
+class ArtifactReviewSpaceCount(_Out):
+    id: str
+    title: str
+    count: int
+
+
+class ArtifactReviewSummary(_Out):
+    total: int
+    by_origin: dict[str, int]
+    owner_active: int
+    owner_inactive: int
+    by_age: dict[str, int]
+    zero_inbound_references: int
+    with_same_title: int
+    by_space: list[ArtifactReviewSpaceCount] = Field(description="The 20 Spaces you may read holding most rows.")
+
+
+class ArtifactReviewResponse(_Out):
+    data: list[ArtifactReviewRow]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+    next_cursor: str | None = Field(default=None, description="Pass back as cursor for the next page; null at the end.")
+    sort: Literal["oldest", "newest", "inbound", "opens", "title"]
+    summary: ArtifactReviewSummary
+
+
+class ArtifactReviewTrashRequest(BaseModel):
+    """``ids`` (1-100, unique) to move to the trash; ``dry_run`` reports what would happen and changes nothing."""
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=100)
+    dry_run: bool = False
+
+
+class ArtifactReviewLinkedFrom(_Out):
+    id: str
+    title: str
+    kind: Literal["reference", "related"]
+
+
+class ArtifactReviewTrashItem(_Out):
+    id: str
+    result: Literal["trashed", "would_trash", "already_trashed", "forbidden", "not_found", "error"]
+    code: str | None = None
+    retryable: bool | None = None
+    linked_from: list[ArtifactReviewLinkedFrom] | None = Field(
+        default=None, description="Dry run only: up to 10 artifacts you may read that link to it."
+    )
+    linked_from_truncated: bool | None = None
+    linked_from_error: bool | None = Field(
+        default=None, description="Dry run only: true when the links could not be read; linked_from is then null."
+    )
+
+
+class ArtifactReviewTrashResponse(_Out):
+    dry_run: bool
+    data: list[ArtifactReviewTrashItem]
+    counts: dict[str, int]
+
+
 class ArtifactRelatedCreated(_Out):
     id: str
     title: str

@@ -400,14 +400,6 @@ class StandingInstructionFrame(_TurnStamped):
     changes: list[StandingInstructionChange]
 
 
-class ComputerFallbackFrame(_Stamped):
-    """This turn runs in a temporary sandbox instead of the person's computer; ``message`` says why and what to do."""
-
-    type: Literal["computer_fallback"]
-    reason: str
-    message: str
-
-
 class ContextClearedFrame(_Stamped):
     """``/clear`` restarted the agent's context; ``message_id`` is the stored divider."""
 
@@ -450,8 +442,7 @@ ServerFrame = Annotated[
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame
-    | ComputerFallbackFrame,
+    | ContextClearedFrame,
     Field(discriminator="type"),
 ]
 

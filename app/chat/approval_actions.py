@@ -520,6 +520,37 @@ def _trash(ctx: _Ctx) -> None:
     ctx.note("Its link stops working until it is restored from the trash.")
 
 
+def _review_trash_title(ref: str, user: Any) -> str:
+    if user is None:
+        return _UNREADABLE
+    try:
+        from app.artifacts import access
+        from src.repositories import artifacts_repo
+
+        artifact = artifacts_repo().get(ref)
+        if not artifact or access.effective_level(user, artifact) is None:
+            return _UNREADABLE
+        return str(artifact.get("title") or ref)
+    except Exception:
+        logger.exception("approval card: could not resolve %s", ref)
+        return _UNREADABLE
+
+
+def _review_trash(ctx: _Ctx) -> None:
+    raw = ctx.get("ids")
+    ids = [value for value in raw if isinstance(value, str)] if isinstance(raw, list) else []
+    if ctx.get("dry_run") is True:
+        ctx.strong("check")
+        ctx.text(f" which of {len(ids)} artifacts could be moved to the trash, without moving any")
+    else:
+        ctx.strong("move")
+        ctx.text(f" {len(ids)} artifacts")
+        ctx.strong(" to the trash")
+        ctx.note("Each one moves only if you may edit it; their links stop working until they are restored.")
+    titles = [_review_trash_title(ref, ctx.user) for ref in ids[:MAX_LISTED]]
+    ctx.fact("Artifacts", _names(titles + ids[MAX_LISTED:]))
+
+
 def _restore(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("restore")
@@ -2244,6 +2275,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_password": ("Set a link password", _password),
     "artifact_rotate_link": ("Replace the share link", _rotate_link),
     "artifact_trash": ("Move an artifact to the trash", _trash),
+    "artifact_review_trash": ("Move artifacts to the trash", _review_trash),
     "artifact_restore": ("Restore an artifact", _restore),
     "artifact_purge": ("Permanently delete an artifact", _purge),
     "artifact_version_delete": ("Delete a version", _version_delete),
