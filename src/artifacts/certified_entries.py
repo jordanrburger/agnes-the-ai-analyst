@@ -488,6 +488,27 @@ def projection(
     }
 
 
+def inputs_off(query: Any) -> bool:
+    return reads_inputs(query) and not query_inputs.enabled()
+
+
+def facts(query: Query, now: datetime) -> dict[str, Any]:
+    from src.repositories import certified_queries_repo, users_repo
+
+    state = current(query)
+    definition, cert = state.definition, state.certification
+    if definition is None or cert is None:
+        return {}
+    check = scoped(("certified_check", cert["id"]), lambda: certified_queries_repo().get_check(cert["id"]))
+    health = evaluate_health(definition, cert, check, now)
+    return {
+        "certified_query_title": definition["title"],
+        "certified_by_email": users_repo().get_by_ids([cert["certified_by"]]).get(cert["certified_by"]),
+        "check_health": health.state,
+        "last_check_at": _iso(health.last_check_at),
+    }
+
+
 def evaluate(
     query: Query,
     *,

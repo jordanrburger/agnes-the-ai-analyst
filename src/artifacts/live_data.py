@@ -480,6 +480,8 @@ class LiveDataService:
             verification = verified_metrics.evaluate(
                 manifest.get(name), mode="viewer", row=served, has_object=True, now=now
             )
+            if over_inputs and result.get("error"):
+                verification = self._refused_input_verification(manifest.get(name), viewer, result, verification, now)
             withheld = verified_metrics.withholds_rows(verification)
             connection = result.get("error_connection") if result.get("error") else None
             from src.artifacts import fetch_live
@@ -1967,6 +1969,17 @@ class LiveDataService:
             results[query.name] = {"error": message, "row_count": 0}
             checked.append(self._lapsed_write(query, reason, message))
         return checked
+
+    def _refused_input_verification(
+        self, query: Any, viewer: dict, result: dict, verification: dict[str, Any], now: datetime
+    ) -> dict[str, Any]:
+        out = dict(verification)
+        if out["reason"] == provenance.PROVENANCE_UNKNOWN and result.get("reason"):
+            out["reason"] = result["reason"]
+        tables = self._tables_of(query)
+        if tables is None or not all(self._can_read(viewer, table) for table in tables):
+            return out
+        return {**out, **certified_entries.facts(query, now)}
 
     def _failed_run_due(self, artifact: dict, entry: dict, now: datetime) -> bool:
         if not (entry.get("evidence") or {}).get("failed") or entry.get("refreshed_at"):

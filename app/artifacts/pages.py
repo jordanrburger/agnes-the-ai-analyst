@@ -2040,6 +2040,12 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
         return ""
     if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
         return ""
+    reason = str(verification.get("reason") or "")
+    if item.get("inputs_off") and reason == "feature_disabled":
+        text = "Certified queries that read MCP inputs are turned off on this instance."
+        return f'<p class="empty">Why it is not verified: {html.escape(text)}</p>'
+    if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
+        return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
     link = ""
     if can_request and request and request.get("origin") and request.get("artifact_id"):

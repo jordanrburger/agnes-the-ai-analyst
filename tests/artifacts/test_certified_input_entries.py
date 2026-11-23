@@ -95,7 +95,7 @@ def test_each_reader_gets_rows_fetched_with_their_own_sign_in(live, pub, upstrea
     assert len(upstream.calls) == 2
 
 
-def test_a_reader_without_a_connection_sees_the_remedy_and_no_call_is_made(live, pub, upstream):
+def test_a_reader_without_a_connection_sees_the_remedy_and_no_call_is_made(live, pub, upstream, access):
     _refresh(live, pub, OTHER)
     upstream.check = PassthroughOutcome(NEEDS_CONNECTION, "credential_missing", "connect", source_id="src-gh")
     assert _refresh(live, pub)["rows"] == []
@@ -103,6 +103,11 @@ def test_a_reader_without_a_connection_sees_the_remedy_and_no_call_is_made(live,
     assert snapshot["rows"] == [] and snapshot["error_connection"] == "github"
     assert snapshot["refusal"]["kind"] == "needs_connection"
     assert snapshot["refusal"]["connect_url"].endswith("source=src-gh")
+    shown = snapshot["verification"]
+    assert (shown["status"], shown["reason"]) == ("unverified", "input_needs_connection")
+    assert (shown["certified_query_title"], shown["check_health"]) == ("Big values", "healthy")
+    access.denied.add(("u2", "subs_tbl"))
+    assert live.snapshot(pub, "big", viewer=VIEWER)["verification"]["certified_query_title"] is None
     assert [c["user"] for c in upstream.calls] == ["u1"]
 
 

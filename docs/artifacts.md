@@ -1505,7 +1505,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   and the inspection page shows it. `artifact_certified_query_usage` lists the
   certified entries of the HEAD version of every artifact outside the bin,
   rewritten in the same transaction as `artifact_metric_usage`, and the first
-  publish enqueues the certification's first daily check.
+  publish, as well as certifying a query that artifacts use or that has inputs,
+  enqueues the certification's first check.
 - **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
   a certified query that declares inputs can be an entry of a `viewer`
   artifact. Each reader's run calls the inputs with that reader's own tool
