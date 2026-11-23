@@ -365,7 +365,7 @@ export const ChatPage = ({
   const [handoff, setHandoff] = useState(() =>
     link.q ? null : handoffQuestion(peekHomeAsk(), chatId, draft.value),
   )
-  const viewport = useViewportRest()
+  const viewport = useViewportRest(proposeEdits ? 0 : undefined)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
