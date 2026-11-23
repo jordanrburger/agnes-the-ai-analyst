@@ -12851,10 +12851,14 @@ class ChatManager:
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
             return None
+        def covered() -> bool:
+            return any(isinstance(e.sink, SlackSinkBridge) and e.sink._channel == channel for e in live.sinks)
+
+        if covered():
+            return None
         public_url = await asyncio.to_thread(get_public_url)
-        for entry in live.sinks:
-            if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
-                return None
+        if covered():
+            return None
         sink = SlackSinkBridge(
             channel=channel,
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
@@ -13213,9 +13217,9 @@ class ChatManager:
                         try:
                             await self._resume_live(live)
                         except SessionRuntimeUnavailable as exc:
-                            live.inbound_last_seq = seq
                             await self._ensure_forwarded_reply_sink(live, entry)
                             await self._broadcast(live, _forwarded_refusal_frame(exc, entry))
+                            live.inbound_last_seq = seq
                             continue
                     if live.handle is None:
                         live.inbound_last_seq = seq
