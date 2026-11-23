@@ -87,6 +87,7 @@ function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> 
   const [marking, setMarking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const mark = async () => {
+    if (marking) return
     setMarking(true)
     setError(null)
     try {
@@ -114,11 +115,7 @@ function Onboarding({ onMarkOnboarded }: { onMarkOnboarded: () => Promise<void> 
         <StateView
           state="failed"
           message={error}
-          action={
-            <Button disabled={marking} onClick={() => void mark()}>
-              Try again
-            </Button>
-          }
+          action={<Button onClick={() => void mark()}>Try again</Button>}
         />
       ) : null}
       <ConfirmAction
