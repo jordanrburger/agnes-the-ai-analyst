@@ -125,7 +125,6 @@ class DataAppAgentAccess(Base):
     synced_by: Mapped[str | None] = mapped_column(String, nullable=True)
     manifest_sha: Mapped[str | None] = mapped_column(String, nullable=True)
     allowed_agent_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    handoffs_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")

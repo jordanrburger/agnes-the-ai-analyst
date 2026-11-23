@@ -301,17 +301,6 @@ export function dataAppDetailApi(api: ApiClient) {
           response: Response
         }>,
       ),
-    setHandoffsApproved: (slug: string, handoffsApproved: boolean): Promise<AgentAccess> =>
-      unwrap(
-        api.PUT('/api/data-apps/{slug}/agent-access', {
-          params: { path: { slug } },
-          body: { handoffs_approved: handoffsApproved },
-        } as never) as unknown as Promise<{
-          data?: AgentAccess
-          error?: unknown
-          response: Response
-        }>,
-      ),
     agentOptions: async (): Promise<AgentRef[]> => {
       const out = (await unwrap(
         api.GET('/api/v1/agents', {

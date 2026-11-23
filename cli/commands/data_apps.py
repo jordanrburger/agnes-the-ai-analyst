@@ -1508,8 +1508,6 @@ def _echo_agent_access(body: dict) -> None:
     if "allowed_agents" in body:
         names = "every agent" if allowed is None else ", ".join(a.get("slug") or a["id"] for a in allowed) or "none"
         typer.echo(f"Agents: {names}")
-    if body.get("handoffs_approved") is not None:
-        typer.echo(f"Handoffs among them: {'approved' if body['handoffs_approved'] else 'ask each time'}")
     for problem in body.get("problems") or []:
         typer.echo(f"  {problem.get('code')}: {problem.get('detail')}")
 
@@ -1602,12 +1600,6 @@ def agent_access(
         [], "--agent", help="Let only this agent (slug or id) read the app; repeat for several"
     ),
     all_agents: bool = typer.Option(False, "--all-agents", help="Let every agent read the app"),
-    approve_handoffs: bool = typer.Option(
-        False, "--approve-handoffs", help="Let the agents listed for the app hand questions to each other unasked"
-    ),
-    ask_handoffs: bool = typer.Option(
-        False, "--ask-handoffs", help="Ask for approval again when an agent hands a question to another"
-    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show or change whether agents may read an app.
@@ -1615,8 +1607,7 @@ def agent_access(
     Without a flag it shows the status: off, needs_description, needs_sync or ready. Owner or Admin only for
     --on, --off, --sync, --agent and --all-agents. --sync stores the deployed agnes-config/views.json as the
     description agents see; run it after each deploy that changes the file. --agent (repeatable) limits reading
-    to those agents; --all-agents lifts the limit. --approve-handoffs lets those listed agents hand questions to
-    each other without an approval card each time (it needs a list; --ask-handoffs turns it off again).
+    to those agents; --all-agents lifts the limit.
 
     Server-only: the state lives on the server, so there is no --scope. Text output ends with `source: server`.
     """
@@ -1626,9 +1617,6 @@ def agent_access(
     if agent and all_agents:
         typer.echo("Error: use only one of --agent and --all-agents", err=True)
         raise typer.Exit(2)
-    if approve_handoffs and ask_handoffs:
-        typer.echo("Error: use only one of --approve-handoffs and --ask-handoffs", err=True)
-        raise typer.Exit(2)
     body = None
     change: dict = {}
     if on or off:
@@ -1637,8 +1625,6 @@ def agent_access(
         change["allowed_agents"] = None
     elif agent:
         change["allowed_agents"] = _resolve_agent_ids(agent)
-    if approve_handoffs or ask_handoffs:
-        change["handoffs_approved"] = approve_handoffs
     if change:
         resp = api_put(f"/api/data-apps/{slug}/agent-access", json=change)
         if resp.status_code != 200:

@@ -796,13 +796,11 @@ show them. Under it, **Only some agents** limits reading to the agents you pick
 from a list of the agents you can reach; with it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
-agent whose every mode is `all` runs with its owner's own sign-in and is not limited. With a list in place,
-**Agents can hand questions to each other** stops the approval card each time one of
-those agents passes a question about the app to another one on the list, for example
-from the default agent in a chat to the app's own agent. It applies only between agents
-on the list and only for people who can open the app; each agent still reads, writes and
-hands on only what its own access and approvals allow. It turns itself off when you let
-every agent read the app, and a change is recorded in the audit log. A status line says whether the app is ready, has no description for
+agent whose every mode is `all` runs with its owner's own sign-in and is not limited. Agents on that list also hand a question about the app to one another without an approval card
+each time, for example from the default agent in a chat to the app's own agent. This applies only
+between two agents on the list, only while agent access is on and only for people who can open
+the app; each agent still reads, writes and hands on only what its own access and approvals allow.
+A status line says whether the app is ready, has no description for
 agents yet, or has a changed description to sync. **Sync description** reads the
 description again after a deploy, and **More info** shows what agents know about
 the app and what they can read.
@@ -819,7 +817,7 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 `agnes app views read <slug> <view> --param region=EMEA` reads one,
 `agnes app agent-info <slug>` shows the description an agent learns from, and
 `agnes app agent-access <slug> --on`, `--off`, `--sync`, `--agent <slug>` (repeat for several) or
-`--all-agents` changes it; `--approve-handoffs` and `--ask-handoffs` turn the handoff approval on and off. An agent
+`--all-agents` changes it. An agent
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 

@@ -62,10 +62,6 @@ class AgentAccessStateOut(BaseModel):
         default=None,
         description="The agents allowed to read the app, for its owner and admins; null means every agent, and is also what everyone else sees.",
     )
-    handoffs_approved: bool | None = Field(
-        default=None,
-        description="Whether the agents in `allowed_agents` may hand questions to each other without a further approval, for its owner and admins.",
-    )
     untrusted_data: bool = True
     notice: str | None = None
 
@@ -423,11 +419,6 @@ class _AgentAccessBody(BaseModel):
         default=None,
         description="Agent ids allowed to read the app; null lets every agent read it. Omit to leave it unchanged.",
     )
-    handoffs_approved: bool | None = Field(
-        default=None,
-        description="Let the agents in `allowed_agents` hand questions to each other without a further approval. "
-        "Needs a list of agents; omit to leave it unchanged.",
-    )
 
 
 def _authorize_manage(user: dict, row: dict) -> dict:
@@ -457,7 +448,6 @@ async def get_data_app_agent_access(slug: str, user: Any = Depends(get_current_u
             return {
                 **state,
                 "allowed_agents": None,
-                "handoffs_approved": None,
                 "untrusted_data": True,
                 "notice": views_service.UNTRUSTED_NOTICE,
             }
@@ -492,20 +482,15 @@ async def set_data_app_agent_access(
     row = _get_row_or_404(slug, user=user)
     actor = _authorize_manage(user, row)
     agents_given = "allowed_agents" in payload.model_fields_set
-    if payload.enabled is None and not agents_given and payload.handoffs_approved is None:
+    if payload.enabled is None and not agents_given:
         raise HTTPException(
             status_code=422,
-            detail={
-                "error": "nothing_to_change",
-                "message": "Send `enabled`, `allowed_agents`, `handoffs_approved` or a combination.",
-            },
+            detail={"error": "nothing_to_change", "message": "Send `enabled`, `allowed_agents` or both."},
         )
     agents = payload.allowed_agents if agents_given else views_service.UNSET
     try:
         state = await run_in_threadpool(
-            lambda: views_service.set_agent_access(
-                row, payload.enabled, actor["id"], agents=agents, handoffs_approved=payload.handoffs_approved
-            )
+            lambda: views_service.set_agent_access(row, payload.enabled, actor["id"], agents=agents)
         )
     except views_service.ViewAccessError as exc:
         raise _access_error(exc) from exc
@@ -519,7 +504,6 @@ async def set_data_app_agent_access(
             "enabled": payload.enabled,
             "status": state["status"],
             "agents": None if allowed is None else len(allowed),
-            "handoffs_approved": state.get("handoffs_approved"),
             "surface": _surface(user, client_kind),
         },
         result="success",

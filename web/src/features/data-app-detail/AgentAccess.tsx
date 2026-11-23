@@ -441,21 +441,6 @@ function AgentAudience({
     },
     onError: (error) => toast.error(`Couldn't change the agents. ${humanError(error)} Try again.`),
   })
-  const approveHandoffs = useMutation({
-    meta: { errorShownInline: true },
-    mutationFn: (approved: boolean) => client.setHandoffsApproved(slug, approved),
-    onSuccess: (data, approved) => {
-      toast(
-        approved
-          ? 'These agents can hand questions to each other without asking.'
-          : 'Agents ask for approval again before handing a question on.',
-        'success',
-      )
-      if (data) queryClient.setQueryData(key, data)
-      void queryClient.invalidateQueries({ queryKey: key })
-    },
-    onError: (error) => toast.error(`Couldn't change the approval. ${humanError(error)} Try again.`),
-  })
   const picker = useMemo(
     () =>
       multiPicker([
@@ -504,23 +489,6 @@ function AgentAudience({
           {options.isError && (
             <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>
           )}
-          <SettingRow
-            label="Agents can hand questions to each other"
-            description="On: these agents pass a question about this app to one another without asking you each time. They still read and write only what each one is allowed to."
-            control={({ controlId, descriptionId }) => (
-              <Switch
-                id={controlId}
-                aria-describedby={descriptionId}
-                checked={
-                  approveHandoffs.isPending
-                    ? Boolean(approveHandoffs.variables)
-                    : Boolean(access.handoffs_approved)
-                }
-                disabled={approveHandoffs.isPending || save.isPending || selected.length < 2}
-                onCheckedChange={(next) => approveHandoffs.mutate(next)}
-              />
-            )}
-          />
         </div>
       )}
     </div>

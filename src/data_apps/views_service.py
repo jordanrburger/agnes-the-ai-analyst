@@ -154,7 +154,6 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "tabs": [],
             "actions": [],
             "allowed_agents": None,
-            "handoffs_approved": False,
             "_sha": None,
             "_declaration": None,
         }
@@ -201,7 +200,6 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
-        "handoffs_approved": bool(stored.get("handoffs_approved")) and stored.get("allowed_agent_ids") is not None,
         "_sha": sha,
         "_declaration": declaration,
     }
@@ -257,22 +255,9 @@ UNSET: Any = object()
 
 
 def set_agent_access(
-    row: Mapping[str, Any],
-    enabled: bool | None,
-    user_id: str,
-    *,
-    agents: Any = UNSET,
-    handoffs_approved: bool | None = None,
+    row: Mapping[str, Any], enabled: bool | None, user_id: str, *, agents: Any = UNSET
 ) -> dict[str, Any]:
     _refuse_unsupported(row)
-    if handoffs_approved:
-        listed = (_repo().get(str(row["id"])) or {}).get("allowed_agent_ids") if agents is UNSET else agents
-        if listed is None:
-            raise ViewAccessError(
-                "agent_list_required",
-                422,
-                {"message": "Choose which agents may read the app before approving handoffs among them."},
-            )
     if agents is not UNSET and agents is not None:
         from src.repositories import agents_repo
 
@@ -287,14 +272,6 @@ def set_agent_access(
         agents = ids
     if agents is not UNSET:
         _repo().set_allowed_agents(str(row["id"]), agents, user_id)
-        if (
-            agents is None
-            and handoffs_approved is None
-            and (_repo().get(str(row["id"])) or {}).get("handoffs_approved")
-        ):
-            handoffs_approved = False
-    if handoffs_approved is not None:
-        _repo().set_handoffs_approved(str(row["id"]), handoffs_approved, user_id)
     if enabled is not None:
         _repo().set_enabled(str(row["id"]), enabled, user_id)
     return public_state(agent_access_state(row))
@@ -600,7 +577,7 @@ def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent
     if source_agent_id == target_agent_id:
         return []
     slugs: list[str] = []
-    for stored in _repo().list_handoff_approved():
+    for stored in _repo().list_with_agent_list():
         allowed = {str(i) for i in stored.get("allowed_agent_ids") or []}
         if source_agent_id not in allowed or target_agent_id not in allowed:
             continue
