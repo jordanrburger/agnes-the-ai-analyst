@@ -86,7 +86,7 @@ def _issues(label: str, issues: list[dict]) -> None:
 
 @workflow_app.command("dsl", rich_help_panel="Write")
 def workflow_dsl(
-    instance: bool = typer.Option(False, "--instance", help="Read it for an instance workflow (admins)."),
+    instance: bool = typer.Option(False, "--instance", help="Read it for a service workflow (admins)."),
     contract: list[str] | None = typer.Option(
         None, "--contract", help="Only this action's full contract; repeat it for more."
     ),
@@ -203,7 +203,7 @@ def workflow_recipients(
 @workflow_app.command("validate", rich_help_panel="Write")
 def workflow_validate(
     file: str = _FILE,
-    instance: bool = typer.Option(False, "--instance", help="Check it as an instance workflow (admins)."),
+    instance: bool = typer.Option(False, "--instance", help="Check it as a service workflow (admins)."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Check a workflow without saving it."""
@@ -458,7 +458,7 @@ def workflow_create(
     instance: bool = typer.Option(
         False,
         "--instance",
-        help="Create an instance workflow: owned by Agnes, run by admins, it may only start its granted job (admins).",
+        help="Create a service workflow: owned by Agnes, run by admins, it may only start its granted job (admins).",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

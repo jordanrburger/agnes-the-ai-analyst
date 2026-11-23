@@ -323,8 +323,16 @@ export function RailAccount({
           >
             How {brand.short} works
           </MenuLink>
-          <MenuLink className="rail-help-item" icon="plug" href="/home#connect" id="nav-connect">
-            Take {brand.short} to your tools
+          <MenuLink
+            className="rail-help-item"
+            icon="plug"
+            href={can.connect_page ? '/connect' : '/home#connect'}
+            active={can.connect_page ? path.startsWith('/connect') : undefined}
+            id="nav-connect"
+          >
+            {can.connect_page
+              ? `Use ${brand.short} in your AI tool`
+              : `Take ${brand.short} to your tools`}
           </MenuLink>
           {can.can_agnes_features ? (
             <>

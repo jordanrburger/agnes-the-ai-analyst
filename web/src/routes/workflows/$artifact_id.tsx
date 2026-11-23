@@ -10,6 +10,7 @@ import {
   takeFirstAsk,
   withoutDesigner,
 } from '../../features/workflows/designer'
+import { SERVICE_WORKFLOW, ServiceIcon } from '../../features/workflows/ServiceWorkflows'
 import { ActivateReason } from '../../features/workflows/ActivateReason'
 import { grantProblem } from '../../features/workflows/instanceJob'
 import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
@@ -197,7 +198,7 @@ function WorkflowRoute() {
     } else if (!mayOperate(show, role, 'activate')) {
       setActivateProblem(
         show.instance
-          ? 'Only an admin can activate a version of this instance workflow.'
+          ? 'Only an admin can activate a version of this service workflow.'
           : 'Only the owner can activate a version of this workflow.',
       )
     } else if (
@@ -220,7 +221,8 @@ function WorkflowRoute() {
     <DetailPage<WorkflowShow>
       query={query}
       header={(workflow) => ({
-        eyebrow: 'Workflow',
+        eyebrow: workflow.instance ? SERVICE_WORKFLOW : 'Workflow',
+        mark: workflow.instance ? <ServiceIcon size={24} /> : undefined,
         title: workflow.title?.trim() || 'Untitled workflow',
         back: { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },
@@ -412,16 +414,20 @@ function WorkflowRoute() {
                       />
                     ),
                   },
-                  {
-                    id: 'approvals',
-                    title: 'Waiting for you',
-                    content: (
-                      <div className="tw:flex tw:flex-col tw:gap-4">
-                        <TasksSection api={api} show={show} />
-                        <ApprovalsTab api={api} show={show} />
-                      </div>
-                    ),
-                  },
+                  ...(show.instance
+                    ? []
+                    : [
+                        {
+                          id: 'approvals',
+                          title: 'Waiting for you',
+                          content: (
+                            <div className="tw:flex tw:flex-col tw:gap-4">
+                              <TasksSection api={api} show={show} />
+                              <ApprovalsTab api={api} show={show} />
+                            </div>
+                          ),
+                        },
+                      ]),
                   {
                     id: 'definition',
                     title: 'Definition',

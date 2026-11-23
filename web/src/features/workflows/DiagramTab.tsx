@@ -58,7 +58,7 @@ function collectionOf(step: StepSummary): string | undefined {
 
 function readerReason(show: WorkflowShow): string {
   if (show.can_manage === true && show.instance === true)
-    return 'Only an admin changes an instance workflow.'
+    return 'Only an admin changes a service workflow.'
   if (show.viewer_is_deputy === true)
     return 'A deputy changes a workflow only as one of its Editors; the owner can make you one.'
   return 'Only the owner and the workflow’s Editors change it.'

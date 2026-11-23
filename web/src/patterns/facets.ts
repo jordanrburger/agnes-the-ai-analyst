@@ -112,7 +112,7 @@ export function relaxSuggestion<T>(
       delete rest[f.key]
       return {
         facetKey: f.key,
-        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        label: `“${f.label}: ${(selection[f.key] ?? []).map(f.display ?? ((v) => v)).join(', ')}”`,
         selection: rest,
         total: applyFacets(rows, facets, rest).length,
       }

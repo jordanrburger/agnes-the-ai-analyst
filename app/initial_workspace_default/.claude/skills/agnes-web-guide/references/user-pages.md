@@ -305,7 +305,20 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/home` → **Set up your tools** — owns the "connect an AI client"
+- `/connect` — *Use <brand> in your AI tool*, when the admin has turned on
+  the `connect_page` switch: one short setup page with a tool picker at the
+  top (**Claude**, the recommended choice for claude.ai and the Claude
+  desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
+  ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
+  steps per tool, a picture of where to click, example questions and a
+  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  opens Terminal). With the switch on, the Help menu entry, the Getting
+  started step, a new person's first sign-in and old `/home#connect`,
+  `/home#cli`, `/home?tool=` and old connector links all lead here.
+  With it off, `/connect` sends people back to `/home#connect` and the
+  `/home` section below owns setup.
+- `/home` → **Set up your tools** (the setup place while `connect_page` is
+  off) — owns the "connect an AI client"
   walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
   URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
   where a user gets their login token onto a machine: step 1 mints one and

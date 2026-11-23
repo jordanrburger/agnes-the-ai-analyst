@@ -293,9 +293,7 @@ def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: boo
     if not contract_registry.switch_on(job):
         return "App jobs aren't turned on here. An admin turns them on in Settings first."
     if not instance:
-        return (
-            "Only an instance workflow runs a job of an app. An admin creates one with New workflow → Run an app job."
-        )
+        return "Only a service workflow runs a job of an app. An admin creates one on the Service workflows tab."
     if not _service_app_ready():
         return (
             "No app runs as a service account yet. Bind an app to a service account under Data identity on its "

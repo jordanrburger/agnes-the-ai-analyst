@@ -39,6 +39,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_connect_page_enabled,
     get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
@@ -222,6 +223,7 @@ templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
+templates.env.globals["connect_page_enabled"] = get_connect_page_enabled
 
 
 @jinja2.pass_context

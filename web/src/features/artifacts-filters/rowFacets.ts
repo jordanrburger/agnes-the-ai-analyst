@@ -11,7 +11,7 @@ import {
   hostingOf,
   kindOf,
 } from './appRows'
-import { appType } from '../data-apps-index/state'
+import { appType, HOSTING_LABEL, hostingWord } from '../data-apps-index/state'
 import { accessShort, ownerName } from './columns'
 import {
   DRAFT,
@@ -93,8 +93,9 @@ export function rowFacets(
     },
     {
       key: 'hosting',
-      label: 'Hosting',
+      label: HOSTING_LABEL,
       values: (row) => (row.app ? [hostingOf(row.app)] : []),
+      display: hostingWord,
       order: HOSTING,
     },
     {

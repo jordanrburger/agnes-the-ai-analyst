@@ -752,7 +752,7 @@ describe('ArtifactsFiltersPage', () => {
     )
   })
 
-  it('lists only pages, with no Kind or Hosting filter, while apps are not merged into Artifacts', async () => {
+  it('lists only pages, with no Kind or Where it runs filter, while apps are not merged into Artifacts', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -769,7 +769,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
     expect(within(menu).queryByRole('button', { name: /^Kind/ })).not.toBeInTheDocument()
-    expect(within(menu).queryByRole('button', { name: /^Hosting/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('button', { name: /^Where it runs/ })).not.toBeInTheDocument()
   })
 
   it('says the list could not be loaded when the apps behind it fail, and retries them', async () => {
@@ -827,14 +827,14 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Shift planner')
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
-    await user.click(within(menu).getByRole('button', { name: /^Hosting/ }))
-    await user.click(within(menu).getByRole('checkbox', { name: /^Linked/ }))
+    await user.click(within(menu).getByRole('button', { name: /^Where it runs/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^External/ }))
     await user.click(within(menu).getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(history.location.search).toContain('hosting=Linked'))
     expect(screen.getByText('CRM board')).toBeInTheDocument()
     expect(screen.queryByText('Shift planner')).not.toBeInTheDocument()
     expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Clear Hosting filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Where it runs filter' }))
     await user.keyboard('f')
     const again = await screen.findByRole('menu', { name: 'Filter artifacts' })
     await user.click(within(again).getByRole('button', { name: /^Status/ }))
