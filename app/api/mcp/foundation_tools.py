@@ -38,6 +38,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field, WithJsonSchema
 
 from app.api.mcp.monitoring_tools import MONITORING_TOOL_NAMES, register_monitoring_tools
+from app.roles import gateway_origin, is_gateway_path
 from app.switches import get_switch
 from src.artifacts import edit_ops
 from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
@@ -75,8 +76,24 @@ def _self_call_tls() -> ssl.SSLContext:
     return httpx.create_ssl_context()
 
 
+async def _route_gateway_paths(request: httpx.Request) -> None:
+    raw_path = request.url.raw_path.decode("ascii")
+    path = raw_path.split("?", 1)[0]
+    if not is_gateway_path(path):
+        return
+    origin = await asyncio.to_thread(gateway_origin, path)
+    if origin is None:
+        return
+    request.url = httpx.URL(origin + raw_path)
+    request.headers["Host"] = request.url.netloc.decode("ascii")
+
+
 def _self_call_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
+    return httpx.AsyncClient(
+        verify=_self_call_tls(),
+        headers={"X-Agnes-Client": "mcp"},
+        event_hooks={"request": [_route_gateway_paths]},
+    )
 
 
 

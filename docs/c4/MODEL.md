@@ -289,6 +289,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
+  - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 - Used by:
   - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
@@ -2214,6 +2215,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\*, /api/teams/messages [HTTP]
+  - ← `api` role: api — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 
 #### Session lifecycle
 
