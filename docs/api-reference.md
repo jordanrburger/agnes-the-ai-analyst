@@ -5353,6 +5353,23 @@ switch off all three answer 404, and the CLI says the switch is off.
 
 - /api/admin/search/api-key
 
+### `/api/admin/search/check` - check the search models
+
+Admin-only, read-only. `GET` calls the saved embedding model, and the
+re-ranking model when `search.reranker.*` is set, once with a fixed sample
+text, using the stored key, and answers `{ready, embeddings, reranker}`. Each
+part is `{state, detail, model, ms}`; `state` is `ok`, `slow` (slower than its
+`timeout_ms`, so a search would skip it), `failed` (`detail` names the reason:
+host not allowlisted, no answer, a malformed answer, a vector length other than
+`search.embeddings.dimensions`, a re-ranker that scores an unrelated text above
+a matching one) or `off`. `embeddings` also carries `source` (`builtin` or
+`endpoint`) and `returned_dimensions`. Works with the `better_search` switch
+off, so a setup is checked before it is switched on. CLI:
+`agnes admin search-models check [--json]`, exit 1 when not `ready`. Deliberately
+not MCP-exposed. Audit posture `exempt:health`.
+
+- /api/admin/search/check
+
 ### `/api/admin/push-secrets` - Apple push signing keys
 
 Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the APNs signing key (.p8, an EC P-256 PEM)

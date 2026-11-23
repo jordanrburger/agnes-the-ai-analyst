@@ -208384,6 +208384,64 @@
         ]
       }
     },
+    "/api/admin/search/check": {
+      "get": {
+        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.",
+        "operationId": "check_search_models_api_admin_search_check_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Search Models Api Admin Search Check Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Search Models",
+        "tags": [
+          "admin-search"
+        ]
+      }
+    },
     "/api/admin/semantic-annotations": {
       "get": {
         "description": "Semantic annotations, newest first, with the source text each was drafted against.",
