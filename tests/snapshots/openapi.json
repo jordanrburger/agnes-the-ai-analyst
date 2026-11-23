@@ -224911,7 +224911,7 @@
     },
     "/api/admin/telemetry/export": {
       "get": {
-        "description": "Stream usage_events filtered by since/until/user_id/source.\n\nReads through the backend-aware repository factory so the export\nreflects the active state backend (DuckDB or Postgres), not the\nalways-DuckDB request connection (#513/#518 bug class).\n\nCSV: standard library `csv.writer`, one row per event with all columns.\nJSON: NDJSON (one JSON object per line) \u2014 easier to pipe + tail.\nBoth are written to an anonymous temporary file before the response starts,\nso a failed read answers an error and never a short body. The Postgres\nbackend feeds that file from a server-side cursor.\nParquet: pyarrow table written to an in-memory buffer (engine-agnostic).",
+        "description": "Stream usage_events filtered by since/until/user_id/source.\n\nReads through the backend-aware repository factory so the export\nreflects the active state backend (DuckDB or Postgres), not the\nalways-DuckDB request connection (#513/#518 bug class).\n\nCSV: standard library `csv.writer`, one row per event with all columns.\nJSON: NDJSON (one JSON object per line) \u2014 easier to pipe + tail.\nParquet: pyarrow, one row group per chunk of rows (engine-agnostic).\nEvery format is written to an anonymous temporary file before the response\nstarts, so a failed database read answers an error, not a short body. The\nPostgres backend feeds that file from a server-side cursor.",
         "operationId": "export_usage_api_admin_telemetry_export_get",
         "parameters": [
           {

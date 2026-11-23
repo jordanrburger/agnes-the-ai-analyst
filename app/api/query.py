@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.spooled_response import SpoolStorageError
 
 # Imported at module level so tests can monkeypatch via
 # `app.api.query._bq_dry_run_bytes` without resolving lazy imports inside
@@ -5809,7 +5810,7 @@ def _execute_policied_remote_bq(
             )
         if consume is not None:
             table = consume(table)
-    except (BqQueryTimeout, SourceAccessRefusal):
+    except (BqQueryTimeout, SourceAccessRefusal, SpoolStorageError):
         raise
     except Exception as exc:
         if delegated:
@@ -6930,6 +6931,8 @@ def run_remote_select_to_arrow(
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.
+                    raise
+                except SpoolStorageError:
                     raise
                 except BqAccessError:
                     # #752: the labeled client.query path raises BqAccessError with
