@@ -178,13 +178,11 @@ _TONES = {
 
 
 def human_day(moment: datetime) -> str:
-    """``datetime`` → "Sat 21 Nov 2026", for deadlines that fall on a whole day."""
     at = moment.astimezone(UTC)
     return f"{at:%a} {at.day} {at:%b %Y}"
 
 
 def days_phrase(days: int) -> str:
-    """Whole days until something happens → "today", "tomorrow", "in 3 days"."""
     if days <= 0:
         return "today"
     return "tomorrow" if days == 1 else f"in {days} days"
@@ -457,11 +455,6 @@ def compose_email(
     badge: tuple[str, str] | None = None,
     kind: str = "",
 ) -> tuple[str, str]:
-    """Any notification email in the shared layout → ``(body_text, body_html)``.
-
-    ``cta`` and ``secondary`` are ``(label, absolute url)``; the footer's host
-    comes from the primary button's url.
-    """
     return _render(
         instance_name=_instance_name(),
         preheader=preheader,

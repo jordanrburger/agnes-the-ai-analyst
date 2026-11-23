@@ -86,8 +86,7 @@ def _offer_email(name: str, title: str, message: str, url: str, readable: bool) 
         preheader=_one_line(message)[:140] if message else "Nothing changes until you accept.",
         heading=f"{name} wants to make you the owner of “{title}”",
         blocks=blocks,
-        cta=("Accept ownership", url),
-        secondary=("Decline", url),
+        cta=("Review the offer", url),
         why=f"You're getting this because {name} offered you ownership.",
     )
 
