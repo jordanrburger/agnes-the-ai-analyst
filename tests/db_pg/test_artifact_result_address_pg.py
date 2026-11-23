@@ -552,3 +552,78 @@ def test_a_snippet_lookup_without_a_pooled_connection_keeps_the_semantic_answer(
 
     assert best is None and row.get("search_snippet") is None
     assert outcome.mode == "semantic" and outcome.partial is True
+
+
+def test_the_search_gate_gives_the_same_answer_as_the_section_read_gate(state_backend, seeded_app_both, switches):
+    _skip_unless_pg(state_backend)
+    from app.auth.session_principal import AgentPrincipal
+    from src.artifacts.pages import resolve_page
+    from src.artifacts.section_access import may_address_many, may_address_sections
+    from src.artifacts.service import service
+    from src.repositories import agents_repo, artifact_pages_repo, artifacts_repo, users_repo
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _publish(c, owner, DOC)
+    elsewhere = _publish(c, owner, DOC)
+    page = _page(c, owner, aid, DOC)
+    for uid in ("manager9", "reader9", "stranger9"):
+        users_repo().create(id=uid, email=f"{uid}@test.com", name=uid)
+    with artifacts_repo().engine.begin() as conn:
+        import sqlalchemy as sa
+
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_user_grants (artifact_id, user_id, level) VALUES (:a, 'manager9', 'manage'), "
+                "(:a, 'reader9', 'read')"
+            ),
+            {"a": aid},
+        )
+    for agent in ("granted-agent", "plain-agent", "outside-agent"):
+        agents_repo().create(id=agent, owner_user_id="analyst1", name=agent, slug=agent)
+
+    def agent(agent_id: str, artifacts: set[str]) -> dict:
+        principal = AgentPrincipal(
+            session_id="parity",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            owner_email="analyst@test.com",
+            intersection={"artifact": frozenset(artifacts)},
+        )
+        return {"id": "analyst1", "agent_id": agent_id, "principal": principal}
+
+    svc = service()
+    from src.artifacts.content_access import ArtifactContentAccess
+
+    access = ArtifactContentAccess(svc)
+    access.grant(actor={"id": "analyst1"}, artifact_id=aid, agent_id="granted-agent")
+    access.grant(actor={"id": "analyst1"}, artifact_id=aid, agent_id="outside-agent")
+    callers = {
+        "owner": {"id": "analyst1", "email": "analyst@test.com", "is_admin": False},
+        "manager": {"id": "manager9", "email": "manager9@test.com", "is_admin": False},
+        "reader": {"id": "reader9", "email": "reader9@test.com", "is_admin": False},
+        "stranger": {"id": "stranger9", "email": "stranger9@test.com", "is_admin": False},
+        "admin": {"id": "admin1", "email": "admin@test.com", "is_admin": True},
+        "granted_agent": agent("granted-agent", {aid}),
+        "plain_agent": agent("plain-agent", {aid}),
+        "outside_agent": agent("outside-agent", {elsewhere}),
+    }
+    artifact = svc.repo.get(aid)
+    home = resolve_page(artifact, "home")
+    sub = resolve_page(artifact, page)
+    sub_row = artifact_pages_repo().get(aid, page)
+
+    got: dict[tuple[str, str], tuple[bool, bool]] = {}
+    for name, actor in callers.items():
+        for label, ref, row in (("home", home, None), ("page", sub, sub_row)):
+            got[(name, label)] = (
+                may_address_sections(svc, actor, artifact, ref, row),
+                may_address_many(svc, actor, [(artifact, ref, row)])[0],
+            )
+
+    assert {key: pair for key, pair in got.items() if pair[0] != pair[1]} == {}
+    assert got[("owner", "home")] == (True, True) and got[("owner", "page")] == (True, True)
+    assert got[("reader", "home")] == (False, False) and got[("reader", "page")] == (True, True)
+    assert got[("stranger", "home")] == (False, False) and got[("stranger", "page")] == (False, False)
+    assert got[("granted_agent", "home")] == (True, True)
+    assert got[("plain_agent", "home")] == (False, False)
+    assert got[("outside_agent", "home")] == (False, False)
