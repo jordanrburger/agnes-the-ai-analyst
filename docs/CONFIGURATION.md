@@ -526,6 +526,14 @@ arrays and each app process ranks them in memory, up to
 | How similar two sections must be to count as copies of the same template text, 0.8 to 0.99 (section text starts with its document's title, so copies rarely reach 0.95); read on every indexing run | `search.nearby_template_similarity` | `0.90` |
 | In how many other artifacts a section needs a copy (at `search.nearby_template_similarity` or more) to count as template text, which Nearby artifacts ignores; from 2 to 2000, read on every indexing run | `search.nearby_template_min_artifacts` | `10` |
 
+To check the saved settings before the switch goes on, run `agnes admin search-models check`
+(`GET /api/admin/search/check`, admin). The server calls the embeddings model, and the
+re-ranking model when set, once with a fixed sample text, using the stored key. Each part
+answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), `failed` with
+the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
+`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. The
+command exits 1 when the models are not ready.
+
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or
 `PUT /api/admin/search/api-key`) and read on every call.
