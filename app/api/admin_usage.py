@@ -295,24 +295,30 @@ def _merged_schema(merged, schema):
     return pa.schema([pa.field(f.name, _merged_type(f.type, schema.field(f.name).type)) for f in merged])
 
 
+def _stage_slices(cols, rows, staging_sink):
+    import pyarrow as pa
+
+    segments: list[tuple[int, int]] = []
+    schema = None
+    row_count = 0
+    for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
+        table = _inferred_table([dict(zip(cols, row)) for row in chunk])
+        start = staging_sink.tell()
+        with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
+            writer.write_table(table)
+        segments.append((start, staging_sink.tell() - start))
+        schema = table.schema if schema is None else _merged_schema(schema, table.schema)
+        row_count += table.num_rows
+    return segments, schema, row_count
+
+
 def _spool_parquet(cols, rows, sink) -> int:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     staging = new_spool()
     try:
-        staging_sink = SpoolSink(staging)
-        segments: list[tuple[int, int]] = []
-        schema = None
-        row_count = 0
-        for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
-            table = _inferred_table([dict(zip(cols, row)) for row in chunk])
-            start = staging_sink.tell()
-            with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
-                writer.write_table(table)
-            segments.append((start, staging_sink.tell() - start))
-            schema = table.schema if schema is None else _merged_schema(schema, table.schema)
-            row_count += table.num_rows
+        segments, schema, row_count = _stage_slices(cols, rows, SpoolSink(staging))
         if schema is None:
             empty = pa.table({c: pa.array([], type=pa.string()) for c in cols})
             with finalized(pq.ParquetWriter(SpoolSink(sink), empty.schema)) as parquet:
