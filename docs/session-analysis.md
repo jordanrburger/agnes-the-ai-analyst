@@ -308,10 +308,15 @@ Each tick is additionally bounded by `max_conversations_per_run` (see
 budget, and — on the analyst side — by the session-pipeline runner's 150s
 per-tick budget. These are now real bounds on the LLM call itself, not just
 on when the driver starts one: the chat driver passes its REMAINING tick
-budget to the extractor as a per-call `timeout_s` (below a ~5s floor it does
-not start the call at all), and the analyst driver passes a fixed 120s cap
-per call. Either way, the provider client's own timeout cuts a call already
-in flight at that deadline instead of running to the provider's worst case.
+budget to the extractor as a per-call `timeout_s`, and the analyst driver
+passes what is left of its pass, at most 120s. Neither starts a call with
+less than 30s left (`MIN_CALL_BUDGET_S` in `src/session_analysis/extract.py`):
+on the internal instance (5–19 Nov 2026, Sonnet 5) half of all analysis calls
+took more than 13s and one in twenty more than 47s, and the 62 calls cut by
+the tick had a median of 23s left, so a call started that late was a cut call
+more often than an answer. Either way, the provider client's own timeout cuts
+a call already in flight at that deadline instead of running to the provider's
+worst case.
 Running out of budget is not a failure on either side: the chat driver leaves
 its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
@@ -390,6 +395,26 @@ Two things invalidate the whole cache, not just one conversation:
   version to remember to move in step. Bump `PROMPT_VERSION` **only** for a
   deliberate prompt change: every existing row becomes stale project-wide
   the moment you do, and reprocessing the backlog costs real LLM money.
+
+### Verdict provenance
+
+Every write that sets a verdict — a fresh extraction (both corpora and the
+admin re-run) and the late-feedback sweep — also stamps two columns, so a change in the success rate can be told apart from a
+change in the rules that produced it:
+
+- `reconcile_version` — `RECONCILE_VERSION` in
+  `src/session_analysis/reconcile.py`. Bump it in the same change whenever the
+  reconcile ladder decides differently: a rule added, removed or reordered, or a
+  threshold or mapping changed. It does not invalidate the cache; rows keep the
+  version that decided them until they are next written.
+- `agnes_release` — the running package version (`app.version.APP_VERSION`,
+  the same build-stamped version the image advertises).
+
+Both are stamped in `SessionFacetsPgRepository` on `upsert` and
+`update_reconciliation`, and travel with the verdict when `upsert` keeps a
+stored verdict. The correct-refusal pass (`mark_correct_refusal`) adds a label
+and leaves the verdict alone, so it leaves both columns as they are. Rows written before the columns existed
+(migration `0635`) hold NULL; they are not backfilled.
 
 ## Probe and test conversations
 
@@ -653,8 +678,17 @@ prompt at 2× and then 4× the cap, so those conversations paid for their
 input two or three times: 1.15–1.41 calls per conversation where one was
 expected. Measured over successful replies, output ran p50 609–1004, p90
 1344–1700, p99 2222–2584 and max 4425 tokens, thinking included.
+The cap was then set to 4800. On the internal instance (Sonnet 5, 5–19 Nov
+2026) 23 attempts still stopped at 4800: thinking length varies from call to
+call, and one chat conversation needed more than 4800 tokens on one call and
+3415 on the next with the same input. Each such attempt took 53–59s, so the 2×
+retry seldom fit in what was left of the call budget and the call timed out.
 `MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
-4800, which covers the longest observed reply in one call. The cap is a
+8000: below the 8,192-token output limit that common OpenAI-compatible
+endpoints enforce, which refuse a request asking for more, and at about 55s
+per 4800 tokens about 92s of writing, near the most an analyst call can run. A
+chat call has a longer budget, so a longer chat reply can still reach the cap
+and be retried at 2×. The cap is a
 ceiling, not a charge: only the tokens produced are billed. The backfill
 estimate prices output at 2000 tokens, above the measured p90 — not at the
 cap, which would quote every conversation at its worst case.
@@ -1346,7 +1380,8 @@ Four details worth knowing:
   orders below every timestamp: no feedback seen, an analyst-corpus row, or a
   row predating the column.
 
-  Only the six verdict columns (and that stamp) are held back. A
+  Only the six verdict columns (and the stamps that describe them:
+  `feedback_seen_at`, `reconcile_version`, `agnes_release`) are held back. A
   stale-feedback extraction may still carry a genuinely newer transcript, and
   those facets land either way. A prompt-version bump rewrites everything.
 

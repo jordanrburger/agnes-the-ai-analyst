@@ -517,6 +517,7 @@ auth:
 #       url: ""
 #       timeout_s: 120
 #       retries: 5
+#       gzip: false        # compress requests (Content-Encoding: gzip)
 #     actions:
 #       mnpi: restrict
 #       personal: erase

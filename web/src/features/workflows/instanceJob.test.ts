@@ -52,7 +52,7 @@ const grant = {
   granted_at: '2026-11-17T10:00:00Z',
 }
 
-describe('instance workflow definition', () => {
+describe('service workflow definition', () => {
   it('holds one app.run_job step with the time limit and the start', () => {
     const manual = instanceDefinition(draft)
     expect(manual).toContain('workflow: iwf-test-ping')

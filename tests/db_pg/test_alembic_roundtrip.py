@@ -235,7 +235,7 @@ def _is_alembic_table_diff(diff_entry) -> bool:
     return False
 
 
-_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py", "0636_search_section_origin.py")
+_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py", "0637_search_section_origin.py")
 
 
 def _migration_module(filename: str, name: str):
@@ -312,9 +312,9 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
     ("filename", "table", "columns"),
     [
         ("0634_artifact_section_templates.py", "artifact_search_sections", ("template",)),
-        ("0635_outline_source_kind.py", "artifact_revision_outlines", ("source_kind", "parser_settings")),
+        ("0636_outline_source_kind.py", "artifact_revision_outlines", ("source_kind", "parser_settings")),
         (
-            "0636_search_section_origin.py",
+            "0637_search_section_origin.py",
             "artifact_search_sections",
             ("origin", "section_id", "section_sha256", "parser_version"),
         ),

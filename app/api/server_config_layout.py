@@ -943,7 +943,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
-        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
+        "service workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
         "least 7, 0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
@@ -2289,6 +2289,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.http.gzip": {
+        "label": "Compress rating requests",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Sends each request gzip-compressed (Content-Encoding: gzip), about a fifth of the size. "
+        "Turn on only when the rating service accepts it. Off by default.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.actions.mnpi": {
@@ -3696,7 +3705,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
-        "people get 404, admins see only instance workflows. Off by default.",
+        "people get 404, admins see only service workflows. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -8478,12 +8487,12 @@ FIELDS: dict[str, _Field] = {
         "accepted only with a DMARC pass from this server.",
     },
     "workflows.instance_freshness_minutes": {
-        "label": "Escalate a failing instance workflow after",
+        "label": "Escalate a failing service workflow after",
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
         "unit": "minutes",
-        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
+        "help": "Time since the last successful run of a service workflow after which admins get a second alert.",
     },
     "workflows.recipients_max_per_run": {
         "label": "Most people one workflow step may contact per run",

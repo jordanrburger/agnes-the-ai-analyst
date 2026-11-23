@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0636_search_section_origin"
-down_revision = "0635_outline_source_kind"
+revision = "0637_search_section_origin"
+down_revision = "0636_outline_source_kind"
 branch_labels = None
 depends_on = None
 
