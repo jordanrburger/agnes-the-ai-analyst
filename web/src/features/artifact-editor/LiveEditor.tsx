@@ -2222,7 +2222,7 @@ export function LiveEditor({
                 : undefined
             }
           >
-            <div style={{ display: 'flow-root', minHeight: '100%' }}>
+            <div className="tw:flow-root tw:min-h-full">
               <div style={surfaceStyle(frontMatter, embedded)}>
                 {embedded && renaming && (
                   <div className="tw:mb-4">
