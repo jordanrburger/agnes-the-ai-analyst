@@ -14,10 +14,11 @@
   code, **Clone…** gives the address.
 - **The Code tab is laid out like an editor.** One bar holds whose code you see,
   Code and Changes, Clone…, Full screen and Publish. The files and the open file
-  share one frame of a fixed height on its own grey background, each scrolling on its own, and long lines
-  scroll sideways instead of wrapping. The open file has its name, Save and a ⋯
-  menu (Discard edits, Revert file) in one row. In a narrow pane, Files switches
-  between the list of files and the open file.
+  share one frame of a fixed height on its own grey background, each scrolling
+  on its own. The folders start closed except the one holding the open file,
+  and long lines scroll sideways instead of wrapping. The open file has its
+  name, Save and a ⋯ menu (Discard edits, Revert file) in one row. In a narrow
+  pane, Files switches between the list of files and the open file.
 
 ### Fixed
 - **Live in the Code tab no longer fails on an app that was never deployed.** The

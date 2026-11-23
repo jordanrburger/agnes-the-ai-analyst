@@ -177,7 +177,7 @@ export function CodeTree({
           {session.editable ? <AddMenu onAction={onAction} /> : null}
         </div>
       ) : null}
-      <ContentsTree label="Files" items={items} />
+      <ContentsTree label="Files" items={items} collapsed />
       {session.tree.data?.truncated ? (
         <Note tone="warn">Showing the first {pluralize(entries?.length ?? 0, 'file')}</Note>
       ) : null}
