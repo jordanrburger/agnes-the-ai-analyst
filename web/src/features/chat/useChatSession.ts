@@ -27,6 +27,7 @@ import {
   isReadOnlyKind,
   OFFLINE_ANSWER_COPY,
   OFFLINE_APPROVAL_COPY,
+  PLUGIN_CHECK_FAILED_COPY,
   HISTORY_RETRY_WAIT,
   refusalCopy,
   RESTORE_COPY,
@@ -38,6 +39,7 @@ import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerC
 import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
 import { landingApi } from './landingApi'
+import type { PluginCheckActions } from './NoticeRow'
 import type { Journeys } from './journeys'
 import {
   emptyTranscript,
@@ -143,6 +145,7 @@ export interface ChatSession {
   hasOlder: boolean
   toolsNote: ToolsSnapshot | null
   loadOlder: () => void
+  pluginCheck: PluginCheckActions
   send: (text: string, taken?: TakenAttachments, context?: ComposerContext, reuse?: string) => void
   localExchange: (text: string, reply: string) => string
   localReply: (text: string) => void
@@ -1488,6 +1491,42 @@ export const useChatSession = ({
 
   const stop = useCallback(() => stream.stop(), [stream])
 
+  const reopenAfterPluginCheck = useCallback(
+    (id: string) => {
+      for (const item of live.current.state.items)
+        if (item.kind === 'notice' && item.notice.pluginsCheck)
+          dispatch({ type: 'dropNotice', id: item.notice.id })
+      void stream.open(id)
+    },
+    [stream],
+  )
+
+  const pluginCheck = useMemo<PluginCheckActions>(
+    () => ({
+      continueWithoutPlugins: () => {
+        const id = live.current.chatId
+        if (!id) return
+        client.continueWithoutPlugins(id).then(
+          () => reopenAfterPluginCheck(id),
+          () =>
+            dispatch({
+              type: 'notice',
+              notice: {
+                id: `note-${crypto.randomUUID()}`,
+                tone: 'warn',
+                text: PLUGIN_CHECK_FAILED_COPY,
+              },
+            }),
+        )
+      },
+      retry: () => {
+        const id = live.current.chatId
+        if (id) reopenAfterPluginCheck(id)
+      },
+    }),
+    [client, reopenAfterPluginCheck],
+  )
+
   useEffect(() => {
     steering.current = null
     setSteeringPending(false)
@@ -1692,6 +1731,7 @@ export const useChatSession = ({
     revalidating,
     topNotice,
     hasOlder: cursor !== null,
+    pluginCheck,
     localExchange,
     localReply,
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,

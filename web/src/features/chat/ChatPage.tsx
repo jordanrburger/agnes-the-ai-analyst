@@ -2070,6 +2070,7 @@ export const ChatPage = ({
             }}
             onDiscard={session.discard}
             onContinue={readOnly ? null : () => session.send('continue')}
+            pluginCheck={readOnly ? null : session.pluginCheck}
             onFeedback={feedback}
             onAskAgain={askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}

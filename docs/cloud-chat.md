@@ -1802,8 +1802,31 @@ all deliberate:
   does not cover: a co-session (its intersection-filtered skills stay in the
   reused directory) and a session whose old runner is on a Computer. A live runner
   that has not paused is not replaced: a message to it is refused when its
-  snapshot is stale, as is any failure of the check itself (no marketplace
-  identity, an unreadable record, a stored fingerprint that is not a string).
+  snapshot is stale.
+- An unreadable or invalid launch record (a foreign or corrupt snapshot file, a
+  fingerprint that is not a string) counts as stale, not as a refusal. The
+  snapshot also records the launch identity (`user:<email>` or
+  `agent:<agent id>:<owner id>`); an agent that moved to a new owner, or a
+  run-as change, makes it stale, so the conversation continues on a fresh
+  sandbox under the new account.
+- When the marketplace identity cannot be resolved (the session's account or
+  the agent's owner deactivated or gone, the agent deleted, or the check itself
+  failing), the check raises `MarketplaceIdentityUnavailable` with that cause
+  and the manager refuses with `session_plugins_unverifiable`, a recoverable
+  refusal carrying `cause`, `fixed_by` and `actions`
+  (`continue_without_plugins`, `retry`) on the WebSocket error frame and the
+  409 bodies. A co-session in that state keeps `session_plugins_changed`.
+  `POST /api/chat/sessions/{id}/continue-without-plugins` (CLI
+  `agnes chat sessions continue-without-plugins`, MCP
+  `chat_continue_without_plugins`) writes `native_runtime/<chat_id>.without-plugins`.
+  While it exists and the identity is unresolved, a runner launched with an
+  empty marketplace (snapshot fingerprint `""`) passes, a paused runner with
+  plugins is replaced through the stale branch, and an idle live runner with
+  plugins is replaced at the turn boundary (`_respawn_native_runner_for_profile_change`);
+  the replacement exports nothing because the identity is unresolved. The first
+  check that resolves the identity again deletes the marker, so the next fresh
+  sandbox gets the plugins back. A live runner launched without plugins keeps
+  running after that, since it cannot load a revoked plugin.
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a

@@ -58,6 +58,11 @@ const say = (brand: string) => ({
     'This message is too long to send. Shorten it, or attach long text as a file instead.',
 })
 
+export const PLUGINS_UNVERIFIABLE = 'session_plugins_unverifiable'
+
+export const PLUGIN_CHECK_FAILED_COPY =
+  "Couldn't change this conversation to continue without plugins. Try again in a moment."
+
 export const SESSION_READ_ONLY_COPY =
   "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
@@ -112,7 +117,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 }
 
 const NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+  /human_input_timeout|turn_paused|delivery_failed|context_exhausted|message_too_long|message_empty|agent_access|companion_access|session_plugins_changed|session_plugins_unverifiable|session_awaiting_import|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
 export const RESTARTING_NOTICE_ID = 'restarting'
 

@@ -7,6 +7,7 @@ import {
   START_FAILED_COPY,
   SEND_FAILURE_COPY,
   isReadOnlyKind,
+  PLUGINS_UNVERIFIABLE,
   readOnlyCopy,
 } from './errorCopy'
 import {
@@ -143,6 +144,7 @@ export interface StreamDeps {
 
 export type CloseAction =
   | 'rejected'
+  | 'plugins_unverifiable'
   | 'shutting_down'
   | 'start_failed'
   | 'read_only'
@@ -152,6 +154,7 @@ export type CloseAction =
 
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
   if (readOnly || isReadOnlyKind(reason)) return 'read_only'
+  if (reason === PLUGINS_UNVERIFIABLE) return 'plugins_unverifiable'
   if (code === CLOSE.sessionNotFound || code === CLOSE.refused) return 'rejected'
   if (code === CLOSE.shuttingDown) return 'shutting_down'
   if (code === CLOSE.sandboxStartFailed) return 'start_failed'
@@ -452,6 +455,9 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'read_only':
         markReadOnly(readOnlyCopy(reason))
         return
+      case 'plugins_unverifiable':
+        holdForPluginCheck()
+        return
       case 'rejected':
         giveUp()
         return
@@ -476,6 +482,17 @@ export const createChatStream = (deps: StreamDeps) => {
         if (earlyPending.size > 0) deps.onFullRefresh()
         scheduleReconnect(id, code === ABNORMAL_CLOSE)
     }
+  }
+
+  const holdForPluginCheck = () => {
+    clearRunnerRecovery()
+    clearRetry()
+    settleReopening(false)
+    clearStop()
+    teardown()
+    status('closed')
+    deps.onTurn(false)
+    restorePending(false)
   }
 
   const markReadOnly = (message: string) => {

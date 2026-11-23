@@ -9,17 +9,35 @@ export const STOPPED_TEXT = 'This answer was stopped.'
 export const isStoppedNotice = (notice: Notice) =>
   notice.id.startsWith(STOPPED_NOTICE_PREFIX) || notice.text === STOPPED_TEXT
 
+export interface PluginCheckActions {
+  continueWithoutPlugins: () => void
+  retry: () => void
+}
+
 export const NoticeRow = ({
   notice,
   onContinue,
   onRetry,
+  pluginCheck = null,
   inline = false,
 }: {
   notice: Notice
   onContinue: (() => void) | null
   onRetry: (() => void) | null
+  pluginCheck?: PluginCheckActions | null
   inline?: boolean
 }) => {
+  if (notice.pluginsCheck && pluginCheck)
+    return (
+      <ChatInlineNotice
+        tone={notice.tone}
+        details={notice.details}
+        action={{ label: 'Continue without plugins', onClick: pluginCheck.continueWithoutPlugins }}
+        secondaryAction={{ label: 'Retry', onClick: pluginCheck.retry }}
+      >
+        {notice.text}
+      </ChatInlineNotice>
+    )
   if (inline && isStoppedNotice(notice))
     return (
       <ChatInlineNotice

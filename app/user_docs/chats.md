@@ -410,10 +410,27 @@ A conversation you come back to after a while keeps working when the plugins
 you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
-installed again. A conversation stops and asks you to start a new one when its
-plugins cannot be matched to your current plugin access, for example when they
-change while it is still active, or when it runs on your computer or is
-co-driven with someone else.
+installed again. The same happens when an agent moved to a new owner: the
+conversation continues with the plugins of the agent's new owner.
+
+Sometimes {{ brand }} can't check which plugins a conversation may use, for
+example because the agent's owner's account is deactivated. The conversation
+then pauses and says why, who can fix it (usually an admin), and offers two
+choices:
+
+- **Continue without plugins** starts the conversation again with no plugins.
+  It stays that way until the check works again; then the plugins come back
+  on their own.
+- **Retry** runs the check again, for example after an admin fixed the cause.
+
+Outside the web chat the refusal is `session_plugins_unverifiable`. From the
+command line, `agnes chat sessions continue-without-plugins <conversation>`
+makes the same choice, and an MCP client calls `chat_continue_without_plugins`.
+In Slack and Teams the reply links to the conversation, where you can choose.
+
+A conversation still stops for good when its plugins changed while it was
+active, when it runs on your computer, or when it is co-driven with someone
+else.
 
 ### If the sandbox stops while an answer is being written
 

@@ -19,6 +19,7 @@ import {
   chatErrorRetryable,
   chatErrorTone,
   isReadOnlyKind,
+  PLUGINS_UNVERIFIABLE,
   RESTARTING_NOTICE_ID,
   restartedCopy,
 } from './errorCopy'
@@ -961,6 +962,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      ...(kind === PLUGINS_UNVERIFIABLE ? { pluginsCheck: true } : {}),
     },
   )
   return {
