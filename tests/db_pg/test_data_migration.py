@@ -933,11 +933,10 @@ def test_a_duckdb_cutover_moves_notebook_notes_into_memory_items(tmp_path, pg_wi
 def test_migrate_chat_sessions_skips_the_retired_co_session_column(tmp_path, pg_with_schema):
     from scripts.migrate_duckdb_to_pg import TASKS, run_task, validate_task
     from src.db import _ensure_schema
-    from src.repositories.users import UserRepository
 
     duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
     _ensure_schema(duck_conn)
-    UserRepository(duck_conn).create(id="u1", email="alice@example.com", name="Alice")
+    duck_conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'alice@example.com', 'Alice')")
     duck_conn.execute(
         "INSERT INTO chat_sessions (id, user_email, surface, is_co_session) VALUES "
         "('chat_solo', 'alice@example.com', 'web', FALSE), ('chat_codrive', 'alice@example.com', 'web', TRUE)"
