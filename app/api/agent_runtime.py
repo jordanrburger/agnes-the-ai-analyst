@@ -337,9 +337,8 @@ def require_agent_runtime_principal(
     """Auth dependency for every `/api/v1/agents/{slug}/...` runtime route.
 
     Any restricted principal is hard-denied — this surface needs a real
-    (interactive-session or user-PAT) credential naming a single caller. A
-    `SessionPrincipal` carries no single identity to resolve an agent
-    against; an `AgentPrincipal` is the sandbox's own narrowed credential,
+    (interactive-session or user-PAT) credential naming a single caller. An
+    `AgentPrincipal` is the sandbox's own narrowed credential,
     which must never be able to drive the caller-facing agent API (nor
     read `user["id"]` off a frozen dataclass).
 
@@ -629,7 +628,7 @@ async def create_agent_response(
 
 #: Token types that mean "a person is driving this right now". Anything
 #: else presenting a valid credential is a program.
-_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "co_session", "agent_session"})
+_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "agent_session"})
 
 
 def _mandate_refusal(exc: MandateRefused) -> HTTPException:

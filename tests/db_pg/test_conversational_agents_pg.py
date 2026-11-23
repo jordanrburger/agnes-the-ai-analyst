@@ -205,26 +205,13 @@ def test_resume_after_the_profile_was_written_keeps_the_owners_edits(creation_wo
     )
 
 
-@pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn", "api"])
+@pytest.mark.parametrize("kind", ["delegated", "scheduled", "no-turn", "api"])
 def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
     from src.repositories import agent_runs_repo, chat_session_repo
 
     world = creation_world
     extra = {"delegated_from": "parent-chat"} if kind == "delegated" else {}
     session = _live_turn(world, surface="api" if kind == "api" else "web", **extra)
-    if kind == "co-session":
-        import sqlalchemy as sa
-
-        from src.db_pg import get_engine
-        from src.repositories import chat_session_participants_repo
-
-        with get_engine().begin() as conn:
-            conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session.id})
-        participants = chat_session_participants_repo()
-        participants.add_session_participant(session_id=session.id, user_email=OWNER, user_id="owner1", role="owner")
-        participants.add_session_participant(
-            session_id=session.id, user_email="grantee@test.com", user_id="grantee1", role="driver"
-        )
     if kind == "scheduled":
         agent_runs_repo().open_run(
             id="scheduled-run",

@@ -34,7 +34,7 @@ Binding decisions reach an agent in two ways, and both show only the active deci
 
 **Standing instructions.** An agent's instructions say that a company decision outranks memory notes and documents. The agent cites the id of each decision it relies on, follows the decision when a note, a document or a request contradicts it and says that they disagree, and says so when a question needs a decision nobody has made instead of deciding it itself. In web chat, a cited decision appears among the answer's sources with its title, and the citation counts as a lookup in the usage that orders the file.
 
-Memory-check sessions and co-drive sessions get no rules files, so they do not receive the decisions file; co-drive sessions still reach decisions through `knowledge_search`. When company decisions are switched off, or the instance does not use the Postgres app-state backend, no file is written and no decision is returned.
+Memory-check sessions get no rules files, so they do not receive the decisions file. When company decisions are switched off, or the instance does not use the Postgres app-state backend, no file is written and no decision is returned.
 
 ## Who may record a decision
 

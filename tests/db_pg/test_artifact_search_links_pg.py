@@ -795,7 +795,7 @@ def test_page_changes_that_outlast_the_retries_leave_the_artifact_stale(state_ba
     writes: list[str] = []
     monkeypatch.setattr(links, "semantic_indexing", lambda: config)
     monkeypatch.setattr(links, "_live_pages", lambda artifact_id: [{"id": "pg", "head_version": next(versions)}])
-    monkeypatch.setattr(links, "_page_sections", lambda svc, title, pages: [])
+    monkeypatch.setattr(links, "_page_sections", lambda svc, title, pages, **kw: [])
     monkeypatch.setattr(links, "_write_sections", lambda artifact_id, *a, **kw: writes.append(kw["stamp"]) or True)
 
     assert links.index_artifact(service(), aid) == "stale"
@@ -1156,9 +1156,9 @@ def test_an_unreadable_artifact_does_not_force_the_full_candidate_query(
     fulls: list[bool] = []
     select = section_vectors.Scorer._select
 
-    def spy(self, pool, extra, home_only=False, full=False):
+    def spy(self, pool, extra, home_only=False, full=False, *args):
         fulls.append(full)
-        return select(self, pool, extra, home_only, full)
+        return select(self, pool, extra, home_only, full, *args)
 
     monkeypatch.setattr(section_vectors.Scorer, "_select", spy)
 
@@ -1420,3 +1420,625 @@ def test_a_reset_during_a_load_prevents_its_publication(monkeypatch):
     section_vectors.load(Sections(), "f", 4, epoch)
     assert section_vectors._SNAPSHOT is None
     assert section_vectors._EPOCH == epoch + 1
+
+
+WINDOW_ROWS = (
+    "SELECT page_id, ordinal, page_version, version_number, heading_path, text, origin, section_id, "
+    "section_sha256, parser_version, generation, index_stamp FROM artifact_search_sections "
+    "WHERE artifact_id = :id ORDER BY page_id <> '', page_id, ordinal"
+)
+SECTIONED = "# Plan\nPlan text.\n## Decisions\nAuthored decision text.\n### Only a heading\n#### Risks\nRisk text.\n"
+
+
+def _features(monkeypatch, **features: bool) -> None:
+    import copy
+
+    from app import instance_config
+
+    config = copy.deepcopy(instance_config.load_instance_config())
+    config["features"] = {**(config.get("features") or {}), **features}
+    monkeypatch.setattr(instance_config, "_instance_config", config)
+
+
+def _window_rows(artifact_id: str) -> list[dict]:
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.connect() as conn:
+        return [dict(r) for r in conn.execute(sa.text(WINDOW_ROWS), {"id": artifact_id}).mappings()]
+
+
+def _stored_map(artifact_id: str, page_id: str | None, revision: int) -> dict:
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.section_edit import lookup_maps
+
+    key = (page_id or home_page_id(artifact_id), revision)
+    return lookup_maps([key])[key]
+
+
+def _sections_of(found: list[dict], artifact_id: str) -> list[dict]:
+    return next(entry["sections"] for entry in found if entry["id"] == artifact_id)
+
+
+def _assert_addressed(rows: list[dict], stored: dict) -> None:
+    from src.artifacts.sections import PARSER_VERSION
+
+    by_id = {entry["id"]: entry for entry in stored["sections"]}
+    for row in rows:
+        assert row["origin"] == "section"
+        assert by_id[row["section_id"]]["sha256"] == row["section_sha256"]
+        assert row["parser_version"] == PARSER_VERSION
+
+
+def _sectioned(c, tok) -> str:
+    made = c.post("/api/artifacts", json={"markdown": SECTIONED, "title": "Launch"}, headers=tok)
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
+
+
+def test_home_windows_follow_the_map_then_the_decisions_and_the_pgvector_path_carries_the_address(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifacts_repo
+
+    _features(monkeypatch, better_search=True)
+    _, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    decided = c.post(
+        f"/api/artifacts/{aid}/decisions",
+        json={"title": "Hub", "statement": "Use the hub", "rationale": "x"},
+        headers=me,
+    )
+    assert decided.status_code == 201, decided.text
+
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    rows = _window_rows(aid)
+    assert [(r["heading_path"], r["origin"]) for r in rows] == [
+        ("Plan", "section"),
+        ("Plan > Decisions", "section"),
+        ("Plan > Decisions > Only a heading > Risks", "section"),
+        ("Decisions", "decisions"),
+    ]
+    assert [r["ordinal"] for r in rows] == [0, 1, 2, 3]
+    assert all(r["page_version"] == 1 == r["version_number"] for r in rows)
+    _assert_addressed(rows[:3], _stored_map(aid, None, 1))
+    assert rows[3]["section_id"] is None and rows[3]["section_sha256"] is None
+
+    owner = artifacts_repo().get(aid)["owner_user_id"]
+    assert [s["section_id"] for s in _semantic_hits(aid, config)] == [r["section_id"] for r in rows[:2]]
+    eight = [
+        s
+        for entry in artifacts_repo().semantic_candidates(
+            owner,
+            query_vector="[1,0,0,0]",
+            fingerprint=config.fingerprint,
+            dimensions=4,
+            include_pages=True,
+            include_everyone=True,
+            windows=8,
+        )
+        if entry["id"] == aid
+        for s in entry["sections"]
+    ]
+    assert [(s["section_id"], s["section_sha256"], s["origin"], s["page_version"]) for s in eight] == [
+        (r["section_id"], r["section_sha256"], r["origin"], r["page_version"]) for r in rows
+    ]
+    assert all(s["parser_version"] == rows[0]["parser_version"] for s in eight[:3])
+
+
+def test_the_memory_path_returns_up_to_eight_addressed_windows(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors
+    from src.repositories import artifacts_repo
+
+    sections, config = array_sections
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    rows = _window_rows(aid)
+    owner = artifacts_repo().get(aid)["owner_user_id"]
+
+    snapshot = section_vectors.load(sections, config.fingerprint, config.dimensions)
+    scorer = snapshot.scorer([1.0, 0.0, 0.0, 0.0])
+    two = _memory_hits(owner, sections, config)
+    eight = _memory_hits(owner, sections, config, memory=scorer.sections_for([], per_artifact=8), windows=8)
+
+    assert [s["section_id"] for s in _sections_of(two, aid)] == [r["section_id"] for r in rows[:2]]
+    found = _sections_of(eight, aid)
+    assert len(found) == 3
+    assert [(s["section_id"], s["section_sha256"], s["origin"], s["page_version"]) for s in found] == [
+        (r["section_id"], r["section_sha256"], r["origin"], r["page_version"]) for r in rows
+    ]
+
+
+def test_a_page_is_mapped_from_its_whole_source_and_the_text_budget_only_limits_its_windows(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+
+    _features(monkeypatch, better_search=True, artifact_knowledge_spaces=True)
+    _vector_sections(monkeypatch)
+    monkeypatch.setattr(links, "MAX_PAGE_TEXT_CHARS", 300)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Handbook", "Home text.")["id"]
+    long_body = "a" * 1500
+    page = c.post(
+        f"/api/artifacts/{aid}/pages",
+        json={
+            "title": "Travel",
+            "markdown": f"# Booking\n{long_body}\n# Refunds\nAsk finance.\n",
+            "summary": "How to book trips.",
+            "keywords": ["travel"],
+        },
+        headers=me,
+    )
+    assert page.status_code == 201, page.text
+    page_id = page.json()["id"]
+
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    windows = [r for r in _window_rows(aid) if r["page_id"] == page_id]
+    assert [(r["origin"], r["heading_path"]) for r in windows] == [("page_description", ""), ("section", "Booking")]
+    assert windows[0]["text"] == "Handbook > Travel\n\nHow to book trips. travel"
+    assert windows[0]["section_id"] is None
+    assert windows[1]["text"] == f"Handbook > Travel > Booking\n\n{long_body}"
+    stored = _stored_map(aid, page_id, 1)
+    _assert_addressed(windows[1:], stored)
+    assert [e["plain"] for e in stored["sections"]] == ["Booking", "Refunds"]
+    assert all(r["page_version"] == 1 for r in windows)
+
+
+def test_a_failed_or_interrupted_index_run_keeps_the_previous_windows_and_the_next_run_completes(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.artifacts.search_models import SearchModelError
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    _features(monkeypatch, better_search=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    before = _window_rows(aid)
+
+    def down(*args, **kwargs):
+        raise SearchModelError("down")
+
+    working = links.embed
+    monkeypatch.setattr(links, "embed", down)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    failed = _window_rows(aid)
+    assert [(r["section_id"], r["text"]) for r in failed] == [(r["section_id"], r["text"]) for r in before]
+    assert failed[0]["generation"] > before[0]["generation"]
+    assert aid in sections.stale_ids(config.fingerprint, 10)
+
+    monkeypatch.setattr(links, "embed", working)
+    real_replace = ArtifactSearchSectionsPgRepository.replace
+
+    def interrupted(self, *args, **kwargs):
+        raise RuntimeError("worker stopped")
+
+    monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "replace", interrupted)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_revision_outlines WHERE artifact_id = :id"), {"id": aid})
+    with pytest.raises(RuntimeError):
+        links.index_artifact(_svc(), aid)
+    interrupted_rows = _window_rows(aid)
+    assert [(r["section_id"], r["text"]) for r in interrupted_rows] == [(r["section_id"], r["text"]) for r in before]
+    assert interrupted_rows[0]["generation"] > failed[0]["generation"]
+    assert aid in sections.stale_ids(config.fingerprint, 10)
+    assert _stored_map(aid, None, 1)["status"] == "ok"
+
+    monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "replace", real_replace)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    after = _window_rows(aid)
+    assert [r["section_id"] for r in after] == [r["section_id"] for r in before]
+    assert after[0]["generation"] > before[0]["generation"]
+    assert aid not in sections.stale_ids(config.fingerprint, 10)
+
+
+def _svc():
+    from src.artifacts.service import service
+
+    return service()
+
+
+def test_an_older_generation_a_lower_format_or_a_switched_off_search_never_replaces_the_windows(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.repositories import artifacts_repo
+    from src.repositories.artifact_search_sections_pg import INDEX_FORMAT
+
+    _features(monkeypatch, better_search=True)
+    switch_checked = links.semantic_indexing
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Formats", "Home text.")["id"]
+    older = sections.next_generation()
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    indexed = [r["generation"] for r in _window_rows(aid)]
+
+    def write(generation: int) -> bool:
+        return sections.replace(
+            aid,
+            version_number=1,
+            fingerprint=config.fingerprint,
+            generation=generation,
+            sections=[],
+            stamp=f"{INDEX_FORMAT}:x",
+            current_fingerprint=lambda: config.fingerprint,
+        )
+
+    def set_stamp(stamp: str) -> None:
+        with artifacts_repo().engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_search_sections SET index_stamp = :stamp WHERE artifact_id = :id"),
+                {"id": aid, "stamp": stamp},
+            )
+
+    assert write(older) is False
+    set_stamp(f"{INDEX_FORMAT + 1}:newer")
+    assert write(sections.next_generation()) is False
+    assert [r["generation"] for r in _window_rows(aid)] == indexed
+
+    set_stamp("")
+    working = links.embed
+
+    def switched_off_while_embedding(cfg, texts, **kw):
+        _features(monkeypatch, better_search=False)
+        monkeypatch.setattr(links, "semantic_indexing", switch_checked)
+        return working(cfg, texts, **kw)
+
+    monkeypatch.setattr(links, "embed", switched_off_while_embedding)
+    links.index_artifact(_svc(), aid)
+    assert [r["generation"] for r in _window_rows(aid)] == indexed
+
+
+def test_a_queued_reindex_turns_a_stale_no_source_map_of_an_html_companion_into_addressed_windows(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts.pages import home_page_id
+
+    _features(monkeypatch, better_search=True, artifact_knowledge_spaces=True)
+    _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = c.post(
+        "/api/artifacts",
+        json={"html": "<h1>Alpha</h1><p>one</p>", "markdown_source": "# Alpha\none\n## Child\nkid\n", "title": "Doc"},
+        headers=me,
+    )
+    assert made.status_code == 201, made.text
+    aid = made.json()["id"]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_revision_outlines SET parser_version = 1, status = 'no_source', section_count = 0, "
+                "sections = '[]'::jsonb, source_kind = NULL, parser_settings = NULL WHERE page_id = :p"
+            ),
+            {"p": home_page_id(aid)},
+        )
+
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    rows = _window_rows(aid)
+    assert [r["heading_path"] for r in rows] == ["Alpha", "Alpha > Child"]
+    stored = _stored_map(aid, None, 1)
+    assert (stored["status"], stored["source_kind"]) == ("ok", "html_companion")
+    _assert_addressed(rows, stored)
+
+
+def test_a_failed_run_fences_off_an_older_run_that_finishes_later(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.repositories.artifact_search_sections_pg import INDEX_FORMAT
+
+    _features(monkeypatch, better_search=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    never = _create(c, me, "Never indexed", "Home text.")["id"]
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    before = _window_rows(aid)
+    run_a = sections.next_generation()
+    run_b = sections.next_generation()
+
+    def finish(artifact_id: str, generation: int) -> bool:
+        return sections.replace(
+            artifact_id,
+            version_number=1,
+            fingerprint=config.fingerprint,
+            generation=generation,
+            sections=[],
+            stamp=f"{INDEX_FORMAT}:fresh",
+            current_fingerprint=lambda: config.fingerprint,
+        )
+
+    assert sections.mark_stale(aid, generation=run_b) is True
+    assert finish(aid, run_a) is False
+    kept = _window_rows(aid)
+    assert [(r["section_id"], r["text"]) for r in kept] == [(r["section_id"], r["text"]) for r in before]
+    assert kept[0]["generation"] == run_b
+    assert aid in sections.stale_ids(config.fingerprint, 10)
+
+    assert sections.mark_stale(never, generation=run_b) is True
+    assert finish(never, run_a) is False
+    assert never in sections.stale_ids(config.fingerprint, 10)
+    assert sections.mark_stale("no-such-artifact", generation=run_b) is False
+
+
+def test_a_transient_map_failure_keeps_the_windows_and_is_retried(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.repositories.artifact_revision_outlines_pg import ArtifactRevisionOutlinesPgRepository
+
+    _features(monkeypatch, better_search=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    before = _window_rows(aid)
+    real_get = ArtifactRevisionOutlinesPgRepository.get
+    calls: list[int] = []
+
+    def flaky(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise sa.exc.OperationalError("SELECT", {}, Exception("connection reset"))
+        return real_get(self, *args, **kwargs)
+
+    monkeypatch.setattr(ArtifactRevisionOutlinesPgRepository, "get", flaky)
+    with pytest.raises(sa.exc.OperationalError):
+        links.index_artifact(_svc(), aid, strict_sections=True)
+
+    kept = _window_rows(aid)
+    assert [(r["section_id"], r["text"], r["origin"]) for r in kept] == [
+        (r["section_id"], r["text"], r["origin"]) for r in before
+    ]
+    assert kept[0]["generation"] > before[0]["generation"]
+    assert aid in sections.stale_ids(config.fingerprint, 10)
+
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    after = _window_rows(aid)
+    assert [(r["section_id"], r["origin"]) for r in after] == [(r["section_id"], r["origin"]) for r in before]
+    assert aid not in sections.stale_ids(config.fingerprint, 10)
+
+
+def test_a_page_whose_source_object_is_gone_is_left_out_and_the_other_pages_are_indexed(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_pages_repo
+
+    _features(monkeypatch, better_search=True, artifact_knowledge_spaces=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Handbook", "Home text.")["id"]
+    made = [
+        c.post(f"/api/artifacts/{aid}/pages", json={"title": name, "markdown": f"# {name}\n{name} text."}, headers=me)
+        for name in ("Lost", "Kept")
+    ]
+    assert all(r.status_code == 201 for r in made), [r.text for r in made]
+    lost, kept = (r.json()["id"] for r in made)
+    _svc().store.delete_object(artifact_pages_repo().version(lost, 1)["source_key"])
+
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    pages = {r["page_id"] for r in _window_rows(aid)}
+    assert kept in pages and lost not in pages
+    assert aid not in sections.stale_ids(config.fingerprint, 10, pages=True)
+
+
+def test_a_failed_run_drops_decision_windows_it_could_not_confirm(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+    from src.artifacts.search_models import SearchModelError
+
+    _features(monkeypatch, better_search=True)
+    _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    decided = c.post(
+        f"/api/artifacts/{aid}/decisions",
+        json={"title": "Hub", "statement": "Use the hub", "rationale": "x"},
+        headers=me,
+    )
+    assert decided.status_code == 201, decided.text
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    before = _window_rows(aid)
+    assert "decisions" in {r["origin"] for r in before}
+    gone = c.delete(f"/api/artifacts/{aid}/decisions/{decided.json()['id']}", headers=me)
+    assert gone.status_code == 204, gone.text
+
+    def down(*args, **kwargs):
+        raise SearchModelError("down")
+
+    monkeypatch.setattr(links, "embed", down)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    kept = _window_rows(aid)
+    assert [(r["section_id"], r["text"]) for r in kept] == [
+        (r["section_id"], r["text"]) for r in before if r["origin"] != "decisions"
+    ]
+
+
+def test_a_failure_before_the_windows_are_built_still_fences_off_an_older_run(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.repositories.artifact_search_sections_pg import INDEX_FORMAT
+
+    _features(monkeypatch, better_search=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    before = _window_rows(aid)
+    older = sections.next_generation()
+
+    def broken(artifact_id):
+        raise sa.exc.OperationalError("SELECT", {}, Exception("connection reset"))
+
+    monkeypatch.setattr(links, "_live_pages", broken)
+    with pytest.raises(sa.exc.OperationalError):
+        links.index_artifact(_svc(), aid)
+
+    fenced = _window_rows(aid)
+    assert fenced[0]["generation"] > before[0]["generation"]
+    assert aid in sections.stale_ids(config.fingerprint, 10)
+    assert (
+        sections.replace(
+            aid,
+            version_number=1,
+            fingerprint=config.fingerprint,
+            generation=older,
+            sections=[],
+            stamp=f"{INDEX_FORMAT}:fresh",
+            current_fingerprint=lambda: config.fingerprint,
+        )
+        is False
+    )
+
+
+def test_a_fence_keeps_the_format_of_a_decision_only_home_and_never_covers_a_newer_format(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+    from src.repositories.artifact_search_sections_pg import INDEX_FORMAT
+
+    _features(monkeypatch, better_search=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    def decision_only(title: str) -> str:
+        made = c.post("/api/artifacts", json={"markdown": "# Only a heading\n", "title": title}, headers=me)
+        assert made.status_code == 201, made.text
+        artifact_id = made.json()["id"]
+        decided = c.post(
+            f"/api/artifacts/{artifact_id}/decisions",
+            json={"title": "Hub", "statement": "Use the hub", "rationale": "x"},
+            headers=me,
+        )
+        assert decided.status_code == 201, decided.text
+        assert run_index_job({"artifact_id": artifact_id}) == {"status": "indexed"}
+        rows = _window_rows(artifact_id)
+        assert [r["origin"] for r in rows] == ["decisions"]
+        return artifact_id
+
+    def finish(artifact_id: str) -> bool:
+        return sections.replace(
+            artifact_id,
+            version_number=1,
+            fingerprint=config.fingerprint,
+            generation=sections.next_generation(),
+            sections=[],
+            stamp=f"{INDEX_FORMAT}:fresh",
+            current_fingerprint=lambda: config.fingerprint,
+        )
+
+    same = decision_only("Same format")
+    assert sections.mark_stale(same, generation=sections.next_generation()) is True
+    tombstone = _window_rows(same)
+    assert [(r["origin"], r["index_stamp"]) for r in tombstone] == [(None, f"{INDEX_FORMAT}:")]
+
+    newer = decision_only("Newer format")
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET index_stamp = :stamp WHERE artifact_id = :id"),
+            {"id": newer, "stamp": f"{INDEX_FORMAT + 1}:x"},
+        )
+    assert sections.mark_stale(newer, generation=sections.next_generation()) is False
+    assert [r["index_stamp"] for r in _window_rows(newer)] == [f"{INDEX_FORMAT + 1}:x"]
+    assert finish(newer) is False
+
+
+@pytest.mark.parametrize("better_search", [True, False])
+def test_one_index_run_ensures_each_head_map_once(state_backend, seeded_app_both, monkeypatch, better_search):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links, section_edit
+    from src.artifacts.pages import home_page_id
+
+    _features(monkeypatch, better_search=better_search, artifact_knowledge_spaces=True)
+    if better_search:
+        _vector_sections(monkeypatch)
+    else:
+        monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Handbook", "Home text.")["id"]
+    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Travel", "markdown": "# Go\nNow."}, headers=me)
+    assert page.status_code == 201, page.text
+    real = section_edit.ensure_map
+    calls: list[str] = []
+
+    def counted(artifacts, artifact_id, page_id, *args, **kwargs):
+        calls.append(page_id)
+        return real(artifacts, artifact_id, page_id, *args, **kwargs)
+
+    monkeypatch.setattr(section_edit, "ensure_map", counted)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    assert sorted(calls) == sorted([home_page_id(aid), page.json()["id"]])
+
+
+def test_a_failed_first_reindex_drops_windows_of_the_older_format(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.artifacts.search_models import SearchModelError
+    from src.repositories import artifacts_repo
+
+    _features(monkeypatch, better_search=True)
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _sectioned(c, me)
+    decided = c.post(
+        f"/api/artifacts/{aid}/decisions",
+        json={"title": "Hub", "statement": "Use the hub", "rationale": "x"},
+        headers=me,
+    )
+    assert decided.status_code == 201, decided.text
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_search_sections SET origin = NULL, section_id = NULL, section_sha256 = NULL, "
+                "parser_version = NULL, page_version = 0, index_stamp = '2:legacy' WHERE artifact_id = :id"
+            ),
+            {"id": aid},
+        )
+    assert "Decisions" in {r["heading_path"] for r in _window_rows(aid)}
+
+    def down(*args, **kwargs):
+        raise SearchModelError("down")
+
+    monkeypatch.setattr(links, "embed", down)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+
+    rows = _window_rows(aid)
+    assert [(r["page_id"], r["ordinal"], r["text"], r["version_number"], r["index_stamp"]) for r in rows] == [
+        ("", 0, "", 0, "2:")
+    ]
+    assert aid in sections.stale_ids(config.fingerprint, 10)

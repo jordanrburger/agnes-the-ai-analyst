@@ -171,7 +171,6 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
         ChannelPrincipal,
         DataAppViewerPrincipal,
         MonitoringPrincipal,
-        SessionPrincipal,
     )
 
     email: str | None = None
@@ -184,11 +183,6 @@ def _resolve_principal(principal: Any) -> ResolvedActor:
             email = principal.owner_email
     elif isinstance(principal, DataAppViewerPrincipal):
         email = principal.viewer_email or _email_of_user(principal.viewer_user_id)
-    elif isinstance(principal, SessionPrincipal):
-        if principal.participant_emails:
-            email = principal.participant_emails[0]
-        elif principal.participant_user_ids:
-            email = _email_of_user(principal.participant_user_ids[0])
     elif isinstance(principal, ChannelPrincipal):
         agent_slug = _agent_slug(principal.agent_id)
         email = _email_of_user(principal.actor_user_id)

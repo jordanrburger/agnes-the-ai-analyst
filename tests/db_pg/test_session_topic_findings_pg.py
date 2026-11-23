@@ -202,11 +202,11 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
         w._exec("UPDATE session_facets SET agent_id = :a WHERE thread_id = :t", a=agent, t=thread)
         if session == "deleted":
             return
-        flags = {"private_since": None, "memory_off": False, "is_co_session": False, "channel_thread_id": None}
+        flags = {"private_since": None, "memory_off": False, "channel_thread_id": None}
         flags.update(session or {})
         w._exec(
-            "INSERT INTO chat_sessions (id, user_email, surface, private_since, memory_off, is_co_session, "
-            "channel_thread_id) VALUES (:t, :e, 'web', :private_since, :memory_off, :is_co_session, :channel_thread_id)",
+            "INSERT INTO chat_sessions (id, user_email, surface, private_since, memory_off, "
+            "channel_thread_id) VALUES (:t, :e, 'web', :private_since, :memory_off, :channel_thread_id)",
             t=thread,
             e=f"{user}@example.com",
             **flags,
@@ -221,7 +221,6 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     hidden = {
         "h_private": {"private_since": NOW},
         "h_memory_off": {"memory_off": True},
-        "h_co_session": {"is_co_session": True},
         "h_channel": {"channel_thread_id": "C1:1"},
         "h_session_gone": "deleted",
     }

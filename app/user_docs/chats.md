@@ -411,7 +411,12 @@ you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
 installed again. The same happens when an agent moved to a new owner: the
-conversation continues with the plugins of the agent's new owner.
+conversation continues with the plugins of the agent's new owner. A
+conversation whose agent works on a computer continues on that computer:
+{{ brand }} removes the plugins it installed in the computer's home folder and
+starts the conversation there again with your current plugins, keeping the
+computer's files. If that cleanup cannot be confirmed, your message is not
+answered and the chat says so; send it again in a minute.
 
 Sometimes {{ brand }} can't check which plugins a conversation may use, for
 example because its agent was deleted. The conversation then pauses and says
@@ -433,9 +438,9 @@ makes the same choice, and an MCP client calls `chat_continue_without_plugins`.
 In Slack and Teams the reply says the same and how to choose: open the
 conversation in the web app, or run the command above.
 
-A conversation still stops for good when its plugins changed while it was
-active, when it runs on your computer, or when it is co-driven with someone
-else.
+A conversation still stops and asks you to start a new one when its plugins
+changed while it was active, or when it runs on a computer and its plugins
+can't be checked.
 
 ### If the sandbox stops while an answer is being written
 
@@ -589,7 +594,7 @@ up.
 
 - **Search** by title, agent name or where the conversation happened.
 - **Tabs** pick which conversations you see: **Active** (the default),
-  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  **Pinned** once you have some, **Archived**, or **All**.
   Search looks inside the open tab and offers to show matches from All.
 - **Filter** narrows by agent or by where the conversation happened, when
   there is more than one.
@@ -613,8 +618,6 @@ Labels on a row tell you more about it:
 | Label | Meaning |
 |---|---|
 | Archived | Put away; restore it from the archived view. |
-| Shared with you | A shared (co-drive) conversation someone else owns and invited you into. Only its owner can pin, rename, archive or delete it. |
-| Shared | A shared conversation of yours that other people have joined. |
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
@@ -781,6 +784,10 @@ writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
 
+To open an existing report or dashboard, ask for it by title or by a few
+words you remember. {{ brand }} searches the artifacts you can read and
+links to the match. If several titles fit, you can choose one in the chat.
+
 If your instance has [Artifacts](/documentation/artifacts) turned on,
 {{ brand }} can read a published document in a chat, query its live data,
 comment on it or publish a new version of it. The conversation shows this
@@ -830,16 +837,12 @@ in two places:
   page the same artifacts head the agent panel's **Files** tab, above the
   conversation's files and the files from its runs.
 
-Both only ever show an artifact you are allowed to open. In a shared
-(co-drive) conversation an artifact appears only if everyone in it can read
-it; otherwise nothing about it — not even its title — is shown.
+Both only ever show an artifact you are allowed to open; otherwise nothing
+about it — not even its title — is shown.
 
 ## Sharing a conversation
 
-Other users cannot open your conversations. A shared (co-drive)
-conversation is a new, separate conversation that everyone in it can see;
-it carries over only the original conversation's title, not its messages.
-Admins, or on an instance that uses super admin mode only the people given
+Other users cannot open your conversations. Admins, or on an instance that uses super admin mode only the people given
 Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:

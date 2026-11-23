@@ -348,7 +348,6 @@ def test_unfinished_turns_are_recorded_once_and_a_late_answer_replaces_them(seed
         SimpleNamespace(
             chat_id="s3",
             user_email=HUMAN,
-            participant_emails=[],
             surface="web",
             turn_outcome="completed",
             turn_last_assistant=None,

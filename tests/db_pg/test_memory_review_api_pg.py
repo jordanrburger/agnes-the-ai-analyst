@@ -444,7 +444,7 @@ def test_someone_without_a_grant_is_refused(api, monkeypatch):
     assert c.get("/api/memory/items", headers=stranger).status_code == 403
 
 
-@pytest.mark.parametrize("principal_type", ["SessionPrincipal", "AgentPrincipal", "DataAppViewerPrincipal"])
+@pytest.mark.parametrize("principal_type", ["AgentPrincipal", "DataAppViewerPrincipal"])
 def test_a_restricted_principal_is_refused_not_crashed(api, principal_type):
     import app.auth.session_principal as principals
     from app.auth.dependencies import get_current_user

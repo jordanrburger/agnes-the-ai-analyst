@@ -24,7 +24,6 @@ COMPUTER = {"id": "c1", "incus_name": "agnes-c-1", "status": "running", "owner_u
 @pytest.fixture
 def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-    monkeypatch.setattr("app.auth.access.mint_co_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: COMPUTER)
 
     class Users:
@@ -95,19 +94,6 @@ def test_owner_session_uses_computer_when_assigned(wired):
     assert texts[0].endswith("hello")
     assert texts[0].startswith(computer_rail(agnes_server_url()))
     assert not [a for a in audits if a["action"] == "computer.start_failed"]
-
-
-def test_codrive_session_uses_docker(wired):
-    mgr = wired[0]
-
-    async def run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        sess = mgr._repo.get_session(s.id)
-        sess.is_co_session = True
-        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
-
-    assert asyncio.run(run()) is None
-    mgr._computer_provider.spawn.assert_not_awaited()
 
 
 def test_channel_seat_session_uses_docker(wired):

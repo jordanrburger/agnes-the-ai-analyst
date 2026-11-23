@@ -351,7 +351,7 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     """A group id or name as the person knows it: its name when it is one
     of the audiences they may share into (the Share dialog's own list),
     otherwise the reference as given. Only a plain user row is looked up —
-    a co-session or scoped agent sees the reference."""
+    a scoped agent sees the reference."""
     if not isinstance(ref, str) or not ref.strip():
         return None
     ref = ref.strip()
@@ -518,6 +518,37 @@ def _trash(ctx: _Ctx) -> None:
     ctx.target()
     ctx.strong(" to the trash")
     ctx.note("Its link stops working until it is restored from the trash.")
+
+
+def _review_trash_title(ref: str, user: Any) -> str:
+    if user is None:
+        return _UNREADABLE
+    try:
+        from app.artifacts import access
+        from src.repositories import artifacts_repo
+
+        artifact = artifacts_repo().get(ref)
+        if not artifact or access.effective_level(user, artifact) is None:
+            return _UNREADABLE
+        return str(artifact.get("title") or ref)
+    except Exception:
+        logger.exception("approval card: could not resolve %s", ref)
+        return _UNREADABLE
+
+
+def _review_trash(ctx: _Ctx) -> None:
+    raw = ctx.get("ids")
+    ids = [value for value in raw if isinstance(value, str)] if isinstance(raw, list) else []
+    if ctx.get("dry_run") is True:
+        ctx.strong("check")
+        ctx.text(f" which of {len(ids)} artifacts could be moved to the trash, without moving any")
+    else:
+        ctx.strong("move")
+        ctx.text(f" {len(ids)} artifacts")
+        ctx.strong(" to the trash")
+        ctx.note("Each one moves only if you may edit it; their links stop working until they are restored.")
+    titles = [_review_trash_title(ref, ctx.user) for ref in ids[:MAX_LISTED]]
+    ctx.fact("Artifacts", _names(titles + ids[MAX_LISTED:]))
 
 
 def _restore(ctx: _Ctx) -> None:
@@ -1999,6 +2030,8 @@ def _artifact_edit(ctx: _Ctx) -> None:
     source = _int(ctx.get("from_version"))
     ctx.fact("Edits the page of version", str(source) if source is not None else None)
     ctx.fact("Version note", _str(ctx.get("note")))
+    if ctx.get("to") == "working_copy":
+        ctx.fact("Goes to", "your private working copy; readers keep seeing the published version")
     if look_changes or taken:
         ctx.warn("This changes the design or behaviour of the page; a locked look refuses it.")
     ctx.note(
@@ -2035,6 +2068,65 @@ def _artifact_lock(ctx: _Ctx) -> None:
         "Locked, every publish that changes the design or behaviour part is refused until the owner unlocks; "
         "text and data edits keep working. Only the owner can do this."
     )
+
+
+def _working_copy_publish(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("publish your unpublished changes")
+    ctx.text(" to ")
+    ctx.target()
+    revision = _int(ctx.get("expected_revision"))
+    ctx.fact("Working copy revision", str(revision) if revision is not None else None)
+    ctx.fact("Working copy", _str(ctx.get("working_copy_id")))
+    ctx.fact("Version note", _str(ctx.get("note")))
+    if ctx.get("overwrite") is True:
+        ctx.warn("A newer version was published meanwhile; this replaces what it shows with your copy.")
+    if ctx.artifact and ctx.artifact.get("head_mode") == "pinned":
+        ctx.note(
+            "Readers keep seeing the pinned version until it is changed; your copy is saved as a new version and deleted."
+        )
+    else:
+        ctx.note("Readers see the new version right away, and the working copy is deleted.")
+
+
+def _working_copy_discard(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("discard your unpublished changes")
+    ctx.text(" to ")
+    ctx.target()
+    ctx.note("The working copy and its earlier revisions are deleted. Readers keep seeing the published version.")
+
+
+def _working_copy_restore(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    revision = _int(ctx.get("revision"))
+    expected = _int(ctx.get("expected_revision"))
+    only = _int(ctx.get("only"))
+    partial = only is not None and only != expected
+    single = partial and revision is not None and only is not None and only - revision == 1
+    if single:
+        ctx.strong("undo one change in your working copy")
+    elif partial:
+        ctx.strong("undo some changes in your working copy")
+    else:
+        ctx.strong("return your working copy")
+    ctx.text(" of ")
+    ctx.target()
+    if partial:
+        if single:
+            ctx.fact("Undo the change that made revision", str(only))
+        else:
+            ctx.fact(
+                "Undo the changes that made revisions",
+                f"{revision + 1} to {only}" if revision is not None else str(only),
+            )
+        ctx.fact("Later changes", "Kept, unless they edit the same text")
+    else:
+        ctx.fact("Back to revision", str(revision) if revision is not None else None)
+        ctx.fact("Undo only the change that made revision", str(only) if only is not None else None)
+    ctx.fact("Current revision", str(expected) if expected is not None else None)
+    ctx.fact("Working copy", _str(ctx.get("working_copy_id")))
+    ctx.note("Nothing is published. Readers keep seeing the published version.")
 
 
 def _page_trash(ctx: _Ctx) -> None:
@@ -2160,6 +2252,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_edit": ("Change an HTML artifact", _artifact_edit),
+    "artifact_working_copy_publish": ("Publish your unpublished changes", _working_copy_publish),
+    "artifact_working_copy_discard": ("Discard your unpublished changes", _working_copy_discard),
+    "artifact_working_copy_restore": ("Return your working copy to a revision", _working_copy_restore),
     "artifact_lock": ("Lock or unlock the look of an artifact", _artifact_lock),
     "artifact_render": ("Render a page in a browser", _artifact_render),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),
@@ -2180,6 +2275,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_password": ("Set a link password", _password),
     "artifact_rotate_link": ("Replace the share link", _rotate_link),
     "artifact_trash": ("Move an artifact to the trash", _trash),
+    "artifact_review_trash": ("Move artifacts to the trash", _review_trash),
     "artifact_restore": ("Restore an artifact", _restore),
     "artifact_purge": ("Permanently delete an artifact", _purge),
     "artifact_version_delete": ("Delete a version", _version_delete),

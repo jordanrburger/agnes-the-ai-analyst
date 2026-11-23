@@ -278,7 +278,6 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # `content_principal` answers the owner only for a plain solo
         # session, and an unresolvable identity delivers nothing.
         assert "content_principal(session_row, owner) if owner else None" in block
-        assert "is_co_session" not in block, "every narrowed session kind, not only co-sessions"
         assert "if identity is not None:" in block
         # review on #3017: the derivation must never raise out of the stamp —
         # a parsing bug costs the chips of one frame, never the answer.

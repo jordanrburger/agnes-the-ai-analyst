@@ -153,7 +153,7 @@ def _as(world, principal, artifact: dict, include: str = "viewer", path: str = "
 
 
 def _principals(person: str, artifact_id: str) -> dict:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     scope = {"artifact": frozenset({artifact_id})}
     return {
@@ -165,12 +165,6 @@ def _principals(person: str, artifact_id: str) -> dict:
             intersection=scope,
             caller_user_id=person,
             caller_email=EMAILS[person],
-        ),
-        "co_session": SessionPrincipal(
-            session_id="s-co",
-            participant_user_ids=[person, CAROL],
-            participant_emails=[EMAILS[person], EMAILS[CAROL]],
-            intersection=scope,
         ),
         "data_app": DataAppViewerPrincipal(
             slug="app",
@@ -265,7 +259,7 @@ def test_a_pinned_current_version_caps_what_readers_get(world):
         assert (seen["head_version"], seen["head_summary"]) == (1, "First summary"), who
 
 
-@pytest.mark.parametrize("kind", ["agent", "co_session", "data_app"])
+@pytest.mark.parametrize("kind", ["agent", "data_app"])
 def test_a_restricted_principal_never_gets_the_persons_last_read_or_tags(world, monkeypatch, kind):
     from src.repositories import artifact_reads_repo
 

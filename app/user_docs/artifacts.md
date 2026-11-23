@@ -270,6 +270,23 @@ the assistant do not retry on their own; they ask you to try again in a minute. 
 update brought a new version of the page, a quiet note offers **Reload**; it saves your
 text first and never reloads with unsaved changes.
 
+Where your administrator has turned on editing on the page, a Markdown document you can
+edit by hand is edited right on its page. Click into the text and start typing: the page
+becomes your private copy, and the bar says **Unpublished changes** with where your typing
+stands (*Saving*, *Saved privately*), **Discard** and **Publish vN**. Undo, redo, rename,
+**Preview** and download move to the **...** menu. Select text to ask {{ brand }} to rewrite,
+shorten or make it formal; while {{ brand }} changes the page you can't type, and the words it
+changed are tinted for a moment. The **Comments** tab works on the text you are editing, and
+**Classic assistant** at the bottom of the {{ brand }} tab opens the older assistant
+(diagrams, slides, summary). Choosing an older version or comparing versions keeps your
+copy as it is; **Back to unpublished changes** returns to it. A document with draft pages, a
+page of a document and a new document still open in the editor. On an HTML page, an
+Editor can click a short piece of plain text, type the new words and press **Enter**
+(**Escape** puts the old words back); the change goes into the private copy and a
+**Changed · Undo** note lets you take it back. When the same words appear more than once,
+ask {{ brand }} to change them instead. Selecting text on an HTML page also offers
+**Rewrite**, **Shorten** and **Make formal**.
+
 An artifact you have unpublished changes in also shows the status
 **Unpublished changes** in the list, to you only; nobody else sees it, and it
 goes away when you publish or discard the working copy.
@@ -943,7 +960,8 @@ request email: **Share as Reader**, **Decline**, and the **Commenter** and
 **Editor** links under them each open the request in {{ brand }} with that choice
 made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
-request was already answered, the page says how. If you change the artifact's sharing so the
+request closes while you are answering it, {{ brand }} refreshes its status
+and removes the decision buttons. If the live-data account cannot serve the requester, Share explains which access needs to change. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
 to everyone or making it public counts too: a request email you received
 earlier then opens a page saying the person already had access. Admins see and can
@@ -1268,7 +1286,11 @@ To see what can be changed, list the text of a version with `agnes artifact outl
 (without `--version` it lists the version readers see). Each line starts with a span id you can pass
 instead of the text: `--span <id> --span-new "Q4 revenue"`. Under it you see where the text sits: the
 enclosing elements, the nearest heading and, when the same words appear more than once, which occurrence
-it is and the text just before and after it. Anyone who can read the artifact can list it.
+it is and the text just before and after it. Anyone who can read the artifact can list it. Where knowledge
+spaces are turned on and you may read the source (Editors, and assistants with a content grant), each text
+also names the section of the page it belongs to, which you can read on its own with
+`agnes artifact page section <id> home <section>`. It is left out when the page's headings do not match its
+Markdown companion exactly.
 
 - `--base-version` is the newest version; it makes sure nobody published in the meantime.
 - `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
@@ -1290,6 +1312,18 @@ it is and the text just before and after it. Anyone who can read the artifact ca
 - The new version gets its own security review, like any other version.
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
+
+### Editing into a working copy
+
+When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
+--new "Q4" --to working-copy` changes a private working copy instead of publishing. Only you see it, readers
+keep seeing the published version, and every change is kept as a revision. Use `agnes artifact outline <id>
+--working-copy` to list its text, and `agnes artifact working-copy show <id>` to see its revision, the version
+it started from and whether a newer version exists. `agnes artifact working-copy publish <id>
+--expected-revision 3` makes it a new version and removes the copy; if someone published in the meantime it is
+refused unless you add `--overwrite`. `restore --revision 2 --expected-revision 3` brings an earlier revision
+back, and `discard` drops the copy. A working copy needs manage access to the artifact. On a Markdown artifact the working copy is your draft in the web editor (it needs the web editor turned on): Agnes changes it one line of text at a time, you can undo each change, and publishing it, or opening it in the editor to catch up with a newer version, works as for any draft. Add `--working-copy-id`
+(the id `working-copy show --json` prints) to `publish` so a retry after a success reports the same version.
 
 ### Composed artifacts: words, numbers and look kept apart
 
@@ -2233,8 +2267,8 @@ first. Put words in quotes to search for an exact phrase, and put a minus in
 front of a word (`-draft`) to leave out artifacts that contain it; a search with
 a minus still needs every other word.
 
-When your admin has also connected a search model, search understands what you
-mean, not only the words you typed: an artifact that answers your question in
+When better search is on, search understands what you
+mean (with the model built into the image, or the one your admin connected), not only the words you typed: an artifact that answers your question in
 other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
@@ -2243,6 +2277,24 @@ shows at most 200 results. If the search model is not reachable, the search
 falls back to matching words and still answers. `agnes artifact list` says which
 way the search ran in a `search:` line above `source: server`, and `--json --envelope`
 carries it as `search_mode`, `reranked` and `partial`.
+
+For the first five results a second AI model, where your admin has connected one,
+re-reads up to eight matching passages of each artifact and names the one that
+answers best; the order of the artifacts stays the same. Where Pages are turned on,
+the matched section also carries its section address: `agnes artifact list` prints
+it on the `section:` line as `[sec_… @ revision N]`, and you or your assistant can
+open exactly that section of that revision with
+`agnes artifact page section <artifact> <page> <section-id> --version N` (page
+`home` for the home document). You get the address only where you may read the
+section's source: on the home document that takes Editor access, an admin's reach,
+or, for an agent, an explicit content grant from the owner. Otherwise the line says why there is none: `no_markdown`
+(no Markdown source), `too_many_sections`, `not_a_section` (the match is in the
+decision log or a Page description), `no_source_access`, `stale` (the search
+index is behind the document; it is reindexed and the address comes back on a later
+search; a match from an older version of the document is not shown at all) or `unavailable` (Pages are turned off, the search ran out of time,
+or the section cannot be addressed for now). The address points to
+that revision; it does not give access, and a replacement still checks the
+section's hash against the newest revision.
 
 On the web list, a search ranked this way says so above the results: **Ranked by
 meaning**, with what the search did beside it (how many vectors it compared and how
@@ -2479,6 +2531,11 @@ and recent comments, linked artifacts, the latest versions and the names of
 its live data queries. It sees only what you may see: comments that are
 hidden from you stay hidden, and query SQL is shown only to Editors. When
 there is more than fits, it is told what was left out and how to read it.
+The outline lists the same sections as the page outline (headings without text are left out): each heading as plain
+text with the character position where it starts in the Markdown, and, for
+people who may read the source (Editors, and assistants with a content grant),
+the section id to read that section on its own. A version without Markdown,
+such as an HTML page without a companion, has no headings in the outline.
 From a terminal:
 
 ```bash

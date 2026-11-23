@@ -135,7 +135,7 @@ effective authority is **owner grants ∩ agent scope**, and that intersection i
 recomputed live on every brokered request (`src/agent_scope_intersection.py`,
 `app/auth/pat_resolver.py`) — it is never baked into a token or trusted from a
 snapshot. Unknown scope modes resolve to the empty set. Restricted principals
-(agent sessions, co-drive sessions) are **hard-denied admin**: `require_admin`
+(agent sessions) are **hard-denied admin**: `require_admin`
 refuses them by principal type, independent of what their owner may be.
 
 The broker additionally enforces each agent's pinned model and monthly token
@@ -230,7 +230,7 @@ are things an evaluator should weigh.
 untrusted content and the model on the main agent path.** Query results, connector
 data, marketplace skill bodies, files, and messages reach the model as-is.
 (Provenance wrapping exists in three secondary pipelines — store-upload
-guardrails, corporate-memory collection, and co-presence summaries — but not on
+guardrails and corporate-memory collection — but not on
 the product agent.)
 
 Combined with the next item, a successful injection can use the agent's tools with

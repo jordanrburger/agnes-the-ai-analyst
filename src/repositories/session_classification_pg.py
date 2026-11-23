@@ -425,8 +425,6 @@ class SessionClassificationPgRepository:
                     "SELECT cs.id, CASE WHEN cs.channel_thread_id IS NOT NULL THEN 'channel' ELSE 'participant' END "
                     "FROM chat_sessions cs WHERE cs.id = ANY(:ids) AND (cs.channel_thread_id IS NOT NULL "
                     "OR (:email <> '' AND (lower(cs.user_email) = lower(:email) "
-                    "OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = cs.id "
-                    "AND (p.user_id = :uid OR lower(p.user_email) = lower(:email))) "
                     "OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = cs.id "
                     "AND lower(m.sender_email) = lower(:email)))) "
                     "OR (:uid <> '' AND (EXISTS (SELECT 1 FROM agent_runs r WHERE r.session_id = cs.id "

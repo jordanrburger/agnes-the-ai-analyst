@@ -4587,6 +4587,13 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
+    "artifact.review.trash": AuditEvent(
+        "artifact.review.trash",
+        "mutation",
+        "A content review request moved artifacts to the trash, or previewed it with dry_run "
+        "(params: dry_run, requested and the count of each per-item result; each actual move also writes "
+        "artifact.trash).",
+    ),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
     "artifact.purge": AuditEvent(
         "artifact.purge", "mutation", "An artifact was permanently deleted (blobs enqueued for deletion)."
@@ -4668,6 +4675,16 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.working_copy.delete",
         "mutation",
         "A person deleted their private working copy in the web editor, with its unpublished text.",
+    ),
+    "artifact.working_copy.edit": AuditEvent(
+        "artifact.working_copy.edit",
+        "mutation",
+        "An edit was applied to a person's private working copy of an HTML artifact; nothing was published.",
+    ),
+    "artifact.working_copy.restore": AuditEvent(
+        "artifact.working_copy.restore",
+        "mutation",
+        "A person's private working copy of an HTML artifact was returned to the content of an earlier kept revision.",
     ),
     "artifact.working_copy.publish": AuditEvent(
         "artifact.working_copy.publish",

@@ -144,8 +144,6 @@ def _holds_sharepoint_content(conversation_id: str) -> bool:
 
 
 def _not_promotable(conversation: Any) -> str | None:
-    if getattr(conversation, "is_co_session", False):
-        return "co_session"
     if getattr(conversation, "channel_thread_id", None):
         return "channel_seat"
     if getattr(conversation, "agent_thread", None):

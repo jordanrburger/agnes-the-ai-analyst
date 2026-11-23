@@ -14,19 +14,21 @@ struct TranscriptBlockView: View {
           ArtifactResultCard(artifact: artifact)
         }
       }
+      .readableWidth()
     case .item(let item):
       switch item.kind {
       case .user:
-        UserMessageView(item: item)
+        UserMessageView(item: item).readableWidth()
       case .agent:
         AgentAnswerView(item: item, suggestions: model.suggestionItemID == item.id, model: model)
       case .activity:
         Text(item.text)
           .font(.footnote)
           .foregroundStyle(Paper.textMuted)
+          .readableWidth()
       case .card:
         if let card = item.card {
-          CardView(card: card, model: model)
+          CardView(card: card, model: model).readableWidth()
         }
       case .note:
         EmptyView()
@@ -59,13 +61,14 @@ struct AgentAnswerView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
       }
       if !files.isEmpty {
-        FileChipsView(files: files)
+        FileChipsView(files: files).readableWidth()
       }
       if !claims.isEmpty {
-        ProvenanceFooter(claims: claims)
+        ProvenanceFooter(claims: claims).readableWidth()
       }
       if suggestions {
         SuggestionChips(actions: item.actions) { model.sendSuggestion($0) }
+          .readableWidth()
       }
     }
   }

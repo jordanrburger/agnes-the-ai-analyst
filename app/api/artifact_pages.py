@@ -349,6 +349,7 @@ class SectionFrame(BaseModel):
     status: Literal["ok", "no_source", "too_many"]
     source_sha256: str | None = None
     parser_version: int
+    source_kind: Literal["markdown", "html_companion", "composed_reading"] | None = None
 
 
 class PageOutline(SectionFrame):

@@ -201,7 +201,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
 - [x] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
 - [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
-- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip; a co-drive refusal waits for slice 5)
+- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip)
 - [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
 - [x] PDF conversion badge as a StatusMark, one shape per state: Converting to PDF (spinner, info), Converted to PDF (no shape, success), PDF conversion failed (octagon, destructive), Not converted to PDF and PDF conversion unavailable (triangle, warning); no tinted pill — `chat_conversion_badge.js` (#5341) (React: `ConversionMark` over `StatusMark`)
 - [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
@@ -374,15 +374,9 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
 - [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time; decided, new look only (`useLookNext`; the current look keeps 42%): `ChatLayout` sizes the pane by kind, previews (artifact, deck, app) at half the chat area and details (citation, files, agent) at 400px, keeps a dragged width per kind for the session, lines the pane's first row up with the 56px thread header without a hairline, widens the conversation's side gutter to 24px while a pane is open, and below 1280px holds the rail in icon mode while a preview is open, the same `data-rail-hold` the agent builder uses)
 
-## Slice 5 — co-presence and voice
+## Slice 5 — voice
 
-### Co-presence
-
-- [x] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence` (React: `useParticipants` renders the frame like Jinja; neither head gets one today because no server code sends `session_participants` — the frame is declared in `app/chat/frames.py` only)
-- [x] "Co-drive" pill — `renderCoPresence`
 - [x] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`) (`MessageBubble` `author`, already in `UserMessage`)
-- [x] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
-- [x] A co-driver's frames never settle this tab's pending message — `handleFrame` (the stream settles a submit only on the ack, nack or error carrying this tab's own `client_msg_id`; tested)
 
 ### Voice
 

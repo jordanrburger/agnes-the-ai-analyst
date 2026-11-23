@@ -24,7 +24,8 @@ instance at `/documentation/iphone-app`.
 
 ## Build
 
-Requirements: Xcode 16 or later (Xcode 26 or later to upload to TestFlight) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+Requirements: Xcode 27.1 or later (the CI image's default is 27.1, and uploads to
+TestFlight require it) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 **2.46.0** (the version CI installs, pinned by checksum in
 `.github/workflows/ios-app.yml`; `project.yml` refuses older versions).
 
@@ -163,7 +164,24 @@ is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
 no network) and its SVG goes through the same sanitizer. Flint charts are
 drawn natively with Swift Charts.
 
-The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
+The signed-in screen is `MainTabView`: one `NavigationStack` per tab. In a
+regular-width window (the open iPhone Duo, a large iPhone in landscape) Needs
+you, Agents and Artifacts show their list beside that stack:
+`ListDetailView` keeps one `NavigationStack` with the same path and the same
+pushed screens in both widths and only moves the list between the stack's root
+and its own column, so a fold never recreates an open conversation.
+The list itself is rebuilt in its other place on a
+fold: `ListPlace` scrolls it back to its top row, and its search text, filter and
+sign-out dialog live on the parent. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
+from a screen pushed inside the detail column. The column split follows the
+division the system reserves at the hinge (`reservedRegions(kind: .division)`,
+iOS 27.1). The transcript does not use `defaultScrollAnchor(.bottom)` for size changes: on
+iOS 27 it moves by the lazy stack's estimated height and can end past the last
+message, which shows an empty transcript. `ConversationView.follow` scrolls to the
+end instead, without animation, until the reader scrolls away. `TranscriptPlace` remembers where the transcript was and restores it
+when the width changes (iOS 18 or later); a drag, a send
+or Latest cancels it. Unsent drafts live in `DraftStore`, in memory, per sign-in
+and session. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
@@ -188,7 +206,8 @@ registration, badge counts, teardown, 401) carries its own account and
 credential generation instead: a `401` expires only the account whose token got
 it, and nothing of an old credential touches a new sign-in of the same server.
 The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
-path of `AgentRoute` (agent slug, name, optional topic id) with
+path of `ScreenRoute` (an `AgentRoute`, agent slug, name and optional topic
+id, or an `ArtifactRoute`) with
 `AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
 notifications hook in there: one `PushRegistrar` owns the permission and the
 device token for the whole app and keeps one registration and binding per
@@ -564,8 +583,8 @@ Actions, **iOS TestFlight**, **Run workflow**, branch `main` (or a `v*` tag).
 Or `gh workflow run ios-testflight.yml --ref main`. The version is the
 `pyproject.toml` version; the build number is
 `<run id / 1000000>.<run id % 1000000>.<attempt>`, so a re-run is a new build.
-The workflow needs a macOS runner with Xcode 26 or later and the iOS 26 SDK
-(an Apple requirement for uploads); the app itself still targets iOS 17.
+The workflow needs a macOS runner with Xcode 27.1 or later and the iOS 27.1 SDK
+(an older SDK runs windowed on the iPhone Duo); the app itself still targets iOS 17.
 
 The job is done when the upload is accepted. App Store Connect then processes
 the build, which can take several minutes; testers see it only afterwards.

@@ -703,7 +703,6 @@ export const createChatStream = (deps: StreamDeps) => {
         frame.type !== 'ready' &&
         frame.type !== 'runner_ready' &&
         frame.type !== 'admission_ready' &&
-        frame.type !== 'session_participants' &&
         frame.type !== 'session_renamed'
       ) {
         teardown()

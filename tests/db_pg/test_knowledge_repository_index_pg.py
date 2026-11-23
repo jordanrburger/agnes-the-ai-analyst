@@ -24,7 +24,7 @@ pytestmark = pytest.mark.pg
 __all__ = ["world"]
 
 CANARY = "zebracorn7q2x"
-NOT_EVEN_A_PERSON = {"channel principal", "co-session"}
+NOT_EVEN_A_PERSON = {"channel principal"}
 INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock", "mark_captured"}
 VAULT = {
     "knowledge-base/people/sam.md": (
@@ -281,14 +281,13 @@ def _other_agent() -> str:
 
 
 def _refusing_callers(world) -> dict[str, dict]:
-    from app.auth.access import mint_agent_session_jwt, mint_channel_session_jwt, mint_co_session_jwt
+    from app.auth.access import mint_agent_session_jwt, mint_channel_session_jwt
 
     on_their_agent = _session("analyst@test.com", agent_id=_other_agent())
     cos_thread = _session("analyst@test.com", origin="cos_thread", agent_id="helper")
     cos_helper = _session("analyst@test.com", origin="cos_helper")
     channel = _session("analyst@test.com", origin="channel", surface=Surface.CHANNEL)
     slack_thread = _session("analyst@test.com", origin="slack_thread", surface=Surface.SLACK_THREAD)
-    shared = _session("analyst@test.com")
     return {
         "someone else's agent": _bearer(_session_token("analyst@test.com", on_their_agent.id)),
         "someone else's agent, agent token": _bearer(mint_agent_session_jwt(on_their_agent.id)),
@@ -296,7 +295,6 @@ def _refusing_callers(world) -> dict[str, dict]:
         "cos_helper origin": _bearer(_session_token("analyst@test.com", cos_helper.id)),
         "channel principal": _bearer(mint_channel_session_jwt(channel.id, "turn-1", 1)),
         "slack channel thread": _bearer(_session_token("analyst@test.com", slack_thread.id)),
-        "co-session": _bearer(mint_co_session_jwt(shared.id)),
     }
 
 

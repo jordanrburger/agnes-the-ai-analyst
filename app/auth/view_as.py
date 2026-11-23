@@ -265,7 +265,7 @@ def is_narrowed_subject(subject_user_id: Optional[str]) -> bool:
 
     Subject-scoped for the same reason ``elevation_paused`` is: ``can_access``
     and ``is_user_admin`` are also asked about OTHER people (an admin page
-    listing who is an admin, a co-drive invite checking the invitee). Only the
+    listing who is an admin). Only the
     question "may the CALLER do this" must be answered by the narrowed
     authority; every other subject keeps its true answer.
 

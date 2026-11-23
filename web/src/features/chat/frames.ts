@@ -9,7 +9,6 @@ const SERVER_FRAME_TYPES = {
   pong: true,
   full_refresh: true,
   session_renamed: true,
-  session_participants: true,
   user_msg: true,
   user_message_ack: true,
   user_message_nack: true,

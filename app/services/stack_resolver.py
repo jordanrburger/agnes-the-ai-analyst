@@ -370,7 +370,7 @@ class StackResolver:
         those self-served resources must still show up (materialized) even
         though they're not in ``required_ids``/``available_ids``.
 
-        Also accepts a ``Principal`` (co-session or agent-session): returns
+        Also accepts a ``Principal`` (agent-session): returns
         only the resources whose ids are in that principal's intersection (no
         admin path, no subscription lookup). Every returned entry is marked
         ``in_stack=True``, ``materialized=True``.

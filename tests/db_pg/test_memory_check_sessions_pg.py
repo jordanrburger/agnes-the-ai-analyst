@@ -92,7 +92,7 @@ def _attempt(session_id, proposal, check, evaluation, arm, proposal_ids=None):
 
 
 def _session(session_id, email=RUNNER):
-    return SimpleNamespace(id=session_id, user_email=email, agent_id=None, is_co_session=False, started_at=None)
+    return SimpleNamespace(id=session_id, user_email=email, agent_id=None, started_at=None)
 
 
 def test_a_candidate_session_gets_the_overlay_and_records_it(world):

@@ -131,25 +131,6 @@ def test_an_agent_principal_is_narrowed_to_its_scope_and_both_peoples_groups(wor
     assert _ids(select_items(audience)) == [finance_item]
 
 
-def test_a_co_session_gets_only_items_every_participant_may_see(world):
-    from app.auth.session_principal import SessionPrincipal
-    from src.corporate_memory.delivery import audience_for, select_items
-
-    finance_item = world("Payroll closes on day three.", domains=["md_finance"])
-    world("Finance close calendar is shared.", domains=["md_finance"], audience=_group("Sales"))
-    world("Discounts above eighteen percent need approval.", domains=["md_sales"])
-    co_session = SessionPrincipal(
-        session_id="co1",
-        participant_user_ids=["fin1", "both1"],
-        participant_emails=["fin1@example.com", "both1@example.com"],
-        intersection={"memory_domain": frozenset({"md_finance"})},
-    )
-    audience = audience_for(co_session)
-    assert audience.restricted is True
-    assert _gid("Finance") in audience.reader.group_ids and _gid("Sales") not in audience.reader.group_ids
-    assert _ids(select_items(audience)) == [finance_item]
-
-
 def test_the_agent_bundle_keeps_its_shape_and_its_budget(world):
     from src.corporate_memory.delivery import agent_bundle
 

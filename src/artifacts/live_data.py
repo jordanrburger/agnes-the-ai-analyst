@@ -654,7 +654,7 @@ class LiveDataService:
         """Run every query under the artifact's data identity and store it.
 
         ``by_principal``: the refresh was requested by a restricted principal
-        (agent / co-session / data-app viewer), not by the person behind it —
+        (agent / data-app viewer), not by the person behind it —
         the usage event then carries no personal identity."""
         run_started = time.perf_counter()
         self._require_mode(artifact, "shared")

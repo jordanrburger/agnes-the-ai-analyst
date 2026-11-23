@@ -27,24 +27,42 @@ final class ParsedMarkdownCache: @unchecked Sendable {
 
 struct MarkdownBlocksView: View {
   private let blocks: [AgentMarkdownBlock]
+  private let answer: Bool
 
   init(text: String, streaming: Bool = false, answer: Bool = false) {
     let source = answer ? AnswerText.prepared(text, streaming: streaming) : text
     blocks = ParsedMarkdownCache.shared.blocks(source, rich: answer)
+    self.answer = answer
   }
 
   init(blocks: [AgentMarkdownBlock]) {
     self.blocks = blocks
+    answer = false
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-        MarkdownBlockView(block: block)
+        if answer, block.usesColumnWidth {
+          MarkdownBlockView(block: block).columnWidth()
+        } else if answer {
+          MarkdownBlockView(block: block).readableWidth()
+        } else {
+          MarkdownBlockView(block: block)
+        }
       }
     }
     .foregroundStyle(Paper.text)
     .textSelection(.enabled)
+  }
+}
+
+extension AgentMarkdownBlock {
+  fileprivate var usesColumnWidth: Bool {
+    switch self {
+    case .code, .table, .svg, .image: true
+    default: false
+    }
   }
 }
 
