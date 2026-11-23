@@ -600,7 +600,7 @@ price book in quotes dated October 1 or later.</p>
 )
 
 # ---------------------------------------------------------------------------
-# 09 Over-sharing guard — board pack under the service account
+# 09 Over-sharing guard — board pack under the technical account
 # ---------------------------------------------------------------------------
 
 BOARD_QUERIES = [FINANCE_QUERIES[0], FINANCE_QUERIES[1]]

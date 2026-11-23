@@ -102,6 +102,7 @@ it('adds one person without changing audience or existing foreign and Everyone g
         remove_group_ids: [],
         users: [{ email: 'p@example.test', level: 'read' }],
         skip_uncovered: true,
+        expected_share_generation: 1,
         confirm_broad_share: false,
       },
     },

@@ -9,8 +9,8 @@ import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
-import { approveRefusal, requestWarning } from './requestOutcome'
-import { RequestSub, RequestWarning } from './RequestText'
+import { approveRefusal } from './requestOutcome'
+import { RequestRow } from './RequestRow'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -224,15 +224,11 @@ export function ShareRequests({
               />
             )
           return (
-            <ListRow
+            <RequestRow
               key={request.id}
-              interactive={false}
-              title={name}
-              sub={<RequestSub request={request} />}
-              clamp={8}
-              note={requestWarning(request) ? <RequestWarning request={request} /> : undefined}
-              noteTone="warning"
-              action={
+              request={request}
+              name={name}
+              actions={
                 <div className="tw:flex tw:items-center tw:gap-1">
                   {quickShare && (
                     <Select
