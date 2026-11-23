@@ -1787,10 +1787,13 @@ all deliberate:
   survives a respawn. So when the old runner is on a Computer and the agent's
   Computer is still that one, the Computer's plugin installs are cleared first
   (`ComputerSandboxProvider.clear_plugin_installs`, run as the `agent` user: it
-  removes `~/.claude/plugins` and drops `enabledPlugins` and the `agnes` marketplace
-  from `~/.claude/settings.json`, then re-reads both and prints a confirmation). The
-  clearing runs after the lease renewal and before the old runner is stopped, so an
-  interrupted recovery leaves the conversation stale and the next resume clears
+  removes every `@agnes` install and the `agnes` marketplace from
+  `~/.claude/plugins` (`installed_plugins.json`, `known_marketplaces.json`, the
+  `agnes` cache) and from `~/.claude/settings.json`, keeps plugins the person
+  installed from other marketplaces, then re-reads every file and prints a
+  confirmation). The clearing runs after the lease renewal, is capped at half the
+  lease, and the lease is renewed again before the old runner is stopped. An
+  interrupted recovery leaves the conversation stale, and the next resume clears
   again. Only a confirmed clearing respawns the conversation on that Computer, which
   installs the current set and records a new snapshot. Anything else (the clearing
   failed or printed no confirmation, the agent now has another Computer or none, the

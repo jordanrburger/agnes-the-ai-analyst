@@ -595,26 +595,37 @@ def test_kill_of_a_session_the_sidecar_no_longer_knows_logs_no_warning(wired, ca
 
 
 @pytest.mark.parametrize("home_state", ["installed", "empty", "unreadable_settings"])
-def test_clearing_plugin_installs_leaves_no_user_scope_plugin_in_the_computer_home(wired, tmp_path, home_state):
+def test_clearing_plugin_installs_removes_only_agnes_installs_from_the_computer_home(
+    wired, tmp_path, monkeypatch, home_state
+):
+    import contextlib
+    import io
     import json
-    import os
-    import subprocess
     import sys
 
     provider, client, *_ = wired
     home = tmp_path / "agent-home"
     plugins = home / ".claude" / "plugins"
     settings = home / ".claude" / "settings.json"
+    installed = plugins / "installed_plugins.json"
+    known = plugins / "known_marketplaces.json"
     home.mkdir()
     if home_state != "empty":
-        for name in ("alpha", "revoked"):
-            (plugins / "cache" / "agnes" / name / "skills").mkdir(parents=True)
-        (plugins / "installed_plugins.json").write_text('{"plugins": {"revoked@agnes": []}}')
-        (plugins / "known_marketplaces.json").write_text('{"agnes": {}}')
+        for marketplace, name in (("agnes", "alpha"), ("agnes", "revoked"), ("own", "mine")):
+            (plugins / "cache" / marketplace / name / "1.0.0").mkdir(parents=True)
+        installed.write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "plugins": {f"{n}": [{"scope": "user"}] for n in ("alpha@agnes", "revoked@agnes", "mine@own")},
+                }
+            )
+        )
+        known.write_text(json.dumps({"agnes": {"source": {}}, "own": {"source": {}}}))
         settings.write_text(
             json.dumps(
                 {
-                    "enabledPlugins": {"alpha@agnes": True, "revoked@agnes": True},
+                    "enabledPlugins": {"alpha@agnes": True, "revoked@agnes": True, "mine@own": True},
                     "extraKnownMarketplaces": {"agnes": {}, "own": {}},
                     "model": "kept",
                 }
@@ -622,14 +633,21 @@ def test_clearing_plugin_installs_leaves_no_user_scope_plugin_in_the_computer_ho
         )
     if home_state == "unreadable_settings":
         settings.write_text("{not json")
+    monkeypatch.setenv("HOME", str(home))
 
     def run_in_guest(name, cmd, timeout=60):
         client.calls.append(("exec", name, cmd[:2]))
-        assert cmd[0] == "python3"
-        done = subprocess.run(
-            [sys.executable, *cmd[1:]], env={**os.environ, "HOME": str(home)}, capture_output=True, timeout=timeout
-        )
-        return done.returncode, done.stdout, done.stderr
+        monkeypatch.setattr(sys, "argv", ["-c", *cmd[3:]])
+        out = io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(out):
+            try:
+                exec(compile(cmd[2], "<plugin-reset>", "exec"), {"__name__": "__main__"})
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
+            except Exception:
+                code = 1
+        return code, out.getvalue().encode(), b""
 
     client.exec = run_in_guest
     cleared = asyncio.run(provider.clear_plugin_installs({**COMPUTER, "status": "stopped"}))
@@ -639,7 +657,13 @@ def test_clearing_plugin_installs_leaves_no_user_scope_plugin_in_the_computer_ho
         assert cleared is False
         return
     assert cleared is True
-    assert not plugins.exists()
-    assert "revoked" not in "".join(str(path) for path in home.rglob("*"))
+    assert not (plugins / "cache" / "agnes").exists()
     if home_state == "installed":
-        assert json.loads(settings.read_text()) == {"extraKnownMarketplaces": {"own": {}}, "model": "kept"}
+        assert (plugins / "cache" / "own" / "mine").is_dir()
+        assert json.loads(installed.read_text())["plugins"] == {"mine@own": [{"scope": "user"}]}
+        assert json.loads(known.read_text()) == {"own": {"source": {}}}
+        assert json.loads(settings.read_text()) == {
+            "enabledPlugins": {"mine@own": True},
+            "extraKnownMarketplaces": {"own": {}},
+            "model": "kept",
+        }

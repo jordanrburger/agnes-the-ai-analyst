@@ -6366,7 +6366,15 @@ class ChatManager:
                 "session plugins: %s would not respawn on computer %s; replacing it on docker", session.id, computer_id
             )
             return False
-        if not await self._computer_provider.clear_plugin_installs(target):
+        from app.chat.durable_turns import owner_lease_seconds
+
+        try:
+            cleared = await asyncio.wait_for(
+                self._computer_provider.clear_plugin_installs(target), timeout=owner_lease_seconds() / 2
+            )
+        except TimeoutError:
+            cleared = False
+        if not cleared:
             logger.warning(
                 "session plugins: plugin installs on computer %s not cleared for %s; replacing it on docker",
                 computer_id,
@@ -6462,6 +6470,8 @@ class ChatManager:
                 refs_cleared = False
                 if session is not None:
                     stays_on_computer = plugins_stale and await self._computer_plugins_cleared(session)
+                    if plugins_stale and self._is_computer_session(None, session):
+                        await self._durable.renew_for_resume(live)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
@@ -6861,6 +6871,8 @@ class ChatManager:
             from app.chat.critical_threads import critical_thread
 
             stays_on_computer = await self._computer_plugins_cleared(session)
+            if self._is_computer_session(None, session):
+                await self._durable.renew_prepared(session.id, prepared)
             refs_cleared = await self._destroy_old_sandbox(session)
             if not stays_on_computer:
                 await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)

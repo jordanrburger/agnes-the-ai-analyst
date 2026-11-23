@@ -726,6 +726,14 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
             monkeypatch.setattr(manager, "_computer_provider", computer)
             monkeypatch.setattr(manager, "_current_runtime", lambda: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            for renewal in ("renew_for_resume", "renew_prepared"):
+                original_renewal = getattr(manager._durable, renewal)
+
+                async def recorded(*args, _original=original_renewal):
+                    steps.append("renew")
+                    return await _original(*args)
+
+                monkeypatch.setattr(manager._durable, renewal, recorded)
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
             manager._provider.spawn.return_value = on_docker
@@ -741,17 +749,17 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
                 current = await manager._resume_from_row(manager._repo.get_session(session.id))
             computer.resume.assert_not_awaited()
             manager._provider.resume.assert_not_awaited()
-            assert steps[:2] == ["clear:agent-box", f"destroy:{computer_ref}"]
+            assert steps[:4] == ["renew", "clear:agent-box", "renew", f"destroy:{computer_ref}"]
             assert current.state.value == "ACTIVE"
             relaunched = json.loads(snapshot.read_text())
             assert relaunched["fingerprint"] == ""
             if cleared:
-                assert steps[2:] == ["spawn:agent-box"]
+                assert steps[4:] == ["spawn:agent-box"]
                 assert current.handle is respawned
                 assert relaunched["sandbox_id"] == computer_ref
                 assert state.workdirs.session_pinned_to_docker(session.id) is False
             else:
-                assert steps[2:] == []
+                assert steps[4:] == []
                 assert current.handle is on_docker
                 assert relaunched["sandbox_id"] == "fresh-sbx"
                 assert state.workdirs.session_pinned_to_docker(session.id) is True

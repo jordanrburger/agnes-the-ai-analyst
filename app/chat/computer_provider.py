@@ -41,36 +41,86 @@ SESSION_EXISTS = "session_exists"
 ORPHAN_EXIT_POLLS = 20
 ORPHAN_EXIT_POLL_SECONDS = 0.25
 PLUGIN_RESET_DONE = "agnes-plugin-installs-cleared"
-PLUGIN_RESET_SCRIPT = r"""
+PLUGIN_RESET_SCRIPT = (
+    r"""
 import json, os, shutil, sys
 marketplace = sys.argv[1]
+suffix = "@" + marketplace
 claude_dir = os.path.join(os.environ["HOME"], ".claude")
 plugins = os.path.join(claude_dir, "plugins")
-settings_path = os.path.join(claude_dir, "settings.json")
-if os.path.islink(plugins) or os.path.isfile(plugins):
-    os.unlink(plugins)
-elif os.path.lexists(plugins):
-    shutil.rmtree(plugins)
-if os.path.lexists(settings_path):
-    with open(settings_path, encoding="utf-8") as fh:
-        settings = json.load(fh)
-    settings.pop("enabledPlugins", None)
-    known = settings.get("extraKnownMarketplaces")
-    if isinstance(known, dict):
-        known.pop(marketplace, None)
-    staged = settings_path + ".agnes-tmp"
+files = {
+    "settings": os.path.join(claude_dir, "settings.json"),
+    "installed": os.path.join(plugins, "installed_plugins.json"),
+    "known": os.path.join(plugins, "known_marketplaces.json"),
+}
+
+
+def load(path):
+    if not os.path.lexists(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, dict):
+        raise SystemExit(5)
+    return data
+
+
+def section(data, key):
+    value = data.get(key, {})
+    if not isinstance(value, dict):
+        raise SystemExit(6)
+    return value
+
+
+def strip(data, name):
+    if name == "settings":
+        enabled = section(data, "enabledPlugins")
+        for key in [k for k in enabled if k.endswith(suffix)]:
+            del enabled[key]
+        section(data, "extraKnownMarketplaces").pop(marketplace, None)
+    elif name == "installed":
+        installed = section(data, "plugins")
+        for key in [k for k in installed if k.endswith(suffix)]:
+            del installed[key]
+    else:
+        data.pop(marketplace, None)
+
+
+def leftover(data, name):
+    if name == "settings":
+        return any(k.endswith(suffix) for k in section(data, "enabledPlugins")) or marketplace in section(
+            data, "extraKnownMarketplaces"
+        )
+    if name == "installed":
+        return any(k.endswith(suffix) for k in section(data, "plugins"))
+    return marketplace in data
+
+
+for name, path in files.items():
+    data = load(path)
+    if data is None:
+        continue
+    strip(data, name)
+    staged = path + ".agnes-tmp"
     with open(staged, "w", encoding="utf-8") as fh:
-        json.dump(settings, fh, indent=2)
-    os.replace(staged, settings_path)
-    with open(settings_path, encoding="utf-8") as fh:
-        settings = json.load(fh)
-    known = settings.get("extraKnownMarketplaces")
-    if "enabledPlugins" in settings or (isinstance(known, dict) and marketplace in known):
-        sys.exit(3)
-if os.path.lexists(plugins):
-    sys.exit(4)
+        json.dump(data, fh, indent=2)
+    os.replace(staged, path)
+for tree in (os.path.join(plugins, "cache", marketplace), os.path.join(plugins, "marketplaces", marketplace)):
+    if os.path.islink(tree) or os.path.isfile(tree):
+        os.unlink(tree)
+    elif os.path.lexists(tree):
+        shutil.rmtree(tree)
+for name, path in files.items():
+    data = load(path)
+    if data is not None and leftover(data, name):
+        raise SystemExit(3)
+for tree in (os.path.join(plugins, "cache", marketplace), os.path.join(plugins, "marketplaces", marketplace)):
+    if os.path.lexists(tree):
+        raise SystemExit(4)
 print("%s")
-""" % PLUGIN_RESET_DONE
+"""
+    % PLUGIN_RESET_DONE
+)
 
 
 def boot_dir_for(session_id: str) -> str:
