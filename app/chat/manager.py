@@ -6368,9 +6368,10 @@ class ChatManager:
             return False
         from app.chat.durable_turns import owner_lease_seconds
 
+        lease_seconds = await asyncio.to_thread(owner_lease_seconds)
         try:
             cleared = await asyncio.wait_for(
-                self._computer_provider.clear_plugin_installs(target), timeout=owner_lease_seconds() / 2
+                self._computer_provider.clear_plugin_installs(target), timeout=lease_seconds / 2
             )
         except TimeoutError:
             cleared = False
