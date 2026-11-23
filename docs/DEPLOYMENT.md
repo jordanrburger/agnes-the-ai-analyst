@@ -1531,10 +1531,12 @@ to spare. Separate replicas let Caddy choose a process per request.
   hostname and process id, as workers were.
 
 The MCP connector's transport paths (`/api/mcp/http`, `/api/mcp/http/` and
-`/api/mcp/http/mcp`) hold requests open for hours, so their proxy picks the
-replica with the fewest requests in flight (`lb_policy least_conn`) to spread
-those streams evenly; the connector's OAuth endpoints under `/api/mcp/http/`
-are short and take the replicas in turn like everything else. Caddy counts requests in flight
+`/api/mcp/http/mcp`) hold requests open for hours, so every request on them,
+short tool calls included, goes to the replica with the fewest requests in
+flight (`lb_policy least_conn`), which spreads those streams evenly. The
+connector's OAuth endpoints under `/api/mcp/http/` (registration, token) take
+the replicas in turn like everything else; on a legacy domain its
+authorization requests are redirected to the primary domain first. Caddy counts requests in flight
 per replica address across all proxies, so the open streams, about forty per
 replica on a busy instance, dominate that count. Short requests therefore do
 not use it: a replica that has just restarted lost its streams, has the
