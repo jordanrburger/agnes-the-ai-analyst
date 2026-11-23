@@ -734,6 +734,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="settings_card_outcomes",
         purpose="rollout",
+        issue=8056,
         introduced="2026-11-23",
         config_keys=("features", "settings_card_outcomes"),
         env_var="",
