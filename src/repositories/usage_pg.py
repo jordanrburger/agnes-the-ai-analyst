@@ -1002,10 +1002,6 @@ class UsagePgRepository:
     # ------------------------------------------------------------------
 
     def home_stats(self, user_id: str, username: str, since: datetime) -> dict:
-        """Mirrors ``UsageRepository.home_stats`` with the turn days of
-        :meth:`summary_active_days_by_user`; on the window's first day only
-        the turns from ``since`` on count, so a rolling window counts what
-        happened inside it."""
         ctes, params = self._active_session_days(since, user_id)
         with self._engine.begin() as conn:
             conn.execute(sa.text("SET LOCAL jit = off"))

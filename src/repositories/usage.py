@@ -841,12 +841,6 @@ class UsageRepository:
     # ------------------------------------------------------------------
 
     def home_stats(self, user_id: str, username: str, since: datetime) -> dict:
-        """Sessions / prompts / tokens / distinct-projects counters for the
-        /home status frame, over ``[since, now)``, by the rule of
-        :meth:`summary_active_days_by_user`: sessions active in the window,
-        tokens and prompts on the day their session started. ``username``
-        only finds the ``cwd`` of legacy events for the projects count.
-        """
         ctes, params = self._active_session_days(since, user_id)
         rows = self.conn.execute(
             f"""
