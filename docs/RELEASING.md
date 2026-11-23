@@ -1436,12 +1436,13 @@ is one verdict message per candidate, posted at the end.
     (`apply_profile.py --apply --check`), fingerprints them and compares the
     fingerprints. Instances that differ stop the run with no verdict: the
     comparison would be meaningless. The comparison leaves out what says
-    nothing about the candidate: each instance's own identity and endpoints
-    (`instance.slug`, object-store locations, project ids and the like),
-    switches and settings only one release has, profile keys unknown on
+    nothing about the candidate: a fixed list of per-instance paths
+    (`instance.slug`, object-store locations, AI gateway endpoints, project
+    ids and the like, `PER_INSTANCE_PATHS` in `scripts/rc/fingerprint.py`),
+    switch and setting rows only one release has, profile keys unknown on
     either release, and keys the candidate lists as retired (a leftover
-    `chat.bootstrap_marketplace` on the baseline, for example). A config key
-    both releases know and configure differently still stops the run. So does a profile that was applied but
+    `chat.bootstrap_marketplace` on the baseline, for example). A config value
+    set on only one instance, or set differently on both, still stops the run. So does a profile that was applied but
     needs a restart (`apply_profile.py` exit 3): the record says "restart
     pending on <instance>" and nothing is restarted.
   - **S2 upgrade.** Not part of the run yet: it is tracked in
