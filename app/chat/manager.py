@@ -3953,8 +3953,7 @@ class ChatManager:
         open_ids = {
             chat_id
             for chat_id, s in live.items()
-            if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE)
-            and s.user_email == user_email
+            if s.state in (SessionState.NEW, SessionState.ACTIVE, SessionState.IDLE) and s.user_email == user_email
         } | running_session_ids(user_email)
         try:
             open_ids |= foreign_lease_session_ids(self._repo, user_email, skip_chat_ids=live)
@@ -5523,7 +5522,7 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                agent_profile.record_snapshot(chat_id, agent_row, session.user_email)
+                await asyncio.to_thread(agent_profile.record_snapshot, chat_id, agent_row, session.user_email)
             return live
         except BaseException:
             contract = getattr(self, "_copilot_contracts", {}).get(chat_id)

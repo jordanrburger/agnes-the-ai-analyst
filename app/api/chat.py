@@ -163,8 +163,7 @@ from src.request_memo import request_memo_scope
 from src.session_purge import PurgeReport, purge_chat_sessions
 from src.sharepoint_access.scope import read_scope_for_request
 from src.source_access import session_audience
-from src.source_access.refusals import SourceAccessRefusal
-from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
+from src.source_access.session_origin import origin_for_request
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 logger = logging.getLogger(__name__)
@@ -758,12 +757,7 @@ def _conversation_agent(agent_ref: str, user: dict) -> dict:
 
 def _plain_web_conversations(listed: list[Any]) -> list[Any]:
     rows = [
-        s
-        for s in listed
-        if s.surface == Surface.WEB
-        and not s.profile
-        and not s.delegated_from
-        and not is_topic(s)
+        s for s in listed if s.surface == Surface.WEB and not s.profile and not s.delegated_from and not is_topic(s)
     ]
     unattended = unattended_session_ids(s.id for s in rows)
     return [s for s in rows if s.id not in unattended]
@@ -5197,8 +5191,6 @@ async def _admit_on_socket(
     advertised: bool,
     budget: _RefusalBudget,
     received_ns: int | None = None,
-    co_driver: bool = False,
-    foreign_driver: bool = False,
 ) -> None:
     from app.chat.artifact_selection_images import SelectionImageStaging
     from src.repositories import chat_turns_repo
@@ -5231,9 +5223,6 @@ async def _admit_on_socket(
             await refuse("early_admission_unavailable")
             return
     text: str = raw_text
-    if co_driver and frame.get("selection") is not None:
-        await refuse("selection_unsupported")
-        return
     from app.chat.context_clear import is_clear_command
 
     if is_clear_command(text):
@@ -5256,12 +5245,6 @@ async def _admit_on_socket(
     except EarlyAdmissionRefused as exc:
         await refuse(exc.reason)
         return
-    if foreign_driver:
-        try:
-            await asyncio.to_thread(mark_driven_by_foreign_principal, chat_id)
-        except SourceAccessRefusal:
-            await ws.close(code=4403, reason="session_private")
-            return
     staging = SelectionImageStaging(user_email, chat_id) if frame.get("selection") is not None else None
     transferred = False
     accepted = False
