@@ -295,12 +295,14 @@ export function useCodeSession({
     enabled: active,
   })
   const entries = tree.data?.entries
+  const carriedEntries =
+    carried !== null && picked === carried
+      ? entries?.filter((candidate) => candidate.path === picked)
+      : undefined
   const pickedGone =
-    carried !== null &&
-    picked === carried &&
-    entries !== undefined &&
-    !tree.data?.truncated &&
-    !entries.some((candidate) => candidate.path === picked && candidate.status !== 'D')
+    carriedEntries !== undefined &&
+    !carriedEntries.some((candidate) => candidate.status !== 'D') &&
+    (carriedEntries.length > 0 || !tree.data?.truncated)
   const viewKey = `${activeSlug}:${viewRef ?? ''}`
   const openPath =
     (pickedGone ? '' : picked) ||
