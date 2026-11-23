@@ -56,7 +56,8 @@ final class AppModel {
   private(set) var needsYou = NeedsYouModel()
   private(set) var needsYouListShowing = false
   var sceneActive = false
-  var path = NavigationPath()
+  var path: [ScreenRoute] = []
+  @ObservationIgnored private(set) var drafts = DraftStore()
   var tab: MainTab = .needsYou
   var typedInstance: String
   var addingServer = false
@@ -287,7 +288,8 @@ final class AppModel {
     noticeKind = nil
     visibleSessionID = nil
     needsYouListShowing = false
-    path = NavigationPath()
+    path = []
+    drafts = DraftStore()
     tab = .needsYou
     needsYou = NeedsYouModel()
   }
@@ -511,17 +513,13 @@ final class AppModel {
   func showArtifact(_ route: ArtifactRoute, in account: Account) {
     guard isCurrent(account) else { return }
     if session?.origin != account.origin { show(account) }
-    var next = NavigationPath()
-    next.append(route)
-    path = next
+    path = [.artifact(route)]
     tab = .agents
   }
 
   func open(_ route: AgentRoute) {
     guard session != nil else { return }
-    var next = NavigationPath()
-    next.append(route)
-    path = next
+    path = [.agent(route)]
     tab = .agents
   }
 
@@ -726,6 +724,11 @@ final class AppModel {
         return false
       }
     }
+  }
+
+  func drafts(for api: AgnesAPI) -> DraftStore? {
+    guard let current = self.api, current.credentialIdentity == api.credentialIdentity else { return nil }
+    return drafts
   }
 
   func visibilityReporter() -> (String, Bool) -> Void {

@@ -13,7 +13,7 @@ enum SvgPage {
       : "width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"
     let layout =
       fullScreen
-      ? "body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;box-sizing:border-box}"
+      ? "body{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;box-sizing:border-box}svg{max-width:100%!important;max-height:calc(100vh - 32px)}"
       : "body{display:flex;justify-content:center}"
     return """
       <!doctype html><html><head><meta charset="utf-8">\

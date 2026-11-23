@@ -59,7 +59,7 @@ jobs:
               ;;
           esac
 
-      - name: Select Xcode 27 or newer
+      - name: Select Xcode 27.1 or newer
         run: |
           set -euo pipefail
           xcode="$(python3 - <<'PY'
@@ -73,26 +73,20 @@ jobs:
               if not match:
                   continue
               version = tuple(int(part) for part in match.group(1).split("."))
-              if version[0] >= 27 and (best is None or version > best[0]):
+              if version >= (27, 1) and (best is None or version > best[0]):
                   best = (version, path)
           if best is None:
-              sys.exit("No Xcode 27 or newer is installed on this runner; the app needs the iOS 27 SDK to fill the iPhone Duo screen")
+              sys.exit("No Xcode 27.1 or newer is installed on this runner; the app needs the iOS 27.1 SDK for the iPhone Duo")
           print(best[1])
           PY
           )"
           echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$xcode/Contents/Developer"
-          version_line="$(xcodebuild -version | head -n 1)"
           xcodebuild -version
-          major="$(printf '%s' "$version_line" | sed -E 's/^Xcode ([0-9]+).*/\1/')"
-          if [ "$major" -lt 27 ]; then
-            echo "xcodebuild reports '$version_line'; Xcode 27 or newer is required" >&2
-            exit 1
-          fi
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "iPhoneOS SDK $sdk"
-          if [ "${sdk%%.*}" -lt 27 ]; then
-            echo "The iOS 27 SDK or newer is required for uploads" >&2
+          if ! python3 -c 'import sys; sys.exit(tuple(map(int, sys.argv[1].split("."))) < (27, 1))' "$sdk"; then
+            echo "iPhoneOS SDK $sdk is too old; the iOS 27.1 SDK or newer is required for uploads" >&2
             exit 1
           fi
 

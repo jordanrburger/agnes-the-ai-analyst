@@ -97,14 +97,16 @@ struct ArtifactListView: View {
   let session: AuthSession
   let loader: CoverLoader?
   @State private var model = ArtifactListModel()
-  @State private var path: [ArtifactRoute] = []
+  @State private var path: [ScreenRoute] = []
   @State private var scope: ListScope = .all
   @State private var query = ""
   @State private var confirmingSignOut = false
   @State private var signingOut = false
 
   var body: some View {
-    NavigationStack(path: $path) {
+    ListDetailView(
+      path: $path, firstRow: model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
+    ) {
       List {
         Section {
           ScopePicker(scope: $scope)
@@ -113,6 +115,7 @@ struct ArtifactListView: View {
         }
         content
       }
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.artifactsTitle)
@@ -129,15 +132,14 @@ struct ArtifactListView: View {
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
-      .navigationDestination(for: ArtifactRoute.self) { route in
-        if let api = app.api {
-          ArtifactScreen(route: route, api: api)
-        }
+    } detail: { route in
+      if let api = app.api, case .artifact(let artifact) = route {
+        ArtifactScreen(route: artifact, api: api)
       }
     }
-    .environment(\.pushArtifact) { route in path.append(route) }
+    .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
   }
 
   @ViewBuilder
@@ -169,10 +171,14 @@ struct ArtifactListView: View {
         }
       } else {
         ForEach(model.rows) { row in
-          NavigationLink(value: ArtifactRoute(id: row.id, title: row.title)) {
-            ArtifactRowView(row: row, loader: loader, searching: model.searched)
+          ListDetailRow(
+            route: .artifact(ArtifactRoute(id: row.id, title: row.title)),
+            selected: path.first?.artifactID == row.id
+          ) {
+            path = [.artifact(ArtifactRoute(id: row.id, title: row.title))]
+          } label: {
+            ArtifactRowView(row: row, loader: loader, searching: model.searched).keepsListPlace(row.id)
           }
-          .listRowBackground(Paper.surface)
           .opacity(model.refreshing ? 0.5 : 1)
           .onAppear {
             if row.id == model.rows.last?.id { Task { await loadMore() } }
