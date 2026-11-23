@@ -718,7 +718,14 @@ def list_artifacts(
     a search ranked by relevance, the response adds ``search_mode``:
     ``semantic`` when the configured embedding model ranked the results by
     meaning (each row may then carry ``best_section``
-    ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
+    ``{heading, snippet, page_id, page_title, section_id, revision,
+    section_sha256, address_unavailable}``, ``page_id`` null for the home
+    document; the section address (``section_id`` at ``revision``, read through
+    the Page section routes with page ``home`` for the home document) is set only
+    when the caller may read the retained source and the index matches the
+    current revision, else ``address_unavailable`` names the reason; for the
+    first five results the re-ranking model picks the best section among up to
+    eight matching passages;
     paging covers at most 200 results and ``reranked`` says whether the
     re-ranking model reordered them and ``search_stats`` what the search did:
     ``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,
@@ -798,7 +805,7 @@ def list_artifacts(
     outcome = None
     before_ms = (time.perf_counter() - route_wall) * 1000
     if semantic:
-        outcome = semantic_search.search(svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
+        outcome = semantic_search.search(svc, user, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
         rows, total = outcome.rows, outcome.total
         if outcome.refresh_index:
             background.add_task(semantic_search.refresh_stale_index, svc.repo)

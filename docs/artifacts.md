@@ -2415,7 +2415,48 @@ and for `section` rows the map's `section_id`, `section_sha256` (the whole secti
 subsections included) and `parser_version`; `page_version` is the revision the row was
 read from (the home version number for home rows, the Page head for Page rows).
 Candidate retrieval (both the pgvector query and the in-memory path) returns these fields
-with every window and can return up to eight windows per artifact; search asks for two.
+with every window and can return up to eight windows per artifact; search asks for eight
+(`SECTION_WINDOWS` in `src/artifacts/semantic_search.py`, passed to both paths) and the
+artifact re-rank document still uses the first two. For the first five results of the
+requested page, one batched re-rank call scores up to eight windows of each artifact, at most
+`search.reranker.top_n` windows in all, filled from the first results in order (each cut to
+the reranker's `passage_chars`), and the top-scored window becomes that artifact's
+`best_section`; artifact order is unchanged. The call runs only while more than
+`HYDRATION_RESERVE_MS` of the deadline is left (otherwise vector order and `partial`), and
+its time is the `section_rerank` stage of `Server-Timing` (next to `candidates`, `score` on
+the in-memory path, where pgvector scores inside `candidates`, and `address`).
+
+**Result address (`src/artifacts/result_address.py`).** With `artifact_knowledge_spaces`
+on, `best_section` adds `section_id`, `revision` and `section_sha256`, or nulls and an
+`address_unavailable` reason. The check is batched per result page and reads stored maps only
+(`lookup_maps`; no map is parsed or written, though a stale result may queue an index job): the window's `origin` is `section`
+(`decisions` and `page_description` give `not_a_section`); the caller passes the batched
+disclosure predicate `may_address_many` with the real actor or restricted principal (home:
+manage level, Admin reach of a person, or the owner's content grant to that agent; Page:
+read level on a live Page of the artifact), else `no_source_access`; and the
+stored map of `(page or home_page_id, revision)` is effective `ok` at the current parser
+version and holds the id with the same sha256. Before any of that, a window whose
+revision is no longer the current head (home: the artifact head, both as hydrated and as
+re-read; Page: its head), for example a revision published between candidate retrieval and
+hydration, drops the whole `best_section`, so an older revision's text is never shown,
+and with the switch on queues a reindex. A missing, older or mismatched map gives `stale`.
+Reindex requests go out as `enqueue_index(artifact_id, strict=True)` once per artifact,
+for at most five artifacts per request, beyond which one sweep is queued instead; the
+first failed request stops the rest and sets `partial`; a map with no source gives
+`no_markdown`, one over the runtime limit `too_many_sections`; access failures queue
+nothing. A `fallback` window whose map is `ok` (the indexer fell back because the source
+bytes were missing or did not match) gives `unavailable` and queues nothing, since
+reindexing would fall back again. With the switch off the reason is `unavailable`. The
+stage runs under the remaining search deadline and never degrades the search. When it
+cannot finish (too little time left, a cut query, or any error, which it logs), nothing
+unverified is shown: every Page `best_section` is dropped (the row falls back to the word
+snippet), a home `best_section` survives only when its window revision equals the hydrated
+head and then carries `unavailable`, and `partial` is set when the deadline cut it. A Page that is
+trashed, gone or no longer the artifact's at projection time (or a Page window while the
+switch is off) drops the whole `best_section`, and the row falls back to the word snippet.
+The address is a locator for that revision: section read and replace authorize again, and
+replace still checks the hash and `base_version`.
+
 Each job takes a `generation` (a database clock read before it reads the artifact).
 A write and a clear both hold the artifact's advisory lock
 (`artifact_search_sections:<id>`) for their transaction. A write replaces all of the
@@ -2671,7 +2712,7 @@ second longest of each, and so on), and compared in document order.
 page, the same "Impact" and "Timeline" sections in every postmortem) would make every
 document of one template look close. The `artifacts-index` job marks such sections itself:
 at the end of every completed sweep it flags every section
-(`artifact_search_sections.template`, migration `0546_artifact_section_templates`) that has
+(`artifact_search_sections.template`, migration `0634_artifact_section_templates`) that has
 a copy (cosine similarity at least `search.nearby_template_similarity`, 0.8 to 0.99,
 default 0.90; every section text starts with its document's title, so copies of the same
 template text in two documents rarely reach 0.95) in at least

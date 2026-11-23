@@ -29912,9 +29912,13 @@ export interface components {
             unreadable_tables?: string[] | null;
         };
         ArtifactBestSection: {
+            address_unavailable?: ("no_markdown" | "too_many_sections" | "not_a_section" | "no_source_access" | "stale" | "unavailable") | null;
             heading: string;
             page_id?: string | null;
             page_title?: string | null;
+            revision?: number | null;
+            section_id?: string | null;
+            section_sha256?: string | null;
             snippet: string;
         };
         ArtifactByShareResponse: {

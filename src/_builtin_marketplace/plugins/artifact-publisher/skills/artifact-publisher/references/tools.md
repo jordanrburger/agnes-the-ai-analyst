@@ -264,7 +264,14 @@ each row may carry `search_snippet` and the default sort is `relevance`.
 Where the `better_search` switch is on, the answer also carries
 `search_mode` (`semantic` or `degraded`), `reranked` and `partial`, and a
 search ranked by meaning gives each row `best_section` (`heading`,
-`snippet`, `page_id`, `page_title`).
+`snippet`, `page_id`, `page_title`, and where Pages are on the section
+address `section_id`, `revision`, `section_sha256` or the reason
+`address_unavailable`: `no_markdown`, `too_many_sections`, `not_a_section`,
+`no_source_access`, `stale`, `unavailable`). Open an address with
+`artifact_page_section_read` (`page_id` `"home"` for the home document,
+`version` = `revision`); `artifact_page_section_replace` takes
+`section_sha256` as `expected_sha256` and `revision` as `base_version` and
+works on Markdown sources only.
 A link to another artifact inside a document is recorded as a reference
 automatically.
 

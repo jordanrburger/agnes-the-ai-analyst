@@ -17458,9 +17458,21 @@ def register_foundation_tools(
                     ``partial`` (true when the search deadline skipped or cut
                     a stage, e.g. snippets or re-ranking) and a
                     semantic row may carry ``best_section``
-                    ``{heading, snippet, page_id, page_title}``: the part of
-                    the document, or of one of its Pages (``page_id`` set),
-                    that matched best.
+                    ``{heading, snippet, page_id, page_title, section_id,
+                    revision, section_sha256, address_unavailable}``: the
+                    part of the document, or of one of its Pages
+                    (``page_id`` set), that matched best. With a
+                    ``section_id`` open it with ``artifact_page_section_read``
+                    (``page_id`` from the row, ``"home"`` when it is null)
+                    and ``version`` = ``revision``; to replace it with
+                    ``artifact_page_section_replace`` pass ``section_sha256``
+                    as ``expected_sha256`` and ``revision`` as
+                    ``base_version`` (Markdown sources only). The address is a locator for that
+                    revision, not a permission. When it is null,
+                    ``address_unavailable`` says why: ``no_markdown``,
+                    ``too_many_sections``, ``not_a_section`` (decision log
+                    or Page description), ``no_source_access``, ``stale``
+                    (reindexing queued; retry later) or ``unavailable``.
             tag:    Only artifacts carrying this one of your private labels
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
