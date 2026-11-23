@@ -1516,7 +1516,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   artifact, reader, monitoring run and direct run of it. View-as sessions
   and principals that are not a person are refused, and Ask Agnes reads only
   what the reader's own refresh cached. Publishing with, pinning or switching
-  to `shared` answers `409 input_needs_viewer_mode`; publishing while the
+  to `shared` answers `409 input_needs_viewer_mode` (a query that gains inputs
+  between that check and the write is caught at run and at serve); publishing while the
   switch is off, an inherited bundle included, answers `422 feature_disabled`,
   and existing entries are then `unverified` `feature_disabled` with no rows.
   The result is kept for that reader only, without a `result_id`, under a

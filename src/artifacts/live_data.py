@@ -131,6 +131,17 @@ def _certified_run_scope(fn: Callable[..., Any]) -> Callable[..., Any]:
     return run
 
 
+def _answered_in_fresh_scope(fn: Callable[..., Callable[[], dict]]) -> Callable[..., dict]:
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> dict:
+        with certified_entries.run_scope():
+            answer = fn(*args, **kwargs)
+        with certified_entries.run_scope():
+            return answer()
+
+    return run
+
+
 def _lapse_message(resolution: Any) -> str:
     return getattr(resolution, "message", None) or _LAPSE_TEXT[resolution.lapse]
 
@@ -706,7 +717,7 @@ class LiveDataService:
         return [q.name for q in manifest.queries if q.name in due]
 
     @read_fresh
-    @_certified_run_scope
+    @_answered_in_fresh_scope
     def refresh_shared(
         self,
         artifact: dict,
@@ -715,7 +726,7 @@ class LiveDataService:
         by_principal: bool = False,
         only: Sequence[str] | None = None,
         auto: bool = False,
-    ) -> dict:
+    ) -> Callable[[], dict]:
         """Run every query under the artifact's data identity and store it.
 
         ``by_principal``: the refresh was requested by a restricted principal
@@ -726,7 +737,7 @@ class LiveDataService:
         pid = artifact["id"]
         pending = self.next_allowed_at(artifact) if only is None else None
         if pending is not None:
-            return self._unchanged(artifact, pending)
+            return lambda: self._unchanged(artifact, pending)
 
         identity = self._identity(artifact)
         # The audience rule is re-checked here, not only by the routes that
@@ -741,7 +752,7 @@ class LiveDataService:
                 names &= set(self.auto_refresh_candidates(artifact))
             queries = [q for q in queries if q.name in names]
             if not queries:
-                return self._unchanged(artifact, None)
+                return lambda: self._unchanged(artifact, None)
             queries = queries[: self._reserve_daily(pid, len(queries))]
         elif queries:
             # An empty manifest runs nothing, so it is not charged. Both
@@ -907,10 +918,11 @@ class LiveDataService:
                         **write,
                     )
         if superseded:
-            result = self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
-            if head_moved:
-                result["head_moved_to"] = current.get("head_version")
-            return result
+            moved = {"head_moved_to": current.get("head_version")} if head_moved else {}
+            return lambda: {
+                **self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True),
+                **moved,
+            }
         # A principal-requested run is marked as such, so the usage event
         # never exports the person behind an agent as the one who acted.
         refresh_actor: dict | None = None
@@ -924,7 +936,7 @@ class LiveDataService:
             duration_ms=int((time.perf_counter() - run_started) * 1000),
             auto=auto,
         )
-        return {
+        return lambda: {
             "generation": generation,
             "results": results,
             "next_allowed_at": _iso(self.next_allowed_at(artifact)),
@@ -932,10 +944,10 @@ class LiveDataService:
         }
 
     @read_fresh
-    @_certified_run_scope
+    @_answered_in_fresh_scope
     def refresh_viewer(
         self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
-    ) -> dict:
+    ) -> Callable[[], dict]:
         run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
         self.refuse_view_as_passthrough(artifact, viewer)
@@ -954,15 +966,20 @@ class LiveDataService:
             )
         pending = self.next_allowed_at(artifact, viewer)
         if pending is not None:
-            cached = self._viewer_cached(artifact, viewer) or {}
-            return {
-                "generation": 0,
-                "results": self._served_results(artifact, manifest, viewer, cached.get("results") or {}),
-                "refreshed_at": cached.get("refreshed_at"),
-                "next_allowed_at": _iso(pending),
-                "refreshed": False,
-            }
-        due_groups = {name for name, at in self._viewer_group_due(artifact, viewer).items() if at <= datetime.now(UTC)}
+
+            def throttled() -> dict:
+                cached = self._viewer_cached(artifact, viewer) or {}
+                return {
+                    "generation": 0,
+                    "results": self._served_results(artifact, manifest, viewer, cached.get("results") or {}),
+                    "refreshed_at": cached.get("refreshed_at"),
+                    "next_allowed_at": _iso(pending),
+                    "refreshed": False,
+                }
+
+            return throttled
+        groups = self._viewer_group_due(artifact, viewer) if input_names else {}
+        due_groups = {name for name, at in groups.items() if at <= datetime.now(UTC)}
         catalog_due = not input_names or "catalog" in due_groups
         fetching = fetching and (not input_names or "fetches" in due_groups)
         self._charge_daily(pid)
@@ -1079,7 +1096,7 @@ class LiveDataService:
         prior_refreshed_at: str | None,
         inputs: dict[str, dict],
         catalog_due: bool = True,
-    ) -> dict:
+    ) -> Callable[[], dict]:
         results = {query.name: ran[query.name] for query in manifest.queries if query.name in ran}
         kept = {
             query.name: previous[query.name]
@@ -1137,7 +1154,7 @@ class LiveDataService:
                 }
                 results = retain(conn, results=results, protected=protected)
         if deferred and batch is None:
-            return {
+            return lambda: {
                 "generation": 0,
                 "results": self._served_results(
                     artifact, manifest, viewer, {**(current.get("results") or {}), **inputs}
@@ -1165,7 +1182,7 @@ class LiveDataService:
             actor=viewer,
             duration_ms=int((time.perf_counter() - run_started) * 1000),
         )
-        return {
+        return lambda: {
             "generation": 0,
             # Carried-forward rows pass the same serve-time check as cached
             # ones: a failed refresh is not a way around it.
@@ -2053,7 +2070,6 @@ class LiveDataService:
                 hint="narrow the query (fewer columns, a filter) or lower its max_rows",
             )
 
-    @_certified_run_scope
     def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
         # Only what is servable now: a row from an earlier authority or query
         # set says nothing about this artifact's data.

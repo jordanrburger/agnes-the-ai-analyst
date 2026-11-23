@@ -443,3 +443,32 @@ def test_a_stored_entry_keeps_its_hash_and_still_parses():
     entry = {"name": "big", "sql": None, "description": None, "certified_query": SLUG, "params": {"n": 3}, "pin": pin}
     stored = json.dumps({"schema": 1, "queries": [entry]}, sort_keys=True, separators=(",", ":")).encode()
     assert parse_manifest(json.loads(stored)).hash == hashlib.sha256(stored).hexdigest()
+
+
+def test_a_failed_viewer_run_is_due_again_on_open_after_the_interval(svc, repos, certified, live, runner, monkeypatch):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    runner.default = RuntimeError("warehouse down")
+    live.refresh_viewer(pub, viewer=VIEWER)
+    failed = live.snapshot(pub, "big", viewer=VIEWER)
+    assert failed["rows"] == [] and failed["last_error"]
+    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+def test_a_throttled_shared_refresh_answers_with_the_certification_of_now(
+    svc, repos, certified, live, two_tables, monkeypatch
+):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    live.refresh_shared(pub, actor_user_id="u1")
+    real = live.next_allowed_at
+
+    def recertified_after(artifact, viewer=None):
+        pending = real(artifact, viewer)
+        certified["recertify"](NEW_SQL)
+        return pending
+
+    monkeypatch.setattr(live, "next_allowed_at", recertified_after)
+    out = live.refresh_shared(pub, actor_user_id="u1")
+    assert out["refreshed"] is False and out["results"]["big"]["row_count"] is None

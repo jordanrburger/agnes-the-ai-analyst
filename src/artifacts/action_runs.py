@@ -218,15 +218,20 @@ def certified_inputs_allowed(artifact: dict, reader: dict, run: dict[str, Any]) 
 
     payload = run.get("frozen_payload") or {}
     recorded = payload.get("certified")
-    if recorded == {}:
+    inputs = payload.get("inputs") or []
+    if not inputs or recorded == {}:
         return True
     try:
         live = live_data_service()
-        stored = live._stored_manifest({**artifact, "head_version": int(run["version_number"])})
+        seen = {**artifact, "head_version": int(run["version_number"])}
+        version = live._head_version(seen)
+        if version is not None and not version.get("queries_key"):
+            return not recorded
+        stored = live._stored_manifest(seen)
         if stored is None:
             return False
         manifest = parse_manifest(stored)
-        for item in payload.get("inputs") or []:
+        for item in inputs:
             query = manifest.get(str(item.get("query")))
             proof = (recorded or {}).get(item.get("alias"))
             if query is None and proof is not None:

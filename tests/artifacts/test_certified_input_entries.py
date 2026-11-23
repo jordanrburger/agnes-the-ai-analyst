@@ -27,7 +27,7 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
     svc,
     sync_states,
 )
-from tests.artifacts.test_fetch_live import OTHER, cache, registry, upstream  # noqa: F401
+from tests.artifacts.test_fetch_live import BUNDLE, OTHER, cache, registry, upstream  # noqa: F401
 from tests.artifacts.test_verified_numbers import _metric_governance_on  # noqa: F401
 
 SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n"
@@ -421,3 +421,49 @@ def test_a_monitoring_descriptor_moves_with_the_certification_and_the_sign_in(li
     registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
     _refresh(live, pub)
     assert len({first, second, definition()}) == 3
+
+
+def test_a_throttled_refresh_serves_nothing_once_the_grant_is_gone(live, pub, upstream, monkeypatch):
+    assert _refresh(live, pub)["rows"] == [[1]]
+    real = live.next_allowed_at
+
+    def revoked_after(artifact, viewer=None):
+        pending = real(artifact, viewer)
+        upstream.check = PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh")
+        return pending
+
+    monkeypatch.setattr(live, "next_allowed_at", revoked_after)
+    out = live.refresh_viewer(pub, viewer=VIEWER)
+    assert out["refreshed"] is False and out["results"]["big"]["rows"] == []
+
+
+def test_a_failing_input_never_refetches_a_fresh_query_over_fetches(
+    svc, repos, live, certified, registry, switch, upstream, cache
+):
+    certified["recertify"](SQL, inputs=[_input("search_prs")])
+    bundle = copy.deepcopy(BUNDLE)
+    bundle["queries"] = [bundle["queries"][0], dict(ENTRY)]
+    pub = _artifact(svc, repos, mode="viewer", queries=bundle)
+    upstream.answers = {"t-search_prs": BAD}
+    live.refresh_viewer(pub, viewer=VIEWER)
+    _age(live, pub, cache, "big")
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert results["open_issues"]["rows"] == [[2, 1800003]] and results["big"]["error"]
+    assert sorted(c["tool_id"] for c in upstream.calls) == ["t-search_issues", "t-search_prs", "t-search_prs"]
+
+
+def test_an_older_action_run_without_certified_numbers_stays_visible(live, svc, repos, pub, joined, monkeypatch):
+    from src.artifacts import action_runs
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    plain = _artifact(svc, repos, mode="none", queries=None)
+    used = {"inputs": [{"alias": "number", "query": "big"}]}
+
+    def allowed(artifact, payload, version=1) -> bool:
+        run = {"version_number": version, "frozen_payload": payload}
+        return action_runs.certified_inputs_allowed(artifact, VIEWER, run)
+
+    assert allowed(pub, {"inputs": []}, version=99) is True
+    assert allowed(plain, used) is True
+    assert allowed(pub, used) is False
+    assert allowed(pub, used, version=99) is False
