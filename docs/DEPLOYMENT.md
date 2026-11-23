@@ -1507,7 +1507,11 @@ to spare. Separate replicas let Caddy choose a process per request.
   opened, and a GET whose upstream failed after connecting but before the
   response headers; Caddy's load balancer does not fail a POST that was
   already sent over to another replica. The parquet
-  download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
+  download check and the hosted data apps proxy have no retry window; they
+  retry at most twice, about 250 ms apart (`lb_retries 2`), under the same
+  rules, which also covers a turn-by-turn selection that finds no available
+  replica because concurrent requests took the healthy one's turn while
+  another replica is left out. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream the policy has nothing to
   choose from, so a deployment without replicas behaves as before.
 - **Keep the internal addresses reachable.** Give every replica the network

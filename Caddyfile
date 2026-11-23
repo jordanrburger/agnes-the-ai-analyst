@@ -129,6 +129,7 @@
 		forward_auth {$AGNES_API_UPSTREAM:app:8000} {
 			lb_policy round_robin
 			fail_duration {$AGNES_API_FAIL_DURATION:0s}
+			lb_retries 2
 			uri /api/data/{re.tid.1}/check-access
 			# NO copy_headers here. forward_auth already forwards the
 			# ORIGINAL request (incl. Authorization / Cookie) to the

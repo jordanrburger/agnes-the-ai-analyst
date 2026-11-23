@@ -65,6 +65,7 @@
 		health_interval 5s
 		fail_duration 10s
 		lb_policy round_robin
+		lb_retries 2
 		# Immediate flush so SSE streams (the cloud-chat LLM proxy
 		# /api/broker/anthropic and /api/mcp) — Caddy's auto-flush only
 		# triggers on an exact "text/event-stream" Content-Type, but Starlette
@@ -142,6 +143,7 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 		health_interval 5s
 		fail_duration 10s
 		lb_policy round_robin
+		lb_retries 2
 		flush_interval -1
 	}
 
