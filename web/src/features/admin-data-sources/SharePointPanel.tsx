@@ -39,6 +39,9 @@ import {
   parentScopeProposalOn,
   parentScopeProposals,
   PEM_ACCEPT,
+  checkSpIdentity,
+  completeSpIdentity,
+  hasSpIdentity,
   pemCheck,
   anonymizationText,
   scopeBody,
@@ -78,7 +81,7 @@ function ConnectBody({
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
-  existing: { id: string; name: string }[]
+  existing: { id: string; name: string; needsIdentity: boolean }[]
   chosen: string
   onChosen: (id: string) => void
 }) {
@@ -101,6 +104,39 @@ function ConnectBody({
             onValueChange={(value) => value && onChosen(String(value))}
           />
         </FormGroup>
+      )}
+      {existing.find((c) => c.id === chosen)?.needsIdentity && (
+        <>
+          <Note tone="warn">
+            This connection has no tenant ID or client ID yet. Enter them to continue; the stored
+            credential is kept.
+          </Note>
+          <FormGroup>
+            <Label htmlFor="sp-tenant-existing">Tenant ID</Label>
+            <TextInput
+              id="sp-tenant-existing"
+              value={form.tenantId}
+              onValueChange={set('tenantId')}
+              placeholder="11111111-1111-1111-1111-111111111111"
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+            <FormGroup.Help>The Entra tenant this app registration belongs to.</FormGroup.Help>
+          </FormGroup>
+          <FormGroup>
+            <Label htmlFor="sp-client-existing">Client (application) ID</Label>
+            <TextInput
+              id="sp-client-existing"
+              value={form.clientId}
+              onValueChange={set('clientId')}
+              placeholder="App registration client ID"
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+          </FormGroup>
+        </>
       )}
       {chosen === NEW_CONNECTION && (
         <>
@@ -324,7 +360,11 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     queryFn: () => client.connections('sharepoint'),
     enabled: open,
   })
-  const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
+  const existing = (connections.data ?? []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    needsIdentity: !hasSpIdentity(c),
+  }))
   const row = connections.data?.find((c) => c.id === connectionId)
 
   const scopesKey = ['admin-data-sources', 'sp-scopes', connectionId] as const
@@ -344,6 +384,18 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
 
   const connect = async (): Promise<string | null> => {
     if (chosen !== NEW_CONNECTION) {
+      const picked = connections.data?.find((c) => c.id === chosen)
+      if (picked && !hasSpIdentity(picked)) {
+        const invalid = checkSpIdentity(form)
+        if (invalid) return invalid
+        try {
+          await completeSpIdentity(client, picked, form)
+        } catch (error) {
+          return detailOf(error)
+        } finally {
+          void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+        }
+      }
       setConnectionId(chosen)
       return null
     }

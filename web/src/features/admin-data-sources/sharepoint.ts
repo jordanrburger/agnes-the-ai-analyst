@@ -144,12 +144,49 @@ export async function storeSpCredential(
   }
 }
 
+export const hasSpIdentity = (row: SourceConnection | undefined): boolean => {
+  const config = row && typeof row.config === 'object' ? row.config : null
+  return Boolean(String(config?.tenant_id ?? '').trim() && String(config?.client_id ?? '').trim())
+}
+
+export function checkSpIdentity(form: Pick<SpForm, 'tenantId' | 'clientId'>): string | null {
+  return form.tenantId.trim() && form.clientId.trim()
+    ? null
+    : 'Tenant ID and Client ID are both required.'
+}
+
+export async function completeSpIdentity(
+  client: {
+    updateConnection: (
+      id: string,
+      body: { config: Record<string, unknown> },
+    ) => Promise<SourceConnection>
+  },
+  row: SourceConnection,
+  form: Pick<SpForm, 'tenantId' | 'clientId'>,
+): Promise<void> {
+  try {
+    await client.updateConnection(row.id, {
+      config: {
+        ...(typeof row.config === 'object' ? row.config : {}),
+        tenant_id: form.tenantId.trim(),
+        client_id: form.clientId.trim(),
+      },
+    })
+  } catch (error) {
+    throw new ConnectionSaveError(`Could not save the tenant and client ID: ${detailOf(error)}`)
+  }
+}
+
 export function treeErrorText(error: unknown): string {
   const detail =
     error instanceof ApiError ? (error.detail as Record<string, unknown> | undefined) : undefined
   const code = typeof detail?.error === 'string' ? detail.error : null
   const message = typeof detail?.message === 'string' ? detail.message : detailOf(error)
-  if (code === 'sharepoint_cert_unresolved') return `No certificate configured yet — ${message}`
+  if (code === 'sharepoint_cert_unresolved')
+    return /missing required field/.test(message)
+      ? message
+      : `No certificate configured yet — ${message}`
   if (code === 'sharepoint_site_not_granted') return message
   if (code === 'sharepoint_graph_error') return `SharePoint did not answer: ${message}`
   if (code === 'sharepoint_discovery_forbidden')

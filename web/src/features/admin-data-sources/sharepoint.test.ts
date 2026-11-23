@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import {
   EMPTY_SP_FORM,
+  completeSpIdentity,
   connectSharePoint,
+  hasSpIdentity,
   loadSpLevel,
   parentScopeProposals,
   pemCheck,
   scopeBody,
+  treeErrorText,
   type SpConnectClient,
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
@@ -45,6 +48,45 @@ describe('sharepoint', () => {
     expect(calls).toEqual(['post SharePoint (t1) t1', 'secret storage'])
     expect(failure).toBeInstanceOf(ConnectionSaveError)
     expect((failure as ConnectionSaveError).connectionId).toBe('sp1')
+  })
+
+  it('completes a connection that has no tenant and client ID, keeping the rest of its config', async () => {
+    const empty = { id: 'sp1', config: {} } as unknown as SourceConnection
+    const full = {
+      id: 'sp2',
+      config: { tenant_id: 't', client_id: 'c' },
+    } as unknown as SourceConnection
+    expect(hasSpIdentity(empty)).toBe(false)
+    expect(hasSpIdentity(full)).toBe(true)
+    const updateConnection = vi.fn(async () => empty)
+    const client = { updateConnection }
+    await completeSpIdentity(
+      client,
+      { id: 'sp1', config: { auth_method: 'client_secret' } } as unknown as SourceConnection,
+      { tenantId: ' t1 ', clientId: 'c1' },
+    )
+    expect(updateConnection).toHaveBeenCalledWith('sp1', {
+      config: { auth_method: 'client_secret', tenant_id: 't1', client_id: 'c1' },
+    })
+    const failing = { updateConnection: vi.fn().mockRejectedValue(new Error('nope')) }
+    await expect(
+      completeSpIdentity(failing, empty, { tenantId: 't', clientId: 'c' }),
+    ).rejects.toBeInstanceOf(ConnectionSaveError)
+  })
+
+  it('names the missing IDs instead of blaming the certificate', () => {
+    const missing = new ApiError('x', 409, [], {
+      error: 'sharepoint_cert_unresolved',
+      message: 'SharePoint connection is missing required field(s): tenant_id, client_id',
+    })
+    expect(treeErrorText(missing)).toBe(
+      'SharePoint connection is missing required field(s): tenant_id, client_id',
+    )
+    const noCert = new ApiError('x', 409, [], {
+      error: 'sharepoint_cert_unresolved',
+      message: 'SHAREPOINT_CERT_PRIVATE_KEY is not set',
+    })
+    expect(treeErrorText(noCert)).toMatch(/^No certificate configured yet/)
   })
 
   it('keeps a scope’s own settings when re-confirming it, and falls back to saved sites', async () => {
