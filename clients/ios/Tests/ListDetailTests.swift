@@ -83,6 +83,22 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
+  func testOnlyTheReaderStopsTheTranscriptFromFollowing() throws {
+    guard #available(iOS 18.0, *) else { throw XCTSkip("needs scroll phases") }
+    let place = TranscriptPlace()
+    place.record(atBottom: true, height: 400)
+    place.record(atBottom: false, height: 200)
+    XCTAssertTrue(place.follows)
+    place.userScroll(true)
+    XCTAssertFalse(place.follows)
+    place.record(atBottom: false, height: 200)
+    place.userScroll(false)
+    XCTAssertFalse(place.follows)
+    place.followBottom()
+    XCTAssertTrue(place.follows)
+  }
+
+  @MainActor
   func testASecondFoldKeepsTheFirstTarget() {
     let place = TranscriptPlace()
     XCTAssertEqual(place.hold(), .bottom)

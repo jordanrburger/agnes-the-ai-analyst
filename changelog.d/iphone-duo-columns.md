@@ -13,3 +13,7 @@
 - **Turning the iPhone sideways no longer empties the conversation.** In a long
   conversation the messages could disappear after a rotation until you opened it
   again.
+- **Sending a message no longer empties the conversation.** With the keyboard up
+  the messages could disappear right after **Send**. The conversation also keeps
+  following an answer while the keyboard is up, and messages you could not see
+  are not marked as read.

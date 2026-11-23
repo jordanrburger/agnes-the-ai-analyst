@@ -175,7 +175,10 @@ fold: `ListPlace` scrolls it back to its top row, and its search text, filter an
 sign-out dialog live on the parent. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
 from a screen pushed inside the detail column. The column split follows the
 division the system reserves at the hinge (`reservedRegions(kind: .division)`,
-iOS 27.1). `TranscriptPlace` remembers where the transcript was and restores it
+iOS 27.1). The transcript does not use `defaultScrollAnchor(.bottom)` for size changes: on
+iOS 27 it moves by the lazy stack's estimated height and can end past the last
+message, which shows an empty transcript. `ConversationView.follow` scrolls to the
+end instead, without animation, until the reader scrolls away. `TranscriptPlace` remembers where the transcript was and restores it
 when the width changes (iOS 18 or later); a drag, a send
 or Latest cancels it. Unsent drafts live in `DraftStore`, in memory, per sign-in
 and session. On

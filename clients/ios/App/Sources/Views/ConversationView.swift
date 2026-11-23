@@ -103,6 +103,7 @@ struct ConversationView: View {
           }
           .padding(.horizontal, 16)
           .padding(.vertical, 12)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in follow(proxy: proxy) }
         }
         .coordinateSpace(name: Self.scrollSpace)
         .background(
@@ -111,6 +112,7 @@ struct ConversationView: View {
               .onAppear { viewportHeight = geometry.size.height }
               .onChange(of: geometry.size.height) { _, height in
                 viewportHeight = height
+                follow(proxy: proxy)
                 updateAtBottom()
               }
               .onChange(of: geometry.size.width) { old, _ in
@@ -121,27 +123,28 @@ struct ConversationView: View {
           sentinelY = value
           updateAtBottom()
         }
-        .defaultScrollAnchor(restoring == nil ? .bottom : nil)
+        .modifier(TranscriptAnchor())
         .opacity(rewinding ? 0 : 1)
         .onUserScroll { active in
           place.userScroll(active)
           if active, !place.blank { cancelRestore() }
+          updateAtBottom()
         }
         .scrollDismissesKeyboard(.interactively)
         .overlay {
           if !model.loaded, model.loadError == nil { ProgressView() }
         }
         .onChange(of: tailKey) { _, _ in
-          guard !model.loadingEarlier, atBottom else { return }
-          withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+          guard !model.loadingEarlier else { return }
+          follow(proxy: proxy)
         }
         .onChange(of: model.sendCount) { _, _ in
-          scrollToBottom(proxy: proxy, duration: 0.15)
+          scrollToBottom(proxy: proxy)
         }
         .overlay(alignment: .bottom) {
           if !atBottom, model.loaded {
             JumpToLatestButton(working: model.turnRunning) {
-              scrollToBottom(proxy: proxy, duration: 0.2)
+              scrollToBottom(proxy: proxy)
             }
             .padding(.bottom, 8)
             .transition(.opacity)
@@ -188,10 +191,15 @@ struct ConversationView: View {
 
   private func updateAtBottom() {
     guard restoring == nil else { return }
-    let value = viewportHeight > 0 && sentinelY <= viewportHeight + Self.bottomSlack
+    let value = viewportHeight > 0 && sentinelY <= viewportHeight + Self.bottomSlack && sentinelY >= 0
     if value != atBottom { atBottom = value }
     place.record(atBottom: value, height: viewportHeight)
     model.setNewestVisible(value)
+  }
+
+  private func follow(proxy: ScrollViewProxy) {
+    guard restoring == nil, place.follows else { return }
+    proxy.scrollTo(Self.bottomID, anchor: .bottom)
   }
 
   private func widthChanged(proxy: ScrollViewProxy) {
@@ -200,10 +208,11 @@ struct ConversationView: View {
     beginRestore(target, proxy: proxy)
   }
 
-  private func scrollToBottom(proxy: ScrollViewProxy, duration: Double) {
+  private func scrollToBottom(proxy: ScrollViewProxy) {
     place.moves += 1
+    place.followBottom()
     guard restoring != nil else {
-      withAnimation(.easeOut(duration: duration)) { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+      proxy.scrollTo(Self.bottomID, anchor: .bottom)
       return
     }
     beginRestore(place.hold(.bottom), proxy: proxy)
@@ -342,6 +351,16 @@ final class TranscriptPlace {
     settleSoon()
   }
 
+  var follows: Bool {
+    guard #available(iOS 18.0, *) else { return atBottom }
+    return !interacting && !leftByUser
+  }
+
+  func followBottom() {
+    leftByUser = false
+    interacting = false
+  }
+
   func hold() -> Target? {
     if let held { return held }
     settling?.cancel()
@@ -394,6 +413,18 @@ final class TranscriptPlace {
   }
 }
 
+private struct TranscriptAnchor: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(iOS 18.0, *) {
+      content
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+    } else {
+      content.defaultScrollAnchor(.bottom)
+    }
+  }
+}
+
 private struct UserScroll: ViewModifier {
   let action: (Bool) -> Void
 
@@ -401,7 +432,7 @@ private struct UserScroll: ViewModifier {
     if #available(iOS 18.0, *) {
       content.onScrollPhaseChange { _, phase in
         switch phase {
-        case .interacting: action(true)
+        case .interacting, .animating: action(true)
         case .idle: action(false)
         default: break
         }
