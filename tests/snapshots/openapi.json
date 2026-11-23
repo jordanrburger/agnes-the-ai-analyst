@@ -21599,6 +21599,17 @@
             "description": "Only with better search on and a search term ranked by relevance: semantic when the results were ranked by meaning, degraded when the instance fell back to word matching.",
             "title": "Search Mode"
           },
+          "search_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSearchStats"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with search_mode semantic: what this search did, for showing it to the reader."
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -21685,6 +21696,362 @@
           "user_id"
         ],
         "title": "ArtifactMentionablePerson",
+        "type": "object"
+      },
+      "ArtifactNearbyExplanation": {
+        "properties": {
+          "coverage_pct": {
+            "description": "The score as a whole percentage, 0 to 100; at section level the section similarity.",
+            "title": "Coverage Pct",
+            "type": "integer"
+          },
+          "sentence": {
+            "description": "One English sentence built from the three fields above.",
+            "title": "Sentence",
+            "type": "string"
+          },
+          "shared_terms": {
+            "description": "Up to 6 lower-case words or two-word phrases found in both sides of the matched pairs, excluding stopwords, numbers and words of the titles and headings, most frequent first; may be empty.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Terms",
+            "type": "array"
+          },
+          "top_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactNearbyTopPair"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The strongest matched pair."
+          }
+        },
+        "required": [
+          "coverage_pct",
+          "shared_terms",
+          "sentence"
+        ],
+        "title": "ArtifactNearbyExplanation",
+        "type": "object"
+      },
+      "ArtifactNearbyIndex": {
+        "properties": {
+          "partial": {
+            "description": "Some artifacts you may read were left out because their index is stale or built with another model.",
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "not_configured",
+              "pending",
+              "model_changed",
+              "not_indexable",
+              "deadline",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "partial"
+        ],
+        "title": "ArtifactNearbyIndex",
+        "type": "object"
+      },
+      "ArtifactNearbyItem": {
+        "properties": {
+          "already_linked": {
+            "description": "A reference or related link already joins the two artifacts.",
+            "title": "Already Linked",
+            "type": "boolean"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "explanation": {
+            "$ref": "#/components/schemas/ArtifactNearbyExplanation",
+            "description": "Why the result is close, computed from the matched sections without calling a model."
+          },
+          "matched": {
+            "description": "How many source sections found a close section in the result.",
+            "title": "Matched",
+            "type": "integer"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Page compared, at Page and section level.",
+            "title": "Page Id"
+          },
+          "page_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Title"
+          },
+          "pairs": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNearbyPair"
+            },
+            "title": "Pairs",
+            "type": "array"
+          },
+          "score": {
+            "description": "Share of the source covered by the result, 0 to 1, weighted by section length. Directional, and not a probability of a duplicate.",
+            "title": "Score",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "score",
+          "matched",
+          "already_linked",
+          "pairs",
+          "explanation"
+        ],
+        "title": "ArtifactNearbyItem",
+        "type": "object"
+      },
+      "ArtifactNearbyOpen": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "tool": {
+            "description": "The read tool that opens the matched place: the exact Page section when its id is known, otherwise the Page or the home document, where the snippet says what to look for.",
+            "enum": [
+              "artifact_page_section_read",
+              "artifact_page_read",
+              "artifact_read"
+            ],
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "artifact_id"
+        ],
+        "title": "ArtifactNearbyOpen",
+        "type": "object"
+      },
+      "ArtifactNearbyPair": {
+        "properties": {
+          "heading": {
+            "description": "Heading path of the matched section of the result; empty without one.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/ArtifactNearbyOpen"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The result section's Page; null for the home document.",
+            "title": "Page Id"
+          },
+          "snippet": {
+            "description": "The start of the result section as plain text, at most 240 characters.",
+            "title": "Snippet",
+            "type": "string"
+          },
+          "source_heading": {
+            "description": "Heading path of the matched section of the source; empty without one.",
+            "title": "Source Heading",
+            "type": "string"
+          },
+          "source_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source section's Page; null for the home document.",
+            "title": "Source Page Id"
+          }
+        },
+        "required": [
+          "source_heading",
+          "heading",
+          "snippet",
+          "open"
+        ],
+        "title": "ArtifactNearbyPair",
+        "type": "object"
+      },
+      "ArtifactNearbyResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactNearbyItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "index": {
+            "$ref": "#/components/schemas/ArtifactNearbyIndex"
+          },
+          "level": {
+            "enum": [
+              "artifact",
+              "page",
+              "section"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ArtifactNearbySource"
+          }
+        },
+        "required": [
+          "level",
+          "source",
+          "index",
+          "data",
+          "has_more"
+        ],
+        "title": "ArtifactNearbyResponse",
+        "type": "object"
+      },
+      "ArtifactNearbySource": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "ArtifactNearbySource",
+        "type": "object"
+      },
+      "ArtifactNearbyTopPair": {
+        "properties": {
+          "heading": {
+            "description": "Last part of the result section's heading path; empty without one.",
+            "title": "Heading",
+            "type": "string"
+          },
+          "source_heading": {
+            "description": "Last part of the source section's heading path; empty without one.",
+            "title": "Source Heading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_heading",
+          "heading"
+        ],
+        "title": "ArtifactNearbyTopPair",
         "type": "object"
       },
       "ArtifactNotice": {
@@ -23839,6 +24206,62 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSearchStats": {
+        "properties": {
+          "candidates": {
+            "description": "Results the meaning and word ranking found together, before paging.",
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "compare_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time that comparison took, with vectors_compared.",
+            "title": "Compare Ms"
+          },
+          "dimensions": {
+            "description": "Numbers in the vector the search turned the query into.",
+            "title": "Dimensions",
+            "type": "integer"
+          },
+          "reread": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Results the re-ranking model reordered; absent when it did not run.",
+            "title": "Reread"
+          },
+          "vectors_compared": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Section vectors of the whole instance the query was compared with, rounded down to two significant digits; absent below 100 vectors and when the instance ranks in its database and does not compare them all.",
+            "title": "Vectors Compared"
+          }
+        },
+        "required": [
+          "dimensions",
+          "candidates"
+        ],
+        "title": "ArtifactSearchStats",
         "type": "object"
       },
       "ArtifactSettingsContext": {
@@ -52788,7 +53211,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live service workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -52921,7 +53344,7 @@
             "type": "integer"
           },
           "triggered_by": {
-            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow.",
+            "description": "Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, or `workflow:instance:<owner_id>:<run_id>` for a live service workflow.",
             "title": "Triggered By",
             "type": "string"
           },
@@ -58589,7 +59012,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -92238,6 +92661,11 @@
               }
             ],
             "title": "Purchased Access Id"
+          },
+          "read_only_marks_stored": {
+            "default": true,
+            "title": "Read Only Marks Stored",
+            "type": "boolean"
           },
           "scope": {
             "default": "shared",
@@ -133619,6 +134047,227 @@
         "title": "ScheduleTermsOut",
         "type": "object"
       },
+      "SchedulerJobRow": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job kind the row starts, when it queues one.",
+            "title": "Kind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scheduler last fired the row.",
+            "title": "Last Run At"
+          },
+          "name": {
+            "description": "The scheduler row's id.",
+            "title": "Name",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchedulerProblem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The open service problem the job reported to the admins, if any."
+          },
+          "schedule": {
+            "description": "The row's schedule as the scheduler reads it; daily times are UTC.",
+            "title": "Schedule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "area",
+          "schedule"
+        ],
+        "title": "SchedulerJobRow",
+        "type": "object"
+      },
+      "SchedulerJobsOut": {
+        "properties": {
+          "reported": {
+            "description": "False until the scheduler has written its status where the app can read it.",
+            "title": "Reported",
+            "type": "boolean"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SchedulerJobRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scheduler last reported.",
+            "title": "Seen At"
+          },
+          "stale": {
+            "description": "True when the scheduler has not reported for more than 5 minutes.",
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reported",
+          "stale",
+          "rows"
+        ],
+        "title": "SchedulerJobsOut",
+        "type": "object"
+      },
+      "SchedulerProblem": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own open Inbox item, when they have one.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "SchedulerProblem",
+        "type": "object"
+      },
+      "SchedulerResult": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The start of the error; null when the run was ok.",
+            "title": "Error"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "source": {
+            "description": "scheduler: the scheduler's own call to the app; job: the newest finished job of the row's kind, whoever started it (the scheduler, an admin or a workflow), so it is the job's health, not one tick's.",
+            "enum": [
+              "scheduler",
+              "job"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "description": "off: the job's feature is turned off on this server, as the app answered the scheduler or the job reported; a call that found the previous run still going counts as ok.",
+            "enum": [
+              "ok",
+              "failed",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "at",
+          "source"
+        ],
+        "title": "SchedulerResult",
+        "type": "object"
+      },
       "ScimTokenIn": {
         "properties": {
           "expires_in_days": {
@@ -140162,7 +140811,7 @@
           },
           "run_failure": {
             "default": false,
-            "description": "This problem describes this run failing. For a child job of an instance workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
+            "description": "This problem describes this run failing. For a child job of a service workflow, it is shown on the workflow's own alert, opened now unless one is already open, and the workflow reports how the run ended on that same alert; this report closes no earlier problems. Other problems and jobs keep their own reports.",
             "title": "Run Failure",
             "type": "boolean"
           },
@@ -168885,7 +169534,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -173580,7 +174229,7 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
+            "description": "A service workflow: owned by the Agnes identity, operated by admins, it may only start its one granted service app job. Admins only.",
             "title": "Instance",
             "type": "boolean"
           },
@@ -175438,6 +176087,12 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "instance": {
+            "default": false,
+            "description": "True for a service workflow, owned by the Agnes identity.",
+            "title": "Instance",
+            "type": "boolean"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -175535,7 +176190,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as instance workflows for an admin with a stack-surface token; it says why.",
+            "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as service workflows for an admin with a stack-surface token; it says why.",
             "title": "Note"
           },
           "truncated": {
@@ -175851,7 +176506,7 @@
                 "type": "null"
               }
             ],
-            "description": "The owner's name; null for an instance workflow or your own.",
+            "description": "The owner's name; null for a service workflow or your own.",
             "title": "Owner Name"
           },
           "refusal": {
@@ -176043,12 +176698,12 @@
           },
           "instance": {
             "default": false,
-            "description": "An instance workflow: owned by Agnes, operated by admins.",
+            "description": "A service workflow: owned by Agnes, operated by admins.",
             "title": "Instance",
             "type": "boolean"
           },
           "instance_operations": {
-            "description": "What the caller may do to an instance workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
+            "description": "What the caller may do to a service workflow as an admin (activate, deactivate, pause, resume, start_run, test_run, save_version, rerun_failed, grant_job, resolve_outcome_unknown); with the engine switch off only the stopping ones; empty otherwise.",
             "items": {
               "type": "string"
             },
@@ -176064,7 +176719,7 @@
                 "type": "null"
               }
             ],
-            "description": "The one service app job an instance workflow may start; null when none."
+            "description": "The one service app job a service workflow may start; null when none."
           },
           "needs_reactivation": {
             "default": false,
@@ -206675,6 +207330,62 @@
         ]
       }
     },
+    "/api/admin/scheduler/jobs": {
+      "get": {
+        "description": "Agnes's built-in jobs, one row per scheduler row: its schedule, last run, last result and last failure.",
+        "operationId": "list_scheduler_jobs_api_admin_scheduler_jobs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulerJobsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scheduler Jobs",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/search/api-key": {
       "delete": {
         "description": "Clear the search models' API key; the models are then called without one.",
@@ -229173,7 +229884,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, or super\nadmins while super admin mode is on: ``403 super_admin_required`` for a\nContent admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``). With the ``better_search`` switch on and\na search ranked by relevance, the response adds ``search_mode``:\n``semantic`` when the configured embedding model ranked the results by\nmeaning (each row may then carry ``best_section``\n``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,\npaging covers at most 200 results and ``reranked`` says whether the\nre-ranking model reordered them and ``search_stats`` what the search did:\n``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,\n``vectors_compared`` rounded down to two significant digits and\n``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to\nword matching, and ``partial`` is true when the search deadline cut or\nskipped a stage (re-ranking, snippets, or the meaning ranking itself),\nand an admin's response carries a ``Server-Timing`` header with the time\neach stage took, wall clock and thread CPU (``<stage>_cpu``), in ms;\n``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it; with the\n``open_counts`` switch on, set on every row for every caller),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``report=true`` keeps only reports: artifacts whose\ncurrent version holds at least one query bound to an approved metric or\na certified query; each row's ``verifiable_numbers`` counts those bound\nqueries (0 when the metric governance switch is off, in which case\n``report`` is ignored). ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``. ``origin`` keeps one\norigin (``person``, ``agent``, ``confluence``, ``notion``); it answers\n``404 confluence_import_disabled`` while the ``confluence_import`` switch is off.\nWith Spaces on, ``space`` keeps the members of one space (each still under\nits own access) and ``is_space`` keeps or drops spaces; each row adds\n``is_space``, ``space_member_count`` (every member that isn't trashed,\nincluding the ones the caller can't open), ``space_locked_count`` (how many\nof those the caller can't open), ``space_preview`` (the titles of a space's\nfirst three members the caller can read, in the space's order),\n``space_preview_items`` (the same members as ``{id, title, thumb}``, ``thumb``\nset under the same rules as a row's own) and\n``spaces`` (the spaces it sits in that the caller can read, as ``{id, title}``).",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -236765,6 +237476,117 @@
           }
         },
         "summary": "Export Markdown",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/nearby": {
+      "get": {
+        "description": "Artifacts, Pages or sections that cover a topic similar to this artifact, one of its Pages or one section.\n\nComputed from the stored section index, never by calling a model; a ``pending`` or\n``model_changed`` answer queues the normal index job, which does call the embedding model. Without\n``page_id`` or ``heading`` it compares the whole artifact (home document\nfirst, then its Pages); ``page_id`` compares one Page; ``heading`` (a\nheading path such as ``Plan > Risks``, ``\"\"`` for text without a heading;\nthe last part of a path such as ``Risks`` is enough when only one section\npath ends with it) compares one section, of that Page with ``page_id`` or\nof the home document without it. Only artifacts the caller may read are compared, and\nthe source artifact itself is never a result. Each result names up to three\nmatched section pairs with a snippet and the read tool that opens the\nplace. ``index.status`` is ``ok``, ``not_configured``, ``pending``,\n``model_changed``, ``not_indexable``, ``deadline`` or ``unavailable``; any\nstatus but ``ok`` comes with empty ``data`` and a one-sentence ``reason``.\nAnswers ``404 better_search_disabled`` while the ``better_search`` switch is\noff, ``404 artifact_knowledge_spaces_disabled`` for ``page_id`` while Pages\nare off, ``404 page_not_found`` / ``404 section_not_found`` for an unknown\nPage or heading, ``409 ambiguous_heading`` with ``candidates`` (the full\npaths) when several section paths end with the heading, and\n``422 invalid_page_id`` for an empty ``page_id``.",
+        "operationId": "get_nearby_api_artifacts__artifact_id__nearby_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "heading",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Heading"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 25,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactNearbyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Nearby",
         "tags": [
           "artifacts"
         ]
@@ -322130,13 +322952,13 @@
         "operationId": "get_dsl_api_workflows_dsl_get",
         "parameters": [
           {
-            "description": "Read it for an instance workflow (admins only).",
+            "description": "Read it for a service workflow (admins only).",
             "in": "query",
             "name": "instance",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Read it for an instance workflow (admins only).",
+              "description": "Read it for a service workflow (admins only).",
               "title": "Instance",
               "type": "boolean"
             }
@@ -323883,7 +324705,7 @@
     },
     "/api/workflows/{artifact_id}/job-grant": {
       "delete": {
-        "description": "Revoke the instance workflow's job grant (admins). New runs can no longer start the job.",
+        "description": "Revoke the service workflow's job grant (admins). New runs can no longer start the job.",
         "operationId": "revoke_job_api_workflows__artifact_id__job_grant_delete",
         "parameters": [
           {
@@ -323939,7 +324761,7 @@
         ]
       },
       "put": {
-        "description": "Grant an instance workflow the one service app job it may start (admins). Replaces an earlier grant.",
+        "description": "Grant a service workflow the one service app job it may start (admins). Replaces an earlier grant.",
         "operationId": "grant_job_api_workflows__artifact_id__job_grant_put",
         "parameters": [
           {

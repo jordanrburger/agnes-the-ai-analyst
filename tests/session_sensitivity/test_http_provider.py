@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gzip
+import json
 from unittest.mock import patch
 
 import httpx
@@ -156,3 +158,65 @@ def test_http_provider_refuses_an_answer_over_the_size_cap():
     with patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True):
         rating = _rate(_provider(client=client))
     assert (rating.status, rating.error) == ("error", "provider answer is too large")
+
+
+def _capture_body(compress: bool) -> httpx.Request:
+    calls: list[httpx.Request] = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"status": "ok", "covered_through_position": 0, "categories": {}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = HttpProvider(URL, lambda: "token-value", timeout_s=5, retries=0, client=client, compress=compress)
+    with patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True):
+        rating = provider.rate(
+            content_id="c1",
+            source="claude_code",
+            events=[SessionEvent("k0", "user", "héllo " * 2000, None, "h0")],
+            raw_lines=['{"type": "user", "text": "héllo"}'] * 500,
+            previous=[],
+        )
+    assert rating.status == "ok"
+    assert len(calls) == 1
+    return calls[0]
+
+
+def test_http_provider_sends_plain_json_by_default():
+    request = _capture_body(compress=False)
+    assert "content-encoding" not in request.headers
+    assert request.headers["content-type"] == "application/json"
+    body = json.loads(request.content)
+    assert body["content_id"] == "c1"
+    assert body["events"][0]["text"].startswith("héllo")
+
+
+def test_http_provider_gzips_the_request_when_asked():
+    plain = _capture_body(compress=False)
+    request = _capture_body(compress=True)
+    assert request.headers["content-encoding"] == "gzip"
+    assert request.headers["content-type"] == "application/json"
+    assert int(request.headers["content-length"]) == len(request.content)
+    assert len(request.content) < len(plain.content) / 5
+    assert json.loads(gzip.decompress(request.content)) == json.loads(plain.content)
+
+
+def test_http_provider_gzips_every_retry():
+    calls: list[httpx.Request] = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"status": "ok", "covered_through_position": 0, "categories": {}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = HttpProvider(URL, lambda: "token-value", timeout_s=5, retries=2, client=client, compress=True)
+    with (
+        patch("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", return_value=True),
+        patch("src.session_sensitivity.http_provider.time.sleep"),
+    ):
+        assert _rate(provider).status == "ok"
+    assert [call.headers.get("content-encoding") for call in calls] == ["gzip", "gzip"]
+    assert calls[0].content == calls[1].content
+    assert json.loads(gzip.decompress(calls[1].content))["content_id"] == "c1"

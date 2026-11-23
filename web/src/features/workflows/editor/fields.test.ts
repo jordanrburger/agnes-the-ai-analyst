@@ -50,7 +50,7 @@ describe('approval control', () => {
   })
 })
 
-describe('an instance workflow’s app job', () => {
+describe('a service workflow’s app job', () => {
   const JOB_CONTRACT: ContractView = {
     name: 'app.run_job',
     title: 'Run a job of an app',
@@ -189,7 +189,7 @@ describe('an instance workflow’s app job', () => {
     expect(control!.fields[0]).toMatchObject({
       kind: 'readonly',
       value: 'Nobody',
-      help: 'An instance workflow starts its granted job without an approval.',
+      help: 'A service workflow starts its granted job without an approval.',
     })
   })
 })

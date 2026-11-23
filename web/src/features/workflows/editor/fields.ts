@@ -818,7 +818,7 @@ function approvalControl(field: EditorField, source: Obj, ctx: ControlContext): 
       parsed.mode === '' || parsed.mode === 'none'
         ? 'Nobody'
         : plainValue('approval', current, ctx.definition),
-      'An instance workflow starts its granted job without an approval.',
+      'A service workflow starts its granted job without an approval.',
     )
   const contract = contractOf(source, ctx)
   const needsPerson = contract?.requires_person_approval === true

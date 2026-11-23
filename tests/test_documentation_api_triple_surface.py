@@ -474,6 +474,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (GET) and enqueue (POST); `/api/jobs/{job_id}` is the detail view.
     "/api/jobs": ("admin jobs list", "admin_jobs_list"),
     "/api/jobs/{job_id}": ("admin jobs show", "admin_job_get"),
+    "/api/admin/scheduler/jobs": ("admin jobs scheduled", "admin_scheduled_jobs"),
     # DuckLake analytics-backend migration (wave-2G Task 6).
     "/api/admin/analytics/migrate": ("admin analytics migrate", "admin_analytics_migrate"),
     # Knowledge-artifact packaging (K3, #798). TCRD-296 synthesis C.15
@@ -706,6 +707,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
     "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/nearby": ("artifact nearby", "artifact_nearby"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
     "/api/artifacts/{artifact_id}/space-index": ("artifact space index", "artifact_space_index"),

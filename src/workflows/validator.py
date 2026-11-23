@@ -431,7 +431,7 @@ class _Walk:
                         "invalid_schedule",
                         "trigger.schedule",
                         f"a person's workflow waits at least {MIN_SCHEDULE_MINUTES} minutes after the previous run; "
-                        "only an instance workflow may start sooner",
+                        "only a service workflow may start sooner",
                     )
                 elif parsed.minutes > MAX_SCHEDULE_MINUTES:
                     self.error(
@@ -950,7 +950,7 @@ class _Walk:
                 self.error(
                     "app_job_instance_only",
                     f"{path}.call",
-                    "only an instance workflow starts a service app job; create it as an instance workflow and "
+                    "only a service workflow starts a service app job; create it as a service workflow and "
                     "grant it the job",
                 )
             self.require_time_limit(

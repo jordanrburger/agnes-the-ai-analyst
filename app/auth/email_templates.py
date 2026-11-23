@@ -1,28 +1,32 @@
-"""Copy + rendering for the three auth emails (invite, password reset, magic link).
-
-One shared layout, parameterized per flow, so every auth mail carries the same
-shape: instance-named sender context, a heading, one sentence of context, a
-single CTA button, the link validity, a plain-URL fallback, and a "didn't
-expect this?" footer. Each builder returns ``(subject, body_text, body_html)``
-— the plaintext part carries the same copy as the HTML part, and
-``app.auth._common.send_smtp_email`` sends them as ``multipart/alternative``.
-
-The HTML is email-safe on purpose: a single centered table, inline styles,
-a system font stack, no images and no external resources — nothing for a mail
-client to block, which also keeps the spam score down. Colors are literal hex
-because email clients have no CSS variables; they mirror the app's paper theme
-(`--ds-*` tokens in ``design-tokens.css``).
-
-Everything interpolated into the HTML goes through :func:`_esc` — the
-recipient address is caller-supplied text and the instance name is
-operator-supplied config, neither is markup.
-"""
-
 import html
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-_FONT_STACK = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_FONT_STACK = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+
+_CANVAS = "#eef0f4"
+_CARD = "#ffffff"
+_BUBBLE = "#f3f4f8"
+_INK = "#14151f"
+_TEXT = "#3f4352"
+_MUTED = "#5f6373"
+_DEFAULT_ACCENT = "#4338ca"
+_HEX_COLOUR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+_DARK_CSS = (
+    ":root{color-scheme:light dark;supported-color-schemes:light dark}"
+    "@media (prefers-color-scheme: dark){"
+    ".x-canvas{background:#0f1117!important}"
+    ".x-card{background:#181a23!important}"
+    ".x-bubble{background:#22252f!important}"
+    ".x-ink{color:#eef0f6!important}"
+    ".x-text{color:#c3c6d4!important}"
+    ".x-muted{color:#9095a8!important}"
+    "}"
+)
 
 
 def _esc(value: str) -> str:
@@ -30,7 +34,7 @@ def _esc(value: str) -> str:
 
 
 def _strong(value: str) -> str:
-    return f'<strong style="color:#0f172a;font-weight:600;">{_esc(value)}</strong>'
+    return f'<strong class="x-ink" style="color:{_INK};font-weight:600;">{_esc(value)}</strong>'
 
 
 def _instance_name() -> str:
@@ -39,6 +43,45 @@ def _instance_name() -> str:
     from app.instance_config import get_instance_name
 
     return get_instance_name()
+
+
+def _brand() -> str:
+    from app.instance_config import get_instance_brand
+
+    return get_instance_brand()
+
+
+def _connect_step_enabled() -> bool:
+    from app.instance_config import get_connect_page_enabled
+
+    return get_connect_page_enabled()
+
+
+def _accent() -> str:
+    from app.instance_config import get_theme_css_overrides
+
+    value = str(get_theme_css_overrides().get("--ds-primary") or "").strip()
+    if not _HEX_COLOUR.match(value):
+        return _DEFAULT_ACCENT
+    if len(value) == 4:
+        value = "#" + "".join(c * 2 for c in value[1:])
+    return value.lower()
+
+
+def _luminance(colour: str) -> float:
+    def channel(index: int) -> float:
+        c = int(colour[index : index + 2], 16) / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+
+
+def _on_accent(colour: str) -> str:
+    return "#ffffff" if 1.05 / (_luminance(colour) + 0.05) >= 4.5 else _INK
+
+
+def _accent_on_bubble(colour: str) -> str:
+    return colour if (_luminance(_BUBBLE) + 0.05) / (_luminance(colour) + 0.05) >= 3 else _INK
 
 
 def _link_host(link: str) -> str:
@@ -70,55 +113,175 @@ def human_ttl(ttl: timedelta) -> str:
     return "1 minute" if total_minutes == 1 else f"{total_minutes} minutes"
 
 
+def human_moment(moment: datetime) -> str:
+    at = moment.astimezone(UTC)
+    return f"{at:%a} {at.day} {at:%b %Y}, {at:%H:%M} UTC"
+
+
+@dataclass(frozen=True)
+class Text:
+    plain: str
+    rich: str
+
+
+@dataclass(frozen=True)
+class Steps:
+    items: Sequence[str]
+
+
+@dataclass(frozen=True)
+class Facts:
+    rows: Sequence[tuple[str, str]]
+
+
+Block = Text | Steps | Facts
+
+
+def _text_html(block: Text) -> str:
+    return f'<p class="x-text" style="margin:0 0 12px;font-size:15px;line-height:1.6;color:{_TEXT};">{block.rich}</p>'
+
+
+def _steps_html(block: Steps, accent: str) -> str:
+    rows = "".join(
+        f'<tr><td valign="top" style="padding:6px 10px 0 0;font-size:14px;font-weight:700;line-height:1.5;'
+        f'color:{accent};">{number}.</td>'
+        f'<td valign="top" class="x-text" style="padding:6px 0 0;font-size:15px;line-height:1.5;color:{_TEXT};">'
+        f"{_esc(item)}</td></tr>"
+        for number, item in enumerate(block.items, 1)
+    )
+    return f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px;">{rows}</table>'
+
+
+def _facts_html(block: Facts) -> str:
+    rows = "".join(
+        f'<tr><td class="x-muted" valign="top" style="padding:4px 16px 4px 0;font-size:13px;color:{_MUTED};'
+        f'white-space:nowrap;">{_esc(label)}</td>'
+        f'<td class="x-ink" style="padding:4px 0;font-size:14px;color:{_INK};">{_esc(value)}</td></tr>'
+        for label, value in block.rows
+    )
+    return f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 12px;">{rows}</table>'
+
+
+def _block_html(block: Block, accent: str) -> str:
+    if isinstance(block, Steps):
+        return _steps_html(block, accent)
+    if isinstance(block, Facts):
+        return _facts_html(block)
+    return _text_html(block)
+
+
+def _block_text(block: Block) -> str:
+    if isinstance(block, Steps):
+        return "What happens next:\n" + "\n".join(f"{n}. {item}" for n, item in enumerate(block.items, 1))
+    if isinstance(block, Facts):
+        return "\n".join(f"{label}: {value}" for label, value in block.rows)
+    return block.plain
+
+
+def _button_html(label: str, url: str, accent: str) -> str:
+    cell = f'style="background-color:{accent};border-radius:999px;"'
+    link_style = f"padding:12px 22px;color:{_on_accent(accent)};"
+    return (
+        f"<td {cell}>"
+        f'<a href="{_esc(url)}" style="display:inline-block;{link_style}font-family:{_FONT_STACK};'
+        f'font-size:15px;font-weight:600;text-decoration:none;">{_esc(label)}</a></td>'
+    )
+
+
 def _render(
     *,
     instance_name: str,
     preheader: str,
     heading: str,
-    intro_text: str,
-    intro_html: str,
-    cta_label: str,
-    cta_url: str,
-    validity: str | None,
-    footer_text: str,
+    blocks: Sequence[Block],
+    why: str,
+    kind: str = "",
+    cta_label: str | None = None,
+    cta_url: str | None = None,
+    validity: str | None = None,
+    host: str | None = None,
 ) -> tuple[str, str]:
-    """Shared layout → ``(body_text, body_html)``."""
-    validity_text = f"The link is valid for {validity} and can be used once.\n\n" if validity else ""
-    validity_html = (
-        f'<p style="margin:14px 0 0;font-size:12px;color:#64748b;">'
-        f"The link is valid for {_esc(validity)} and can be used once.</p>"
-        if validity
+    brand = _brand()
+    accent = _accent()
+    on_accent = _on_accent(accent)
+    validity_line = f"This link works once and expires in {validity}." if validity else ""
+    signature = f"{brand} is the AI analyst at {instance_name}" + (f" · {host}" if host else "")
+
+    text_parts = [heading, *(_block_text(block) for block in blocks)]
+    if cta_label and cta_url:
+        text_parts.append(f"{cta_label}:\n{cta_url}")
+    if validity_line:
+        text_parts.append(validity_line)
+    text_parts.extend(["--", why, signature])
+    body_text = "\n\n".join(text_parts) + "\n"
+
+    actions = ""
+    if cta_label and cta_url:
+        buttons = _button_html(cta_label, cta_url, accent)
+        actions = (
+            f'<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0 0;"><tr>{buttons}'
+            f"</tr></table>"
+        )
+        if validity_line:
+            actions += (
+                f'<p class="x-muted" style="margin:12px 0 0;font-size:13px;color:{_MUTED};">{_esc(validity_line)}</p>'
+            )
+        url = _esc(cta_url)
+        actions += (
+            f'<p class="x-muted" style="margin:14px 0 0;font-size:12px;line-height:1.5;color:{_MUTED};">'
+            f"Button not working? Paste this into your browser:<br>"
+            f'<a class="x-muted" href="{url}" style="color:{_MUTED};word-break:break-all;">{url}</a></p>'
+        )
+    elif validity_line:
+        actions = f'<p class="x-muted" style="margin:12px 0 0;font-size:13px;color:{_MUTED};">{_esc(validity_line)}</p>'
+
+    pill = (
+        f'<td align="right" valign="middle"><span style="display:inline-block;border:1px solid {on_accent};'
+        f'border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;color:{on_accent};">{_esc(kind)}</span></td>'
+        if kind
         else ""
     )
-    body_text = f"{heading}\n\n{intro_text}\n\n{cta_label}:\n{cta_url}\n\n{validity_text}{footer_text}\n"
-
-    url = _esc(cta_url)
+    initial = _esc(brand.strip()[:1].upper() or "A")
     body_html = f"""\
 <!doctype html>
 <html>
-<body style="margin:0;padding:0;background-color:#f3f6fa;">
-<span style="display:none;font-size:1px;color:#f3f6fa;max-height:0;overflow:hidden;">{_esc(preheader)}</span>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f3f6fa;">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<style>{_DARK_CSS}</style>
+</head>
+<body class="x-canvas" style="margin:0;padding:0;background-color:{_CANVAS};">
+<span style="display:none;max-height:0;overflow:hidden;opacity:0;">{_esc(preheader)}</span>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-canvas" style="background-color:{_CANVAS};">
   <tr>
-    <td align="center" style="padding:32px 16px;">
-      <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="max-width:480px;width:100%;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:10px;">
+    <td align="center" style="padding:28px 12px;">
+      <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;">
         <tr>
-          <td style="padding:30px 32px 24px;font-family:{_FONT_STACK};">
-            <p style="margin:0 0 22px;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#0369a1;">{_esc(instance_name)}</p>
-            <h1 style="margin:0 0 10px;font-size:20px;font-weight:700;color:#0f172a;">{_esc(heading)}</h1>
-            <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#475569;">{intro_html}</p>
-            <table role="presentation" cellpadding="0" cellspacing="0">
-              <tr>
-                <td style="background-color:#0284c7;border-radius:8px;">
-                  <a href="{url}" style="display:inline-block;padding:11px 22px;font-family:{_FONT_STACK};font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">{_esc(cta_label)}</a>
-                </td>
-              </tr>
-            </table>
-            {validity_html}
-            <p style="margin:20px 0 0;font-size:12px;color:#64748b;">If the button doesn't work, copy this link into your browser:<br>
-              <a href="{url}" style="font-size:11px;color:#0369a1;word-break:break-all;">{url}</a></p>
-            <hr style="border:none;border-top:1px solid #e2e8f0;margin:22px 0 16px;">
-            <p style="margin:0;font-size:11px;line-height:1.6;color:#64748b;">{_esc(footer_text)}</p>
+          <td style="background-color:{accent};border-radius:18px 18px 0 0;padding:20px 24px;font-family:{_FONT_STACK};">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+              <td width="46" valign="middle"><div style="width:36px;height:36px;border-radius:18px;background-color:{on_accent};color:{accent};font-size:15px;font-weight:700;line-height:36px;text-align:center;">{initial}</div></td>
+              <td valign="middle"><div style="font-size:15px;font-weight:700;color:{on_accent};">{_esc(brand)}</div><div style="font-size:12px;color:{on_accent};">{_esc(instance_name)}</div></td>
+              {pill}
+            </tr></table>
+          </td>
+        </tr>
+        <tr>
+          <td class="x-card" style="background-color:{_CARD};border-radius:0 0 18px 18px;padding:22px 20px 26px;font-family:{_FONT_STACK};">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+              <td class="x-bubble" style="background-color:{_BUBBLE};border-radius:4px 20px 20px 20px;padding:18px 20px 8px;">
+                <h1 class="x-ink" style="margin:0 0 10px;font-size:19px;line-height:1.35;font-weight:700;color:{_INK};">{_esc(heading)}</h1>
+                {"".join(_block_html(block, _accent_on_bubble(accent)) for block in blocks)}
+              </td>
+            </tr></table>
+            {actions}
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:20px 20px 0;font-family:{_FONT_STACK};">
+            <p class="x-muted" style="margin:0;font-size:12px;line-height:1.6;color:{_MUTED};">{_esc(why)}</p>
+            <p class="x-muted" style="margin:6px 0 0;font-size:12px;line-height:1.6;color:{_MUTED};">{_esc(signature)}</p>
           </td>
         </tr>
       </table>
@@ -131,110 +294,185 @@ def _render(
     return body_text, body_html
 
 
-def invite_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, str]:
-    """Account-setup invitation → ``(subject, body_text, body_html)``."""
+def _connect_step(name: str) -> str:
+    return f"Connect {name} to Claude or another AI tool you use. We walk you through it."
+
+
+def invite_email(
+    email: str,
+    link: str,
+    ttl: timedelta,
+    *,
+    inviter: str | None = None,
+    self_requested: bool = False,
+) -> tuple[str, str, str]:
     name = _instance_name()
-    validity = human_ttl(ttl)
-    intro_text = f"An administrator created an account for {email} on {name}. Set a password to activate it."
-    intro_html = (
-        f"An administrator created an account for {_strong(email)} on {_strong(name)}. Set a password to activate it."
-    )
+    connect = _connect_step_enabled()
+    if self_requested:
+        subject = f"Set up your {name} account"
+        heading = "Finish setting up your account"
+        intro = Text(
+            f"You asked for a link to set a password for {email}.",
+            f"You asked for a link to set a password for {_strong(email)}.",
+        )
+        why = (
+            "Someone asked for a setup link for this address. If it wasn't you, ignore this email. "
+            "Nothing changes until a password is set."
+        )
+    else:
+        who = _one_line(inviter or "", 120)
+        subject = f"{who} invited you to {name}" if who else f"You've been invited to {name}"
+        heading = subject
+        intro = Text(
+            f"Set a password for {email} to activate your account.",
+            f"Set a password for {_strong(email)} to activate your account.",
+        )
+        why = (
+            f"{who or 'An administrator'} invited {email} to {name}. Not expecting this? You can ignore it. "
+            f"No account is active until a password is set."
+        )
+    blocks: list[Block] = [intro]
+    if connect:
+        blocks.append(Steps(["Set a password.", _connect_step(_brand())]))
     body_text, body_html = _render(
         instance_name=name,
-        preheader="Set a password to activate your account.",
-        heading="You've been invited",
-        intro_text=intro_text,
-        intro_html=intro_html,
-        cta_label="Set up your account",
-        cta_url=link,
-        validity=validity,
-        footer_text=(
-            f"You're receiving this because an administrator invited you to "
-            f"{name} at {_link_host(link)}. If you weren't expecting it, you "
-            f"can safely ignore this email — no account is active until a "
-            f"password is set."
+        kind="Account" if self_requested else "Invitation",
+        preheader=(
+            f"Set a password, then connect {_brand()} to Claude or another AI tool you use."
+            if connect
+            else "Set a password to activate your account."
         ),
+        heading=heading,
+        blocks=blocks,
+        cta_label="Set a password",
+        cta_url=link,
+        validity=human_ttl(ttl),
+        why=why,
+        host=_link_host(link),
     )
-    return f"You've been invited to {name}", body_text, body_html
+    return subject, body_text, body_html
 
 
-def sign_in_invite_email(email: str, link: str, door_label: str | None) -> tuple[str, str, str]:
+def sign_in_invite_email(
+    email: str, link: str, door_label: str | None, *, inviter: str | None = None
+) -> tuple[str, str, str]:
     name = _instance_name()
+    connect = _connect_step_enabled()
     action = f"Sign in with {door_label}" if door_label else "Sign in"
+    who = _one_line(inviter or "", 120)
+    subject = f"{who} invited you to {name}" if who else f"You've been invited to {name}"
+    blocks: list[Block] = [
+        Text(
+            f"Your account is ready. {action} as {email}.",
+            f"Your account is ready. {_esc(action)} as {_strong(email)}.",
+        )
+    ]
+    if connect:
+        blocks.append(Steps([f"{action}.", _connect_step(_brand())]))
     body_text, body_html = _render(
         instance_name=name,
-        preheader=f"{action} to get started.",
-        heading="You've been invited",
-        intro_text=f"An administrator gave {email} access to {name}. {action} to get started.",
-        intro_html=f"An administrator gave {_strong(email)} access to {_strong(name)}. {_esc(action)} to get started.",
+        kind="Invitation",
+        preheader=(
+            f"{action}, then connect {_brand()} to Claude or another AI tool you use."
+            if connect
+            else f"{action} to get started."
+        ),
+        heading=subject,
+        blocks=blocks,
         cta_label=action,
         cta_url=link,
-        validity=None,
-        footer_text=(
-            f"You're receiving this because an administrator invited you to "
-            f"{name} at {_link_host(link)}. If you weren't expecting it, you "
-            f"can safely ignore this email."
-        ),
+        why=f"{who or 'An administrator'} invited {email} to {name}. Not expecting this? You can ignore it.",
+        host=_link_host(link),
     )
-    return f"You've been invited to {name}", body_text, body_html
+    return subject, body_text, body_html
 
 
-def reset_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, str]:
-    """Password reset → ``(subject, body_text, body_html)``."""
+def reset_email(email: str, link: str, ttl: timedelta, *, reset_by: str | None = None) -> tuple[str, str, str]:
     name = _instance_name()
-    validity = human_ttl(ttl)
-    intro_text = (
-        f"We received a request to reset the password for {email} on {name}. "
-        f"If that was you, choose a new password below."
-    )
-    intro_html = (
-        f"We received a request to reset the password for {_strong(email)} on "
-        f"{_strong(name)}. If that was you, choose a new password below."
-    )
+    who = _one_line(reset_by or "", 120)
+    if who:
+        subject = f"Choose a new {name} password"
+        heading = "Choose a new password"
+        preheader = f"{who} sent you a link to choose a new password."
+        intro = Text(
+            f"{who} sent a link to choose a new password for {email}.",
+            f"{_strong(who)} sent a link to choose a new password for {_strong(email)}.",
+        )
+        why = f"An admin at {name} asked you to choose a new password. Questions? Ask {who}."
+    else:
+        subject = f"Reset your {name} password"
+        heading = "Reset your password"
+        preheader = f"Choose a new password. The link expires in {human_ttl(ttl)}."
+        intro = Text(
+            f"Choose a new password for {email}.",
+            f"Choose a new password for {_strong(email)}.",
+        )
+        why = (
+            "Someone asked to reset the password for this account. If it wasn't you, ignore this email. "
+            "Your password stays the same."
+        )
     body_text, body_html = _render(
         instance_name=name,
-        preheader="Choose a new password.",
-        heading="Reset your password",
-        intro_text=intro_text,
-        intro_html=intro_html,
+        kind="Password",
+        preheader=preheader,
+        heading=heading,
+        blocks=[intro],
         cta_label="Choose a new password",
         cta_url=link,
-        validity=validity,
-        footer_text=(
-            f"You're receiving this because a password reset was requested for "
-            f"your account at {_link_host(link)}. If you didn't request it, you "
-            f"can safely ignore this email — your password stays unchanged."
-        ),
+        validity=human_ttl(ttl),
+        why=why,
+        host=_link_host(link),
     )
-    return f"Reset your {name} password", body_text, body_html
+    return subject, body_text, body_html
 
 
 def magic_link_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, str]:
     """Magic-link sign-in → ``(subject, body_text, body_html)``."""
     name = _instance_name()
     validity = human_ttl(ttl)
-    intro_text = f"Use the link below to sign in to {name} as {email}."
-    intro_html = f"Use the button below to sign in to {_strong(name)} as {_strong(email)}."
     body_text, body_html = _render(
         instance_name=name,
-        preheader="Your one-time sign-in link.",
-        heading="Sign in",
-        intro_text=intro_text,
-        intro_html=intro_html,
+        kind="Sign-in",
+        preheader=f"Your one-time sign-in link. It expires in {validity}.",
+        heading=f"Sign in to {name}",
+        blocks=[
+            Text(
+                f"Use this link to sign in as {email}.",
+                f"Use this button to sign in as {_strong(email)}.",
+            )
+        ],
         cta_label="Sign in",
         cta_url=link,
         validity=validity,
-        footer_text=(
-            f"You're receiving this because a sign-in link was requested for "
-            f"your account at {_link_host(link)}. If you didn't request it, "
-            f"you can safely ignore this email."
-        ),
+        why="Someone asked for a sign-in link for this address. If it wasn't you, ignore this email.",
+        host=_link_host(link),
     )
-    return f"Your sign-in link — {name}", body_text, body_html
+    return f"Sign in to {name}", body_text, body_html
+
+
+def doctor_test_email() -> tuple[str, str, str]:
+    name = _instance_name()
+    intro = (
+        "This is a test from the new-instance deployment doctor. Every email people get from this "
+        "instance uses this layout, so check that it looks right in your mail app, in light and dark mode."
+    )
+    body_text, body_html = _render(
+        instance_name=name,
+        kind="Test",
+        preheader="Outgoing email works. Every email people get looks like this one.",
+        heading=f"Outgoing email works on {name}",
+        blocks=[Text(intro, _esc(intro)), Facts([("Sent at", human_moment(datetime.now(UTC)))])],
+        why=f"An admin of {name} sent this test.",
+    )
+    return f"Test email from {name}", body_text, body_html
 
 
 def _one_line(value: str, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+def _short_title(value: str, limit: int = 40) -> str:
+    return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
 def artifact_guest_invite_email(
@@ -245,31 +483,25 @@ def artifact_guest_invite_email(
     name = _instance_name()
     who = _one_line(inviter, 120) or "Someone"
     document = _one_line(title, 120) or "Untitled"
-    moment = expires_at.astimezone(UTC)
-    until = f"{moment.day} {moment:%B %Y}, {moment:%H:%M} UTC"
-    can = "read and comment on" if can_comment else "read"
-    intro_text = (
-        f"{who} invited you to {can} “{document}” on {name}. Your access lasts until {until}. "
-        f"When you open it, {name} records that you read it. Open the link and ask for a sign-in code, "
-        f"which is sent to this address."
-    )
-    intro_html = (
-        f"{_strong(who)} invited you to {_esc(can)} {_strong('“' + document + '”')} on {_strong(name)}. "
-        f"Your access lasts until {_strong(until)}. When you open it, {_esc(name)} records that you read it. "
-        f"Open the link and ask for a sign-in code, which is sent to this address."
-    )
+    until = human_moment(expires_at)
+    can = "Read and comment" if can_comment else "Read"
+    subject = f"{who} shared “{document}” with you"
     body_text, body_html = _render(
         instance_name=name,
-        preheader=f"{who} shared “{document}” with you.",
-        heading="You've been invited to an artifact",
-        intro_text=intro_text,
-        intro_html=intro_html,
-        cta_label="Open the artifact",
+        kind="Shared with you",
+        preheader=f"{can} until {until}.",
+        heading=subject,
+        blocks=[
+            Text(
+                f"{who} shared it with you from {name}.",
+                f"{_strong(who)} shared it with you from {_strong(name)}.",
+            ),
+            Facts([("You can", can), ("Until", until), ("Note", f"{who} can see when you've read it")]),
+            Steps(["Open the link.", "We email a sign-in code to this address.", "Enter the code to read."]),
+        ],
+        cta_label=f"Open “{_short_title(document)}”",
         cta_url=link,
-        validity=None,
-        footer_text=(
-            f"You're receiving this because {who} invited this address to one artifact at {_link_host(link)}. "
-            f"If you weren't expecting it, you can safely ignore this email."
-        ),
+        why=f"{who} invited this address to one item at {_link_host(link)}. Not expecting this? You can ignore it.",
+        host=_link_host(link),
     )
-    return f"{who} invited you to “{document}”", body_text, body_html
+    return subject, body_text, body_html

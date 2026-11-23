@@ -1,5 +1,5 @@
 import { TooltipProvider } from '@keboola/design'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ArtifactCard, readerUrl, type RowContext } from './columns'
 import { SearchModeBadge } from './SearchModeBadge'
@@ -131,5 +131,41 @@ describe('search rows', () => {
     rerender(<SearchModeBadge mode="degraded" />)
     expect(container.querySelector('[data-search-mode="degraded"]')).not.toBeNull()
     expect(container.querySelector('[data-search-mode="semantic"]')).toBeNull()
+  })
+
+  it('says what a meaning search did and lists its steps on request', () => {
+    const { container, rerender } = render(
+      <SearchModeBadge
+        mode="semantic"
+        stats={{
+          dimensions: 1024,
+          candidates: 12,
+          vectors_compared: 17000,
+          compare_ms: 12.4,
+          reread: 20,
+        }}
+      />,
+    )
+    expect(container.textContent).toContain(
+      '17,000 vectors compared in 12 ms · top 20 re-read by AI',
+    )
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.getByText('Your question became a vector of 1,024 numbers')).toBeTruthy()
+    expect(screen.getByText('12 candidates from meaning and words combined')).toBeTruthy()
+    expect(screen.getByText('Top 20 re-read by a second AI model')).toBeTruthy()
+    rerender(
+      <SearchModeBadge
+        mode="semantic"
+        stats={{ dimensions: 1024, candidates: 1, vectors_compared: 100, compare_ms: 0.4 }}
+      />,
+    )
+    expect(container.textContent).toContain('100 vectors compared in under 1 ms')
+  })
+
+  it('leaves out the stages of a meaning search that did not run', () => {
+    render(<SearchModeBadge mode="semantic" stats={{ dimensions: 1024, candidates: 1 }} />)
+    expect(screen.queryByText(/compared|re-read/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    expect(screen.queryByText(/compared|re-read/)).toBeNull()
   })
 })

@@ -24,6 +24,31 @@ class ArtifactRevisionOutlinesPgRepository:
                 row = own.execute(statement, params).mappings().first()
         return dict(row) if row else None
 
+    def get_many(self, keys: list[tuple[str, int]]) -> dict[tuple[str, int], dict[str, Any]]:
+        if not keys:
+            return {}
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT o.page_id, o.revision, o.status, o.parser_version, o.section_count, o.sections "
+                        "FROM artifact_revision_outlines o "
+                        "JOIN unnest(CAST(:pages AS varchar[]), CAST(:revisions AS int[])) AS k(page_id, revision) "
+                        "ON k.page_id = o.page_id AND k.revision = o.revision"
+                    ),
+                    {"pages": [k[0] for k in keys], "revisions": [int(k[1]) for k in keys]},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[tuple[str, int], dict[str, Any]] = {}
+        for row in rows:
+            item = dict(row)
+            if isinstance(item["sections"], str):
+                item["sections"] = json.loads(item["sections"])
+            out[(item["page_id"], int(item["revision"]))] = item
+        return out
+
     @staticmethod
     def _revision_exists(conn: Connection, artifact_id: str, page_id: str, revision: int) -> bool:
         locked = conn.execute(
