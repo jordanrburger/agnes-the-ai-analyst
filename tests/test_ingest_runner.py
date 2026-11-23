@@ -152,6 +152,9 @@ def test_preloaded_text_is_ignored_for_a_file_type_that_needs_its_own_transform(
 
 
 def test_embedding_stops_between_slices_when_the_collection_is_deleted(e2e_env, tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
     import src.ingest.runner as runner_mod
     from src.ingest.document import EMBED_SLICE_SIZE
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
@@ -164,12 +167,16 @@ def test_embedding_stops_between_slices_when_the_collection_is_deleted(e2e_env, 
     encoded: list[int] = []
 
     class _Model:
+        def __init__(self, *args, **kwargs):
+            pass
+
         def encode(self, texts, **kwargs):
             encoded.append(len(texts))
             file_corpora_repo().soft_delete(corpus_id)
             return [[0.0] * 384 for _ in texts]
 
-    monkeypatch.setattr("src.ingest.embeddings._load_model", lambda: _Model())
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=_Model))
+    monkeypatch.setattr("src.ingest.embeddings._model", None)
 
     assert runner_mod.ingest_file(file_id) == "needs_review"
     assert encoded == [EMBED_SLICE_SIZE]
