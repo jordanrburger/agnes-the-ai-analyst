@@ -84,7 +84,8 @@ export function approvalState(
   failed: boolean,
   requestId: string | null | undefined,
 ): ApprovalState {
-  if (!rows) return failed ? { refusal: CHECK_FAILED, failed } : { refusal: CHECKING_REQUEST }
+  if (failed) return { refusal: CHECK_FAILED, failed }
+  if (!rows) return { refusal: CHECKING_REQUEST }
   const row = rows.find((r) => r.id === requestId)
   if (rows.some((r) => r.data_outcome === undefined)) return {}
   if (!row) return { refusal: REQUEST_GONE }

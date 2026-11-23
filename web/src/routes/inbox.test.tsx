@@ -16,6 +16,7 @@ import {
 } from '../test-toasts'
 import { hasOpenDialog } from '../features/notifications/openDialog'
 import { SPLIT_QUERY } from '../patterns/useNarrow'
+import { approvalState } from '../features/notifications/useInboxResolve'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
 import { handoff } from './__root'
@@ -1943,6 +1944,14 @@ describe('Inbox resolves in place', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await approveChurn()
     expect(screen.getByText(/opens the artifact without the data/)).toBeVisible()
+  })
+
+  it('stops offering Approve when a later check fails, even with an earlier answer', () => {
+    const rows = [
+      { id: 'req_1', data_outcome: { data: 'will_see_data', approvable: true, blockers: [] } },
+    ] as unknown as Parameters<typeof approvalState>[0]
+    expect(approvalState(rows, false, 'req_1').refusal).toBeUndefined()
+    expect(approvalState(rows, true, 'req_1')).toMatchObject({ failed: true })
   })
 
   it('still approves against a server that does not report outcomes', async () => {
