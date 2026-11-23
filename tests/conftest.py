@@ -343,12 +343,11 @@ def disk_guard_verdict(*, free_bytes: int) -> tuple[str, str]:
 
 
 _APP_FIXTURES = frozenset({"_shared_seeded_app", "seeded_app_fresh", "bq_access"})
-_APP_MARKERS = ("app.main", "create_app")
+_APP_IMPORT = _re.compile(r"\b(?:from|import) app\.main\b|import_module\(\s*[\"']app\.main[\"']|\bcreate_app\b")
 
 
 def _source_mentions_app(path) -> bool:
-    text = path.read_text(encoding="utf-8", errors="ignore")
-    return any(marker in text for marker in _APP_MARKERS)
+    return _APP_IMPORT.search(path.read_text(encoding="utf-8", errors="ignore")) is not None
 
 
 def _needs_app(session) -> bool:
