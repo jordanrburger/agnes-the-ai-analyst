@@ -303,11 +303,15 @@ READER_REFUSAL = "Only editors can change this page. You can leave a comment for
 def reader_rules(owner: str) -> str:
     name = " ".join(str(owner or "").replace('"', "").split())[:60] or "the owner"
     sentence = READER_REFUSAL.format(owner=name)
+    quote = '"'
     return (
         "## Change requests\n\n"
         "You cannot change this artifact for the person you are talking with, because they cannot edit it. "
-        f'When they ask for a change, answer with exactly this sentence and nothing else: "{sentence}" '
-        "Do not read the page or call any tool before answering, and do not offer anything else."
+        "When they ask for a change, answer with exactly this sentence and nothing else: "
+        + quote
+        + sentence
+        + quote
+        + " Do not read the page or call any tool before answering, and do not offer anything else."
     )
 
 
