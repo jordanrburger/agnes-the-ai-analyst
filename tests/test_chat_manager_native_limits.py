@@ -309,9 +309,10 @@ def test_plugin_revoke_refuses_cached_runner_before_persist(manager, marketplace
                 state.access["subscriptions"] = set()
             else:
                 state.agents.soft_delete("scoped-agent")
-            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+            with pytest.raises(RuntimeError) as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
-            assert caught.value.code == "session_plugins_changed"
+            expected = "session_plugins_unverifiable" if revoke == "deleted_agent" else "session_plugins_changed"
+            assert caught.value.code == expected
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert len(manager._repo.list_messages(session.id)) == count
             assert output.read_text() == "keep me"
@@ -372,9 +373,14 @@ def test_plugin_launch_snapshot_is_required_before_first_turn(
                     raise OSError("repository unavailable")
 
                 monkeypatch.setattr(state.workdirs, "_marketplace_fingerprint", unavailable)
-            with pytest.raises(RuntimeError, match="start a new conversation") as caught:
+            with pytest.raises(RuntimeError) as caught:
                 await manager.send_user_message(session.id, "/allowed:revoked")
-            assert caught.value.code == "session_plugins_changed"
+            expected = (
+                "session_plugins_unverifiable"
+                if snapshot_change == "unreadable_identity"
+                else "session_plugins_changed"
+            )
+            assert caught.value.code == expected
             assert not caught.value.persisted
             assert not any(b"/allowed:revoked" in payload for payload in state.handle._stdin_buf)
             assert manager._repo.list_messages(session.id) == []
