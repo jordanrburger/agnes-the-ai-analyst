@@ -2068,15 +2068,20 @@ def _working_copy_discard(ctx: _Ctx) -> None:
 
 def _working_copy_restore(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("return your working copy")
+    revision = _int(ctx.get("revision"))
+    expected = _int(ctx.get("expected_revision"))
+    only = _int(ctx.get("only"))
+    single = only is not None and only != expected
+    ctx.strong("undo one change in your working copy" if single else "return your working copy")
     ctx.text(" of ")
     ctx.target()
-    revision = _int(ctx.get("revision"))
-    ctx.fact("Back to revision", str(revision) if revision is not None else None)
-    expected = _int(ctx.get("expected_revision"))
+    if single:
+        ctx.fact("Undo the change that made revision", str(only))
+        ctx.fact("Later changes", "Kept, unless they edit the same text")
+    else:
+        ctx.fact("Back to revision", str(revision) if revision is not None else None)
+        ctx.fact("Undo only the change that made revision", str(only) if only is not None else None)
     ctx.fact("Current revision", str(expected) if expected is not None else None)
-    only = _int(ctx.get("only"))
-    ctx.fact("Undo only the change that made revision", str(only) if only is not None else None)
     ctx.fact("Working copy", _str(ctx.get("working_copy_id")))
     ctx.note("Nothing is published. Readers keep seeing the published version.")
 
