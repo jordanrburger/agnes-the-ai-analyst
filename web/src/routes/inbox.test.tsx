@@ -1903,9 +1903,10 @@ describe('Inbox resolves in place', () => {
       json({ items: [{ id: 'req_1', data_outcome: { approvable: false } }] }),
     )
     mount([access()], [[]])
-    const approve = await screen.findByRole('button', { name: 'Approve: Churn drivers' })
-    await waitFor(() => expect(approve).toHaveAttribute('aria-disabled', 'true'))
-    await userEvent.click(approve)
+    await screen.findByText('Churn drivers')
+    const approve = () => screen.getByRole('button', { name: 'Approve: Churn drivers' })
+    await waitFor(() => expect(approve()).toHaveAttribute('aria-disabled', 'true'))
+    await userEvent.click(approve())
     await act(async () => vi.advanceTimersByTime(5500))
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
     expect(screen.getByRole('button', { name: 'Decline: Churn drivers' })).toBeEnabled()
