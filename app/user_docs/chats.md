@@ -410,10 +410,13 @@ A conversation you come back to after a while keeps working when the plugins
 you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
-installed again. A conversation stops and asks you to start a new one when its
+installed again. A conversation that runs on a computer stays on that computer:
+{{ brand }} removes the plugins it installed in the computer's home folder and starts
+the conversation there again with your current plugins, keeping the computer's
+files. If that cleanup cannot be confirmed, the conversation moves to a fresh
+sandbox instead. A conversation stops and asks you to start a new one when its
 plugins cannot be matched to your current plugin access, for example when they
-change while it is still active, or when it runs on your computer or is
-co-driven with someone else.
+change while it is still active, or when it is co-driven with someone else.
 
 ### If the sandbox stops while an answer is being written
 
