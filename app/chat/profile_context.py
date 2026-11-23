@@ -324,13 +324,13 @@ def _data_app_ask_context(context: dict[str, Any], user: dict[str, Any]) -> str:
 
     from app.api.data_apps import _feature_gate, _get_row_or_404
     from app.chat.session_principal_guard import deny_principal
-    from app.instance_config import get_data_app_in_agnes_view_enabled
+    from app.instance_config import get_agent_data_app_access_enabled
     from src.data_apps import views_service
 
     deny_principal(user)
 
     ctx = _DataAppAskContext(**context)
-    if not get_data_app_in_agnes_view_enabled() or not views_service.switch_enabled():
+    if not get_agent_data_app_access_enabled():
         raise HTTPException(status_code=404, detail="data_app_ask_disabled")
     _feature_gate()
     row = _get_row_or_404(ctx.data_app_slug, user=user)

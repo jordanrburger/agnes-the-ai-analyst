@@ -74,7 +74,7 @@ def api(tmp_path, monkeypatch, shared_app):
     store = FakeNavPins()
     monkeypatch.setattr("app.api.nav_pins.nav_pins_repo", lambda: store)
     monkeypatch.setattr(views_service, "load_declaration", lambda row: parse_views_file(DECLARED))
-    monkeypatch.setattr("app.instance_config.get_app_nav_pins_enabled", lambda: True)
+    monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: True)
     client = TestClient(shared_app)
     client.store = store
     return client
@@ -154,19 +154,10 @@ class TestNavPins:
         assert api.delete(f"/api/nav-pins/{pin['id']}", headers=_auth()).status_code == 404
 
     def test_switch_off_is_404(self, api, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_app_nav_pins_enabled", lambda: False)
+        monkeypatch.setattr("app.instance_config.get_agent_data_app_access_enabled", lambda: False)
         for r in (
             api.get("/api/nav-pins", headers=_auth()),
             _pin(api, kind="app", app_slug="demo"),
             api.delete("/api/nav-pins/x", headers=_auth()),
         ):
-            assert r.status_code == 404 and r.json()["detail"] == "app_nav_pins_disabled"
-
-
-def test_the_in_agnes_view_switch_is_a_precondition(monkeypatch):
-    from app import instance_config
-
-    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "app_nav_pins")
-    assert instance_config.get_app_nav_pins_enabled() is False
-    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-    assert instance_config.get_app_nav_pins_enabled() is True
+            assert r.status_code == 404 and r.json()["detail"] == "agent_data_app_access_disabled"
