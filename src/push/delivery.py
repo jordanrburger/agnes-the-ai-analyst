@@ -133,9 +133,11 @@ def _alert_text(user: dict[str, Any], session_id: str, kind: str) -> tuple[str, 
 
 
 def _instance_name() -> str:
-    from app.instance_config import get_instance_name
+    from app.instance_config import get_instance_name, instance_name_is_generic
 
     try:
+        if instance_name_is_generic():
+            return ""
         return " ".join((get_instance_name() or "").split())
     except Exception:
         logger.warning("push instance name lookup failed", exc_info=True)

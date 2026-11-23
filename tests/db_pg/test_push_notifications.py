@@ -402,6 +402,17 @@ def test_the_alert_body_names_the_conversation_and_the_payload_names_the_instanc
     assert body["aps"]["alert"]["body"] == "Needs your approval"
     assert "agnes_instance_name" not in body
 
+    from app.instance_config import _GENERIC_INSTANCE_NAME
+
+    monkeypatch.setattr("app.instance_config.get_instance_name", lambda: _GENERIC_INSTANCE_NAME)
+    generic = _session_for("analyst@test.com")
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, generic, "turn-2")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == generic]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[2].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
+    assert "agnes_instance_name" not in body
+
 
 def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
     client = pg_only["client"]
