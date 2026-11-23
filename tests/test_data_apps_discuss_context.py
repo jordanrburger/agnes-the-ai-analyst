@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -241,7 +239,9 @@ def test_detail_reports_whether_an_editor_may_author(seeded_app, monkeypatch, us
 
     data_apps_repo().create(slug="my-app", name="My App", owner_user_id=user_id)
     monkeypatch.setattr("app.api.data_apps.feature_enabled", lambda *a, **kw: True)
-    overlay = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    from app.secrets import _state_dir
+
+    overlay = _state_dir() / "instance.yaml"
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text(json.dumps({"features": {"data_app_discuss_chat_enabled": True}}))
 
