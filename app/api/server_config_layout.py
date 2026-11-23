@@ -7748,7 +7748,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Computers",
         "tier": "advanced",
-        "help": "A host-safety cap on computers running at once on this server, counted over everyone; 0 means no cap. A conversation that cannot start its computer because of it runs in a temporary sandbox and tells the person why.",
+        "help": "A host-safety cap on computers running at once on this server, counted over everyone; 0 means no cap. A conversation that cannot start its computer because of it does not run; the person is told why.",
     },
     "computers.max_per_owner": {
         "label": "Computers per person",

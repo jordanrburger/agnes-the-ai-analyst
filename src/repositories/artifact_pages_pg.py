@@ -54,6 +54,19 @@ class ArtifactPagesPgRepository:
         )
         return dict(row) if row else None
 
+    def get_many(self, page_ids: builtins.list[str]) -> dict[str, dict[str, Any]]:
+        if not page_ids:
+            return {}
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, artifact_id, title, head_version, trashed_at FROM artifact_pages "
+                    "WHERE id = ANY(CAST(:ids AS varchar[])) AND kind = 'page'"
+                ),
+                {"ids": builtins.list(dict.fromkeys(page_ids))},
+            ).mappings()
+            return {str(row["id"]): dict(row) for row in rows}
+
     def hidden_page_ids(self, artifact_id: str) -> builtins.set[str]:
         with self.engine.connect() as conn:
             rows = conn.execute(

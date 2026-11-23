@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any, Optional
 
 import duckdb
@@ -188,13 +189,15 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     from src.request_memo import memoized
 
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    return not row or _row_reaches_everyone(row)
+    return reaches_everyone_from_row(row)
 
 
-def _row_reaches_everyone(row: dict) -> bool:
+def reaches_everyone_from_row(row: Optional[Mapping[str, Any]]) -> bool:
     from app.auth.system_users import is_check_runner
     from src.service_accounts import SYSTEM_IDENTITY_KIND, is_person
 
+    if not row:
+        return True
     if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
         return True
     return is_person(row)
@@ -218,7 +221,7 @@ def everyone_tool_group_for(user_id: str) -> str | None:
     if carrier is None:
         return None
     row = memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
-    return carrier if row and _row_reaches_everyone(row) else None
+    return carrier if row and reaches_everyone_from_row(row) else None
 
 
 def tool_grant_group_ids(user_id: str) -> set[str]:

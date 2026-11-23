@@ -875,7 +875,9 @@ def outline(
     Each line is a span id, where it sits on the page and the text a reader sees. Pass an id to
     agnes artifact edit with --span and --span-new; when two spans have the same text, the place,
     the nearest heading and the neighbouring text tell them apart. Without --version it lists the
-    head version, the one readers see. Server-only: it reads the artifact's stored version.
+    head version, the one readers see. When you may read the source and the page's headings line up
+    with its section map, each span or block also names its section, for agnes artifact page
+    section. Server-only: it reads the artifact's stored version.
     """
     if version is None:
         head = api_get(f"{_BASE}/{quote(artifact_id, safe='')}")
@@ -903,7 +905,8 @@ def outline(
         for block in body["data"]:
             indent = "  " * int(block["depth"])
             suffix = " ..." if block["truncated"] else ""
-            typer.echo(f"{indent}{block['id']}  <{block['tag']}>  {_safe(block['text'])}{suffix}")
+            section = f"  [section {block['section_id']}]" if block.get("section_id") else ""
+            typer.echo(f"{indent}{block['id']}  <{block['tag']}>  {_safe(block['text'])}{suffix}{section}")
         for dataset in body["datasets"]:
             rows = f", {dataset['rows']} rows" if dataset.get("rows") is not None else ""
             typer.echo(f"dataset {_safe(dataset['name'])}: {dataset['bytes']} bytes{rows}")
@@ -1222,8 +1225,12 @@ def list_artifacts(
         best = r.get("best_section") or {}
         if best.get("page_id"):
             typer.echo(f"{'':<25}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
-        if best.get("heading"):
-            typer.echo(f"{'':<25}section: {' '.join(str(best['heading']).split())[:100]}")
+        address = _section_address(best)
+        if best.get("section_id") and best.get("page_title") and best.get("page_id"):
+            address += f"  [page {best['page_id']}]"
+        if best.get("heading") or address:
+            heading = " ".join(str(best.get("heading") or "").split())[:100]
+            typer.echo(f"{'':<25}section: {heading}{address}")
         snippet = r.get("search_snippet")
         if snippet:
             line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
@@ -1238,6 +1245,14 @@ def list_artifacts(
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
     _search_footer(body)
+
+
+def _section_address(best: dict) -> str:
+    if best.get("section_id"):
+        return f"  [{best['section_id']} @ revision {best.get('revision')}]"
+    if best.get("address_unavailable"):
+        return f"  [no address: {best['address_unavailable']}]"
+    return ""
 
 
 def _search_footer(body: dict) -> None:
@@ -2848,6 +2863,133 @@ def nearby(
     typer.echo("source: server")
 
 
+def _review_age(row: dict) -> str:
+    stamp = row.get("effective_updated_at")
+    return str(stamp)[:10] if stamp else "unknown"
+
+
+@artifact_app.command("review", rich_help_panel=_SECTION_FIND)
+def review(
+    query: str | None = typer.Argument(None, metavar="TITLE", help="Words in the title; only the title is searched"),
+    origin: str | None = typer.Option(None, "--origin", help="Only this origin, e.g. confluence, notion, person"),
+    space: str | None = typer.Option(None, "--space", help="Only members of this Space (one you may read)"),
+    owner_inactive: bool | None = typer.Option(
+        None, "--owner-inactive/--owner-active", help="Only artifacts whose owner is deactivated, or still active"
+    ),
+    older_than: int | None = typer.Option(
+        None, "--older-than", min=0, help="Only artifacts last changed more than DAYS ago"
+    ),
+    max_inbound: int | None = typer.Option(
+        None, "--max-inbound", min=0, help="Only artifacts with at most N inbound references (0 = none)"
+    ),
+    sort: str = typer.Option("oldest", "--sort", help="oldest, newest, inbound, opens or title"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows per page (1-200)"),
+    cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the artifacts you may read with the signals for deciding what to clean up.
+
+    Each row shows when it last changed, who owns it and whether that account
+    is active, how many other artifacts reference it (found in their home
+    documents only; Pages are not scanned, so 0 is not proof nothing links
+    here), how often it was opened in 180 days where you may see that, and how
+    many other artifacts share its title. The summary counts every filtered
+    row. Move rows to the trash with agnes artifact review-trash.
+
+    Server-only: artifacts, their links, readership and Space membership are
+    server app-state and are never pulled locally.
+    """
+    params: dict = {"sort": sort, "limit": limit}
+    for name, value in (
+        ("origin", origin),
+        ("space", space),
+        ("owner_inactive", owner_inactive),
+        ("older_than_days", older_than),
+        ("max_inbound_links", max_inbound),
+        ("q", query),
+        ("cursor", cursor),
+    ):
+        if value is not None:
+            params[name] = value
+    resp = api_get(f"{_BASE}/review", params=params, timeout=60.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    from src.artifacts.agent_access import REVIEW_TEXT_NOTICE, fence_review
+
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps({**fence_review(body), "source": "server"}, indent=2, default=str))
+        return
+    summary = body.get("summary") or {}
+    typer.echo(
+        f"{summary.get('total', 0)} artifacts; {summary.get('zero_inbound_references', 0)} with no inbound "
+        f"references; {summary.get('with_same_title', 0)} sharing a title; "
+        f"{summary.get('owner_inactive', 0)} with an inactive owner"
+    )
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No artifacts match.")
+    else:
+        typer.echo(REVIEW_TEXT_NOTICE)
+    for row in rows:
+        owner = row.get("owner") or {}
+        who = _printable(owner.get("name") or owner.get("id") or "") + ("" if owner.get("active") else " (inactive)")
+        opens = row.get("opens_180d")
+        seen = f"{opens['total']} opens" if opens else "opens hidden"
+        same = (row.get("same_title") or {}).get("count") or 0
+        flags = f"  same title x{same}" if same else ""
+        trash = "" if row.get("can_trash") else "  (cannot trash)"
+        typer.echo(
+            f"{row.get('id', ''):<24} {_review_age(row):<10} {row.get('origin', ''):<10} "
+            f"in:{row.get('inbound_references', 0):<3} {seen:<14} {_printable(row.get('title'))}  [{who}]{flags}{trash}"
+        )
+    if body.get("has_more") and body.get("next_cursor"):
+        shown = (body.get("offset") or 0) + len(rows)
+        typer.echo(f"Showing {shown} of {body.get('total')}; next page: --cursor {body['next_cursor']}")
+    typer.echo("source: server")
+
+
+@artifact_app.command("review-trash", rich_help_panel=_SECTION_PUBLISH)
+def review_trash(
+    ids: list[str] = typer.Argument(..., metavar="IDS...", help="1-100 artifact ids, as agnes artifact review lists"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen and change nothing"),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask for confirmation"),
+):
+    """Move up to 100 artifacts to the trash at once; restore brings each back.
+
+    Use --dry-run first: it shows which ones you may move and which artifacts
+    you may read link to them. Each artifact is checked on its own, and one
+    failure never stops the others.
+    """
+    if not dry_run and not yes:
+        typer.confirm(f"Move {len(ids)} artifacts to the trash?", abort=True)
+    resp = api_post(f"{_BASE}/review/trash", json={"ids": ids, "dry_run": dry_run}, timeout=120.0)
+    if resp.status_code != 200:
+        _fail(resp)
+    from src.artifacts.agent_access import REVIEW_TEXT_NOTICE
+
+    body = resp.json()
+    if any(item.get("linked_from") for item in body.get("data") or []):
+        typer.echo(REVIEW_TEXT_NOTICE)
+    for item in body.get("data") or []:
+        line = f"{item.get('id', ''):<24} {item.get('result', '')}"
+        if item.get("code"):
+            line += f" ({item['code']}{', retry' if item.get('retryable') else ''})"
+        typer.echo(line)
+        if item.get("linked_from_error"):
+            typer.echo("      warning: links could not be checked; other artifacts may link here")
+        for link in item.get("linked_from") or []:
+            typer.echo(
+                f"      linked from {link.get('id', '')} {_printable(link.get('title'))} ({link.get('kind', '')})"
+            )
+        if item.get("linked_from_truncated"):
+            typer.echo("      and more")
+    counts = body.get("counts") or {}
+    typer.echo(", ".join(f"{key} {value}" for key, value in counts.items() if value))
+    if counts.get("error"):
+        raise typer.Exit(1)
+
+
 def _knowledge_comment_line(row: dict) -> str:
     status = row.get("status") or "open"
     if status == "addressed" and row.get("addressed_in_version"):
@@ -2862,6 +3004,13 @@ def _knowledge_comment_line(row: dict) -> str:
     return f"[{row.get('id')}] v{row.get('version_number')} {status} — {who}: {label}{text}{replies}"
 
 
+_OUTLINE_STATUS = {
+    "no_source": "no headings, this version keeps no Markdown source",
+    "too_many": "no headings, more sections than this instance lists",
+    "unavailable": "headings unavailable right now",
+}
+
+
 @artifact_app.command("knowledge", rich_help_panel=_SECTION_FIND)
 def knowledge(
     artifact_id: str = _ARTIFACT_REF,
@@ -2873,7 +3022,8 @@ def knowledge(
     """Show what an agent needs to know about one artifact, in one read.
 
     The artifact's details, the outline of its current version (each
-    heading with the offset to pass to agnes artifact read --offset), its
+    heading with the character offset to pass to agnes artifact read
+    --offset and, when you may read the source, its section id), its
     current decisions, open and recent comments, links, latest versions and
     live data queries, limited to what you may see. Sections are filled in
     that order up to --max-chars; what was left out is listed with the
@@ -2907,7 +3057,10 @@ def knowledge(
         typer.echo(f"\nOutline (v{outline.get('version')}, {outline.get('total_chars')} characters):")
         for heading in outline["headings"]:
             indent = "  " * (int(heading.get("level") or 1) - 1)
-            typer.echo(f"  {indent}{heading.get('text')}  [offset {heading.get('offset')}]")
+            section = f" [section {heading['id']}]" if heading.get("id") else ""
+            typer.echo(f"  {indent}{heading.get('text')}  [offset {heading.get('offset')}]{section}")
+    elif outline.get("status") in _OUTLINE_STATUS:
+        typer.echo(f"\nOutline (v{outline.get('version')}): {_OUTLINE_STATUS[outline['status']]}")
     decisions = body.get("decisions") or {}
     if decisions.get("current"):
         typer.echo("\nDecisions:")
@@ -3089,6 +3242,8 @@ def _span_place(item: dict) -> str:
     place = f"in {_safe(item.get('path') or 'the page')}"
     if item.get("heading"):
         place += f' under "{_safe(item["heading"])}"'
+    if item.get("section_id"):
+        place += f"; section {item['section_id']}"
     duplicates = item.get("duplicates") or 1
     if duplicates > 1:
         place += f"; text {item.get('occurrence')} of {duplicates} with these words"

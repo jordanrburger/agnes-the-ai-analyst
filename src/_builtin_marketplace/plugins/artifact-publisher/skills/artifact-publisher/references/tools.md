@@ -17,7 +17,7 @@ have not made before.
 | `artifact_update` | `agnes artifact update ID --base-version N --html F ...` | `POST /api/artifacts/{id}/versions` | Editors, or permitted agent content grant plus current read |
 | `artifact_get` | `agnes artifact show ID` | `GET /api/artifacts/{id}` | readers |
 | `artifact_edit` | `agnes artifact edit ID --base-version N [--from-version M] --old TEXT --new TEXT [--span ID --span-new TEXT] [--ops-file F] [--idempotency-key KEY]` | `POST /api/artifacts/{id}/edits`, body `{base_version, from_version?, ops: [{op: "replace_text", old or span, new}], idempotency_key, note?}`; answers a server `receipt` whose `summary` is quoted as it is, then render the published version | Editors, or permitted agent content grant plus current read; HTML versions only, only while artifact edits are turned on |
-| `artifact_outline(artifact_id=ID, version=N?, cursor=C?, limit=200)` (the head version when left out) | `agnes artifact outline ID [--version N] [--cursor C] [--limit N] [--json]` (the head version when left out) | `GET /api/artifacts/{id}/versions/{n}/outline?limit=200&cursor=C`; spans in `data` with `path`, `heading`, `duplicates`, `occurrence` and, for repeated text, `before`/`after`; continue with `next_cursor` while `has_more` | readers; HTML versions only |
+| `artifact_outline(artifact_id=ID, version=N?, cursor=C?, limit=200)` (the head version when left out) | `agnes artifact outline ID [--version N] [--cursor C] [--limit N] [--json]` (the head version when left out) | `GET /api/artifacts/{id}/versions/{n}/outline?limit=200&cursor=C`; spans in `data` with `path`, `heading`, `duplicates`, `occurrence`, `section_id` (null unless you may read the source and the headings line up with the section map) and, for repeated text, `before`/`after`; continue with `next_cursor` while `has_more` | readers; HTML versions only |
 | `artifact_part_read` | `agnes artifact part ID --version N --part design\|behaviour\|content\|data\|manifest [--name DATASET]` | `GET /api/artifacts/{id}/versions/{n}/parts/{part}?name=` | readers; composed versions only (see `composed.md`) |
 | `artifact_lock` | `agnes artifact lock ID [--unlock]` | `PUT /api/artifacts/{id}/look-lock`, body `{locked}` | the owner; composed artifacts only |
 | `artifact_render` | `agnes render ID [--version N] [--viewport desktop --viewport phone] [--out DIR]` or `agnes render URL --url` | `POST /api/render-jobs` then `GET /api/render-jobs/{id}` | readers of the artifact; a URL only within the instance's sandbox egress rules; only while rendering is turned on |
@@ -255,6 +255,8 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 |---|---|---|---|
 | `artifact_links` | `agnes artifact connections ID` | `GET /api/artifacts/{id}/links` | readers |
 | `artifact_nearby` | `agnes artifact nearby ID` | `GET /api/artifacts/{id}/nearby` | readers |
+| `artifact_review` | `agnes artifact review` | `GET /api/artifacts/review` | readers (rows they may read); only where the `better_search` switch is on |
+| `artifact_review_trash` | `agnes artifact review-trash IDS...` | `POST /api/artifacts/review/trash` | Editors, per artifact; only where the `better_search` switch is on |
 | `artifact_knowledge` | `agnes artifact knowledge ID [--max-chars N]` | `GET /api/artifacts/{id}/knowledge` | readers; only where the `artifact_knowledge_spaces` switch is on |
 | `artifact_link_add` | `agnes artifact link add ID TARGET` | `POST /api/artifacts/{id}/related` | Editors of ID; TARGET must be readable |
 | `artifact_link_remove` | `agnes artifact link remove ID TARGET` | `DELETE /api/artifacts/{id}/related/{target_id}` | Editors |
@@ -264,7 +266,14 @@ each row may carry `search_snippet` and the default sort is `relevance`.
 Where the `better_search` switch is on, the answer also carries
 `search_mode` (`semantic` or `degraded`), `reranked` and `partial`, and a
 search ranked by meaning gives each row `best_section` (`heading`,
-`snippet`, `page_id`, `page_title`).
+`snippet`, `page_id`, `page_title`, and where Pages are on the section
+address `section_id`, `revision`, `section_sha256` or the reason
+`address_unavailable`: `no_markdown`, `too_many_sections`, `not_a_section`,
+`no_source_access`, `stale`, `unavailable`). Open an address with
+`artifact_page_section_read` (`page_id` `"home"` for the home document,
+`version` = `revision`); `artifact_page_section_replace` takes
+`section_sha256` as `expected_sha256` and `revision` as `base_version` and
+works on Markdown sources only.
 A link to another artifact inside a document is recorded as a reference
 automatically.
 

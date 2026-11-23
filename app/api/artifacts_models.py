@@ -460,6 +460,36 @@ class ArtifactBestSection(_Out):
         description="The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.",
     )
     page_title: str | None = Field(default=None, description="Title of that Page; null for the home document.")
+    section_id: str | None = Field(
+        default=None,
+        description=(
+            "Section address: the id to pass to GET /api/artifacts/{id}/pages/{page}/sections/{section_id} "
+            "(page 'home' for the home document) together with `version` = `revision`. Null when "
+            "`address_unavailable` gives the reason. A locator for that revision, not a permission."
+        ),
+    )
+    revision: int | None = Field(
+        default=None, description="The revision of the home document or Page that section_id belongs to."
+    )
+    section_sha256: str | None = Field(
+        default=None,
+        description=(
+            "SHA-256 of the whole section (with its subsections) at that revision; pass it as expected_sha256 "
+            "to replace the section (Markdown sources only)."
+        ),
+    )
+    address_unavailable: (
+        Literal["no_markdown", "too_many_sections", "not_a_section", "no_source_access", "stale", "unavailable"] | None
+    ) = Field(
+        default=None,
+        description=(
+            "Why the section address is null: no_markdown (no retained Markdown source), too_many_sections "
+            "(over the instance's section limit), not_a_section (the match is the decision log or a Page "
+            "description), no_source_access (you may read the result but not its retained source), stale "
+            "(the index is behind the current revision; reindexing is queued), unavailable (Pages and "
+            "sections are switched off). Null when the address is set."
+        ),
+    )
 
 
 class ArtifactListItem(ArtifactDetail):
@@ -1781,6 +1811,117 @@ class ArtifactNearbyResponse(_Out):
     next_cursor: str | None = None
 
 
+class ArtifactReviewOwner(_Out):
+    id: str
+    name: str | None = None
+    active: bool = Field(description="False when the owner's account is deactivated.")
+
+
+class ArtifactReviewSpace(_Out):
+    id: str
+    title: str
+
+
+class ArtifactReviewOpens(_Out):
+    total: int
+    unique: int
+
+
+class ArtifactReviewSameTitle(_Out):
+    count: int = Field(description="Other artifacts you may read with the same title, ignoring case and spaces.")
+    ids: list[str] = Field(description="Up to 5 of their ids.")
+    truncated: bool
+
+
+class ArtifactReviewRow(_Out):
+    id: str
+    title: str
+    origin: str
+    owner: ArtifactReviewOwner
+    spaces: list[ArtifactReviewSpace] = Field(description="The Spaces it is in that you may read.")
+    original_updated_at: datetime | None = Field(
+        default=None, description="The source system's last change, for an imported artifact."
+    )
+    last_edit_in_agnes: datetime | None = Field(
+        default=None,
+        description="The last change made in Agnes: for an imported artifact null until someone publishes here; "
+        "otherwise the latest of the home document and its Pages.",
+    )
+    effective_updated_at: datetime | None = None
+    age_bucket: Literal["under_90_days", "90_to_365_days", "1_to_3_years", "over_3_years", "unknown"]
+    inbound_references: int = Field(
+        description="References found in the home documents of other artifacts you may read. Pages are not "
+        "scanned, so zero does not prove that nothing links here."
+    )
+    related_links: int = Field(description="Related links to or from other artifacts you may read.")
+    opens_180d: ArtifactReviewOpens | None = Field(
+        default=None, description="Opens in the last 180 days; null where you may not see the artifact's readership."
+    )
+    same_title: ArtifactReviewSameTitle
+    can_trash: bool = Field(description="You may move it to the trash.")
+
+
+class ArtifactReviewSpaceCount(_Out):
+    id: str
+    title: str
+    count: int
+
+
+class ArtifactReviewSummary(_Out):
+    total: int
+    by_origin: dict[str, int]
+    owner_active: int
+    owner_inactive: int
+    by_age: dict[str, int]
+    zero_inbound_references: int
+    with_same_title: int
+    by_space: list[ArtifactReviewSpaceCount] = Field(description="The 20 Spaces you may read holding most rows.")
+
+
+class ArtifactReviewResponse(_Out):
+    data: list[ArtifactReviewRow]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+    next_cursor: str | None = Field(default=None, description="Pass back as cursor for the next page; null at the end.")
+    sort: Literal["oldest", "newest", "inbound", "opens", "title"]
+    summary: ArtifactReviewSummary
+
+
+class ArtifactReviewTrashRequest(BaseModel):
+    """``ids`` (1-100, unique) to move to the trash; ``dry_run`` reports what would happen and changes nothing."""
+
+    ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=100)
+    dry_run: bool = False
+
+
+class ArtifactReviewLinkedFrom(_Out):
+    id: str
+    title: str
+    kind: Literal["reference", "related"]
+
+
+class ArtifactReviewTrashItem(_Out):
+    id: str
+    result: Literal["trashed", "would_trash", "already_trashed", "forbidden", "not_found", "error"]
+    code: str | None = None
+    retryable: bool | None = None
+    linked_from: list[ArtifactReviewLinkedFrom] | None = Field(
+        default=None, description="Dry run only: up to 10 artifacts you may read that link to it."
+    )
+    linked_from_truncated: bool | None = None
+    linked_from_error: bool | None = Field(
+        default=None, description="Dry run only: true when the links could not be read; linked_from is then null."
+    )
+
+
+class ArtifactReviewTrashResponse(_Out):
+    dry_run: bool
+    data: list[ArtifactReviewTrashItem]
+    counts: dict[str, int]
+
+
 class ArtifactRelatedCreated(_Out):
     id: str
     title: str
@@ -1849,14 +1990,30 @@ class ArtifactKnowledgeArtifact(_Out):
 
 class ArtifactKnowledgeHeading(_Out):
     level: int
-    text: str
-    offset: int = Field(description="Character offset where the heading starts in the text artifact_read returns.")
+    text: str = Field(description="The heading as plain text, without Markdown markup.")
+    offset: int = Field(
+        description="Character offset (not bytes) where the heading starts in the Markdown source of the revision, "
+        "the text artifact_read returns."
+    )
+    id: str | None = Field(
+        default=None,
+        description="The section id for the page section tools; present only when the caller may read the source.",
+    )
+    parent_id: str | None = Field(
+        default=None, description="The id of the enclosing section; present together with id."
+    )
 
 
 class ArtifactKnowledgeOutline(_Out):
     version: int | None = None
+    revision: int | None = Field(default=None, description="The revision the headings and offsets belong to.")
     representation: str | None = None
     total_chars: int
+    status: Literal["ok", "no_source", "too_many", "unavailable"] | None = Field(
+        default=None,
+        description="ok when headings come from the revision's section map; no_source when the revision keeps no "
+        "Markdown source; too_many when it has more sections than the instance lists; unavailable otherwise.",
+    )
     error: str | None = None
     headings: list[ArtifactKnowledgeHeading]
 

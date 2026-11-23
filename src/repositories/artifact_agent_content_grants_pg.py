@@ -36,6 +36,19 @@ class ArtifactAgentContentGrantsPgRepository:
             )
         return dict(row) if row else None
 
+    def granted_by_many(self, artifact_ids: list[str], agent_id: str) -> dict[str, str]:
+        if not artifact_ids:
+            return {}
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, granted_by FROM artifact_agent_content_grants "
+                    "WHERE artifact_id = ANY(CAST(:ids AS varchar[])) AND agent_id = :agent"
+                ),
+                {"ids": list(dict.fromkeys(artifact_ids)), "agent": agent_id},
+            ).mappings()
+            return {str(row["artifact_id"]): str(row["granted_by"]) for row in rows}
+
     def grant(self, artifact_id: str, agent_id: str, granted_by: str) -> dict[str, Any]:
         with self.engine.begin() as conn:
             conn.execute(sa.text("SELECT id FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id})

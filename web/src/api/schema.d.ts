@@ -9327,6 +9327,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["review_artifacts_api_artifacts_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/review/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["review_trash_api_artifacts_review_trash_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/sheets": {
         parameters: {
             query?: never;
@@ -29929,9 +29961,13 @@ export interface components {
             unreadable_tables?: string[] | null;
         };
         ArtifactBestSection: {
+            address_unavailable?: ("no_markdown" | "too_many_sections" | "not_a_section" | "no_source_access" | "stale" | "unavailable") | null;
             heading: string;
             page_id?: string | null;
             page_title?: string | null;
+            revision?: number | null;
+            section_id?: string | null;
+            section_sha256?: string | null;
             snippet: string;
         };
         ArtifactByShareResponse: {
@@ -30685,8 +30721,10 @@ export interface components {
             superseded_count: number;
         };
         ArtifactKnowledgeHeading: {
+            id?: string | null;
             level: number;
             offset: number;
+            parent_id?: string | null;
             text: string;
         };
         ArtifactKnowledgeLiveData: {
@@ -30705,6 +30743,8 @@ export interface components {
             error?: string | null;
             headings: components["schemas"]["ArtifactKnowledgeHeading"][];
             representation?: string | null;
+            revision?: number | null;
+            status?: ("ok" | "no_source" | "too_many" | "unavailable") | null;
             total_chars: number;
             version?: number | null;
         };
@@ -31255,6 +31295,94 @@ export interface components {
             id: string;
             status: string;
             title: string;
+        };
+        ArtifactReviewLinkedFrom: {
+            id: string;
+            kind: "reference" | "related";
+            title: string;
+        };
+        ArtifactReviewOpens: {
+            total: number;
+            unique: number;
+        };
+        ArtifactReviewOwner: {
+            active: boolean;
+            id: string;
+            name?: string | null;
+        };
+        ArtifactReviewResponse: {
+            data: components["schemas"]["ArtifactReviewRow"][];
+            has_more: boolean;
+            limit: number;
+            next_cursor?: string | null;
+            offset: number;
+            sort: "oldest" | "newest" | "inbound" | "opens" | "title";
+            summary: components["schemas"]["ArtifactReviewSummary"];
+            total: number;
+        };
+        ArtifactReviewRow: {
+            age_bucket: "under_90_days" | "90_to_365_days" | "1_to_3_years" | "over_3_years" | "unknown";
+            can_trash: boolean;
+            effective_updated_at?: string | null;
+            id: string;
+            inbound_references: number;
+            last_edit_in_agnes?: string | null;
+            opens_180d?: components["schemas"]["ArtifactReviewOpens"] | null;
+            origin: string;
+            original_updated_at?: string | null;
+            owner: components["schemas"]["ArtifactReviewOwner"];
+            related_links: number;
+            same_title: components["schemas"]["ArtifactReviewSameTitle"];
+            spaces: components["schemas"]["ArtifactReviewSpace"][];
+            title: string;
+        };
+        ArtifactReviewSameTitle: {
+            count: number;
+            ids: string[];
+            truncated: boolean;
+        };
+        ArtifactReviewSpace: {
+            id: string;
+            title: string;
+        };
+        ArtifactReviewSpaceCount: {
+            count: number;
+            id: string;
+            title: string;
+        };
+        ArtifactReviewSummary: {
+            by_age: {
+                [key: string]: number;
+            };
+            by_origin: {
+                [key: string]: number;
+            };
+            by_space: components["schemas"]["ArtifactReviewSpaceCount"][];
+            owner_active: number;
+            owner_inactive: number;
+            total: number;
+            with_same_title: number;
+            zero_inbound_references: number;
+        };
+        ArtifactReviewTrashItem: {
+            code?: string | null;
+            id: string;
+            linked_from?: components["schemas"]["ArtifactReviewLinkedFrom"][] | null;
+            linked_from_error?: boolean | null;
+            linked_from_truncated?: boolean | null;
+            result: "trashed" | "would_trash" | "already_trashed" | "forbidden" | "not_found" | "error";
+            retryable?: boolean | null;
+        };
+        ArtifactReviewTrashRequest: {
+            dry_run: boolean;
+            ids: string[];
+        };
+        ArtifactReviewTrashResponse: {
+            counts: {
+                [key: string]: number;
+            };
+            data: components["schemas"]["ArtifactReviewTrashItem"][];
+            dry_run: boolean;
         };
         ArtifactSearchStats: {
             candidates: number;
@@ -34086,6 +34214,7 @@ export interface components {
             id: string;
             occurrence: number;
             parent?: string | null;
+            section_id?: string | null;
             tag: string;
             text: string;
             truncated: boolean;
@@ -44172,6 +44301,7 @@ export interface components {
             index: number;
             occurrence: number;
             path: string;
+            section_id?: string | null;
             text: string;
             truncated: boolean;
         };
@@ -44578,6 +44708,7 @@ export interface components {
             parser_version: number;
             section_count: number;
             sections: components["schemas"]["SectionEntry"][];
+            source_kind?: ("markdown" | "html_companion" | "composed_reading") | null;
             source_sha256?: string | null;
             status: "ok" | "no_source" | "too_many";
             version: number;
@@ -47796,6 +47927,7 @@ export interface components {
             page_id: string;
             parser_version: number;
             section: components["schemas"]["SectionEntry"];
+            source_kind?: ("markdown" | "html_companion" | "composed_reading") | null;
             source_sha256?: string | null;
             status: "ok" | "no_source" | "too_many";
             total_chars: number;
@@ -86008,6 +86140,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactPeopleSearchResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_artifacts_api_artifacts_review_get: {
+        parameters: {
+            query?: {
+                origin?: string | null;
+                space?: string | null;
+                owner_inactive?: boolean | null;
+                older_than_days?: number | null;
+                max_inbound_links?: number | null;
+                q?: string | null;
+                sort?: "oldest" | "newest" | "inbound" | "opens" | "title";
+                limit?: number;
+                offset?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactReviewResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_trash_api_artifacts_review_trash_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactReviewTrashRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactReviewTrashResponse"];
                 };
             };
             401: {
