@@ -1763,7 +1763,10 @@ tool detail and the update response return it as a boolean. How a request sets i
 The mark is stored only on the Postgres app-state backend. On the DuckDB backend
 a request that carries `admin_read_only` answers `501` with
 `error: requires_postgres_backend` and `feature: mcp_tool.admin_read_only`, and the
-responses return `admin_read_only: false`.
+responses return `admin_read_only: false`. `GET …/mcp-sources/{source_id}`
+returns `read_only_marks_stored` (true on Postgres, false on DuckDB), so the
+admin UI can say the mark is not stored instead of offering a control that the
+server refuses.
 
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores

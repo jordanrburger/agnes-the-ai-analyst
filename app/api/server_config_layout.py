@@ -5489,7 +5489,8 @@ FIELDS: dict[str, _Field] = {
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
-        "help": "A connected-service tool that an admin marked read-only on Admin > MCP tools runs without an "
+        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
+        "Registered tools for this source, Mark read-only) runs without an "
         "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
         "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
         "Off by default.",
