@@ -1026,7 +1026,8 @@ export const ChatPage = ({
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
       if (attachments.count > 0) {
-        suggest.onPick(text, turnId)
+        if (draft.value.trim() === '') suggest.onPick(text, turnId)
+        else textareaRef.current?.focus()
         return
       }
       seedRef.current = { text, turnId }

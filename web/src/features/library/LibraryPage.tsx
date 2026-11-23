@@ -1055,8 +1055,8 @@ export function useLibraryPage({
         api={api}
         brand={brand}
         onUploaded={(kind) => {
-          if (kind === 'plugin') change({ view: 'plugins', sel: undefined })
-          else if (kind === 'skill') change({ view: 'skills', sel: undefined })
+          if (kind === 'plugin') change({ view: 'plugins', sel: undefined, v: undefined })
+          else if (kind === 'skill') change({ view: 'skills', sel: undefined, v: undefined })
         }}
         client={client}
         isAdmin={user.isAdmin}

@@ -2166,7 +2166,7 @@ def _menu_tail(
         if manage_query:
             manage_url += "?" + urlencode(manage_query)
         if at_least(ctx.level, "owner"):
-            sharing_url = manage_url + "#share"
+            sharing_url = manage_url + "#pd-share"
         manage_url += "#pd-sheet"
     if copy_path is None:
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
