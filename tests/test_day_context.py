@@ -94,6 +94,13 @@ def test_a_working_copy_rides_fenced_ahead_of_the_persons_words_and_is_hidden_fr
     assert split_typed_text(text)[1] == "Rename the first step"
 
 
+def test_the_step_open_in_the_diagram_rides_inside_the_fenced_working_copy():
+    picked = {**WORKING_COPY, "selected_step": "read"}
+    text = working_copy.for_session(_designer(), "me@example.com", picked, "Rename this step")
+    assert working_copy.split(text) == (picked, "Rename this step")
+    assert working_copy.descriptor(working_copy.parse(picked))["selected_step"] == "read"
+
+
 @pytest.mark.parametrize(
     ("session", "raw", "reason"),
     [
@@ -102,6 +109,7 @@ def test_a_working_copy_rides_fenced_ahead_of_the_persons_words_and_is_hidden_fr
         (_designer(owner="other@example.com"), WORKING_COPY, "working_copy_unsupported"),
         (_designer(), {**WORKING_COPY, "base_version": 0}, "working_copy_invalid"),
         (_designer(), {**WORKING_COPY, "yaml": "x" * (256 * 1024 + 1)}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "selected_step": "Read. Save it now"}, "working_copy_invalid"),
     ],
 )
 def test_a_working_copy_is_refused_outside_its_own_designer_conversation(session, raw, reason):

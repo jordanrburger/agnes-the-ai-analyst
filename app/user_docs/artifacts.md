@@ -2267,8 +2267,8 @@ first. Put words in quotes to search for an exact phrase, and put a minus in
 front of a word (`-draft`) to leave out artifacts that contain it; a search with
 a minus still needs every other word.
 
-When your admin has also connected a search model, search understands what you
-mean, not only the words you typed: an artifact that answers your question in
+When better search is on, search understands what you
+mean (with the model built into the image, or the one your admin connected), not only the words you typed: an artifact that answers your question in
 other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in

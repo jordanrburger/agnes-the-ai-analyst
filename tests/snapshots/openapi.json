@@ -65294,19 +65294,33 @@
             "type": "integer"
           },
           "editor": {
-            "$ref": "#/components/schemas/WorkflowEditorCatalogue"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditorCatalogue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when contract or brief is given."
           },
           "json_schema": {
-            "additionalProperties": true,
-            "title": "Json Schema",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent when contract is given.",
+            "title": "Json Schema"
           }
         },
         "required": [
           "dsl_version",
-          "json_schema",
-          "contracts",
-          "editor"
+          "contracts"
         ],
         "title": "DslOut",
         "type": "object"
@@ -175765,6 +175779,99 @@
         "title": "WorkflowEditPreviewOut",
         "type": "object"
       },
+      "WorkflowEditProposalIn": {
+        "properties": {
+          "ops": {
+            "description": "The operations, as for the edit preview.",
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "add_branch": "#/components/schemas/WorkflowEditAddBranch",
+                  "add_case": "#/components/schemas/WorkflowEditAddCase",
+                  "delete": "#/components/schemas/WorkflowEditDelete",
+                  "insert": "#/components/schemas/WorkflowEditInsert",
+                  "move": "#/components/schemas/WorkflowEditMove",
+                  "remove_binding": "#/components/schemas/WorkflowEditRemoveBinding",
+                  "remove_branch": "#/components/schemas/WorkflowEditRemoveBranch",
+                  "remove_case": "#/components/schemas/WorkflowEditRemoveCase",
+                  "set": "#/components/schemas/WorkflowEditSet",
+                  "set_binding": "#/components/schemas/WorkflowEditSetBinding"
+                },
+                "propertyName": "op"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/WorkflowEditSet"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditSetBinding"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveBinding"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditInsert"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditMove"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditDelete"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditAddCase"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveCase"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditAddBranch"
+                },
+                {
+                  "$ref": "#/components/schemas/WorkflowEditRemoveBranch"
+                }
+              ]
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "title": "WorkflowEditProposalIn",
+        "type": "object"
+      },
+      "WorkflowEditProposalOut": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "handed_to_page": {
+            "title": "Handed To Page",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ops": {
+            "title": "Ops",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handed_to_page",
+          "checked",
+          "ops",
+          "message"
+        ],
+        "title": "WorkflowEditProposalOut",
+        "type": "object"
+      },
       "WorkflowEditRemoveBinding": {
         "additionalProperties": false,
         "properties": {
@@ -225415,7 +225522,7 @@
     },
     "/api/admin/telemetry/export": {
       "get": {
-        "description": "Stream usage_events filtered by since/until/user_id/source.\n\nReads through the backend-aware repository factory so the export\nreflects the active state backend (DuckDB or Postgres), not the\nalways-DuckDB request connection (#513/#518 bug class).\n\nCSV: standard library `csv.writer`, one row per event with all columns.\nJSON: NDJSON (one JSON object per line) \u2014 easier to pipe + tail.\nBoth are written to an anonymous temporary file before the response starts,\nso a failed read answers an error and never a short body. The Postgres\nbackend feeds that file from a server-side cursor.\nParquet: pyarrow table written to an in-memory buffer (engine-agnostic).",
+        "description": "Stream usage_events filtered by since/until/user_id/source.\n\nReads through the backend-aware repository factory so the export\nreflects the active state backend (DuckDB or Postgres), not the\nalways-DuckDB request connection (#513/#518 bug class).\n\nCSV: standard library `csv.writer`, one row per event with all columns.\nJSON: NDJSON (one JSON object per line) \u2014 easier to pipe + tail.\nParquet: pyarrow, one row group per chunk of rows (engine-agnostic).\nEvery format is written to an anonymous temporary file before the response\nstarts, so a failed database read answers an error, not a short body. The\nPostgres backend feeds that file from a server-side cursor.",
         "operationId": "export_usage_api_admin_telemetry_export_get",
         "parameters": [
           {
@@ -324884,6 +324991,40 @@
             }
           },
           {
+            "description": "Only these action contracts, in full even with brief, by name (repeat it), without the JSON Schema and the editor catalogue.",
+            "in": "query",
+            "name": "contract",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 30,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these action contracts, in full even with brief, by name (repeat it), without the JSON Schema and the editor catalogue.",
+              "title": "Contract"
+            }
+          },
+          {
+            "description": "The JSON Schema and each action as its name, title, effect and description, without the editor catalogue; read the actions you use with contract.",
+            "in": "query",
+            "name": "brief",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "The JSON Schema and each action as its name, title, effect and description, without the editor catalogue; read the actions you use with contract.",
+              "title": "Brief",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -325994,6 +326135,84 @@
           }
         },
         "summary": "Preview Workflow Edits",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/{artifact_id}/edits/propose": {
+      "post": {
+        "description": "Hand a designer's operations for a service workflow to its diagram editor, unchecked; reads and saves nothing.\n\nOnly the credential of that workflow's own designer chat session gets an answer; anyone else gets 404. The page\nchecks and applies the operations with the admin's web session.",
+        "operationId": "propose_workflow_edits_api_workflows__artifact_id__edits_propose_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowEditProposalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowEditProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not that workflow's own designer chat session, its owner is no admin, or it is not a live service workflow with service operations on: {error: artifact_not_found}."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Propose Workflow Edits",
         "tags": [
           "workflows"
         ]

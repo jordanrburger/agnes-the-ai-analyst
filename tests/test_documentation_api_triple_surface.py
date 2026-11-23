@@ -1762,6 +1762,11 @@ _EXEMPT: dict[str, str] = {
         "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
         "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
     ),
+    "/api/workflows/{artifact_id}/edits/propose": (
+        "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
+        "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "
+        "a CLI never holds"
+    ),
     "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/{group_id}": _UNIT_GROUPS_REASON,

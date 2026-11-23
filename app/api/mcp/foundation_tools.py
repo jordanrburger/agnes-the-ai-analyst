@@ -79,6 +79,7 @@ def _self_call_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(verify=_self_call_tls(), headers={"X-Agnes-Client": "mcp"})
 
 
+
 def _with_unmatched_reasons(fn):
     from src.directory.unmatched import REASONS, words
 
@@ -22174,23 +22175,33 @@ def register_foundation_tools(
         return await _artifact_call("get", f"/api/me/artifact-ownership-transfers?{urlencode(query)}")
 
     @tool(read_only=True, title="Read The Workflow Language")
-    async def workflow_dsl(instance: bool = False) -> dict:
+    async def workflow_dsl(instance: bool = False, contracts: list[str] | None = None, brief: bool = False) -> dict:
         """Read the workflow language before writing a workflow: its JSON Schema and the action contracts.
 
         A workflow is a process written as data: a goal, a trigger, bindings, and steps (agent, call, human,
         nested workflow) joined by do, switch, fork and for. A `call` step may use only an action contract
         listed here; each names its effect (read or write), the fields that choose its destination (these
         are always bound, never taken from a step's output) and how it may be retried. How references work in
-        text (``"Customer count: $count.output.rows.0.0"``) is in ``json_schema.description``.
+        text (``"Customer count: $count.output.rows.0.0"``) is in ``json_schema.description``. Read it with
+        ``brief`` first, then the contracts of the actions you use with ``contracts``.
 
         Args:
-            instance: Read it for a service workflow, which only starts its granted app job (an admin
-                      with a full-surface credential).
+            instance:  Read it for a service workflow, which only starts its granted app job (an admin
+                       with a full-surface credential). Leave it false for a person's workflow.
+            contracts: Only these actions' full contracts, by name, without the JSON Schema.
+            brief:     The JSON Schema and each action as its name, title, effect and description only.
 
         Returns ``{"dsl_version", "json_schema", "contracts": [{"name", "effect", "retry", "destinations",
         "inputs", "fingerprint", ...}]}``. Mirrors ``GET /api/workflows/dsl`` and ``agnes workflow dsl``.
         """
-        return await _artifact_call("get", "/api/workflows/dsl", params={"instance": "true"} if instance else None)
+        params: dict[str, Any] = {}
+        if instance:
+            params["instance"] = "true"
+        if contracts:
+            params["contract"] = contracts
+        if brief:
+            params["brief"] = "true"
+        return await _artifact_call("get", "/api/workflows/dsl", params=params or None)
 
     @tool(read_only=True, title="List Workflow Templates")
     async def workflow_templates(department: str | None = None) -> dict:
@@ -22294,7 +22305,10 @@ def register_foundation_tools(
         its name never changes. In an ordinary chat you may then save the returned ``definition`` with
         ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
         operations on the head first. When the turn comes from the workflow's diagram editor, stop after the
-        preview and do not save: the page applies the operations and the person saves.
+        preview and do not save: the page applies the operations and the person saves. On a service workflow
+        a chat's credential cannot check anything; in that workflow's own designer panel the answer is
+        ``{"handed_to_page": true, "checked": false}`` and the page checks and applies the operations with the
+        signed-in admin's own session.
 
         Args:
             artifact_id:  The workflow's artifact id, share id, or reader link.
@@ -22321,7 +22335,17 @@ def register_foundation_tools(
             "made_on": made_on,
         }
         payload: dict[str, Any] = {"ops": ops, **{k: v for k, v in optional.items() if v is not None}}
-        return await _artifact_call("post", f"/api/workflows/{_path_segment(artifact_id)}/edits/preview", json=payload)
+        workflow_path = f"{base_url}/api/workflows/{_path_segment(artifact_id)}"
+        async with _self_call_client() as c:
+            r = await c.post(f"{workflow_path}/edits/preview", json=payload, headers=headers_fn(), timeout=30)
+            if r.status_code in (403, 404):
+                proposal = await c.post(
+                    f"{workflow_path}/edits/propose", json={"ops": ops}, headers=headers_fn(), timeout=30
+                )
+                if proposal.status_code == 200:
+                    return proposal.json()
+        _raise_for_status_with_detail(r)
+        return r.json()
 
     @tool(read_only=True, title="Read A BPMN File As A Workflow Draft")
     async def workflow_import_bpmn(xml: str, process: str | None = None) -> dict:

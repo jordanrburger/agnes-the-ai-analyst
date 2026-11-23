@@ -265,6 +265,11 @@ def start_failure_message(code: str) -> str:
         )
     if code == "computer_not_ready":
         return "Your computer did not get ready in time. Try again in a minute."
+    if code == "computer_plugins_not_cleared":
+        return (
+            "Your computer could not be prepared with your current plugins. Try again in a minute, "
+            "and tell an admin if it keeps happening."
+        )
     if code == "computer_limit_per_owner":
         return f"Your computer could not start: {_limit_error().message}"
     return (

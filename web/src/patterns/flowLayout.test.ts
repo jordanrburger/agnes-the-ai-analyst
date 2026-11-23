@@ -55,6 +55,15 @@ const card = (id: string, extra: Partial<FlowNodeSpec> = {}): FlowNodeSpec => ({
   ...extra,
 })
 
+describe('nodeSize', () => {
+  it('makes a card tall enough for its kind line, two title lines and its detail', () => {
+    const card = { shape: 'card' as const }
+    expect(nodeSize(card, false)[1]).toBe(58)
+    expect(nodeSize({ ...card, kindLabel: 'Agnes data' }, false)[1]).toBe(75)
+    expect(nodeSize({ ...card, lane: 'actions', detail: 'Run a fixed query' }, true)[1]).toBe(92)
+  })
+})
+
 describe('nextVertical', () => {
   it('keeps a diagram with lanes in a row until it is three times wider than the screen', () => {
     expect(nextVertical(false, 1600, 4000, true)).toBe(false)
@@ -366,9 +375,13 @@ describe('layout without lanes', () => {
     expect(placeLanes(stacked, LANED_NODES, EDGES, LANES)).toBe(stacked)
   })
 
-  it('keeps a layout key that ignores what a run overlay changes', () => {
-    const noted = LANED_NODES.map((n) => ({ ...n, detail: `${n.detail ?? ''} · ran 2 times` }))
+  it('keeps a layout key when a run overlay adds to a detail, and changes it when a card gains one', () => {
+    const noted = LANED_NODES.map((n) =>
+      n.detail ? { ...n, detail: `${n.detail} · ran 2 times` } : n,
+    )
     expect(layoutKey(noted, EDGES, LANES)).toBe(layoutKey(LANED_NODES, EDGES, LANES))
+    const gained = LANED_NODES.map((n) => (n.id === 'start' ? { ...n, detail: 'ran 2 times' } : n))
+    expect(layoutKey(gained, EDGES, LANES)).not.toBe(layoutKey(LANED_NODES, EDGES, LANES))
   })
 })
 

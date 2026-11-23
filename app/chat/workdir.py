@@ -1009,22 +1009,25 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
-    def pin_session_to_docker(self, chat_id: str) -> None:
+    def _computer_plugin_clear_marker(self, chat_id: str) -> Path:
         validate_chat_session_id(chat_id)
-        root = self._data_dir / "native_runtime"
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        return self._data_dir / "native_runtime" / f"{chat_id}.clear-computer-plugins"
+
+    def require_computer_plugin_clear(self, chat_id: str) -> None:
+        marker = self._computer_plugin_clear_marker(chat_id)
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            os.close(
-                os.open(f"{chat_id}.docker-only", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
-            )
+            os.close(os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd))
         finally:
             os.close(parent_fd)
 
-    def session_pinned_to_docker(self, chat_id: str) -> bool:
-        validate_chat_session_id(chat_id)
-        marker = self._data_dir / "native_runtime" / f"{chat_id}.docker-only"
+    def computer_plugin_clear_required(self, chat_id: str) -> bool:
+        marker = self._computer_plugin_clear_marker(chat_id)
         return marker.is_file() and not marker.is_symlink()
+
+    def computer_plugin_clear_done(self, chat_id: str) -> None:
+        self._computer_plugin_clear_marker(chat_id).unlink(missing_ok=True)
 
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
