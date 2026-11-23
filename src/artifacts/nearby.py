@@ -649,7 +649,7 @@ def explain(
 def _hydrated(
     req: _Request, sources: list[SourceSection], ranked: list[tuple[str, str | None, Scored]]
 ) -> list[dict[str, Any]]:
-    from src.repositories import artifact_revision_outlines_repo
+    from src.artifacts.section_edit import maps_and_repairs
 
     if not ranked:
         return []
@@ -682,7 +682,19 @@ def _hydrated(
     outlines: dict[tuple[str, int], Mapping[str, Any]] = {}
     if page_keys:
         with req.bounded():
-            outlines = artifact_revision_outlines_repo().get_many(page_keys)
+            current_maps, repairs = maps_and_repairs(page_keys)
+        outlines.update(current_maps)
+        owners = {
+            (m.target.page_id, m.target.page_version): m.target.artifact_id
+            for _, _, result in kept
+            for m in result.pairs[:MAX_PAIRS]
+            if m.target.page_id
+        }
+        from src.artifacts import links
+
+        with req.bounded():
+            for artifact_id in sorted({owners[key] for key in repairs}):
+                links.enqueue_index(artifact_id)
     by_source = {s.index: s for s in sources}
     common = nearby_common_terms.current(req.sections, req.fingerprint)
     out = []

@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from src.artifacts import composed as model
 from src.artifacts import composed_content as grammar
 from src.artifacts.errors import ArtifactError, InvalidState, NotFound, StorageFailed
+from src.artifacts.sections import COMPOSED_READING
 
 log = logging.getLogger(__name__)
 
@@ -416,6 +417,7 @@ class ComposedArtifacts:
                 publish_token=token,
                 in_version_txn=self.recorder(built, token, uploaded, kwargs.pop("in_version_txn", None)),
                 artifact_id=artifact_id,
+                section_source_kind=COMPOSED_READING,
                 **kwargs,
             )
         except Exception:
@@ -506,6 +508,7 @@ class ComposedArtifacts:
                 publish_token=token,
                 in_version_txn=self.recorder(built, token, uploaded, in_version_txn),
                 look=built.look,
+                section_source_kind=COMPOSED_READING,
                 **kwargs,
             )
         except Exception:

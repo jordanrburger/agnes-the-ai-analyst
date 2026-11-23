@@ -2676,10 +2676,13 @@ page_id, page_title, score, matched, already_linked, pairs, explanation}` with u
 `{source_heading, source_page_id, heading, page_id, snippet, open}` (`page_id` null for
 the home document, `snippet` the section's plain text, 240 characters). `already_linked`
 says whether a reference or related link joins the two artifacts. `open` names the read
-call: `artifact_page_section_read` with the `section_id` found in the stored outline of the
+call: `artifact_page_section_read` with the `section_id` found in the current outline of the
 scored Page version (the heading path rebuilt through the outline's parents, one match
-required; no source is fetched and no outline stored), otherwise `artifact_page_read` for a
-Page or `artifact_read` for the home document. Right before answering, every target section
+required), otherwise `artifact_page_read` for a Page or `artifact_read` for the home document.
+Nearby is read-only: it never fetches retained source or stores an outline. When the outline of
+a result Page's version is missing or stale (an older parser version, or `too_many` under a
+raised limit), the pair opens the whole Page and Nearby queues the artifact's index job once per
+request; the outline is rebuilt in the background or by the next section outline read. Right before answering, every target section
 a result's score, `matched` or eligibility rests on is checked again in one statement (still
 readable, same head, Page version and generation); a result with any section that fails is
 dropped. The source's index stamp and its rows are read in one repeatable-read transaction,
@@ -7772,17 +7775,35 @@ the artifact title and the page title. `navigation_pages(tree=True)` and the spa
 page through the same depth-first order and prepend the ancestors of the first row of a window; the
 map's page-to-artifact edge is unchanged.
 
-**Section editing.** A Markdown revision has an outline: `src/artifacts/sections.py` takes the
+**Section editing.** A revision with a retained Markdown source has an outline (the section map). The
+source resolver in `src/artifacts/section_edit.py` decides which Markdown that is and records it as
+`source_kind`: `markdown` (a Markdown home or Page), `html_companion` (the `markdown_source` of an HTML home
+or Page) or `composed_reading` (the reading Markdown of a composed artifact, passed by the composed publish
+and, for older versions, recognised from their version parts). A Report, a Sheet and HTML without a
+companion have no source, and text converted from HTML is never used. `src/artifacts/sections.py` takes the
 root-level `heading_open` tokens (with source line maps) of the same markdown-it configuration the
 builder renders with, so a fence, an HTML block, a BOM, CRLF, a setext or an empty heading behave as
-rendered. A section runs from its heading to the next heading of the same or a higher level, children
+rendered. The parser takes its settings (`{"math": bool}`, from `artifact_web_editor`) as an argument: a
+publish or a first lazy build captures them once and records them as `parser_settings`, and a section
+replace splices, validates and records with the settings of the map it edits. Each section row also carries
+`plain`, the heading as plain text from its inline tokens (emphasis and links dropped, entities resolved). A section runs from its heading to the next heading of the same or a higher level, children
 included; non-blank text before the first heading is the level 0 intro (front matter included). Offsets are
 Unicode code points of the strictly decoded UTF-8 source, `size` is bytes and `sha256` is over the exact
 UTF-8 bytes of the slice. The outline is one atomic row per revision in `artifact_revision_outlines`
-(`status` ok, `no_source` for an HTML page or non-UTF-8 source, `too_many` over
+(`status` ok, `no_source` for a revision without a Markdown source or with non-UTF-8 source, `too_many` over
 `artifacts.limits.max_sections_per_revision`), written in the finalize transaction next to the link rows and
-computed on first read for older revisions (insert on conflict do nothing, then re-read); a `too_many` row is
-recomputed once the limit allows it and a new `parser_version` recomputes every row. Section ids are opaque
+computed on first read for older revisions (`ensure_map`: insert on conflict do nothing, then re-read); a
+`too_many` row is recomputed once the limit allows it and a row of an older `parser_version` (now 2) is
+recomputed, which turns the old `no_source` rows of HTML and composed revisions into maps. A stored row is
+replaced only by a newer parser version, never by an older one. Readers that must not parse or write
+(`lookup_maps`) get only rows of the current parser version, with the runtime section limit applied (an `ok`
+row over the limit reads as `too_many`). Reading or replacing a section loads the source again and refuses
+with `503 storage_failed` when its sha256 differs from the map's `source_sha256`. Outline and read work for
+every source kind under the same access rule (`may_address_sections` in `src/artifacts/section_access.py`:
+the home needs Editor access or a content grant of the real principal, a Page needs read access to the live
+Page); only a `markdown` revision can be replaced, others answer `409 section_replace_unsupported` with a
+hint for their kind (`agnes artifact outline` and `agnes artifact edit` for an HTML or composed home, a new
+Page revision for an HTML Page). Section ids are opaque
 `sec_` values born with a revision and never derived from heading text. A publish reconciles the new
 sections with the base revision's outline: identical text first, then the same heading, level and matched
 parent, then identical content below a renamed heading, each only on a unique match; a section replace

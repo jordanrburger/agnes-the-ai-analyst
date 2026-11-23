@@ -1600,6 +1600,8 @@ class ArtifactRevisionOutline(Base):
     section_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     sections: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    source_kind: Mapped[str | None] = mapped_column(Text)
+    parser_settings: Mapped[Any | None] = mapped_column(JSONB)
 
 
 class ArtifactMediaConversion(Base):

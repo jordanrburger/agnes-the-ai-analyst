@@ -437,6 +437,7 @@ def test_an_artifact_or_page_with_too_little_text_is_not_compared():
 
 def test_coverage_counts_overlapping_windows_once_and_pairs_sections_one_to_one():
     from src.artifacts.nearby import Match, Target, score, section_id_for, weight
+    from src.artifacts.sections import PARSER_VERSION
 
     def at(ordinal: int, heading: str = "A") -> Target:
         return Target("art_x", "", ordinal, heading, 1, 0, 1)
@@ -478,7 +479,7 @@ def test_coverage_counts_overlapping_windows_once_and_pairs_sections_one_to_one(
 
     outline = {
         "status": "ok",
-        "parser_version": 1,
+        "parser_version": PARSER_VERSION,
         "sections": [
             {"id": "s0", "level": 0, "heading": "", "parent_id": None},
             {"id": "s1", "level": 1, "heading": "Plan", "parent_id": None},
@@ -492,7 +493,7 @@ def test_coverage_counts_overlapping_windows_once_and_pairs_sections_one_to_one(
     assert section_id_for(outline, "Plan > Risks") == "s2"
     assert section_id_for(outline, "Notes > Risks") is None
     assert section_id_for(outline, "") is None
-    assert section_id_for({**outline, "parser_version": 0}, "Plan > Risks") is None
+    assert section_id_for({**outline, "parser_version": PARSER_VERSION - 1}, "Plan > Risks") is None
 
 
 def test_nearby_compares_only_what_each_caller_may_read(state_backend, seeded_app_both, memory_index, monkeypatch):
@@ -800,6 +801,122 @@ def test_nearby_compares_one_page_and_opens_the_matched_section(
     assert missing.status_code == 404 and missing.json()["detail"]["error"] == "page_not_found"
     home = _nearby(c, me, source, page_id="home")
     assert home.status_code == 200 and home.json()["level"] == "page"
+
+
+def _stale_page_case(c, me, monkeypatch, memory_index, target_markdown: str) -> tuple[str, str, str, str, list]:
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.repositories import artifacts_repo
+
+    source = _create(c, me, "Handbook", "Intro|plain words")
+    target = _create(c, me, "Guide home", "Intro|plain words")
+
+    def page(artifact_id: str, title: str, markdown: str) -> str:
+        r = c.post(f"/api/artifacts/{artifact_id}/pages", json={"title": title, "markdown": markdown}, headers=me)
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    source_page = page(source, "Travel", f"# Trips\n\nalpha{FILLER}\n\n## Hotels\n\nalpha more{FILLER}")
+    target_page = page(target, "Guide", target_markdown)
+    _indexed(source, target)
+    memory_index()
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_revision_outlines SET parser_version = 1 WHERE page_id = :p"), {"p": target_page}
+        )
+    queued: list = []
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: queued.append(artifact_id))
+    return source, source_page, target, target_page, queued
+
+
+def _set_parser(page_id: str, version: int) -> None:
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_revision_outlines SET parser_version = :v WHERE page_id = :p"),
+            {"v": version, "p": page_id},
+        )
+
+
+def _read_offered(target: str, target_page: str, pairs: list) -> list[str]:
+    from src.artifacts.pages import ArtifactPagesService
+    from src.artifacts.section_edit import SectionEditor
+    from src.artifacts.service import service
+
+    editor = SectionEditor(ArtifactPagesService(service()))
+    offered = [pair["open"]["section_id"] for pair in pairs if pair["open"]["tool"] == "artifact_page_section_read"]
+    for section_id in offered:
+        read = editor.read(
+            actor={"id": "analyst1", "agent_id": None, "level": "owner"},
+            artifact_id=target,
+            page_id=target_page,
+            section_id=section_id,
+        )
+        assert read["section"]["id"] == section_id
+    return offered
+
+
+def test_a_stale_page_map_opens_the_whole_page_and_queues_a_rebuild_then_opens_the_section(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    _switches_on(monkeypatch, "better_search", "artifact_knowledge_spaces")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source, source_page, target, target_page, queued = _stale_page_case(
+        c, me, monkeypatch, memory_index, f"# Booking\n\nbeta{FILLER}\n\n## Refunds\n\nbeta more{FILLER}"
+    )
+    _set_parser(target_page, 99)
+
+    newer = _nearby(c, me, source, page_id=source_page).json()["data"][0]["pairs"]
+
+    assert {pair["open"]["tool"] for pair in newer} == {"artifact_page_read"}
+    assert queued == []
+    _set_parser(target_page, 1)
+    stale = _nearby(c, me, source, page_id=source_page).json()["data"][0]["pairs"]
+    assert {pair["open"]["tool"] for pair in stale} == {"artifact_page_read"}
+    assert queued == [target]
+    _indexed(*queued)
+    memory_index()
+    rebuilt = _nearby(c, me, source, page_id=source_page).json()["data"][0]["pairs"]
+    assert len(_read_offered(target, target_page, rebuilt)) == len(rebuilt)
+
+
+def test_nearby_never_offers_a_section_that_the_current_parser_no_longer_finds(
+    state_backend, seeded_app_both, memory_index, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    _switches_on(monkeypatch, "better_search", "artifact_knowledge_spaces")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    markdown = f"# Booking\n\nbeta{FILLER}\n\n\\[\n## Refunds\n\\]\n\nbeta more{FILLER}"
+    source, source_page, target, target_page, queued = _stale_page_case(c, me, monkeypatch, memory_index, markdown)
+    refunds = next(section["id"] for section in _rows_of_v1(target_page) if section["heading"] == "Refunds")
+    _switches_on(monkeypatch, "better_search", "artifact_knowledge_spaces", "artifact_web_editor")
+
+    stale = _nearby(c, me, source, page_id=source_page).json()["data"][0]["pairs"]
+    assert {pair["open"]["tool"] for pair in stale} == {"artifact_page_read"} and queued == [target]
+    _indexed(*queued)
+    memory_index()
+    pairs = _nearby(c, me, source, page_id=source_page).json()["data"][0]["pairs"]
+
+    assert any(pair["heading"].endswith("Refunds") for pair in pairs)
+    assert refunds not in _read_offered(target, target_page, pairs)
+
+
+def _rows_of_v1(page_id: str) -> list[dict]:
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    with artifacts_repo().engine.connect() as conn:
+        return list(
+            conn.execute(
+                sa.text("SELECT sections FROM artifact_revision_outlines WHERE page_id = :p"), {"p": page_id}
+            ).scalar_one()
+        )
 
 
 def test_the_cli_and_the_mcp_tool_send_heading_and_page_only_when_given(monkeypatch):

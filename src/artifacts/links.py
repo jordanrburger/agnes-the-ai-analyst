@@ -194,6 +194,8 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
     ]
     repo.replace_reference_links(artifact_id, number, targets)
     trashed = artifact.get("status") == "trashed"
+    if not trashed:
+        _ensure_head_maps(svc, artifact_id, version)
     pages = _live_pages(artifact_id) if config is not None and not trashed else []
     if config is not None and trashed:
         _sections_repo().delete(artifact_id, generation=generation)
@@ -232,6 +234,34 @@ def _pages_on() -> bool:
     from app.artifacts.knowledge import enabled
 
     return bool(enabled())
+
+
+def _ensure_head_maps(svc: Any, artifact_id: str, version: dict) -> None:
+    from app.artifacts.knowledge import enabled
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.section_edit import ensure_map
+    from src.repositories import artifact_pages_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    if not enabled():
+        return
+    heads: list[tuple[str, bool, dict | None]] = [(home_page_id(artifact_id), True, version)]
+    try:
+        pages = artifact_pages_repo()
+        for page in pages.list(artifact_id):
+            if page.get("head_version") is not None:
+                heads.append((page["id"], False, pages.version(page["id"], int(page["head_version"]))))
+    except Exception:
+        log.warning("artifacts: could not list the pages of %s for their outlines", artifact_id, exc_info=True)
+    for page_id, is_home, row in heads:
+        if row is None or row.get("state") != "live":
+            continue
+        try:
+            ensure_map(svc, artifact_id, page_id, is_home, int(row["number"]), row)
+        except RequiresPostgresBackend:
+            return
+        except Exception:
+            log.warning("artifacts: could not rebuild the outline of %s/%s", artifact_id, page_id, exc_info=True)
 
 
 def _live_pages(artifact_id: str) -> list[dict]:

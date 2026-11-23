@@ -212,7 +212,13 @@ markdown=NEW_SECTION, base_version=N, idempotency_key=KEY)`. `markdown` is the
 whole section, starting with its own heading of the same level. A
 `409 section_conflict` means the section changed since you read it: read it
 again and reapply. A `409 publish_in_progress` is retried with the same key.
-An HTML Page has no sections; use `artifact_page_publish`.
+The outline's `source_kind` says where the sections come from: `markdown`,
+`html_companion` (the Markdown companion of an HTML Page or home) or
+`composed_reading` (a composed artifact's reading text). All three can be read
+by section; only `markdown` can be replaced. Anything else answers
+`409 section_replace_unsupported`: for an HTML Page publish a new revision with
+`artifact_page_publish`, for an HTML or composed home use `artifact_outline`
+and `artifact_edit` with span or block ids.
 
 `artifact_page_links(artifact_id=ID, page_id=PAGE)` answers which Pages of this
 artifact link to a Page and which Pages it links to. It follows what readers

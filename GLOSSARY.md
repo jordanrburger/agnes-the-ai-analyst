@@ -455,7 +455,7 @@ A Page id handed out for one Artifact before the Page exists, so an author can w
 _Avoid_: Planned page (the web editor's draft page id), placeholder page, stub page
 
 **Section**:
-A part of a Markdown Artifact Page that runs from a heading to the next heading of the same or a higher level, sub-sections included; the text before the first heading is the intro section. A Section has an id that stays with it across revisions, and can be read or replaced on its own, which publishes a new full revision of the Page. A Page written in HTML has no Sections.
+A part of a Markdown Artifact Page that runs from a heading to the next heading of the same or a higher level, sub-sections included; the text before the first heading is the intro section. A Section has an id that stays with it across revisions, and can be read on its own; a Section of a Markdown Page can also be replaced on its own, which publishes a new full revision of the Page. An HTML Page or home with a Markdown companion and a Composed artifact have Sections of that Markdown, which can be read but not replaced; a Page written in HTML without a companion has no Sections.
 _Avoid_: Block, chunk, fragment
 
 **Artifact edit**:

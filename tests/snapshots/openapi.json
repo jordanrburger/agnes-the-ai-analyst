@@ -113439,6 +113439,22 @@
             "title": "Sections",
             "type": "array"
           },
+          "source_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "markdown",
+                  "html_companion",
+                  "composed_reading"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Kind"
+          },
           "source_sha256": {
             "anyOf": [
               {
@@ -134965,6 +134981,22 @@
           },
           "section": {
             "$ref": "#/components/schemas/SectionEntry"
+          },
+          "source_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "markdown",
+                  "html_companion",
+                  "composed_reading"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Kind"
           },
           "source_sha256": {
             "anyOf": [

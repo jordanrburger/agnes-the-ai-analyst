@@ -1,6 +1,6 @@
 ---
 title: Edit one section of a page
-summary: Read the outline of a Markdown page and replace one section of it, without sending the whole page.
+summary: Read the outline of a page and one section of it, and replace a section of a Markdown page without sending the whole page.
 section: Building with Agnes
 order: 32
 requires: artifact_knowledge_spaces
@@ -10,8 +10,13 @@ requires: artifact_knowledge_spaces
 
 A Markdown page is split into sections at its headings. A section runs from its heading to the next
 heading of the same or a higher level, so it includes its sub-sections. Text before the first heading is
-the intro, a section of its own. A heading inside a code block or an HTML block is not a heading, and a
-page written in HTML has no sections.
+the intro, a section of its own. A heading inside a code block or an HTML block is not a heading.
+
+Sections come from the page's Markdown. An HTML page or home has the Markdown companion published with
+it, and a composed artifact has its reading text; their sections can be listed and read too. The outline
+says where the text comes from: Markdown, the Markdown companion of the HTML, or the reading text of the
+composed artifact (`source_kind` `markdown`, `html_companion` or `composed_reading` in the JSON answer). A
+page written in HTML without a Markdown companion, a Report and a Sheet have no sections.
 
 ## Read and replace a section
 
@@ -43,3 +48,8 @@ of publishing again.
   a whole, ids carry over to the sections that are recognisably the same; an ambiguous rewrite can give
   sections new ids.
 - A page over `artifacts.limits.max_sections_per_revision` sections cannot be edited by section.
+- Only Markdown sections can be replaced. For an HTML or composed home the answer is
+  `section_replace_unsupported` and points to `agnes artifact outline` and `agnes artifact edit`, which change
+  its text by span or block id; for an HTML page publish a new revision of the page instead.
+- If the stored source of a revision no longer matches its outline, reading or replacing a section is
+  refused with `storage_failed` rather than returning the wrong text.
