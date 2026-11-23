@@ -189,6 +189,7 @@ export function useCodeSession({
   const queryClient = useQueryClient()
   const [activeSlug, setActiveSlug] = useState(slug)
   const [picked, setPicked] = useState(initialPath)
+  const [carried, setCarried] = useState(false)
   const [showDiff, setShowDiff] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Buffer>>({})
   const editOrder = useRef(0)
@@ -294,8 +295,13 @@ export function useCodeSession({
     enabled: active,
   })
   const entries = tree.data?.entries
+  const pickedGone =
+    carried &&
+    picked !== '' &&
+    entries !== undefined &&
+    !entries.some((candidate) => candidate.path === picked && candidate.status !== 'D')
   const openPath =
-    picked ||
+    (pickedGone ? '' : picked) ||
     entries?.find((entry) => !entry.binary && entry.status !== 'D')?.path ||
     entries?.find((entry) => entry.status !== 'D')?.path ||
     ''
@@ -668,10 +674,15 @@ export function useCodeSession({
   const setViewing = useCallback((next: Viewing) => {
     setViewingState(next)
     setCompareKey(null)
-    setPicked('')
+    setCarried(true)
     setShowDiff(false)
     setReviewRange(null)
   }, [])
+  useEffect(() => {
+    if (!carried || !entries) return
+    setCarried(false)
+    if (pickedGone) setPicked('')
+  }, [carried, entries, pickedGone])
   const setCompare = useCallback((key: string) => setCompareKey(key), [])
   const loadSummaries = useCallback((on: boolean) => setSummariesOn(on), [])
   useEffect(() => {

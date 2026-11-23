@@ -560,11 +560,14 @@ describe('CodeWorkspace', () => {
             base_sha: 'b'.repeat(40),
             truncated: false,
             limits: LIMITS,
-            entries: [{ path: 'public/app.js', size: 12, binary: false, status: null }],
+            entries: [
+              { path: 'README.md', size: 3, binary: false, status: null },
+              { path: 'public/app.js', size: 12, binary: false, status: null },
+            ],
           })
         if (url.pathname.endsWith('/code/file'))
           return json({
-            path: 'public/app.js',
+            path: url.searchParams.get('path'),
             sha: 'f1',
             size: 3,
             binary: false,
@@ -619,9 +622,12 @@ describe('CodeWorkspace', () => {
       )
     }
 
-    it('opens another draft read-only and goes back', async () => {
+    it('opens another draft read-only on the same file and goes back', async () => {
       stubDrafts()
       mountDraft('code')
+      await screen.findByRole('textbox', { name: 'Code of README.md' })
+      await userEvent.click(screen.getByRole('button', { name: 'public' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'app.js' }))
       const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
       expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
       expect(editor.getAttribute('aria-readonly')).toBe('false')
@@ -637,6 +643,7 @@ describe('CodeWorkspace', () => {
           true,
         ),
       )
+      expect(await screen.findByRole('textbox', { name: 'Code of public/app.js' })).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Add to the draft' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
       await userEvent.click(screen.getByRole('button', { name: 'Back to your draft' }))
