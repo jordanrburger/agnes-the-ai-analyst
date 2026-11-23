@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+import shlex
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -15,6 +16,46 @@ _SECTION_FIND = "Find and follow"
 _SECTION_C = "Your record"
 _SECTION_A = "Admin"
 directory_app = typer.Typer(help="Who sits where in the company and who reports to whom.")
+
+
+AWAY_RANGE_CAPABILITY = "away-range"
+
+
+def _require_away_range_support() -> None:
+    from cli.lib.server_features import fetch_server_features
+
+    live = fetch_server_features()
+    if live is None or AWAY_RANGE_CAPABILITY not in live:
+        typer.echo(
+            "Error: this server did not confirm that it answers who is away in a range (an older release, or it "
+            "could not be reached). Without that it would ignore --from and --to and list who is away today.",
+            err=True,
+        )
+        raise typer.Exit(1)
+
+
+def _away_range(away_from: str | None, away_to: str | None) -> tuple[str, str]:
+    bounds = []
+    for value in (away_from, away_to):
+        try:
+            bounds.append(date.fromisoformat((value or "").strip()).isoformat())
+        except ValueError:
+            typer.echo(
+                "Error: give both --from and --to as dates, for example --from 2026-11-23 --to 2026-11-29", err=True
+            )
+            raise typer.Exit(2) from None
+    _require_away_range_support()
+    return bounds[0], bounds[1]
+
+
+def _absence_line(absence: dict) -> str:
+    halves = [
+        text
+        for flag, text in (("start_half_day", "starts at midday"), ("end_half_day", "ends at midday"))
+        if absence.get(flag)
+    ]
+    tail = f", {', '.join(halves)}" if halves else ""
+    return f"    away {absence['start_date']} to {absence['end_date']}{tail}"
 
 
 def _fail(resp) -> None:
@@ -229,12 +270,16 @@ def search(
     agents: bool = typer.Option(False, "--agents", help="Also list the agents you may run or own"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Rows to show"),
     cursor: str | None = typer.Option(None, "--cursor", help="next_cursor of the previous page"),
+    away_from: str | None = typer.Option(None, "--from", help="With --to: list each person's absences in this range"),
+    away_to: str | None = typer.Option(None, "--to", help="With --from: the last day of the range"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Find colleagues by name, title, unit or Responsibility.
 
     People whose Responsibility matched come first, with the matched line under them. The directory
     lives only on the server, so there is no local copy to choose; the output ends with `source: server`.
+    With --from and --to each person shows their absences in that range, and --view away keeps the people
+    away at any time in it, for example who is away next week.
     """
     if view not in _VIEWS:
         typer.echo("Error: --view is everyone, my-unit, leads, operations, coverage or away", err=True)
@@ -248,6 +293,8 @@ def search(
         params["unit"] = unit_path
     if agents:
         params["include_agents"] = "true"
+    if away_from is not None or away_to is not None:
+        params["away_from"], params["away_to"] = _away_range(away_from, away_to)
     resp = api_get("/api/directory/people", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -263,6 +310,10 @@ def search(
         typer.echo("No directory has been imported yet; only accounts are listed.")
     for row in body.get("data") or []:
         typer.echo(_row_line(row))
+        for absence in row.get("absences") or []:
+            typer.echo(_absence_line(absence))
+        if row.get("absences_truncated"):
+            typer.echo("    more absences in this range than shown; ask for a shorter range")
         index = row.get("matched_responsibility")
         if index is not None and index < len(row.get("responsibilities") or []):
             typer.echo(f"    {row['responsibilities'][index]['text']}")
@@ -895,6 +946,56 @@ def capabilities(
     if body.get("has_more"):
         typer.echo(f"({len(items)} of {body['total']}; more: add --cursor {body['next_cursor']})")
     _source()
+
+
+@directory_app.command("import-absences", rich_help_panel=_SECTION_A)
+def import_absences_from_job(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="A .json or .csv file"),
+    source: str = typer.Option(..., "--source", help="The source the token may refresh, e.g. hr"),
+    from_date: str | None = typer.Option(None, "--from", help="First day of the range this import replaces"),
+    to_date: str | None = typer.Option(None, "--to", help="Last day of the range this import replaces"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Count what the import would do; nothing is written"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Replace one source's approved absences from a job, with a token limited to it.
+
+    A scheduled job runs this with the same service account token as `agnes directory import`, carrying the
+    scope `directory-import:<source>`. FILE is the same JSON or CSV as `agnes admin directory absences import`:
+    `email`, `start_date`, `end_date` and optional `start_half_day` and `end_half_day`; a row whose `status`
+    is not `approved` is skipped, and every other column stays on this computer. Without --from and --to it
+    replaces every absence the source holds; with them only the absences overlapping that range. Output has
+    counts only, never emails.
+    """
+    from cli.commands.admin_directory_absences import (
+        range_flags,
+        read_absences_file,
+        report,
+        require_range_support,
+        resolve_range,
+    )
+
+    rows, file_from, file_to = read_absences_file(file)
+    from_date, to_date = resolve_range(from_date, to_date, file_from, file_to)
+    require_range_support(from_date, to_date)
+    resp = api_put(
+        f"/api/directory/sources/{quote(source, safe='')}/absences",
+        json={"rows": rows, "dry_run": dry_run, "from_date": from_date, "to_date": to_date},
+        timeout=300.0,
+    )
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail")
+        except ValueError:
+            detail = None
+        message = detail.get("message") if isinstance(detail, dict) else (detail or resp.text)
+        typer.echo(f"Error ({resp.status_code}): {message}", err=True)
+        raise typer.Exit(1)
+    report(
+        resp.json(),
+        as_json,
+        f"agnes directory import-absences {shlex.quote(str(file))} --source {shlex.quote(source)}"
+        + range_flags(from_date, to_date),
+    )
 
 
 @directory_app.command("import", rich_help_panel=_SECTION_A)

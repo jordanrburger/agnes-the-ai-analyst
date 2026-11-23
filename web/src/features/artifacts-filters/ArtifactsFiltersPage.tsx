@@ -2702,7 +2702,9 @@ export function ArtifactsFiltersPage({
             {isRecent && recent.view}
             {!isLibrary && !isRecent && (
               <div>
-                {searchMode && <SearchModeBadge mode={searchMode} />}
+                {searchMode && (
+                  <SearchModeBadge mode={searchMode} stats={list.data?.pages[0]?.search_stats} />
+                )}
                 {body()}
               </div>
             )}

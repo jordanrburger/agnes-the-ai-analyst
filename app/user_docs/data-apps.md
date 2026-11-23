@@ -84,8 +84,9 @@ code, starts the app and shows you a live preview inside the conversation.
 You can come back to the same conversation, or a new one, later and ask for
 further changes; the draft-then-publish loop is the same every time. Already
 have an app open? Its detail page offers **Discuss in Agnes** in the overflow
-menu, which opens [New chat](/chat) with that app already in hand, so you can
-skip re-describing which one you mean. It is offered to the app's owner, its
+menu, which opens [New chat](/chat) with that app already in hand, named on a
+"Discussing" line above the conversation from the start, so you can skip
+re-describing which one you mean. It is offered to the app's owner, its
 collaborators and an admin whose reach covers the app, and only to people who
 can use chat and hold the **Build apps** permission described in
 [Who can build one](#who-can-build-one). A
