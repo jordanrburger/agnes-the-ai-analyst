@@ -13,7 +13,7 @@ import { CodeCanvas } from './CodeView'
 import { CodeTree } from './CodeTree'
 import { ConflictPanel } from './ConflictPanel'
 import { DraftSwitcher } from './DraftSwitcher'
-import { FullScreenLink, appCodeHref } from './FullScreenLink'
+import { FullScreenLink, appCodeHref, viewParam } from './FullScreenLink'
 import { PublishControl } from './PublishDialog'
 import { CloneButton } from './TreeMenus'
 import { useCodeSession } from './useCodeSession'
@@ -25,10 +25,12 @@ export function useCodePage({
   api,
   slug,
   initialPath,
+  initialView,
 }: {
   api: ApiClient
   slug: string
   initialPath: string
+  initialView?: string
 }): { page: CodePage; overlays: ReactNode } {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const query = useQuery({ queryKey: DETAIL_QUERY_KEY(slug), queryFn: () => client.get(slug) })
@@ -50,6 +52,7 @@ export function useCodePage({
     active: Boolean(query.data),
     othersReadOnly: true,
     initialPath,
+    initialView,
     onDraftCreated,
   })
   const [panel, setPanel] = useState<string | null>(null)
@@ -66,12 +69,22 @@ export function useCodePage({
     leadingOpen,
     onLeadingChange: setLeadingOpen,
     bar: (app) => ({
-      back: { href: appCodeHref(app.slug, session.openPath), label: 'Back to the app' },
+      back: {
+        href: appCodeHref(app.slug, session.openPath, viewParam(session.viewing)),
+        label: 'Back to the app',
+      },
       crumbs: [{ label: app.name, href: appCodeHref(app.slug, '') }],
       title: 'Code',
       marks: session.isDraft && changed > 0 ? <StatusMark tone="unpublished" /> : undefined,
       secondaryAction: <CloneButton session={session} />,
-      tools: <FullScreenLink slug={app.slug} path={session.openPath} exit />,
+      tools: (
+        <FullScreenLink
+          slug={app.slug}
+          path={session.openPath}
+          view={viewParam(session.viewing)}
+          exit
+        />
+      ),
       primaryAction: (
         <PublishControl
           session={session}

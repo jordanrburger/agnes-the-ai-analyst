@@ -180,6 +180,7 @@ describe('AppPreviewPane tabs', () => {
     expect(
       screen.getByText('Agnes is working on the app. You can edit again when she finishes.'),
     ).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Full screen' })).toBeNull()
   })
 
   it('restarts the preview after a turn in which Agnes changed files', async () => {

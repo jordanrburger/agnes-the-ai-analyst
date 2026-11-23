@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { ArrowLeft } from '@keboola/design/icons'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { Note, StateView } from '../../patterns'
 import { useElementWidth } from '../../patterns/useElementWidth'
@@ -125,6 +126,14 @@ function CodeFrame({
             className={`tw:min-h-0 tw:shrink-0 tw:overflow-y-auto tw:p-2${narrow ? ' tw:w-full' : ' tw:w-60 tw:border-r tw:border-border'}`}
             style={CHROME}
           >
+            {narrow && session.openPath ? (
+              <Button variant="invisible" size="small" onClick={() => setFilesOpen(false)}>
+                <ArrowLeft aria-hidden size={16} />
+                <span className="tw:min-w-0 tw:truncate" title={session.openPath}>
+                  Back to {session.openPath.split('/').pop()}
+                </span>
+              </Button>
+            ) : null}
             <CodeTree session={session} onOpened={() => setFilesOpen(false)} />
           </div>
         ) : null}

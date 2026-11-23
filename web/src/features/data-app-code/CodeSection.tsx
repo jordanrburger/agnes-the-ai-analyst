@@ -8,7 +8,7 @@ import { AppLink, IconButton, Note, Segmented, StateView, pluralize } from '../.
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
-import { FullScreenLink } from './FullScreenLink'
+import { FullScreenLink, viewParam } from './FullScreenLink'
 import { isMyDraftBranch } from './draftBranch'
 import { PublishControl } from './PublishDialog'
 import { useCodeSession, type CodeSession } from './useCodeSession'
@@ -118,7 +118,9 @@ function InternalCode({
     },
     [navigate],
   )
-  const initialPath = new URLSearchParams(window.location.search).get('file') ?? ''
+  const query = new URLSearchParams(window.location.search)
+  const initialPath = query.get('file') ?? ''
+  const initialView = query.get('view') ?? undefined
   const session = useCodeSession({
     api,
     app,
@@ -126,6 +128,7 @@ function InternalCode({
     active,
     othersReadOnly: true,
     initialPath,
+    initialView,
     onDraftCreated,
   })
   const email = myEmail()
@@ -203,7 +206,11 @@ function InternalCode({
           }
           actions={
             <>
-              <FullScreenLink slug={session.slug} path={session.openPath} />
+              <FullScreenLink
+                slug={session.slug}
+                path={session.openPath}
+                view={viewParam(session.viewing)}
+              />
               {publish}
             </>
           }
@@ -232,7 +239,7 @@ export function CodeSection({
           {below}
         </>
       ) : (
-        <InternalCode api={api} app={app} active={active} pushAccess={below} />
+        <InternalCode key={app.slug} api={api} app={app} active={active} pushAccess={below} />
       )}
     </div>
   )

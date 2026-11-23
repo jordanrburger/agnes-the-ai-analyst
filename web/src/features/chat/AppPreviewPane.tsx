@@ -8,7 +8,7 @@ import type { AskContext } from '../../patterns/askContext'
 import { SidePanel, type SidePanelTabs } from '../../patterns/SidePanel'
 import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { CodeWorkspace } from '../data-app-code/CodeWorkspace'
-import { FullScreenLink } from '../data-app-code/FullScreenLink'
+import { FullScreenLink, viewParam } from '../data-app-code/FullScreenLink'
 import { DraftJobs } from '../data-app-code/DraftJobs'
 import { PublishControl } from '../data-app-code/PublishDialog'
 import { TurnChangesNote } from '../data-app-code/TurnChangesNote'
@@ -319,7 +319,14 @@ function CodePane({
               onOpenFile={() => setTab('code')}
               onAsk={onAsk}
               askAgnes={{ kind: 'send', onSend: onSendToAgnes }}
-              actions={<FullScreenLink slug={session.slug} path={session.openPath} />}
+              actions={
+                <FullScreenLink
+                  slug={session.slug}
+                  path={session.openPath}
+                  view={viewParam(session.viewing)}
+                  disabledReason={session.locked ? 'Wait until Agnes finishes' : undefined}
+                />
+              }
               fill
             />
           </div>

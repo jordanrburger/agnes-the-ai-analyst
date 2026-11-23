@@ -94,7 +94,7 @@ export interface CodeSession {
   reloadFromServer: () => void
   apply: (ops: CommitOp[], parts?: Record<string, Blob>, openAfter?: string) => Promise<boolean>
   resetError: () => void
-  draftBranch: string
+  draftBranch: string | null
   pushAddress: () => Promise<string>
   gone: boolean
   noCode: boolean
@@ -172,6 +172,7 @@ export function useCodeSession({
   active = true,
   othersReadOnly = false,
   initialPath = '',
+  initialView,
   onDraftCreated,
 }: {
   api: ApiClient
@@ -181,6 +182,7 @@ export function useCodeSession({
   active?: boolean
   othersReadOnly?: boolean
   initialPath?: string
+  initialView?: string
   onDraftCreated?: (draftSlug: string, path: string) => void
 }): CodeSession {
   const client = useMemo(() => dataAppCodeApi(api), [api])
@@ -204,7 +206,12 @@ export function useCodeSession({
   const [startError, setStartError] = useState<{ slug: string; message: string } | null>(null)
   const [choices, setChoices] = useState<Record<string, Resolution>>({})
   const [publishNote, setPublishNote] = useState<string | null>(null)
-  const [viewing, setViewingState] = useState<Viewing>({ kind: 'mine' })
+  const [viewing, setViewingState] = useState<Viewing>(() =>
+    initialView === 'live' || initialView === 'main' ? { kind: initialView } : { kind: 'mine' },
+  )
+  const wantedDraft = useRef(
+    initialView && initialView !== 'live' && initialView !== 'main' ? initialView : null,
+  )
   const [compareKey, setCompareKey] = useState<string | null>(null)
   const [summariesOn, setSummariesOn] = useState(false)
   const onDraft = Boolean(app?.is_draft) || activeSlug !== slug
@@ -254,6 +261,14 @@ export function useCodeSession({
       mine: onDraft ? draft.slug === activeSlug : isMyDraftBranch(draft.branch, myEmail),
     }))
   }, [app?.is_draft, app?.drafts, parent.data, onDraft, activeSlug, myEmail])
+  useEffect(() => {
+    const wanted = wantedDraft.current
+    if (!wanted) return
+    const draft = draftRefs.find((ref) => ref.slug === wanted)
+    if (!draft) return
+    wantedDraft.current = null
+    if (!draft.mine) setViewingState({ kind: 'draft', slug: draft.slug, who: draft.who })
+  }, [draftRefs])
   const mainAhead = (mineChanges.data?.undeployed_main.length ?? 0) > 0
   const liveApp = app?.is_draft ? parent.data : app
   const liveDeployed = liveApp ? Boolean(liveApp.deployed_sha) : true
@@ -673,7 +688,7 @@ export function useCodeSession({
   const draftBranch =
     activeBranch ??
     (app?.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))?.branch ??
-    draftBranchFor(myEmail)
+    null
 
   const retryStart = useCallback(() => {
     if (startError) startDraft(startError.slug)

@@ -5,16 +5,24 @@ import { stateAction } from '../../patterns/IndexBody'
 import { useCodePage } from '../../features/data-app-code/useCodePage'
 
 export const Route = createFileRoute('/apps/detail/$slug_/code')({
-  validateSearch: (search: Record<string, unknown>): { file?: string } =>
-    typeof search.file === 'string' && search.file ? { file: search.file } : {},
+  validateSearch: (search: Record<string, unknown>): { file?: string; view?: string } => ({
+    ...(typeof search.file === 'string' && search.file ? { file: search.file } : {}),
+    ...(typeof search.view === 'string' && search.view ? { view: search.view.slice(0, 128) } : {}),
+  }),
+  remountDeps: ({ params }) => params.slug,
   component: DataAppCodeRoute,
 })
 
 function DataAppCodeRoute() {
   const { slug } = Route.useParams()
-  const { file } = Route.useSearch()
+  const { file, view } = Route.useSearch()
   const { api } = Route.useRouteContext()
-  const { page, overlays } = useCodePage({ api, slug, initialPath: file ?? '' })
+  const { page, overlays } = useCodePage({
+    api,
+    slug,
+    initialPath: file ?? '',
+    initialView: view,
+  })
   return (
     <ViewerPage
       {...page}
