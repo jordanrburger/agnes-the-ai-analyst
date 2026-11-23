@@ -279,6 +279,24 @@ def _rollback_unverified(row: dict, previous: str, expected_size: str) -> bool |
         release_op_lease(row["slug"], holder)
 
 
+def _recover_errored(row: dict, expected_size: str) -> bool | None:
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+    from src.repositories import data_apps_repo
+
+    acquired, holder = try_acquire_op_lease(row["slug"])
+    if not acquired:
+        return None
+    try:
+        repo = data_apps_repo()
+        fresh = repo.get_by_slug(row["slug"]) or row
+        if sizes.resolve(fresh)[0] != expected_size or fresh.get("state") != "error":
+            return False
+        repo.set_state(fresh["id"], "running")
+        return True
+    finally:
+        release_op_lease(row["slug"], holder)
+
+
 def _verify_unverified_resize(
     row: dict, runner: RunnerClient, decisions: Any, run_id: str, current_mode: str, history: dict[str, Any]
 ) -> tuple[bool, dict[str, Any] | None]:
@@ -306,6 +324,8 @@ def _verify_unverified_resize(
         decisions.add(**record, reason=_REASON_SUPERSEDED)
         return True, None
     if _is_serving(status):
+        if row.get("state") == "error" and _recover_errored(row, to_size) is None:
+            return False, None
         decisions.add(**record, reason=_REASON_VERIFIED)
         return True, None
     reverted = _rollback_unverified(row, from_size, to_size)

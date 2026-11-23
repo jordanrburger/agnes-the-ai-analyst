@@ -30,7 +30,7 @@ nothing. Choose the mode in **data_app_autoscaling_mode**:
   cannot be reached for the whole 90 seconds, or the App does not report ready
   in time, the new size is kept, the reason
   is `resize_unverified_runner_unreachable` and the notification says the check
-  could not be made. The next run asks the runner again, also for an App that has since been marked
+  could not be made. A later run asks the runner again, also for an App that has since been marked
   as failed, and only in `auto` mode: if the App answers the
   decision is closed as `resize_verified`, if it does not answer the old size is
   put back, and if you changed the size in the meantime nothing is touched
