@@ -5522,7 +5522,7 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                await asyncio.to_thread(agent_profile.record_snapshot, chat_id, agent_row, session.user_email)
+                agent_profile.record_snapshot(chat_id, agent_row, session.user_email)
             return live
         except BaseException:
             contract = getattr(self, "_copilot_contracts", {}).get(chat_id)
