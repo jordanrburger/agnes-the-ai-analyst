@@ -78,7 +78,7 @@ def linked_agents(user: dict[str, Any], app_row: dict[str, Any]) -> list[dict[st
         if not ref:
             continue
         row = agents_repo().get_runnable_by_slug(user["id"], str(ref))
-        if row and row.get("slug"):
+        if row and row.get("slug") and not row.get("is_default"):
             runnable.append(row)
     return runnable
 
