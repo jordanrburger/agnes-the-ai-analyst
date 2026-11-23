@@ -13959,7 +13959,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "gateway_url": {
             "kind": "string",
             "hint": (
-                "Base URL a process without the gateway role uses to reach the gateway for chat and agent "
+                "Base URL a process without the gateway role uses to reach the gateway process for chat and agent "
                 "calls its own MCP tools make (e.g. http://gateway:8000). Empty → the public URL. Ignored "
                 "on a process that holds the gateway role. Read on every call."
             ),

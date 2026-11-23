@@ -81,7 +81,7 @@ def test_agent_ask_on_an_api_role_process_reaches_the_gateway(split):
 def test_agent_ask_on_an_all_in_one_process_stays_local(split):
     split["set_role"]("all")
 
-    with pytest.raises(Exception, match="chat_disabled"):
+    with pytest.raises(httpx.HTTPStatusError, match="chat_disabled"):
         _ask()
     assert split["gateway"]["hits"] == []
 
@@ -90,6 +90,6 @@ def test_agent_ask_when_chat_is_off_on_the_gateway_still_answers_chat_disabled(s
     split["set_role"]("api")
     split["gateway"]["app"] = split["app"]
 
-    with pytest.raises(Exception, match="chat_disabled"):
+    with pytest.raises(httpx.HTTPStatusError, match="chat_disabled"):
         _ask()
     assert split["gateway"]["hits"] == ["/api/v1/agents/support-bot/responses"]

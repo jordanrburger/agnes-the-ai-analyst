@@ -10,6 +10,7 @@ import os
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 
 class Role(StrEnum):
@@ -82,10 +83,18 @@ def is_gateway_path(path: str) -> bool:
 def gateway_origin() -> str | None:
     if role_enabled(Role.GATEWAY):
         return None
-    from app.instance_config import absolute_http_origin, get_public_url, get_value
+    from app.instance_config import get_public_url, get_value
 
-    configured = absolute_http_origin(get_value("server", "gateway_url", default=""))
-    return configured or absolute_http_origin(get_public_url()) or None
+    return _bare_origin(get_value("server", "gateway_url", default="")) or _bare_origin(get_public_url())
+
+
+def _bare_origin(raw: object) -> str | None:
+    parts = urlsplit(str(raw or "").strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
+        return None
+    if parts.path.strip("/") or parts.query or parts.fragment:
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
 
 
 def reset_roles_cache() -> None:

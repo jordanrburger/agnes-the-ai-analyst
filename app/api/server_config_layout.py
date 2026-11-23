@@ -6437,12 +6437,12 @@ FIELDS: dict[str, _Field] = {
         "essential": 45,
     },
     "server.gateway_url": {
-        "label": "Gateway address",
+        "label": "Gateway process address",
         "area": "server",
         "group": "Server",
         "tier": "advanced",
-        "help": "Only for a deployment split into api and gateway processes: the address an api process uses "
-        "to reach the gateway, for example http://gateway:8000. Empty uses the public address.",
+        "help": "Only for an instance split into api and gateway processes: the address an api process uses "
+        "to reach the gateway process, for example http://gateway:8000. Empty uses the public address.",
         "control": "text",
     },
     "server.hostname": {
