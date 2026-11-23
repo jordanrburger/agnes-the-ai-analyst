@@ -1138,36 +1138,19 @@ def test_hard_delete_session_takes_its_children_and_nothing_else(_chat_env):
 
 
 def test_hard_delete_session_removes_participants(_chat_env, state_backend):
+    if state_backend != "duckdb":
+        pytest.skip("Postgres dropped chat_session_participants in 0638")
     repo = _chat_env
     s = repo.create_session(user_email="owner@example.com", surface=Surface.WEB)
-    rows = [("p1", s.id, "owner@example.com", "u1", "owner"), ("p2", s.id, "mate@example.com", "u2", "collaborator")]
-    count_sql = "SELECT COUNT(*) FROM chat_session_participants WHERE session_id = "
-    if state_backend == "duckdb":
-        repo._conn.executemany(
-            "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) VALUES (?, ?, ?, ?, ?)",
-            rows,
-        )
+    repo._conn.executemany(
+        "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) VALUES (?, ?, ?, ?, ?)",
+        [("p1", s.id, "owner@example.com", "u1", "owner"), ("p2", s.id, "mate@example.com", "u2", "collaborator")],
+    )
 
-        def count() -> int:
-            return repo._conn.execute(count_sql + "?", [s.id]).fetchone()[0]
-
-    else:
-        import sqlalchemy as sa
-
-        from src.db_pg import get_engine
-
-        with get_engine().begin() as c:
-            c.execute(
-                sa.text(
-                    "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) "
-                    "VALUES (:id, :sid, :email, :uid, :role)"
-                ),
-                [dict(zip(("id", "sid", "email", "uid", "role"), r, strict=True)) for r in rows],
-            )
-
-        def count() -> int:
-            with get_engine().connect() as c:
-                return c.execute(sa.text(count_sql + ":sid"), {"sid": s.id}).scalar_one()
+    def count() -> int:
+        return repo._conn.execute(
+            "SELECT COUNT(*) FROM chat_session_participants WHERE session_id = ?", [s.id]
+        ).fetchone()[0]
 
     assert count() == 2
     assert repo.hard_delete_session(s.id) is True
