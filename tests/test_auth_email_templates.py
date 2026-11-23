@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 
@@ -89,6 +90,20 @@ class TestTemplateCopy:
         _, _, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
         assert "<img" not in html_body
         assert "http" not in html_body.replace(LINK.replace("&", "&amp;"), "")
+
+    def test_only_image_is_the_mark_from_the_instance_itself(self, named_instance, monkeypatch):
+        monkeypatch.setenv("AGNES_BASE_URL", "https://analyst.example.com")
+        _, _, html_body = invite_email("jan@example.com", LINK, timedelta(days=7))
+        sources = re.findall(r'src="([^"]+)"', html_body)
+        assert sources and all(src.startswith("https://analyst.example.com/") for src in sources)
+
+    def test_agent_avatar_needs_the_instance_address(self, named_instance, monkeypatch):
+        from app.auth.email_templates import agent_avatar_url
+
+        monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+        monkeypatch.delenv("SERVER_URL", raising=False)
+        monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: None)
+        assert agent_avatar_url({"id": "a1", "name": "Digest"}) == ""
 
     def test_doctor_test_email_uses_the_shared_layout(self, named_instance):
         subject, text, html_body = doctor_test_email()
