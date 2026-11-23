@@ -20,6 +20,7 @@ IDENT = "ident"
 PERSON = "person"
 INITIAL_FORM = "person_initial"
 INITIAL_INDEX = "person_initial_full"
+WORDS = "words"
 MERGE = "merge"
 
 RULE_STRICT = "strict_name"
@@ -28,6 +29,7 @@ RULE_IDENTIFIER = "identifier"
 RULE_IDENTIFIER_SUFFIX = "identifier_suffix"
 RULE_ALIAS = "stated_alias"
 RULE_QUALIFIER = "qualifier_order"
+RULE_WORD_ORDER = "word_order"
 RULE_PERSON_ORDER = "person_name_order"
 RULE_PERSON_INITIAL = "person_initial"
 RULE_PERSON_INITIAL_AMBIGUOUS = "person_initial_ambiguous"
@@ -35,6 +37,7 @@ RULE_MERGE = "reviewed_merge"
 
 _TOKEN_SPLIT = re.compile(r"[^0-9a-z]+")
 _MAX_QUALIFIER_TOKENS = 3
+_MIN_ROTATED_WORDS = 3
 _MIN_CORE_CHARS = 3
 _AGNES_VENDOR = "agnes"
 
@@ -84,6 +87,20 @@ def _core_value(words: Sequence[str], type_: str) -> str | None:
 def _name_key(words: Sequence[str], type_: str, rule: str) -> MatchKey | None:
     value = _core_value(words, type_)
     return MatchKey(NAME, value, rule) if value else None
+
+
+def _rotation_key(words: Sequence[str]) -> MatchKey | None:
+    if len(words) < _MIN_ROTATED_WORDS or any(t.isdigit() for t in words):
+        return None
+    turns = (tuple(words[i:]) + tuple(words[:i]) for i in range(len(words)))
+    return MatchKey(WORDS, "-".join(min(turns)), RULE_WORD_ORDER)
+
+
+def _word_order_keys(words: Sequence[str], type_: str) -> list[MatchKey | None]:
+    if _core_value(words, type_) is None:
+        return []
+    plain = tuple(t for t in words if t not in AUTOMATIC_GENERIC_TOKENS) or tuple(words)
+    return [_rotation_key(_core(words, type_)), _rotation_key(plain)]
 
 
 def _names_something(words: Sequence[str], attr: str, type_: str) -> bool:
@@ -146,7 +163,12 @@ def identifiers_clash(left: Mapping[str, frozenset[str]], right: Mapping[str, fr
 
 
 def match_keys(
-    natural_key: str, type_: str, attrs: Mapping[str, Any] | None, identity: TypeIdentity | None
+    natural_key: str,
+    type_: str,
+    attrs: Mapping[str, Any] | None,
+    identity: TypeIdentity | None,
+    *,
+    word_order: bool = False,
 ) -> list[MatchKey]:
     _, sep, raw_slug = str(natural_key or "").partition(":")
     if not sep or not raw_slug:
@@ -191,6 +213,10 @@ def match_keys(
             continue
         if words[: len(value_words)] == value_words:
             add(_name_key(words[len(value_words) :] + value_words, type_, RULE_QUALIFIER))
+
+    if word_order and not identity.person_names:
+        for key in _word_order_keys(words, type_):
+            add(key)
 
     if identity.person_names:
         named = _values(attrs, identity.person_names)
