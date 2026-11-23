@@ -121,14 +121,19 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
     if chat_message_repo().get_message_by_client_msg_id(session_id, f"agent-setup-{agent_id}") is None:
         return ""
     choices = ", ".join(f"{index} `{choice}`" for index, choice in enumerate(CHECK_BEFORE, 1))
+    saved_check = check_before_of(str(agent.get("system_prompt") or ""))
     still_open = []
     if not _job(agent):
         still_open.append("what you should do")
-    if check_before_of(str(agent.get("system_prompt") or "")) is None:
+    if saved_check is None:
         still_open.append(
             f"what to check with them before acting ({choices}; S or a skip means `{DEFAULT_CHECK_BEFORE}`)"
         )
-    default = CHECK_BEFORE[DEFAULT_CHECK_BEFORE]
+    check_until_answered = (
+        f"until they answer, check with them {CHECK_BEFORE[DEFAULT_CHECK_BEFORE]} (`{DEFAULT_CHECK_BEFORE}`)"
+        if saved_check is None
+        else "check with them as your saved check-before rule says"
+    )
     return (
         f"[Your setup is still open. Still unanswered: {' and '.join(still_open)}. Setup never blocks work. "
         "First decide what this message is. "
@@ -136,8 +141,7 @@ def setup_turn_note(agent_id: str, session_id: str) -> str:
         '"weekly report of X") is your job: save it with `agent_settings_update` as `instructions`, and an answer '
         "to what to check before acting as `check_before`, then ask only what is still open. "
         "A request (a question, a task to do now, or creating an agent) is not your job: never save it as "
-        "`instructions`; do it right away, and until they answer, check with them "
-        f"{default} (`{DEFAULT_CHECK_BEFORE}`). "
+        f"`instructions`; do it right away, and {check_until_answered}. "
         '"Create (a new) agent…" or "another agent" always means a separate agent: create it with '
         "`create_agent_from_conversation` at once, without a clarifying question. "
         "A message with both saves the job first, then does the request. "
