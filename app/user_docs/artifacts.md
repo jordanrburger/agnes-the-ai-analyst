@@ -2246,7 +2246,8 @@ carries it as `search_mode`, `reranked` and `partial`.
 
 On the web list, a search ranked this way says so above the results: **Ranked by
 meaning**, with what the search did beside it (how many vectors it compared and how
-fast, how many top results a second AI model re-read) and **How it worked** for the
+fast, left out on an instance with fewer than 100 sections, and how many top results a
+second AI model re-read) and **How it worked** for the
 steps, or, when the search fell back to matching words, **Ranked by words
 only** with a note that this search did not use meaning ranking. A result whose
 best match is inside the document names the section under the title (with the

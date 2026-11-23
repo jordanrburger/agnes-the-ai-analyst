@@ -722,7 +722,7 @@ def list_artifacts(
     re-ranking model reordered them and ``search_stats`` what the search did:
     ``dimensions``, ``candidates`` and, for a stage that ran, ``reread``,
     ``vectors_compared`` rounded down to two significant digits and
-    ``compare_ms``), ``degraded`` when it fell back to
+    ``compare_ms``, both left out below 100 vectors), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or
     skipped a stage (re-ranking, snippets, or the meaning ranking itself),
     and an admin's response carries a ``Server-Timing`` header with the time
