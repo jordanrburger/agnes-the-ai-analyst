@@ -2075,6 +2075,8 @@ def _working_copy_restore(ctx: _Ctx) -> None:
     ctx.fact("Back to revision", str(revision) if revision is not None else None)
     expected = _int(ctx.get("expected_revision"))
     ctx.fact("Current revision", str(expected) if expected is not None else None)
+    only = _int(ctx.get("only"))
+    ctx.fact("Undo only the change that made revision", str(only) if only is not None else None)
     ctx.note("Nothing is published. Readers keep seeing the published version.")
 
 

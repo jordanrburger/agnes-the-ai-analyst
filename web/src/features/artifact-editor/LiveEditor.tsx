@@ -2262,7 +2262,7 @@ export function LiveEditor({
                 : undefined
             }
           >
-            <div className="tw:flow-root tw:min-h-full">
+            <div className="tw:flex tw:min-h-full tw:flex-col">
               <div style={surfaceStyle(frontMatter, embedded)}>
                 {embedded && renaming && (
                   <div className="tw:mb-4">
