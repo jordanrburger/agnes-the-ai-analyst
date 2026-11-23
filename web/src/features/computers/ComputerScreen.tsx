@@ -128,16 +128,7 @@ export function ComputerScreen({
         }
       />
     )
-  if (status.label === COMPUTER_WORDS.starting || serving.isPending)
-    return <StateView state="loading" message="Starting the computer" />
-  if (serving.isError)
-    return (
-      <StateView
-        state="failed"
-        message="The screen did not come up. The computer is running, but its desktop is not answering yet."
-        action={<Button onClick={() => void serving.refetch()}>Try again</Button>}
-      />
-    )
+  const waiting = status.label === COMPUTER_WORDS.starting || serving.isPending
   return (
     <div
       ref={frame}
@@ -173,7 +164,7 @@ export function ComputerScreen({
             ))}
           </Segmented>
         ) : null}
-        {canFill ? (
+        {canFill && (full || (!waiting && !serving.isError)) ? (
           <span style={{ marginLeft: 'auto' }}>
             <Button size="small" onClick={toggleFull}>
               {full ? 'Exit full screen' : 'Full screen'}
@@ -181,17 +172,27 @@ export function ComputerScreen({
           </span>
         ) : null}
       </div>
-      <iframe
-        key={src}
-        src={src}
-        title={shown ? `Screen of ${screenName(shown.display)}` : `Screen of ${computer.name}`}
-        sandbox="allow-scripts allow-same-origin"
-        style={
-          full
-            ? { flex: '1 1 auto', minHeight: 0, width: '100%', border: 0 }
-            : { aspectRatio: '16 / 9', width: '100%', border: 0 }
-        }
-      />
+      {waiting ? (
+        <StateView state="loading" message="Starting the computer" />
+      ) : serving.isError ? (
+        <StateView
+          state="failed"
+          message="The screen did not come up. The computer is running, but its desktop is not answering yet."
+          action={<Button onClick={() => void serving.refetch()}>Try again</Button>}
+        />
+      ) : (
+        <iframe
+          key={src}
+          src={src}
+          title={shown ? `Screen of ${screenName(shown.display)}` : `Screen of ${computer.name}`}
+          sandbox="allow-scripts allow-same-origin"
+          style={
+            full
+              ? { flex: '1 1 auto', minHeight: 0, width: '100%', border: 0 }
+              : { aspectRatio: '16 / 9', width: '100%', border: 0 }
+          }
+        />
+      )}
     </div>
   )
 }
