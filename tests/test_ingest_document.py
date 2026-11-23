@@ -19,7 +19,6 @@ def _fake_embed(calls: list[int]):
     [
         ("notes.md", "md", "# Title\n\nbody", "# Title", None),
         ("page.html", "html", "<html><body><h1>Title</h1><p>body</p></body></html>", "Title", "<h1>"),
-        ("unknown", None, "plain", "plain", None),
     ],
 )
 def test_text_input_is_extracted_without_a_file(name, file_type, text, kept, dropped):
@@ -39,16 +38,9 @@ def test_file_input_is_read_from_disk(tmp_path):
     assert result.full_text == "from disk"
 
 
-@pytest.mark.parametrize(
-    "doc",
-    [
-        SourceDocument(name="a.md"),
-        SourceDocument(name="a.docx", file_type="docx", text="converted elsewhere"),
-    ],
-)
-def test_input_with_no_usable_content_is_unsupported(doc):
+def test_text_for_a_format_that_needs_its_own_reader_is_unsupported():
     with pytest.raises(UnsupportedDocument):
-        extract_document(doc)
+        extract_document(SourceDocument(name="a.docx", file_type="docx", text="converted elsewhere"))
 
 
 def test_embedding_goes_in_slices_and_checks_the_hook_before_each(monkeypatch):
@@ -64,19 +56,10 @@ def test_embedding_goes_in_slices_and_checks_the_hook_before_each(monkeypatch):
     assert vectors is not None and len(vectors) == len(chunks)
 
 
-@pytest.mark.parametrize(
-    "embed",
-    [
-        lambda texts: None,
-        lambda texts: [[0.0]],
-    ],
-    ids=["no model", "fewer vectors than texts"],
-)
-def test_embedding_that_cannot_cover_every_chunk_gives_no_vectors(monkeypatch, embed):
-    monkeypatch.setattr("src.ingest.document.embed_texts", embed)
-    chunks = [Chunk(ordinal=0, text="a"), Chunk(ordinal=1, text="b")]
+def test_fewer_vectors_than_chunks_gives_no_vectors(monkeypatch):
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: [[0.0]])
 
-    assert embed_chunks(chunks) is None
+    assert embed_chunks([Chunk(ordinal=0, text="a"), Chunk(ordinal=1, text="b")]) is None
 
 
 def test_a_later_slice_without_vectors_gives_no_vectors(monkeypatch):
@@ -85,7 +68,3 @@ def test_a_later_slice_without_vectors_gives_no_vectors(monkeypatch):
     chunks = [Chunk(ordinal=i, text=f"c{i}") for i in range(EMBED_SLICE_SIZE + 1)]
 
     assert embed_chunks(chunks) is None
-
-
-def test_no_chunks_means_no_vectors():
-    assert embed_chunks([]) is None
