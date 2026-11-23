@@ -47,8 +47,10 @@ instance, in two sections under one search and Filter:
   **New service workflow** creates one.
 - **Built-in jobs**: the jobs {{ brand }} runs on its own schedule, such as
   data refresh, knowledge packaging, the memory loop and the nightly prunes.
-  They are grouped by area; the Maintenance group (prunes, the health check,
-  cleanups) comes last and starts collapsed. A person who is not an
+  The section starts collapsed; its header says how many jobs there are and,
+  when any last run failed, how many failed. Inside, the jobs are grouped by
+  area; the Maintenance group (prunes, the health check, cleanups) comes last
+  and starts collapsed. A person who is not an
   admin does not see the tab. While only `agent_workflows_engine` is on,
   people's workflows do not exist, so admins see these two sections without
   tabs.

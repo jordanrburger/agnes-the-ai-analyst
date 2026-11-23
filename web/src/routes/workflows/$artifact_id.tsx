@@ -216,7 +216,7 @@ function WorkflowRoute() {
       query={query}
       header={(workflow) => ({
         eyebrow: workflow.instance ? SERVICE_WORKFLOW : 'Workflow',
-        ...(workflow.instance ? { mark: <ServiceIcon size={24} /> } : {}),
+        mark: workflow.instance ? <ServiceIcon size={24} /> : undefined,
         title: workflow.title?.trim() || 'Untitled workflow',
         back: { href: '/workflows', label: 'All workflows' },
         status: { label: state.label, tone: state.tone },

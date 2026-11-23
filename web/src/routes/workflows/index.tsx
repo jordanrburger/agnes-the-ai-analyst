@@ -28,6 +28,7 @@ import {
   IndexSection,
   Note,
   StateView,
+  StatusMark,
   ViewTabs,
   relativeAgo,
   sharedSection,
@@ -129,6 +130,8 @@ function WorkflowsRoute() {
   )
   const jobRows = jobs.data?.rows
   const [collapsed, setCollapsed] = useState<ReadonlySet<string> | null>(null)
+  const [jobsFolded, setJobsFolded] = useState(true)
+  const failedJobs = jobRows?.filter(jobFailed).length ?? 0
   const narrowed = Boolean(search.q || search.area || search.result || search.state)
   const maintenanceFailed = jobRows?.some((row) => row.area === MAINTENANCE && jobFailed(row))
   const shownCollapsed: ReadonlySet<string> = narrowed
@@ -306,6 +309,13 @@ function WorkflowsRoute() {
             <IndexSection
               title="Built-in jobs"
               sectionId="built-in-jobs"
+              folded={narrowed ? false : jobsFolded}
+              onFoldedChange={setJobsFolded}
+              actions={
+                failedJobs > 0 ? (
+                  <StatusMark tone="failed" label={`${failedJobs} failed`} />
+                ) : undefined
+              }
               query={{
                 data: jobRows,
                 isPending: jobs.isPending,
