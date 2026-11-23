@@ -5704,7 +5704,7 @@ CATALOG: dict[str, AuditEvent] = {
     "directory.absences_import": AuditEvent(
         "directory.absences_import",
         "mutation",
-        "An admin replaced the absences one source holds for the window around today, or counted what that would change.",
+        "An admin or a scheduled job replaced the absences one source holds, in a range or for the whole source, or counted what that would change.",
     ),
     "directory.sync_status_read": AuditEvent(
         "directory.sync_status_read", "read", "An admin read the state of directory sync per identity provider."

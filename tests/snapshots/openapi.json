@@ -94,14 +94,40 @@
             "title": "Dry Run",
             "type": "boolean"
           },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `to_date`, the range this import covers: only the source's absences that overlap it are replaced, and rows wholly outside it are skipped. Without a range the rows replace every absence the source holds.",
+            "title": "From Date"
+          },
           "rows": {
-            "description": "The source's approved absences. They replace what the source held inside the window; an empty list clears it.",
+            "description": "The source's approved absences, at most 20,000; import a longer history one range at a time.",
             "items": {
               "$ref": "#/components/schemas/AbsenceRow"
             },
             "maxItems": 20000,
             "title": "Rows",
             "type": "array"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of the range this import covers.",
+            "title": "To Date"
           }
         },
         "required": [
@@ -117,17 +143,37 @@
             "type": "boolean"
           },
           "expired": {
-            "description": "Absences of any source that ended before the window, deleted on every import.",
+            "default": 0,
+            "description": "Kept for CLIs from before ranges: always 0, nothing expires.",
             "title": "Expired",
             "type": "integer"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first day of the range the import covered; null for the whole source.",
+            "title": "From Date"
           },
           "not_approved": {
             "description": "Rows with a status other than `approved`, skipped.",
             "title": "Not Approved",
             "type": "integer"
           },
+          "outside_range": {
+            "description": "Rows wholly outside `from_date`\u2013`to_date`, skipped.",
+            "title": "Outside Range",
+            "type": "integer"
+          },
           "outside_window": {
-            "description": "Rows wholly outside the window, dropped.",
+            "default": 0,
+            "description": "Kept for CLIs from before ranges: `outside_range`.",
             "title": "Outside Window",
             "type": "integer"
           },
@@ -137,7 +183,7 @@
             "type": "integer"
           },
           "removed": {
-            "description": "Absences of this source in the window that the import no longer lists, deleted.",
+            "description": "Absences of this source (in the range, if one was given) that the import no longer lists, deleted.",
             "title": "Removed",
             "type": "integer"
           },
@@ -146,9 +192,22 @@
             "type": "string"
           },
           "stored": {
-            "description": "Absences the source holds in the window after the import.",
+            "description": "Absences this import stored for the source.",
             "title": "Stored",
             "type": "integer"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last day of the range the import covered; null for the whole source.",
+            "title": "To Date"
           },
           "unmatched": {
             "description": "Emails the directory does not know, skipped.",
@@ -164,33 +223,121 @@
             "type": "array"
           },
           "window_end": {
-            "description": "Today plus 30 days: the last day Agnes keeps.",
-            "format": "date",
-            "title": "Window End",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept for CLIs from before ranges: `to_date`.",
+            "title": "Window End"
           },
           "window_start": {
-            "description": "Today minus 30 days: the first day Agnes keeps.",
-            "format": "date",
-            "title": "Window Start",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kept for CLIs from before ranges: `from_date`.",
+            "title": "Window Start"
           }
         },
         "required": [
           "source",
           "dry_run",
-          "window_start",
-          "window_end",
+          "from_date",
+          "to_date",
           "received",
           "stored",
-          "outside_window",
+          "outside_range",
           "not_approved",
           "unmatched",
           "unmatched_emails",
-          "removed",
-          "expired"
+          "removed"
         ],
         "title": "AbsencesImportResult",
+        "type": "object"
+      },
+      "AbsencesJobImportResult": {
+        "properties": {
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Date"
+          },
+          "not_approved": {
+            "title": "Not Approved",
+            "type": "integer"
+          },
+          "outside_range": {
+            "title": "Outside Range",
+            "type": "integer"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "integer"
+          },
+          "to_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Date"
+          },
+          "unmatched": {
+            "description": "Emails the directory does not know, skipped; a job's answer never names them.",
+            "title": "Unmatched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "dry_run",
+          "from_date",
+          "to_date",
+          "received",
+          "stored",
+          "outside_range",
+          "not_approved",
+          "unmatched",
+          "removed"
+        ],
+        "title": "AbsencesJobImportResult",
         "type": "object"
       },
       "AcceptBody": {
@@ -190158,7 +190305,7 @@
     },
     "/api/admin/directory/sources/{source}/absences": {
       "put": {
-        "description": "Replace the approved absences of `source` inside the window from today minus 30 days to today plus 30 days, so People can show who is away. Each row names a person by `email` (matched case-insensitively against the emails and aliases of the directory, the way an import pairs people), `start_date` and `end_date` (the first and last day), and optionally `start_half_day` (the absence starts at midday) and `end_half_day` (it ends at midday). Agnes stores only the person, the source, the days and the half-day marks: never a reason, a type of leave, a comment or an approval status. Export approved absences only; a row with a `status` other than `approved` is skipped (`not_approved`), and any other field is ignored. Rows wholly outside the window are dropped (`outside_window`), emails the directory does not know are skipped (`unmatched`, listed in `unmatched_emails`), and the source's absences in the window that the rows no longer list are deleted (`removed`); an empty `rows` clears the source. Every import also deletes the absences of every source that ended before the window (`expired`). With `dry_run` it answers the same counts and writes nothing. The names `admin` and `sync:\u2026` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "description": "Store the approved absences of `source`, so People can show who is away. Agnes is the store and the source decides how much it sends and how often: a whole history, a plan for the year ahead or a few weeks around today. Without `from_date` and `to_date` the rows replace every absence the source holds; with them only the source's absences that overlap that range are replaced, rows wholly outside it are skipped (`outside_range`), and the rest of the source is left alone, so a nightly job can refresh the weeks around today while an older history stays. Nothing is deleted on its own. Each row names a person by `email` (matched case-insensitively against the emails and aliases of the directory, the way an import pairs people), `start_date` and `end_date` (the first and last day), and optionally `start_half_day` (the absence starts at midday) and `end_half_day` (it ends at midday). Agnes stores only the person, the source, the days and the half-day marks: never a reason, a type of leave, a comment or an approval status. A row with a `status` other than `approved` is skipped (`not_approved`) and any other field is ignored. Emails the directory does not know are skipped (`unmatched`, listed in `unmatched_emails`), and the absences the import replaces but the rows no longer list are deleted (`removed`); an empty `rows` clears the source, or the range. At most 20,000 rows a call; import a longer history one range at a time. With `dry_run` it answers the same counts and writes nothing. The names `admin` and `sync:\u2026` are reserved (`422 directory_source_reserved`). While the directory is switched off on the instance it answers `409 directory_disabled`.",
         "operationId": "import_directory_absences_api_admin_directory_sources__source__absences_put",
         "parameters": [
           {
@@ -259227,6 +259374,83 @@
           }
         },
         "summary": "Replace Directory Source From Job",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/sources/{source}/absences": {
+      "put": {
+        "description": "Replace the approved absences of `source` from a scheduled job, such as a workflow that copies them from an HR system every night. Only a service account token carrying the token scope `directory-import:<source>` for exactly this source may call it, the same token that refreshes the source's people on `PUT /api/directory/sources/{source}`; a person, an admin included, is `403 token_scope_required` and uses `PUT /api/admin/directory/sources/{source}/absences`, and a token limited to another source or route is `401`. The body is the admin route's: `rows` of approved absences (`email`, `start_date`, `end_date`, optional `start_half_day` and `end_half_day`; a `status` other than `approved` is skipped and any other field is ignored, so a reason or a type of leave is never stored), an optional range `from_date`\u2013`to_date` that limits what the import replaces, and an optional `dry_run`. The body must be `application/json` (`415 unsupported_media_type` otherwise), is read and validated off the event loop and may be at most 8 MiB (`413 payload_too_large`); a malformed body answers `422` with its first 50 errors. The answer carries counts only, never emails. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "import_directory_absences_from_job_api_directory_sources__source__absences_put",
+        "parameters": [
+          {
+            "description": "Name of the directory source the token may refresh.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the directory source the token may refresh.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbsencesImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbsencesJobImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Directory Absences From Job",
         "tags": [
           "directory"
         ]
