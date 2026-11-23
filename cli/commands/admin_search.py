@@ -68,3 +68,38 @@ def clear_key(yes: bool = typer.Option(False, "--yes", help="Skip the confirmati
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo("Search API key cleared from the vault.")
+
+
+admin_search_models_app = typer.Typer(
+    help="Check the artifact search models.",
+    no_args_is_help=True,
+)
+
+_MARK = {"ok": "ok", "slow": "slow", "off": "not set", "failed": "FAILED"}
+
+
+@admin_search_models_app.command("check")
+def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Call the saved embedding and re-ranking models once and say what answered.
+
+    Runs on the server with the saved settings and the stored key, so it
+    tests what a search will use. Works before the better_search switch is
+    on, which is the point: check, then switch on.
+    """
+    resp = api_get("/api/admin/search/check")
+    if resp.status_code != 200:
+        typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+    else:
+        for part in ("embeddings", "reranker"):
+            row = body[part]
+            took = f" ({row['ms']} ms)" if "ms" in row else ""
+            model = f" {row['model']}" if row.get("model") else ""
+            typer.echo(f"{part}: {_MARK.get(row['state'], row['state'])}{model}{took}")
+            typer.echo(f"  {row['detail']}")
+        typer.echo("ready: yes" if body["ready"] else "ready: no")
+    if not body["ready"]:
+        raise typer.Exit(1)

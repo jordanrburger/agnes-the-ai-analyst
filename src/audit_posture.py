@@ -2028,6 +2028,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/teams-secrets": "teams.secret.read",
     "GET /api/admin/google-chat": "google_chat.secret.read",
     "GET /api/admin/search/api-key": "search.api_key.read",
+    "GET /api/admin/search/check": "exempt:health",
     "GET /api/admin/push-secrets": "push.secret.read",
     "GET /api/v1/me/push-devices": "exempt:self",
     "GET /api/me/phone-numbers": "phone.number.read",

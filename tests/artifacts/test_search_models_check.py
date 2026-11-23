@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import pytest
+
+from src.artifacts import search_models, search_models_check
+
+
+def _embeddings(dimensions: int = 4, timeout_ms: int = 300, url: str = "http://models.internal/v1/embeddings"):
+    return search_models.EmbeddingsConfig(url=url, model="m", dimensions=dimensions, timeout_ms=timeout_ms, batch=8)
+
+
+def _reranker():
+    return search_models.RerankerConfig(
+        url="http://models.internal/v1/rerank", model="r", prompt_template="none", timeout_ms=800, top_n=20
+    )
+
+
+@pytest.mark.parametrize(
+    ("returned", "configured", "state"),
+    [(4, 4, "ok"), (1024, 4, "failed")],
+)
+def test_the_embeddings_check_compares_the_returned_size_with_the_setting(monkeypatch, returned, configured, state):
+    monkeypatch.setattr(search_models, "embeddings_config", lambda: _embeddings(configured))
+    monkeypatch.setattr(search_models, "probe_embedding", lambda config, text, timeout_s: [0.1] * returned)
+
+    row = search_models_check.check_embeddings()
+
+    assert (row["state"], row["returned_dimensions"]) == (state, returned)
+    assert ("search.embeddings.dimensions to 1024" in row["detail"]) is (state == "failed")
+
+
+def test_a_model_that_cannot_be_called_is_reported_with_the_reason_and_blocks_ready(monkeypatch):
+    def refuse(config, text, timeout_s):
+        raise search_models.SearchModelError("search model host is not allowlisted")
+
+    monkeypatch.setattr(search_models, "embeddings_config", lambda: _embeddings())
+    monkeypatch.setattr(search_models, "probe_embedding", refuse)
+    monkeypatch.setattr(search_models, "reranker_config", lambda: None)
+
+    result = search_models_check.check()
+
+    assert result["embeddings"]["detail"] == "search model host is not allowlisted"
+    assert (result["ready"], result["reranker"]["state"]) == (False, "off")
+
+
+@pytest.mark.parametrize(("scores", "state"), [([0.9, 0.1], "ok"), ([0.1, 0.9], "failed")])
+def test_the_reranker_must_put_the_matching_text_first(monkeypatch, scores, state):
+    monkeypatch.setattr(search_models, "reranker_config", lambda: _reranker())
+    monkeypatch.setattr(search_models, "rerank", lambda config, query, documents, deadline: scores)
+
+    assert search_models_check.check_reranker()["state"] == state

@@ -29,6 +29,14 @@ class SearchKeyStatus(BaseModel):
     has_value: bool
 
 
+@router.get("/check")
+def check_search_models(_admin: dict = Depends(require_admin)) -> dict:
+    """Call the saved embedding and re-ranking models once with a fixed sample text and report what answered."""
+    from src.artifacts.search_models_check import check
+
+    return check()
+
+
 @router.get("/api-key", response_model=SearchKeyStatus)
 def get_search_key_status(_admin: dict = Depends(require_admin)) -> SearchKeyStatus:
     """Whether the API key sent to the search embedding and re-ranking models is stored. Never the value."""

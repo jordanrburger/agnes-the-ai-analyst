@@ -545,6 +545,19 @@ def embed(
     return out
 
 
+def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) -> list[float]:
+    payload = (
+        _builtin_payload([text])
+        if config.builtin
+        else _post(config.url, {"model": config.model, "input": [text]}, time.monotonic() + timeout_s)
+    )
+    data = payload.get("data") if isinstance(payload, dict) else None
+    try:
+        return [float(x) for x in data[0]["embedding"]]
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise SearchModelError("embeddings answer is malformed") from None
+
+
 class PendingEmbedding:
     def __init__(self, config: EmbeddingsConfig, call: PendingCall, deadline: float) -> None:
         self._config = config
