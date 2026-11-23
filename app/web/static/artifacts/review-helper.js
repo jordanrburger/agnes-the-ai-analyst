@@ -1365,6 +1365,47 @@
     return el && el.closest ? el.closest(selector) : null;
   }
 
+  var QUEUE_BLOCK = "p,li,td,th,h1,h2,h3,h4,h5,h6,dt,dd,blockquote,figcaption,caption,summary,label,div";
+
+  function blockTexts(block) {
+    var out = [];
+    var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null);
+    var text;
+    while ((text = walker.nextNode())) { out.push(text); }
+    return out;
+  }
+
+  function queuedAt(node, offset) {
+    var block = closestEl(node, QUEUE_BLOCK);
+    var at = offset;
+    if (block) {
+      var texts = blockTexts(block);
+      at = 0;
+      for (var i = 0; i < texts.length && texts[i] !== node; i++) { at += (texts[i].nodeValue || "").length; }
+      at += offset;
+    }
+    return { node: node, offset: offset, block: block, at: at, keys: "", commit: false };
+  }
+
+  function queuedSpot(queued) {
+    if (queued.node && within(queued.node) && eligible(queued.node)) { return { node: queued.node, offset: queued.offset }; }
+    if (!queued.block || !within(queued.block)) { return null; }
+    var texts = blockTexts(queued.block).filter(function (text) { return !!eligible(text); });
+    if (!texts.length) { return null; }
+    if (queued.at < 0) {
+      var last = texts[texts.length - 1];
+      return { node: last, offset: (last.nodeValue || "").length };
+    }
+    var left = queued.at;
+    var all = blockTexts(queued.block);
+    for (var i = 0; i < all.length; i++) {
+      var size = (all[i].nodeValue || "").length;
+      if (left <= size && eligible(all[i])) { return { node: all[i], offset: left }; }
+      left -= size;
+    }
+    return { node: texts[texts.length - 1], offset: (texts[texts.length - 1].nodeValue || "").length };
+  }
+
   function within(node) {
     return !!document.body && document.body.contains(node);
   }
@@ -1481,7 +1522,7 @@
     editNote = null;
   }
 
-  function showNote(rect, text, warn) {
+  function showNote(rect, text, warn, sticky) {
     hideNote();
     if (!rect) { return; }
     var note = document.createElement("span");
@@ -1493,9 +1534,20 @@
     var width = document.documentElement.clientWidth;
     note.style.top = (rect.bottom + 6 + window.scrollY) + "px";
     note.style.left = Math.max(8, Math.min(rect.left + window.scrollX, window.scrollX + width - 328)) + "px";
+    if (sticky) {
+      note.textContent = text + " ×";
+      note.style.pointerEvents = "auto";
+      note.style.cursor = "pointer";
+      note.title = "Dismiss";
+      note.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        hideNote();
+      });
+    }
     document.documentElement.appendChild(note);
     editNote = note;
-    if (warn) {
+    if (warn && !sticky) {
       editNoteTimer = window.setTimeout(hideNote, NOTE_MS);
     }
   }
@@ -1530,12 +1582,20 @@
   }
 
   function showHover(found) {
-    if (hover && hover.first === found.run.first) { return; }
+    var block = mayBegin && !mayEdit && found.run.parent.closest
+      ? found.run.parent.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,td,th,dd,dt,figcaption")
+      : null;
+    if (hover && (block ? hover.block === block : hover.first === found.run.first)) { return; }
     clearHover();
-    var range = document.createRange();
-    range.setStartBefore(found.run.first);
-    range.setEndAfter(found.run.last);
-    var rect = range.getBoundingClientRect();
+    var rect;
+    if (block) {
+      rect = block.getBoundingClientRect();
+    } else {
+      var range = document.createRange();
+      range.setStartBefore(found.run.first);
+      range.setEndAfter(found.run.last);
+      rect = range.getBoundingClientRect();
+    }
     if (!rect || (!rect.width && !rect.height)) { return; }
     var box = document.createElement("span");
     box.setAttribute("data-pub-hover", "");
@@ -1547,7 +1607,7 @@
     box.style.height = (rect.height + 4) + "px";
     document.documentElement.appendChild(box);
     found.run.parent.classList.add("pub-edit-hover");
-    hover = { first: found.run.first, parent: found.run.parent, box: box };
+    hover = { first: found.run.first, parent: found.run.parent, box: box, block: block };
     if (editHint && !hintShown) {
       hintShown = true;
       showNote(rect, lastPointer === "touch" ? "Tap to edit" : "Click to edit", false);
@@ -1600,13 +1660,25 @@
     editing = null;
     if (state.timer !== null) { window.clearTimeout(state.timer); }
     hideNote();
+    var rect = state.host.getBoundingClientRect();
     endEdit(state, document.createTextNode(state.lead.nodeValue + state.typed + state.trail.nodeValue));
     announce("Saved to unpublished changes.");
     var next = state.next;
     var queued = state.queued;
     if (next && editable() && mayEdit && within(next)) { startEdit(next, 0); }
-    else if (queued && editable() && mayEdit && within(queued.node) && startEdit(queued.node, queued.offset) && queued.keys) {
-      document.execCommand("insertText", false, queued.keys);
+    else if (queued && queued.keys) {
+      var spot = queuedSpot(queued);
+      if (spot && editable() && mayEdit && startEdit(spot.node, spot.offset)) {
+        document.execCommand("insertText", false, queued.keys);
+        if (queued.commit) { commitEdit(); }
+      } else {
+        var lost = queued.block && within(queued.block) ? queued.block.getBoundingClientRect() : rect;
+        showNote(lost, "Your next change wasn’t saved. Click the text and type it again.", true, true);
+        announce("Your next change wasn’t saved.");
+      }
+    } else if (queued && editable() && mayEdit) {
+      var place = queuedSpot(queued);
+      if (place) { startEdit(place.node, place.offset); }
     }
   }
 
@@ -1845,6 +1917,16 @@
     if (gone.el.parentNode) { gone.el.parentNode.removeChild(gone.el); }
   }
 
+  function placePop(el, rect) {
+    el.style.left = "0px";
+    var width = el.offsetWidth || 260;
+    var height = el.offsetHeight || 36;
+    var vw = document.documentElement.clientWidth;
+    var below = rect.bottom + 8 + height <= window.innerHeight || rect.top - height - 8 < 0;
+    el.style.top = ((below ? rect.bottom + 8 : rect.top - height - 8) + window.scrollY) + "px";
+    el.style.left = (Math.max(12, Math.min(rect.left, vw - width - 12)) + window.scrollX) + "px";
+  }
+
   function showPop(kind, rect, text, actions, label, ms, focus) {
     hidePop();
     hideNote();
@@ -1874,15 +1956,11 @@
       hint.textContent = "Esc";
       el.appendChild(hint);
     }
+    el.style.maxWidth = "min(320px, calc(100vw - 24px))";
     document.documentElement.appendChild(el);
-    var width = el.offsetWidth || 260;
-    var height = el.offsetHeight || 36;
-    var vw = document.documentElement.clientWidth;
-    var below = rect.bottom + 8 + height <= window.innerHeight || rect.top - height - 8 < 0;
-    el.style.top = ((below ? rect.bottom + 8 : rect.top - height - 8) + window.scrollY) + "px";
-    el.style.left = (Math.max(8, Math.min(rect.left, vw - width - 8)) + window.scrollX) + "px";
+    placePop(el, rect);
     el.style.visibility = "visible";
-    pop = { kind: kind, el: el, timer: ms ? window.setTimeout(hidePop, ms) : null };
+    pop = { kind: kind, el: el, rect: rect, timer: ms ? window.setTimeout(hidePop, ms) : null };
     if (focus && buttons[0]) {
       try { buttons[0].focus({ preventScroll: true }); } catch (err) { buttons[0].focus(); }
     }
@@ -2046,6 +2124,7 @@
     who.style.cssText = "all:initial;font:inherit;color:inherit;opacity:.75;";
     who.textContent = data.by === "agnes" ? "Changed by Agnes" : "Changed by you";
     pop.el.insertBefore(who, pop.el.firstChild);
+    if (pop.rect) { placePop(pop.el, pop.rect); }
   }
 
   function sendUndo(id, change, rect) {
@@ -2136,7 +2215,7 @@
       if (editing && editing.pending && !presenting() && mayEdit && lastPointer !== "touch") {
         var queued = caretFor(event, event.clientX, event.clientY);
         if (queued && eligible(queued.node) && !editing.host.contains(queued.node)) {
-          editing.queued = { node: queued.node, offset: queued.offset, keys: "" };
+          editing.queued = queuedAt(queued.node, queued.offset);
         }
         return;
       }
@@ -2170,6 +2249,13 @@
         } else if (event.key === "Backspace" && editing.queued.keys) {
           event.preventDefault();
           editing.queued.keys = editing.queued.keys.slice(0, -1);
+        } else if (event.key === "Enter" && editing.queued.keys) {
+          event.preventDefault();
+          editing.queued.commit = true;
+        } else if ((event.key === "End" || event.key === "Home") && !event.shiftKey && !editing.queued.keys) {
+          event.preventDefault();
+          editing.queued.at = event.key === "End" ? -1 : 0;
+          editing.queued.node = null;
         }
         return;
       }

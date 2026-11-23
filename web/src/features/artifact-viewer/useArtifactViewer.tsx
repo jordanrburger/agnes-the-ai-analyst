@@ -743,11 +743,16 @@ export function useArtifactViewer(
   const [classicOpen, setClassicOpen] = useState(false)
   const [frameHeld, setFrameHeld] = useState(false)
   const [typedBusy, setTypedBusy] = useState(false)
-  const [hintSeen, setHintSeen] = useState(editHintSeen)
+  const [hintSeen, setHintSeen] = useState(() => ({
+    html: editHintSeen('html'),
+    markdown: editHintSeen('markdown'),
+  }))
+  const hintKind = useRef<EditHintKind>('html')
   const markHintSeen = () => {
-    setHintSeen(true)
+    const kind = hintKind.current
+    setHintSeen((seen) => ({ ...seen, [kind]: true }))
     try {
-      window.localStorage.setItem(EDIT_HINT_KEY, '1')
+      window.localStorage.setItem(`${EDIT_HINT_KEY}:${kind}`, '1')
     } catch {
       return
     }
@@ -847,7 +852,7 @@ export function useArtifactViewer(
     outcomes: agnesOutcomes.outcomes,
     passage: agnesPassage,
     onClearPassage: clearAgnesPassage,
-    answerExtra: (answer) =>
+    answerExtra: (answer, thread) =>
       manage ? (
         <AnswerEdits
           answer={answer}
@@ -856,6 +861,11 @@ export function useArtifactViewer(
           brand={brand}
           onRestored={() => void wc.query.refetch()}
           hold={embedTarget ? hold.around : undefined}
+          past={
+            answer !== thread.answer &&
+            wc.query.isFetched &&
+            !(answer.turnId && agnesOutcomes.outcomes[answer.turnId])
+          }
         />
       ) : mayComment.current === true && cantChange(answer) ? (
         <LeaveComment onClick={() => leaveCommentRef.current(answer)} />
@@ -943,6 +953,7 @@ export function useArtifactViewer(
   const headRow = versionRows?.find((v) => v.number === head)
   const headKind = wc.kept?.kind ?? (headRow?.source_type === 'html' ? 'html' : null)
   const htmlKind = headKind === 'html' || headKind === 'composed'
+  hintKind.current = htmlKind ? 'html' : 'markdown'
   const quickOn = agnes.on && agnesEdits && htmlKind && !onPage
   const quickOnRef = useRef(quickOn)
   quickOnRef.current = quickOn
@@ -967,7 +978,8 @@ export function useArtifactViewer(
     undo: undoOn,
     readonly: bootstrap.switches?.artifact_agnes_panel === true && !manage && !trashed,
     held: frameHeld && htmlKind && !embedTarget,
-    editHint: !hintSeen && (beginOn || (agnesEdits && htmlKind && !onPage)),
+    editHint:
+      !hintSeen[htmlKind ? 'html' : 'markdown'] && (beginOn || (agnesEdits && htmlKind && !onPage)),
     edit:
       agnesEdits &&
       htmlKind &&
@@ -2357,7 +2369,7 @@ export function useArtifactViewer(
             note={
               <ChangePill
                 shown={diffShown}
-                count={changeCount}
+                count={changeCount ?? changesOf(wc.copy).text}
                 formatting={changesOf(wc.copy).formatting}
                 readers={readersSee(wc.copy)}
                 liveData={(a.data_mode ?? 'none') !== 'none'}
@@ -2753,9 +2765,12 @@ function savedWord(status: SaveStatus): string {
 
 const EDIT_HINT_KEY = 'artifact-viewer:edit-hint-seen'
 
-function editHintSeen(): boolean {
+type EditHintKind = 'html' | 'markdown'
+
+function editHintSeen(kind: EditHintKind): boolean {
   try {
-    return window.localStorage.getItem(EDIT_HINT_KEY) === '1'
+    if (window.localStorage.getItem(`${EDIT_HINT_KEY}:${kind}`) === '1') return true
+    return kind === 'html' && window.localStorage.getItem(EDIT_HINT_KEY) === '1'
   } catch {
     return false
   }

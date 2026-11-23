@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
+import re
 from typing import Any
 
 from src.artifacts import artifact_edit as editing
@@ -47,6 +49,47 @@ class RevisionMismatch(ArtifactError):
             hint="read the working copy again and retry against its current revision",
             extra={"expected_revision": expected, "revision": current},
         )
+
+
+class UndoOverlaps(ArtifactError):
+    def __init__(self) -> None:
+        super().__init__(
+            "working_copy_undo_overlaps",
+            409,
+            "a newer change edits the same text, so this change can't be undone on its own",
+            hint="undo the newer change first",
+        )
+
+
+_TOKENS = re.compile(r"\w+|\s+|[^\w\s]", re.UNICODE)
+UNDO_MAX_CHARS = 400_000
+
+
+def _covering(blocks: list[Any], start: int, end: int) -> int | None:
+    for block in blocks:
+        if block.size and block.a <= start and end <= block.a + block.size:
+            return block.b + (start - block.a)
+    return None
+
+
+def revert_step(before: str, after: str, current: str) -> str | None:
+    if current == after:
+        return before
+    if max(len(before), len(after), len(current)) > UNDO_MAX_CHARS:
+        return None
+    old = _TOKENS.findall(before)
+    new = _TOKENS.findall(after)
+    now = _TOKENS.findall(current)
+    blocks = difflib.SequenceMatcher(a=new, b=now, autojunk=False).get_matching_blocks()
+    result = list(now)
+    edits = [op for op in difflib.SequenceMatcher(a=new, b=old, autojunk=False).get_opcodes() if op[0] != "equal"]
+    for _, a1, a2, b1, b2 in reversed(edits):
+        at = _covering(blocks, max(a1 - 1, 0), min(a2 + 1, len(new)))
+        if at is None:
+            return None
+        start = at + (a1 - max(a1 - 1, 0))
+        result[start : start + (a2 - a1)] = old[b1:b2]
+    return "".join(result)
 
 
 def enabled() -> bool:
@@ -166,6 +209,7 @@ class HtmlWorkingCopies:
             "text_changes": receipt.get("text_changes"),
             "summary": receipt.get("summary"),
             "restored_from": row.get("restored_from"),
+            "undid": receipt.get("undid"),
             "chat_session_id": row.get("chat_session_id"),
             "turn_id": row.get("turn_id"),
             "created_at": row["created_at"],
@@ -176,7 +220,7 @@ class HtmlWorkingCopies:
         copy = self._copy(actor, artifact_id)
         view = self._view(copy, self._head(artifact_id))
         view["revisions"] = [self._revision_view(row) for row in _repo().list_revisions(copy["id"])]
-        view["turns"] = turn_spans(view["revisions"])
+        view["turns"] = self._undoable(copy, turn_spans(view["revisions"]))
         shas = {r["revision"]: r["content_sha256"] for r in view["revisions"]}
         view["has_changes"] = 0 not in shas or shas.get(int(copy["revision"])) != shas[0]
         view["changes"] = self._counted(copy)
@@ -188,6 +232,26 @@ class HtmlWorkingCopies:
         return view
 
     @staticmethod
+    def _undoable(copy: dict, turns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        current_revision = int(copy["revision"])
+        if copy["kind"] != "html":
+            return turns
+        repo = _repo()
+        current = None
+        for turn in turns:
+            after_revision = int(turn["after_revision"])
+            if not turn["clean"] or after_revision == current_revision:
+                continue
+            current = current or repo.revision(copy["id"], current_revision)
+            before = repo.revision(copy["id"], int(turn["before_revision"]))
+            after = repo.revision(copy["id"], after_revision)
+            if current is None or before is None or after is None:
+                turn["undoable"] = False
+                continue
+            turn["undoable"] = revert_step(before["html"], after["html"], current["html"]) is not None
+        return turns
+
+    @staticmethod
     def _counted(copy: dict) -> dict[str, Any]:
         from src.artifacts.visual_diff import change_items, removed_words
 
@@ -196,7 +260,9 @@ class HtmlWorkingCopies:
         current = repo.revision(copy["id"], int(copy["revision"]))
         if start is None or current is None:
             return {"text": 0, "formatting": 0, "items": []}
-        found = [change for items in removed_words(current["html"], start["html"]).values() for change in items]
+        found = [
+            change for items in removed_words(current["html"], start["html"], merged=True).values() for change in items
+        ]
         return {"text": len(found), "formatting": 0, "items": change_items(found)}
 
     def preview_source(
@@ -428,7 +494,9 @@ class HtmlWorkingCopies:
         written = repo.revision(copy["id"], int(copy["revision"]))
         return self._answer(copy, written, replayed=False)
 
-    def restore(self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int) -> dict:
+    def restore(
+        self, *, actor: Any, artifact_id: str, revision: int, expected_revision: int, only: int | None = None
+    ) -> dict:
         self._writable(actor, artifact_id)
         copy = self._copy(actor, artifact_id)
         if int(copy["revision"]) != expected_revision:
@@ -436,12 +504,21 @@ class HtmlWorkingCopies:
         source = _repo().revision(copy["id"], revision)
         if source is None:
             raise ArtifactError("working_copy_revision_not_found", 404, f"revision {revision} is not kept")
-        receipt = {
+        partial = only is not None and only != expected_revision
+        receipt: dict[str, Any] = {
             "working_copy_revision": expected_revision + 1,
             "restored_from": revision,
             "base_version": copy["base_version"],
             "summary": "Undid the change. The unpublished text is back to how it was before.",
         }
+        if partial:
+            source = self._without_step(copy, source, int(only or 0), expected_revision)
+            receipt = {
+                "working_copy_revision": expected_revision + 1,
+                "undid": only,
+                "base_version": copy["base_version"],
+                "summary": "Undid one change. Later changes are kept.",
+            }
         try:
             updated = _repo().append(
                 artifact_id,
@@ -456,13 +533,38 @@ class HtmlWorkingCopies:
                     "html_sha256": source["html_sha256"],
                     "ops": [],
                     "receipt": receipt,
-                    "restored_from": revision,
+                    "restored_from": None if partial else revision,
                 },
             )
         except RepoConflict as exc:
             raise RevisionMismatch(expected_revision, exc.current) from exc
         written = _repo().revision(updated["id"], int(updated["revision"]))
         return self._answer(updated, written, replayed=False)
+
+    @staticmethod
+    def _without_step(copy: dict, before: dict, only: int, current_revision: int) -> dict:
+        if only <= int(before["revision"]) or only > current_revision or copy["kind"] != "html":
+            raise UndoOverlaps()
+        after = _repo().revision(copy["id"], only)
+        current = _repo().revision(copy["id"], current_revision)
+        if after is None or current is None:
+            raise ArtifactError("working_copy_revision_not_found", 404, f"revision {only} is not kept")
+        html = revert_step(before["html"], after["html"], current["html"])
+        if html is None:
+            raise UndoOverlaps()
+        companion = current["companion"]
+        if before["companion"] != after["companion"]:
+            if before["companion"] is None or after["companion"] is None or companion is None:
+                raise UndoOverlaps()
+            companion = revert_step(before["companion"], after["companion"], companion)
+            if companion is None:
+                raise UndoOverlaps()
+        return {
+            "html": html,
+            "companion": companion,
+            "parts": current["parts"],
+            "html_sha256": _sha(html),
+        }
 
     def discard(self, *, actor: Any, artifact_id: str) -> dict:
         self._artifact(actor, artifact_id)
@@ -588,7 +690,9 @@ class HtmlWorkingCopies:
         start = repo.revision(copy["id"], 0)
         if start is None:
             return edit_note([], 0, agnes=authored_by_agnes(revisions))
-        changes = [change for items in removed_words(current["html"], start["html"]).values() for change in items]
+        changes = [
+            change for items in removed_words(current["html"], start["html"], merged=True).values() for change in items
+        ]
         return edit_note(changes, 0, agnes=authored_by_agnes(revisions))
 
     def _loaded(self, copy: dict, row: dict) -> Any:

@@ -65,6 +65,17 @@ export function copyDetail(copy: WorkingCopySummary): string {
     .join(' · ')
 }
 
+const ONLY_YOU = 'Only you see them until you publish.'
+
+export function collapsedSummary(rows: WorkingCopySummary[], more = false): string {
+  const names = rows
+    .map((row) =>
+      row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document',
+    )
+    .join(', ')
+  return `${formatNumber(rows.length)}${more ? '+' : ''} with unpublished changes: ${names}`
+}
+
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
   if (copy.access_lost) return false
   if (copy.pending_pages > 0) return true
@@ -222,7 +233,7 @@ export function WorkingCopiesSection({
               Unpublished changes
             </h2>
             <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              Made in the editor. Only you see them until you publish.
+              {ONLY_YOU}
             </p>
             {listBody}
           </Popover.Content>
@@ -258,7 +269,7 @@ export function WorkingCopiesSection({
             color: 'var(--ds-text-muted)',
           }}
         >
-          {`${expanded ? 'Made in the editor. Only you see them until you publish.' : `${all.length}${list.hasNextPage ? '+' : ''} in the editor: ${all.map((row) => (row.access_lost ? 'an artifact you can no longer open' : row.title || 'Untitled document')).join(', ')}`}`}
+          {expanded ? ONLY_YOU : collapsedSummary(all, list.hasNextPage)}
         </span>
         <Button
           type="button"

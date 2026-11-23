@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
+import type { Draft } from './api'
 import { Autosaver, digest } from './autosave'
 
 const draft = { markdown: 'text', title: 'Title', mode: 'document' as const }
@@ -138,5 +139,32 @@ describe('autosave backs off while the document is being published', () => {
     saver.dispose()
     await vi.advanceTimersByTimeAsync(5000)
     expect(save).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('autosave when the newest change cannot be written', () => {
+  it('saves the last text that can be written and keeps reporting the failure', async () => {
+    const current = { ...draft, markdown: 'text **!**' }
+    const kept = { ...draft, markdown: 'text' }
+    const statuses: Array<{ state: string; message?: string }> = []
+    const acknowledged: string[] = []
+    const save = vi.fn(async (_draft: Draft) => ({ revision: 2 }))
+    const saver = new Autosaver({
+      read: () => current,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => statuses.push(status),
+      onAcknowledged: (written) => acknowledged.push(written.markdown),
+      validate: (written) => (written.markdown === current.markdown ? 'cannot write it' : null),
+      salvage: () => kept,
+    })
+    expect(await saver.flush()).toBe('failed')
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save.mock.calls[0]?.[0]).toEqual(kept)
+    expect(acknowledged).toEqual(['text'])
+    expect(statuses.at(-1)).toEqual({ state: 'failed', message: 'cannot write it' })
+    expect(await saver.flush()).toBe('failed')
+    expect(save).toHaveBeenCalledTimes(1)
   })
 })

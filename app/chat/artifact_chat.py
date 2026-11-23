@@ -61,6 +61,7 @@ __all__ = [
     "ARTIFACT_CHAT_KIND",
     "ARTIFACT_PROFILES",
     "EDITING_RULES",
+    "READER_REFUSAL",
     "READER_RULES",
     "ArtifactChatBinding",
     "ArtifactChatResolution",
@@ -296,9 +297,36 @@ You may change this artifact for the person you are talking with. Your changes s
 - After an edit, answer with the receipt's `summary` sentence, quoted as it is, and add nothing the receipt does not say. Never say "revision", "markup" or "working copy" to the person; say "your changes" and "Publish".
 - When a request needs a full rewrite or a new design, say so and suggest continuing in the full chat instead of forcing it into small edits."""
 
-READER_RULES = """## Change requests
+READER_REFUSAL = "Only editors can change this page. You can leave a comment for {owner}."
 
-You cannot change this artifact for the person you are talking with, because they cannot edit it. When they ask for a change, say so in one plain sentence and end with exactly one concrete next step: "Leave a comment for the owner in Comments", so the owner sees the request. Do not offer anything else."""
+
+def reader_rules(owner: str) -> str:
+    name = " ".join(str(owner or "").replace('"', "").split())[:60] or "the owner"
+    sentence = READER_REFUSAL.format(owner=name)
+    return (
+        "## Change requests\n\n"
+        "You cannot change this artifact for the person you are talking with, because they cannot edit it. "
+        f'When they ask for a change, answer with exactly this sentence and nothing else: "{sentence}" '
+        "Do not read the page or call any tool before answering, and do not offer anything else."
+    )
+
+
+READER_RULES = reader_rules("the owner")
+
+
+def _owner_label(artifact: dict[str, Any]) -> str:
+    owner_id = artifact.get("owner_user_id")
+    if not owner_id:
+        return "the owner"
+    try:
+        from app.artifacts.access import person_label
+        from src.repositories import users_repo
+
+        row = users_repo().get_by_id(str(owner_id))
+    except Exception:
+        logger.warning("artifact chat: owner of %s not readable", artifact.get("id"), exc_info=True)
+        return "the owner"
+    return str(person_label(row, signed_in=True, fallback="the owner")) if row else "the owner"
 
 
 def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactChatResolution) -> str:
@@ -313,7 +341,7 @@ def render_artifact_chat_claude_md(profile: ChatProfile, resolution: ArtifactCha
     if resolution.can_edit:
         parts.append(EDITING_RULES)
     elif resolution.panel:
-        parts.append(READER_RULES)
+        parts.append(reader_rules(_owner_label(resolution.artifact)))
     parts.append(_session_context(resolution).rstrip())
     return "\n\n".join(parts) + "\n"
 

@@ -105,7 +105,7 @@ def test_an_edit_on_a_markdown_page_lands_in_the_draft_and_publish_makes_the_ver
 
     assert published["published_version"] == 2
     assert _service().read_source(aid, 2)[1] == MARKDOWN.replace("12 percent", "14 percent")
-    assert _service().repo.get_version(aid, 2)["note"] == "Edited with Agnes: 12 \u2192 14"
+    assert _service().repo.get_version(aid, 2)["note"] == "Edited with Agnes: changed \u201c12\u201d to \u201c14\u201d"
     with pytest.raises(ArtifactError) as gone:
         _copies().get(actor=OWNER, artifact_id=aid)
     assert gone.value.code == "working_copy_not_found"

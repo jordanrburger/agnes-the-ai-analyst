@@ -5,7 +5,7 @@ import { pluralize } from '../../patterns/pluralize'
 import type { AskAnswer } from '../ask-dock/useAskThread'
 
 const REFUSED =
-  /\b(can[’']?t|cannot|can not|unable to|not able to)\b[^.!?\n]{0,40}\b(change|edit|update|modify|rewrite)/i
+  /\b(?:(?:can[’']?t|cannot|can not|unable to|not able to)\b[^.!?\n]{0,40}\b(?:change|edit|update|modify|rewrite)|only editors can change)/i
 
 export const cantChange = (answer: AskAnswer) =>
   answer.status === 'done' && REFUSED.test(answer.text)
@@ -31,6 +31,8 @@ export function LeaveComment({ onClick }: { onClick: () => void }) {
   )
 }
 
+const SHOW_TO_STEP = 'Show changes to step through them.'
+
 export function ChangePill({
   shown,
   count,
@@ -53,7 +55,7 @@ export function ChangePill({
   const hint = `Readers see v${readers}.${liveData ? ' Live data charts don’t show here.' : ''}`
   return (
     <div className="change-pill" role="group" aria-label="Unpublished changes">
-      {shown && count !== null && (
+      {count !== null && (
         <span role="status">
           {[
             count === 0 && !formatting
@@ -67,12 +69,14 @@ export function ChangePill({
             .join(' · ')}
         </span>
       )}
-      {shown && !!count && (
+      {!!count && (
         <>
           <IconButton
             label="Previous change"
             variant="invisible"
             size="icon-sm"
+            disabled={!shown}
+            disabledReason={shown ? undefined : SHOW_TO_STEP}
             onClick={() => onStep(-1)}
           >
             <ChevronUp aria-hidden size={16} />
@@ -81,6 +85,8 @@ export function ChangePill({
             label="Next change"
             variant="invisible"
             size="icon-sm"
+            disabled={!shown}
+            disabledReason={shown ? undefined : SHOW_TO_STEP}
             onClick={() => onStep(1)}
           >
             <ChevronDown aria-hidden size={16} />

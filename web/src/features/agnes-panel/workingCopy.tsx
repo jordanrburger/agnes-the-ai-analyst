@@ -45,11 +45,11 @@ export function workingCopyApi(api: ApiClient, id: string) {
           body: { expected_revision: expected, overwrite, working_copy_id: copyId },
         }),
       ),
-    restore: (revision: number, expected: number) =>
+    restore: (revision: number, expected: number, only?: number) =>
       call<unknown>(
         api.POST('/api/artifacts/{artifact_id}/working-copy/restore', {
           ...path,
-          body: { revision, expected_revision: expected },
+          body: { revision, expected_revision: expected, ...(only ? { only } : {}) },
         }),
       ),
     previewUrl: async (copyId: string, revision: number, vs: number | null) =>
@@ -110,10 +110,9 @@ const clip = (text: string) => {
 export function changeLines(copy: WorkingCopy): string[] {
   const { text, formatting } = changesOf(copy)
   const lines = (copy.changes?.items ?? []).slice(0, LISTED).map((item) => {
-    const before = item.before ? `${item.before} ` : ''
-    if (!item.old) return `Added: ${clip(`${before}${item.new}`)}`
-    if (!item.new) return `Removed: ${clip(item.old)}`
-    return clip(`${before}${item.old} \u2192 ${item.new}`)
+    if (!item.old) return clip(`Added \u201c${item.new}\u201d`)
+    if (!item.new) return clip(`Removed \u201c${item.old}\u201d`)
+    return clip(`Changed \u201c${item.old}\u201d to \u201c${item.new}\u201d`)
   })
   const more = Math.max(0, text - lines.length)
   if (more) lines.push(`and ${more} more`)
@@ -381,7 +380,9 @@ export async function refetchForTurn(
 
 export function undoneBy(copy: WorkingCopy, turn: WorkingCopyTurn): boolean {
   return copy.revisions.some(
-    (r) => r.restored_from === turn.before_revision && r.revision > turn.after_revision,
+    (r) =>
+      r.undid === turn.after_revision ||
+      (r.restored_from === turn.before_revision && r.revision > turn.after_revision),
   )
 }
 
@@ -400,6 +401,7 @@ export function effectiveRevision(copy: WorkingCopy): number {
 
 export const OWN_EDITS = 'You changed the page after this. Undo your own edits first.'
 export const NEWER_FIRST = 'Undo the newer change first.'
+export const SAME_TEXT = 'Undo the newer change first. It edits the same text.'
 
 export function undoBlocked(
   copy: WorkingCopy,
@@ -409,11 +411,14 @@ export function undoBlocked(
   if (!turn.clean)
     return `${brand} changed the page in more than one step here, so it can’t be undone on its own.`
   if (effectiveRevision(copy) === turn.after_revision) return undefined
+  if (copy.kind === 'html') return turn.undoable === false ? SAME_TEXT : undefined
   const newer = copy.turns.some((t) => t.after_revision > turn.after_revision && !undoneBy(copy, t))
   return newer ? NEWER_FIRST : OWN_EDITS
 }
 
 class UndoRefused extends Error {}
+
+const SAVED_PRIVATELY = /Only you see this until you publish\./
 
 const CHANGED_SINCE = new Set(['working_copy_changed_since', 'working_copy_revision_mismatch'])
 
@@ -424,6 +429,7 @@ export function AnswerEdits({
   brand,
   onRestored,
   hold,
+  past = false,
 }: {
   answer: AskAnswer
   copy: WorkingCopy | null
@@ -431,6 +437,7 @@ export function AnswerEdits({
   brand: string
   onRestored: () => void
   hold?: (work: (revision: number) => Promise<unknown>) => Promise<unknown>
+  past?: boolean
 }) {
   const turn = copy?.turns.find((t) => t.turn_id === answer.turnId)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -444,7 +451,10 @@ export function AnswerEdits({
             ? OWN_EDITS
             : undoBlocked(fresh, target, brand)
         if (why || !fresh) throw new UndoRefused(why ?? OWN_EDITS)
-        return client.restore(target.before_revision, fresh.revision)
+        const latest = effectiveRevision(fresh) === target.after_revision
+        return latest
+          ? client.restore(target.before_revision, fresh.revision)
+          : client.restore(target.before_revision, fresh.revision, target.after_revision)
       }
       return hold ? hold((revision) => run(revision)) : run(null)
     },
@@ -452,13 +462,20 @@ export function AnswerEdits({
     onMutate: () => setRefusal(null),
     onSuccess: onRestored,
     onError: (error) => {
-      if (error instanceof UndoRefused || CHANGED_SINCE.has(errorCode(error))) {
+      if (errorCode(error) === 'working_copy_undo_overlaps') {
+        setRefusal(SAME_TEXT)
+        onRestored()
+      } else if (error instanceof UndoRefused || CHANGED_SINCE.has(errorCode(error))) {
         setRefusal(error instanceof UndoRefused ? error.message : OWN_EDITS)
         onRestored()
       } else toast.error(humanError(error))
     },
   })
-  if (!copy || !turn) return null
+  if (!turn)
+    return past && SAVED_PRIVATELY.test(answer.text) ? (
+      <p className="ask-answer__note">Already published or discarded</p>
+    ) : null
+  if (!copy) return null
   if (undoneBy(copy, turn)) return <p className="ask-answer__note">Undone</p>
   const reason = undoBlocked(copy, turn, brand)
   return (

@@ -3,7 +3,7 @@ import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
-import { workingCopyApi, type WorkingCopy } from '../agnes-panel/workingCopy'
+import { SAME_TEXT, workingCopyApi, type WorkingCopy } from '../agnes-panel/workingCopy'
 import { errorCode } from '../chat/api'
 import {
   FrameActions,
@@ -20,7 +20,6 @@ import {
 export const AMBIGUOUS = 'This text appears more than once. Ask Agnes to change it.'
 export const OUTDATED = 'This text changed in the meantime. Showing the latest page.'
 export const STALE = 'A newer version was published. Your change wasn’t saved.'
-export const BUSY = 'Wait for the last change to save.'
 export const ASK_AGNES = 'Ask Agnes to change this text.'
 const CLICK_AGAIN = 'Click the text again to edit it.'
 const OWN_EDITS = 'You changed the page after this. Undo that first.'
@@ -91,7 +90,8 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   opts.current = options
   const { api, artifactId } = options
   const client = useMemo(() => workingCopyApi(api, artifactId), [api, artifactId])
-  const inFlight = useRef(false)
+  const chain = useRef<Promise<void>>(Promise.resolve())
+  const waiting = useRef(0)
   const lastTyped = useRef<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -99,6 +99,25 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
 
   const gate = useRef<FrameActions | null>(null)
   gate.current ??= new FrameActions()
+
+  const serial = useCallback((work: () => Promise<void>) => {
+    waiting.current += 1
+    setBusy(true)
+    const next = chain.current
+      .then(work)
+      .catch(() => undefined)
+      .finally(() => {
+        waiting.current -= 1
+        if (!waiting.current) setBusy(false)
+      })
+    chain.current = next
+    return next
+  }, [])
+
+  const quiet = useCallback(() => {
+    if (settle.current) clearTimeout(settle.current)
+    settle.current = setTimeout(() => setEditing(false), QUIET_MS)
+  }, [])
 
   const submit = useCallback(
     async (op: EditOp, base: number) =>
@@ -163,32 +182,39 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   )
 
   const undo = useCallback(
-    async (revision: number) => {
-      if (inFlight.current) {
-        toast.warning(BUSY)
-        return
-      }
-      inFlight.current = true
-      setBusy(true)
-      try {
-        await client.restore(revision - 1, revision)
-        if (lastTyped.current === revision) lastTyped.current = null
-        opts.current.onUndone(revision)
-      } catch (error) {
-        const code = errorCode(error)
-        if (code !== 'working_copy_revision_mismatch' && code !== 'working_copy_changed_since') {
-          toast.error(humanError(error))
-          return
+    (revision: number) =>
+      serial(async () => {
+        try {
+          await client.restore(revision - 1, revision)
+          if (lastTyped.current === revision) lastTyped.current = null
+          opts.current.onUndone(revision)
+        } catch (error) {
+          const code = errorCode(error)
+          if (code !== 'working_copy_revision_mismatch' && code !== 'working_copy_changed_since') {
+            toast.error(humanError(error), { id: TOAST_PROBLEM })
+            return
+          }
+          const fresh = await client.get().catch(() => null)
+          if (fresh?.kind === 'html' && fresh.revision > revision) {
+            try {
+              await client.restore(revision - 1, fresh.revision, revision)
+              if (lastTyped.current === revision) lastTyped.current = null
+              opts.current.onUndone(revision)
+              return
+            } catch (again) {
+              if (errorCode(again) !== 'working_copy_undo_overlaps') {
+                toast.error(humanError(again), { id: TOAST_PROBLEM })
+                return
+              }
+            }
+            toast.error(SAME_TEXT, { id: TOAST_PROBLEM })
+            return
+          }
+          const agnes = !!fresh?.revisions.some((r) => r.revision > revision && !!r.turn_id)
+          toast.error(agnes ? AGNES_EDITS : OWN_EDITS, { id: TOAST_PROBLEM })
         }
-        const fresh = await client.get().catch(() => null)
-        const agnes = !!fresh?.revisions.some((r) => r.revision > revision && !!r.turn_id)
-        toast.error(agnes ? AGNES_EDITS : OWN_EDITS)
-      } finally {
-        inFlight.current = false
-        setBusy(false)
-      }
-    },
-    [client],
+      }),
+    [client, serial],
   )
 
   const refusal = useCallback((error: unknown): string => {
@@ -209,122 +235,103 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   }, [])
 
   const revert = useCallback(
-    async (edit: PubEdit) => {
-      if (inFlight.current) {
-        toast.warning(BUSY)
-        return
-      }
-      inFlight.current = true
-      setBusy(true)
-      try {
-        const { copy, head, kind } = opts.current
-        const base = copy()?.base_version ?? head()
-        if (base === null) throw new Refused(STALE)
-        let op: EditOp = { op: 'replace_text', old: edit.new, new: edit.old }
-        if (kind === 'html') {
-          const found = await exactMatches(edit.new, base)
-          const span =
-            found.ids.length === 1
-              ? found.ids[0]
-              : found.ids.length === edit.count
-                ? found.ids[edit.occurrence - 1]
-                : undefined
-          if (!span) throw new Refused(found.ids.length ? AMBIGUOUS : GONE)
-          op = { op: 'replace_text', span, new: edit.old }
-        }
-        let applied: Applied
+    (edit: PubEdit) =>
+      serial(async () => {
         try {
-          applied = await submit(op, base)
-        } catch (error) {
-          if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
-          throw error
-        }
-        const revision = applied.working_copy_revision
-        lastTyped.current = null
-        opts.current.onUndone(revision)
-        toast('Change undone', '', {
-          action: { label: 'Redo', onClick: () => void undo(revision) },
-        })
-      } catch (error) {
-        toast.error(refusal(error))
-      } finally {
-        inFlight.current = false
-        setBusy(false)
-      }
-    },
-    [submit, exactMatches, undo, refusal],
-  )
-
-  const run = useCallback(
-    async (edit: PubEdit) => {
-      const answer = reply('pub-edit-result', edit.id, opts.current.post)
-      if (inFlight.current) {
-        answer(false, BUSY)
-        return
-      }
-      inFlight.current = true
-      setBusy(true)
-      try {
-        const applied = await apply(edit)
-        const revision = applied.working_copy_revision
-        lastTyped.current = revision
-        answer(true)
-        opts.current.onChanged(revision)
-        toast(`Changed \u201c${named(edit.new)}\u201d`, '', {
-          action: { label: 'Undo', onClick: () => void revert(edit) },
-        })
-      } catch (error) {
-        answer(false, refusal(error))
-      } finally {
-        inFlight.current = false
-        setBusy(false)
-      }
-    },
-    [apply, revert, refusal],
-  )
-
-  const undoChange = useCallback(
-    async (edit: PubEdit) => {
-      const answer = reply('pub-undo-result', edit.id, opts.current.post)
-      if (inFlight.current) {
-        answer(false, BUSY)
-        return
-      }
-      inFlight.current = true
-      setBusy(true)
-      try {
-        const { copy, head, kind } = opts.current
-        let applied: Applied
-        if (kind === 'markdown') {
+          const { copy, head, kind } = opts.current
           const base = copy()?.base_version ?? head()
           if (base === null) throw new Refused(STALE)
+          let op: EditOp = { op: 'replace_text', old: edit.new, new: edit.old }
+          if (kind === 'html') {
+            const found = await exactMatches(edit.new, base)
+            const span =
+              found.ids.length === 1
+                ? found.ids[0]
+                : found.ids.length === edit.count
+                  ? found.ids[edit.occurrence - 1]
+                  : undefined
+            if (!span) throw new Refused(found.ids.length ? AMBIGUOUS : GONE)
+            op = { op: 'replace_text', span, new: edit.old }
+          }
+          let applied: Applied
           try {
-            applied = await submit({ op: 'replace_text', old: edit.old, new: edit.new }, base)
+            applied = await submit(op, base)
           } catch (error) {
             if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
             throw error
           }
-        } else applied = await apply(edit)
-        const revision = applied.working_copy_revision
-        answer(true)
-        opts.current.onUndone(revision)
-        toast('Change undone', '', {
-          action: { label: 'Redo', onClick: () => void undo(revision) },
-        })
-      } catch (error) {
-        answer(false, refusal(error))
-      } finally {
-        inFlight.current = false
-        setBusy(false)
-      }
-    },
-    [apply, submit, undo, refusal],
+          const revision = applied.working_copy_revision
+          lastTyped.current = null
+          opts.current.onUndone(revision)
+          toast('Change undone', '', {
+            id: TOAST_CHANGE,
+            action: { label: 'Redo', onClick: () => void undo(revision) },
+          })
+        } catch (error) {
+          toast.error(refusal(error), { id: TOAST_PROBLEM })
+        }
+      }),
+    [submit, exactMatches, undo, refusal, serial],
+  )
+
+  const run = useCallback(
+    (edit: PubEdit) =>
+      serial(async () => {
+        const answer = reply('pub-edit-result', edit.id, opts.current.post)
+        try {
+          const applied = await apply(edit)
+          const revision = applied.working_copy_revision
+          lastTyped.current = revision
+          answer(true)
+          opts.current.onChanged(revision)
+          toast(`Changed \u201c${named(edit.new)}\u201d`, '', {
+            id: TOAST_CHANGE,
+            action: { label: 'Undo', onClick: () => void revert(edit) },
+          })
+        } catch (error) {
+          answer(false, refusal(error))
+        } finally {
+          quiet()
+        }
+      }),
+    [apply, revert, refusal, serial, quiet],
+  )
+
+  const undoChange = useCallback(
+    (edit: PubEdit) =>
+      serial(async () => {
+        const answer = reply('pub-undo-result', edit.id, opts.current.post)
+        try {
+          const { copy, head, kind } = opts.current
+          let applied: Applied
+          if (kind === 'markdown') {
+            const base = copy()?.base_version ?? head()
+            if (base === null) throw new Refused(STALE)
+            try {
+              applied = await submit({ op: 'replace_text', old: edit.old, new: edit.new }, base)
+            } catch (error) {
+              if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+              throw error
+            }
+          } else applied = await apply(edit)
+          const revision = applied.working_copy_revision
+          answer(true)
+          opts.current.onUndone(revision)
+          toast('Change undone', '', {
+            id: TOAST_CHANGE,
+            action: { label: 'Redo', onClick: () => void undo(revision) },
+          })
+        } catch (error) {
+          answer(false, refusal(error))
+        }
+      }),
+    [apply, submit, undo, refusal, serial],
   )
 
   const undoLast = useCallback(() => {
     const revision = lastTyped.current
     if (revision === null) {
-      toast.info(NOTHING_TO_UNDO)
+      toast.info(NOTHING_TO_UNDO, { id: TOAST_PROBLEM })
       return
     }
     void undo(revision)
@@ -375,8 +382,7 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       const { enabled, kind } = opts.current
       if (!enabled || (kind !== 'html' && kind !== 'composed')) return true
       if (msg.type === 'pub-edit-close') {
-        if (settle.current) clearTimeout(settle.current)
-        settle.current = setTimeout(() => setEditing(false), QUIET_MS)
+        quiet()
         return true
       }
       if (msg.type === 'pub-edit-open') {
@@ -397,15 +403,15 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       const edit = parsePubEdit(msg)
       if (!edit) return true
       if (settle.current) clearTimeout(settle.current)
-      settle.current = setTimeout(() => setEditing(false), QUIET_MS)
       if (!actions.claim(edit) || !actions.allowed()) {
         opts.current.post({ type: 'pub-edit-result', id: edit.id, ok: false, message: CLICK_AGAIN })
+        quiet()
         return true
       }
       void run(edit)
       return true
     },
-    [run, undoChange, undoLast],
+    [run, undoChange, undoLast, quiet],
   )
 
   const allowAction = useCallback(() => gate.current!.allowed('ask'), [])
@@ -423,6 +429,8 @@ const FRAME_TYPES = new Set([
   'pub-undo',
 ])
 const UNDO_KEY = 'undo:'
+const TOAST_CHANGE = 'typed-edit'
+const TOAST_PROBLEM = 'typed-edit-problem'
 const QUIET_MS = 1500
 
 const reply =

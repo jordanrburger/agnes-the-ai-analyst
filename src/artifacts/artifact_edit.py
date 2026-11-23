@@ -157,6 +157,15 @@ def publish_token(key_sha256: str) -> str:
     return f"{PREFIX}{key_sha256}:{uuid.uuid4().hex}"
 
 
+def _default_note(planned: Planned) -> str:
+    from src.artifacts.version_notes import edit_note
+
+    changes = [{"old": old, "new": new} for old, new in planned.replacements]
+    if not changes:
+        changes = [{"old": "", "new": ""}] * int(planned.text_changes)
+    return edit_note(changes, 0, agnes=False)
+
+
 def _replacements(ops: list[dict[str, Any]]) -> list[Replacement]:
     return [Replacement(new=op["new"], old=op.get("old"), span=op.get("span")) for op in ops]
 
@@ -672,7 +681,7 @@ class ArtifactEditor:
             actor=actor,
             artifact_id=artifact_id,
             content=content,
-            note=note if note is not None else f"Text edit: {count} replacement{'' if count == 1 else 's'}",
+            note=note if note is not None else _default_note(planned),
             base_version=live,
             title=None,
             design_system_ref=None,

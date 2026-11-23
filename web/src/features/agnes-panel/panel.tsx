@@ -1,4 +1,4 @@
-import { ContextChip } from '@keboola/design'
+import { ButtonInline, ContextChip } from '@keboola/design'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView, type ViewerPanel } from '../../patterns'
@@ -97,16 +97,40 @@ export function useAgnesPanel(
   const [focusKey, setFocusKey] = useState(0)
   const focus = useCallback(() => setFocusKey((k) => k + 1), [])
   const busy = held || isBusy(thread.answer)
+  const [queued, setQueued] = useState<{ question: string; about: AgnesPassage | null } | null>(
+    null,
+  )
   const send = async (question: string, about: AgnesPassage | null = passage) => {
-    if (!on || busy || (beforeAsk && !(await beforeAsk()))) return false
+    if (!on) return false
+    if (busy) {
+      setQueued({ question, about })
+      if (about && about === passage) onClearPassage()
+      return true
+    }
+    if (beforeAsk && !(await beforeAsk())) return false
     const selection =
       about && version !== null ? withTarget({ ...about }, { ref: id, version }) : undefined
     void thread.ask(question, selection ? { selection } : undefined)
     if (about && about === passage) onClearPassage()
     return true
   }
+  const sendRef = useRef(send)
+  sendRef.current = send
+  useEffect(() => {
+    if (busy || !queued) return
+    setQueued(null)
+    void sendRef.current(queued.question, queued.about)
+  }, [busy, queued])
   if (!on) return { on, thread, panel: null, focus, busy, send }
   const ask = (question: string) => (beforeAsk ? send(question) : void send(question))
+  const waiting = queued ? (
+    <p className="ask-answer__note" role="status">
+      {held
+        ? `${brand} is still making the last change. Your message is sent when it’s done.`
+        : `${brand} is still answering. Your message is sent when it’s done.`}{' '}
+      <ButtonInline onClick={() => setQueued(null)}>Don’t send</ButtonInline>
+    </p>
+  ) : null
   const chips = (
     <div className="ask-panel__chips">
       <ContextChip
@@ -189,15 +213,13 @@ export function useAgnesPanel(
           }
           ideas={ideas}
           focusKey={focusKey}
+          queue
           above={
-            copyRow ? (
-              <>
-                {copyRow}
-                {chips}
-              </>
-            ) : (
-              chips
-            )
+            <>
+              {copyRow}
+              {waiting}
+              {chips}
+            </>
           }
           footer={
             thread.chatId || footerExtra ? (
@@ -226,11 +248,40 @@ function storedOutcomes(id: string): Record<string, string> {
   }
 }
 
+function scrollBox(el: HTMLElement | null): HTMLElement | null {
+  for (let at = el?.parentElement ?? null; at; at = at.parentElement) {
+    const overflow = window.getComputedStyle(at).overflowY
+    if (overflow === 'auto' || overflow === 'scroll') return at
+  }
+  return null
+}
+
+const PINNED_SLACK = 24
+
 function ThreadEnd({ follow }: { follow: string }) {
   const end = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
+    pinned.current = true
   }, [follow])
+  useEffect(() => {
+    const el = end.current
+    const box = scrollBox(el)
+    if (!el || !box || typeof ResizeObserver === 'undefined') return
+    const onScroll = () => {
+      pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < PINNED_SLACK
+    }
+    const watch = new ResizeObserver(() => {
+      if (pinned.current) el.scrollIntoView({ block: 'end' })
+    })
+    watch.observe(box)
+    box.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      watch.disconnect()
+      box.removeEventListener('scroll', onScroll)
+    }
+  }, [])
   return <div ref={end} aria-hidden />
 }
 

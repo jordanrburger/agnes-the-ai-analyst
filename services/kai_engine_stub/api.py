@@ -1969,6 +1969,7 @@ _EDIT_SELECTED = re.compile(
 _SELECTION_EXACT = re.compile(r'"quote":\s*"(?P<exact>(?:[^"\\]|\\.)*)"')
 _BOUND_ARTIFACT = re.compile(r"artifact with id (?P<ref>\S+) \(head version (?P<head>\d+)\)")
 _EDITING_HEADING = "## Editing this artifact"
+_READER_REFUSAL = re.compile(r'"(Only editors can change this page\.[^"]*)"')
 
 
 def _edit_request(message: str) -> tuple[str, str] | None:
@@ -2129,12 +2130,11 @@ def _span_texts(outline: Any) -> list[str]:
 async def _edit_turn(
     chat_id: str, claims: dict, old: str, new: str, approvals_supported: bool, stop: asyncio.Event
 ) -> AsyncIterator[dict]:
-    yield _text("Let me read the page first.")
     base = os.environ.get("KAI_STUB_HOST_URL", "").strip()
     credential = str(claims.get("downstream_credential") or "")
     if not base or not credential:
         yield _text(
-            "\n\nThe stub cannot reach the host: set KAI_STUB_HOST_URL and keep KAI_STUB_REQUIRE_AUTH on, "
+            "The stub cannot reach the host: set KAI_STUB_HOST_URL and keep KAI_STUB_REQUIRE_AUTH on, "
             "so the session token carries its credential."
         )
         return
@@ -2144,12 +2144,14 @@ async def _edit_turn(
         prompt = await host.claude_md()
         bound = _BOUND_ARTIFACT.search(prompt)
         if not bound:
-            yield _text("\n\nThis conversation is not about one artifact, so there is no page for me to change.")
+            yield _text("This conversation is not about one artifact, so there is no page for me to change.")
             return
         ref = bound.group("ref")
         if _EDITING_HEADING not in prompt:
-            yield _text("\n\nI can answer questions about this page, but I can't change it for you here.")
+            refusal = _READER_REFUSAL.search(prompt)
+            yield _text(refusal.group(1) if refusal else "Only editors can change this page.")
             return
+        yield _text("Let me read the page first.")
         await host.connect()
         outline_args = {"artifact_id": ref, "working_copy": True}
         yield _tool_call("call_outline", "mcp__host__artifact_outline", outline_args)

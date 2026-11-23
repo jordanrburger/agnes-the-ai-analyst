@@ -1,4 +1,5 @@
 import { Button, TextInput } from '@keboola/design'
+import { Editor as ScratchEditor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -35,7 +36,15 @@ import {
   useAssistantTab,
 } from './assistantSlot'
 import { holdWords, type AgnesHoldLink } from './agnesHold'
-import { markAgnesChanges } from './agnesMarks'
+import {
+  agnesChangeCount,
+  clearAgnesChanges,
+  markAgnesChanges,
+  pendingChanges,
+  showChanges,
+  stepAgnesChange,
+} from './agnesMarks'
+import { ChangePill } from '../artifact-viewer/agnesExtras'
 import { useEditorAgnes } from './agnesTab'
 import { useFocusBackToAgnes } from '../agnes-panel/panel'
 import { workingCopyKey } from '../agnes-panel/workingCopy'
@@ -50,7 +59,9 @@ import { captureCover, coverBlocked } from './coverCapture'
 import {
   composeMarkdown,
   contentKey,
+  contentWritesBack,
   prepare,
+  serializeContent,
   verifyRoundTrip,
   writesBackSame,
   type Prepared,
@@ -157,8 +168,8 @@ function withoutStay(prev: Record<string, unknown>): Record<string, unknown> {
 }
 
 const BUNDLE_CHECK_WINDOW_MS = 600_000
-const UNSAVEABLE =
-  'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
+const UNSAVEABLE = 'The last change can’t be saved'
+const TRAIL_LIMIT = 200
 
 export function LiveEditor({
   api,
@@ -269,6 +280,8 @@ export function LiveEditor({
     Promise.resolve(),
   )
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const trailRef = useRef<PmNode[]>([])
+  const changesRef = useRef<(focus: PmNode | null) => void>(() => undefined)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
 
@@ -373,6 +386,11 @@ export function LiveEditor({
       if (contentKey(editor) === baselineRef.current) return
       editedRef.current = true
     }
+    const trail = trailRef.current
+    if (trail.at(-1) !== editor.state.doc) {
+      trail.push(editor.state.doc)
+      if (trail.length > TRAIL_LIMIT) trail.splice(1, 1)
+    }
     saverRef.current.touch()
     persistSoon()
   }
@@ -390,6 +408,14 @@ export function LiveEditor({
       return
     }
     baselineRef.current = contentKey(editor)
+    trailRef.current = [editor.state.doc]
+    const fits = (doc: PmNode) => {
+      const json = doc.toJSON() as Parameters<typeof serializeContent>[1]
+      const markdown = frontMatterRef.current + serializeContent(editor, json)
+      return contentWritesBack(json, prepare(markdown).body, () => editorExtensions())
+        ? markdown
+        : null
+    }
     const saver = new Autosaver({
       read,
       save: async (draft, expected) => {
@@ -417,9 +443,28 @@ export function LiveEditor({
       acknowledged: digest({ markdown: copy.markdown, title: copy.title, mode: copy.mode }),
       validate: (draft) => {
         if (!editedRef.current) return null
-        return writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())
-          ? null
-          : UNSAVEABLE
+        if (writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())) {
+          trailRef.current = [editor.state.doc]
+          return null
+        }
+        return UNSAVEABLE
+      },
+      salvage: (draft) => {
+        const trail = trailRef.current
+        let good = -1
+        let bad = trail.length - 1
+        let markdown: string | null = null
+        while (bad - good > 1) {
+          const mid = Math.floor((good + bad) / 2)
+          const doc = trail[mid]
+          const fit = doc ? fits(doc) : null
+          if (fit === null) bad = mid
+          else {
+            good = mid
+            markdown = fit
+          }
+        }
+        return markdown === null ? null : { ...draft, markdown }
       },
       onStatus: showStatus,
       suspended: () => lockedRef.current,
@@ -427,6 +472,9 @@ export function LiveEditor({
       onAcknowledged: () => {
         void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+        if (artifactIdRef.current)
+          void queryClient.invalidateQueries({ queryKey: workingCopyKey(artifactIdRef.current) })
+        changesRef.current(null)
       },
     })
     saverRef.current = saver
@@ -457,6 +505,7 @@ export function LiveEditor({
       if (statusRef.current.state === 'saved') return
       void persist()
       event.preventDefault()
+      event.returnValue = ''
     }
     const hide = () => void persist()
     const online = () => void saverRef.current?.flush()
@@ -496,6 +545,44 @@ export function LiveEditor({
       canRedo: current?.can().redo() ?? false,
     }),
   })
+  const agnesChanges = useEditorState({
+    editor,
+    selector: ({ editor: current }) => (current ? agnesChangeCount(current.state) : 0),
+  })
+  const baseText = useQuery({
+    queryKey: [...KEYS.base(artifactId ?? '', pageId, baseVersion ?? 0), 'text'],
+    queryFn: () => api.versionText(artifactId ?? '', baseVersion ?? 0),
+    enabled: artifactId !== null && baseVersion !== null && pageId === null,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const baseDoc = useMemo(() => {
+    const text = baseText.data?.text
+    if (text === undefined) return null
+    const scratch = new ScratchEditor({
+      extensions: editorExtensions(),
+      content: prepare(text).body,
+      contentType: 'markdown',
+    })
+    const doc = scratch.state.doc
+    scratch.destroy()
+    return doc
+  }, [baseText.data])
+  const [changesShown, setChangesShown] = useState(true)
+  const [pending, setPending] = useState(0)
+  changesRef.current = (focus) => {
+    if (!editor || editor.isDestroyed) return
+    if (!baseDoc) {
+      if (focus) markAgnesChanges(editor, focus)
+      return
+    }
+    if (changesShown) setPending(showChanges(editor, baseDoc, focus))
+    else setPending(pendingChanges(baseDoc, editor.state.doc))
+  }
+  useEffect(() => {
+    if (ready) changesRef.current(null)
+  }, [baseDoc, ready, changesShown])
+  const changeCount = baseDoc ? pending : agnesChanges
   const [pageOpen, setPageOpen] = useState(false)
   useEffect(() => {
     const storage = (editor?.storage as unknown as { slashMenu?: SlashStorage } | undefined)
@@ -581,13 +668,16 @@ export function LiveEditor({
       if (!editor) return
       frontMatterRef.current = source.frontMatter
       setFrontMatterState(source.frontMatter)
+      clearAgnesChanges(editor)
       editor.commands.setContent(source.body, { contentType: 'markdown', emitUpdate: false })
+      trailRef.current = [editor.state.doc]
       titleRef.current = draft.title
       modeRef.current = draft.mode
       setTitle(draft.title)
       setModeState(draft.mode)
       editor.view.dispatch(editor.state.tr.setMeta('editorStyle', draft.mode))
       invalidate()
+      changesRef.current(null)
     },
     [editor, invalidate],
   )
@@ -676,6 +766,7 @@ export function LiveEditor({
     if (!saver) return false
     const result = await saver.flush()
     if (result === 'saved') return true
+    if (result === 'failed' && statusRef.current.message === UNSAVEABLE) return true
     if (result !== 'conflict') {
       toast.error('Your latest changes are not saved yet. Try again in a moment.')
     }
@@ -1142,7 +1233,7 @@ export function LiveEditor({
       const draft: Draft = { markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }
       const before = editor.state.doc
       applyDocument(draft, source)
-      if (marks) markAgnesChanges(editor, before)
+      if (marks) changesRef.current(before)
       originalRef.current = fresh.markdown
       editedRef.current = false
       baselineRef.current = contentKey(editor)
@@ -1662,7 +1753,11 @@ export function LiveEditor({
     commentsSlot.set(commentsNode)
     classicSlot.set(classicNode)
   })
-  const shownStatus: SaveStatus = held ? { state: 'unsaved', message: holdWords(brand) } : status
+  const shownStatus: SaveStatus = held
+    ? { state: 'unsaved', message: holdWords(brand) }
+    : status.state === 'failed' && status.message === UNSAVEABLE
+      ? { state: 'failed' }
+      : status
   const otherMode: EditorMode = mode === 'slides' ? 'document' : 'slides'
   const undoReason = lockedReason ?? (history.canUndo ? undefined : 'Nothing to undo.')
   const redoReason = lockedReason ?? (history.canRedo ? undefined : 'Nothing to redo.')
@@ -1821,7 +1916,7 @@ export function LiveEditor({
         <TopBar
           title={title}
           onTitle={onTitle}
-          status={agnes.held ? { state: 'unsaved', message: holdWords(brand) } : status}
+          status={shownStatus}
           mode={mode}
           onMode={changeMode}
           busy={busy || switchBusy || !ready || frozen}
@@ -2127,50 +2222,85 @@ export function LiveEditor({
                 : undefined
             }
           >
-            <div style={surfaceStyle(frontMatter, embedded)}>
-              {embedded && renaming && (
-                <div className="tw:mb-4">
-                  <TextInput
-                    aria-label="Title"
-                    value={title}
-                    placeholder="Untitled document"
-                    autoComplete="off"
-                    autoFocus
-                    onValueChange={onTitle}
-                    onBlur={() => {
-                      if (title.trim()) setRenaming(false)
+            <div style={{ display: 'flow-root', minHeight: '100%' }}>
+              <div style={surfaceStyle(frontMatter, embedded)}>
+                {embedded && renaming && (
+                  <div className="tw:mb-4">
+                    <TextInput
+                      aria-label="Title"
+                      value={title}
+                      placeholder="Untitled document"
+                      autoComplete="off"
+                      autoFocus
+                      onValueChange={onTitle}
+                      onBlur={() => {
+                        if (title.trim()) setRenaming(false)
+                      }}
+                      onKeyDown={(event) => {
+                        if ((event.key === 'Enter' || event.key === 'Escape') && title.trim()) {
+                          event.preventDefault()
+                          setRenaming(false)
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+                {mode === 'slides' && (
+                  <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+                    Slides: each page break starts a new slide.
+                  </p>
+                )}
+                {empty && ready && (
+                  <p
+                    aria-hidden
+                    style={{
+                      position: 'absolute',
+                      margin: 0,
+                      pointerEvents: 'none',
+                      color: 'var(--ds-text-muted)',
                     }}
-                    onKeyDown={(event) => {
-                      if ((event.key === 'Enter' || event.key === 'Escape') && title.trim()) {
-                        event.preventDefault()
-                        setRenaming(false)
-                      }
-                    }}
-                  />
+                  >
+                    Start writing, or type / to add a heading, list or table.
+                  </p>
+                )}
+                {status.state === 'failed' && status.message === UNSAVEABLE && (
+                  <div className="tw:mb-4">
+                    <Note
+                      tone="warn"
+                      heading="Your last change can’t be saved"
+                      action={{
+                        label: 'Undo last change',
+                        onClick: () => {
+                          editor?.chain().focus().undo().run()
+                          saverRef.current?.touch()
+                        },
+                      }}
+                    >
+                      Markdown has no way to store it exactly. Everything before it is saved. Until
+                      you undo it, the rest stays only in this browser.
+                    </Note>
+                  </div>
+                )}
+                <div ref={coverRootRef} style={contentStyle(frontMatter)}>
+                  <EditorContent editor={editor} />
                 </div>
-              )}
-              {mode === 'slides' && (
-                <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-                  Slides: each page break starts a new slide.
-                </p>
-              )}
-              {empty && ready && (
-                <p
-                  aria-hidden
-                  style={{
-                    position: 'absolute',
-                    margin: 0,
-                    pointerEvents: 'none',
-                    color: 'var(--ds-text-muted)',
-                  }}
-                >
-                  Start writing, or type / to add a heading, list or table.
-                </p>
-              )}
-              <div ref={coverRootRef} style={contentStyle(frontMatter)}>
-                <EditorContent editor={editor} />
               </div>
             </div>
+            {editor && changeCount > 0 && (
+              <div className="agnes-change-pill">
+                <ChangePill
+                  shown={changesShown}
+                  count={changeCount}
+                  readers={baseVersion ?? 0}
+                  liveData={false}
+                  onToggle={() => {
+                    if (changesShown) clearAgnesChanges(editor)
+                    setChangesShown(!changesShown || !baseDoc)
+                  }}
+                  onStep={(dir) => stepAgnesChange(editor, dir)}
+                />
+              </div>
+            )}
           </div>
         }
         {panelOpen && tabs.length > 0 && narrow && (

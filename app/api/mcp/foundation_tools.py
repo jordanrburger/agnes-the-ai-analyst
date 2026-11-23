@@ -19747,19 +19747,26 @@ def register_foundation_tools(
         return await _artifact_call("delete", f"/api/artifacts/{_path_segment(resolved)}/working-copy")
 
     @tool(read_only=False, title="Restore A Revision Of The Caller's Working Copy")
-    async def artifact_working_copy_restore(artifact_id: str, revision: int, expected_revision: int) -> dict:
+    async def artifact_working_copy_restore(
+        artifact_id: str, revision: int, expected_revision: int, only: int | None = None
+    ) -> dict:
         """Return the working copy to the content of an earlier kept revision, as a new revision.
 
         revision is the kept revision to return to; expected_revision is the
         revision artifact_working_copy_get showed last, a copy that moved on
-        answers working_copy_revision_mismatch. Nothing is published.
+        answers working_copy_revision_mismatch. With only, just the change from
+        revision to only is undone and later changes stay; a later change to the
+        same text answers working_copy_undo_overlaps. Nothing is published.
         Mirrors POST /api/artifacts/{id}/working-copy/restore.
         """
         resolved = await _artifact_id(artifact_id)
+        body: dict[str, int] = {"revision": revision, "expected_revision": expected_revision}
+        if only is not None:
+            body["only"] = only
         return await _artifact_call(
             "post",
             f"/api/artifacts/{_path_segment(resolved)}/working-copy/restore",
-            json={"revision": revision, "expected_revision": expected_revision},
+            json=body,
         )
 
     @tool(read_only=True, title="Read The Editable Text Of An Artifact Version")

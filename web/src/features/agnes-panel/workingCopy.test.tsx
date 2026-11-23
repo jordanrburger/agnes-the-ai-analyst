@@ -7,6 +7,7 @@ import type { AskAnswer } from '../ask-dock/useAskThread'
 import {
   AnswerEdits,
   WorkingCopyTools,
+  changeLines,
   refetchForTurn,
   workingCopyApi,
   type WorkingCopy,
@@ -125,14 +126,63 @@ it.each([
   ])
 })
 
-it('refuses Undo when the page was typed in after the change, even if the copy shown is stale', async () => {
+it('undoes just this change when the page was typed in after it, keeping the later text', async () => {
   const typed = { ...copy, revision: 5 }
+  const calls = serve({
+    '/api/artifacts/a1/working-copy': () => json(typed),
+    '/api/artifacts/a1/working-copy/restore': () => json({ working_copy_revision: 6 }),
+  })
+  const onRestored = vi.fn()
+  wrap(
+    <AnswerEdits
+      answer={answer}
+      copy={typed}
+      client={client()}
+      brand="Agnes"
+      onRestored={onRestored}
+      hold={(work) => work(5)}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await waitFor(() => expect(onRestored).toHaveBeenCalled())
+  expect(calls.filter((c) => c.body !== null)).toEqual([
+    {
+      path: '/api/artifacts/a1/working-copy/restore',
+      body: { revision: 1, expected_revision: 5, only: 2 },
+    },
+  ])
+})
+
+it('says why an earlier change can’t be undone when a newer one edits the same text', async () => {
+  const typed = { ...copy, revision: 5 }
+  serve({
+    '/api/artifacts/a1/working-copy': () => json(typed),
+    '/api/artifacts/a1/working-copy/restore': () =>
+      json({ detail: { error: 'working_copy_undo_overlaps' } }, 409),
+  })
+  wrap(
+    <AnswerEdits
+      answer={answer}
+      copy={typed}
+      client={client()}
+      brand="Agnes"
+      onRestored={vi.fn()}
+    />,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Undo the newer change first. It edits the same text.',
+  )
+})
+
+it('refuses Undo on a Markdown page typed in after the change, even if the copy shown is stale', async () => {
+  const typed = { ...copy, kind: 'markdown' as const, revision: 5 }
   const calls = serve({ '/api/artifacts/a1/working-copy': () => json(typed) })
   const onRestored = vi.fn()
   wrap(
     <AnswerEdits
       answer={answer}
-      copy={copy}
+      copy={{ ...copy, kind: 'markdown' }}
       client={client()}
       brand="Agnes"
       onRestored={onRestored}
@@ -143,6 +193,22 @@ it('refuses Undo when the page was typed in after the change, even if the copy s
   await screen.findByRole('alert')
   expect(calls.map((c) => c.path)).not.toContain('/api/artifacts/a1/working-copy/restore')
   expect(onRestored).toHaveBeenCalled()
+})
+
+it('lists changes as whole phrases without the words around them', () => {
+  expect(
+    changeLines({
+      ...copy,
+      changes: {
+        text: 2,
+        formatting: 0,
+        items: [
+          { old: 'Germany and the Nordics.', new: 'the Baltics.', before: 'We now sell in' },
+          { old: '', new: 'Thanks all.', before: 'Next steps' },
+        ],
+      },
+    }),
+  ).toEqual(['Changed “Germany and the Nordics.” to “the Baltics.”', 'Added “Thanks all.”'])
 })
 
 it('publishes over a newer version only when asked to', async () => {
@@ -197,4 +263,40 @@ it('finds the newest answer’s change when the working copy catches up after th
   const turn = await refetchForTurn(refetch, 't1', async () => undefined)
   expect(turn?.turn_id).toBe('t1')
   expect(refetch).toHaveBeenCalledTimes(3)
+})
+
+it('shows Undo as unavailable up front when a newer change edits the same text', () => {
+  serve({})
+  const typed = { ...copy, revision: 5, turns: [{ ...copy.turns[0]!, undoable: false }] }
+  wrap(
+    <AnswerEdits
+      answer={answer}
+      copy={typed}
+      client={client()}
+      brand="Agnes"
+      onRestored={vi.fn()}
+    />,
+  )
+  const undo = screen.getByRole('button', { name: /Undo/ })
+  expect(undo.getAttribute('aria-disabled') === 'true' || undo.hasAttribute('disabled')).toBe(true)
+})
+
+it('marks an earlier private change as past once it was published or discarded', () => {
+  serve({})
+  wrap(
+    <AnswerEdits
+      answer={{
+        ...answer,
+        turnId: 'gone',
+        text: 'Changed “8%” to “9%”. Only you see this until you publish.',
+      }}
+      copy={null}
+      client={client()}
+      brand="Agnes"
+      onRestored={vi.fn()}
+      past
+    />,
+  )
+  expect(screen.getByText('Already published or discarded')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
 })

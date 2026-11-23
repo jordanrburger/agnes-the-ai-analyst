@@ -240,7 +240,7 @@ def test_a_retry_never_reports_a_publish_of_another_copy_as_its_own(env):
     assert (first.status_code, first.json()["published_version"], first.json()["replayed"]) == (200, 2, False)
     assert (retry.status_code, retry.json()["published_version"], retry.json()["replayed"]) == (200, 2, True)
     assert (lost.status_code, bare.status_code) == (404, 404)
-    assert _service().repo.get_version(aid, 2)["note"] == "Edited: 4.1M \u2192 4.3M"
+    assert _service().repo.get_version(aid, 2)["note"] == "Edited: changed \u201c4.1M\u201d to \u201c4.3M\u201d"
 
 
 def test_a_prompt_free_working_copy_edit_is_for_a_manager_on_the_bound_artifact_only(env):
@@ -262,3 +262,53 @@ def test_a_prompt_free_working_copy_edit_is_for_a_manager_on_the_bound_artifact_
     assert not approval_policy.skips_working_copy_edit(mine, owner, None)
     grant({"editor1": "contribute"})
     assert not approval_policy.skips_working_copy_edit(mine, contributor, aid)
+
+
+def test_undoing_an_earlier_change_keeps_a_later_one_unless_it_edits_the_same_text(env):
+    c, tok = env
+    aid = _create(c, tok)
+    url = f"/api/artifacts/{aid}/working-copy/restore"
+    _edit(aid, key="a")
+    _edit(aid, key="b", ops=[{"op": "replace_text", "old": "Q3 revenue", "new": "Q3 results"}])
+
+    undone = c.post(url, json={"revision": 0, "expected_revision": 2, "only": 1}, headers=tok)
+
+    assert undone.status_code == 200, undone.text
+    copy = _copies().get(actor=OWNER, artifact_id=aid, content=True)
+    assert "EMEA total: 4.1M" in copy["content"]["html"] and "Q3 results" in copy["content"]["html"]
+    newest = max(copy["revisions"], key=lambda r: r["revision"])
+    assert newest["undid"] == 1 and newest["restored_from"] is None
+
+    _edit(aid, key="c", ops=[{"op": "replace_text", "old": "Q3 results", "new": "Q3 numbers"}])
+    overlap = c.post(url, json={"revision": 1, "expected_revision": 4, "only": 2}, headers=tok)
+
+    assert overlap.status_code == 409
+    assert overlap.json()["detail"]["error"] == "working_copy_undo_overlaps"
+
+
+def test_a_turn_a_later_change_overlaps_reads_as_not_undoable_up_front(env):
+    from src.artifacts.artifact_edit import ArtifactEditor
+
+    c, tok = env
+    aid = _create(c, tok)
+
+    def turn(key: str, old: str, new: str) -> None:
+        ArtifactEditor(_service()).edit(
+            actor=OWNER,
+            artifact_id=aid,
+            base_version=1,
+            ops=[{"op": "replace_text", "old": old, "new": new}],
+            idempotency_key=key,
+            to="working_copy",
+            chat_session_id="s1",
+            turn_id=key,
+        )
+
+    turn("t1", "EMEA total: 4.1M", "EMEA total: 4.3M")
+    turn("t2", "Q3 revenue", "Q3 results")
+    apart = {t["turn_id"]: t.get("undoable") for t in _copies().get(actor=OWNER, artifact_id=aid)["turns"]}
+    turn("t3", "EMEA total: 4.3M", "EMEA total: 4.5M")
+    after = {t["turn_id"]: t.get("undoable") for t in _copies().get(actor=OWNER, artifact_id=aid)["turns"]}
+
+    assert apart == {"t1": True, "t2": None}
+    assert after == {"t1": False, "t2": True, "t3": None}

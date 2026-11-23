@@ -1384,7 +1384,7 @@ class WorkingCopies:
         from src.artifacts.visual_diff import markdown_changes
 
         try:
-            changed = markdown_changes(base_markdown, row["markdown"])
+            changed = markdown_changes(base_markdown, row["markdown"], merged=True)
             kept = {int(edit["revision"]): edit for edit in self.repo.list_edits(row["id"])}
             steps = [kept.get(number, {"revision": number}) for number in range(2, int(row["revision"]) + 1)]
             return edit_note(changed["text"], changed["formatting"], agnes=authored_by_agnes(steps))

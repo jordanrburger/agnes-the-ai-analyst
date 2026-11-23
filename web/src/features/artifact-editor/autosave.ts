@@ -45,6 +45,7 @@ export interface AutosaverOptions {
   onAcknowledged: (draft: Draft, revision: number, key: string) => void
   onRecovered?: () => void
   validate?: (draft: Draft) => string | null
+  salvage?: (draft: Draft) => Draft | null
   suspended?: () => boolean
   debounceMs?: number
   retryMs?: number
@@ -180,6 +181,19 @@ export class Autosaver {
       }
       const problem = this.options.validate?.(draft) ?? null
       if (problem) {
+        const kept = this.options.salvage?.(draft) ?? null
+        const keptKey = kept ? digest(kept) : this.ackKey
+        if (kept && keptKey !== this.ackKey) {
+          this.options.onStatus({ state: 'saving' })
+          try {
+            const saved = await this.options.save(kept, this.revisionNow)
+            this.revisionNow = saved.revision
+            this.ackKey = keptKey
+            this.options.onAcknowledged(kept, saved.revision, keptKey)
+          } catch (error) {
+            return this.failed(error)
+          }
+        }
         this.lastResult = 'failed'
         this.options.onStatus({ state: 'failed', message: problem })
         return 'failed'

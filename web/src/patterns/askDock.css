@@ -114,22 +114,29 @@
 
 .agnes-change-mark {
   border-radius: 2px;
-  background-color: var(--ds-accent-success-bg);
-  box-shadow: 0 0 0 2px var(--ds-accent-success-bg);
-  animation: agnes-change-fade 6s var(--ds-ease-standard, ease) forwards;
+  background-color: color-mix(in srgb, var(--ds-accent-success-ink) 30%, transparent);
 }
 
-@keyframes agnes-change-fade {
-  0%,
-  75% {
-    background-color: var(--ds-accent-success-bg);
-    box-shadow: 0 0 0 2px var(--ds-accent-success-bg);
-  }
+.agnes-change-del {
+  margin-right: 0.25em;
+  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--ds-accent-danger-ink) 18%, transparent);
+  color: inherit;
+  text-decoration: line-through;
+  user-select: none;
+}
 
-  100% {
-    background-color: transparent;
-    box-shadow: 0 0 0 2px transparent;
-  }
+.agnes-change-pill {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  height: 0;
+}
+
+.agnes-change-pill > .change-pill {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
 }
 
 .change-pill {
@@ -145,7 +152,11 @@
 }
 
 :root[data-copy-bar] [data-sonner-toaster][data-y-position='bottom'] {
-  bottom: 88px;
+  bottom: 140px;
+}
+
+:root[data-copy-bar] .artifact-frame__note {
+  bottom: 84px;
 }
 
 @media (hover: none) {

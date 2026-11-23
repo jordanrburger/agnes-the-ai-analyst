@@ -214,3 +214,54 @@ it('reverts the change its toast names, not the newest one', async () => {
   })
   expect(page.get('s2_b')).toBe('APAC grew 4%')
 })
+
+it('saves a second typed change made while the first is still saving, in order', async () => {
+  const page = new Map([
+    ['s1_a', 'Next steps follow.'],
+    ['s2_b', 'Revenue was up.'],
+  ])
+  let revision = 2
+  let release: () => void = () => undefined
+  const first = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const calls = serve((path, body) => {
+    if (path.endsWith('/outline')) return outline([...page].map(([id, text]) => ({ id, text })))
+    const op = (body as { ops: { span: string; new: string }[] }).ops[0]!
+    page.set(op.span, op.new)
+    return json({ working_copy_revision: ++revision, receipt: { text_changes: 1 } })
+  })
+  const served = globalThis.fetch
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (method === 'POST' && revision === 2) await first
+    return served(input, init)
+  })
+  const { post, onChanged, send } = setup()
+  send({ type: 'pub-edit-open', id: 'e1abc', old: 'Next steps follow.' })
+  send({
+    ...edit,
+    old: 'Next steps follow.',
+    new: 'Next steps follow. Thanks all.',
+    occurrence: 1,
+    count: 1,
+  })
+  send({ type: 'pub-edit-open', id: 'e2abc', old: 'Revenue was up.' })
+  send({
+    ...edit,
+    id: 'e2abc',
+    old: 'Revenue was up.',
+    new: 'Revenue was up. Solid quarter.',
+    occurrence: 1,
+    count: 1,
+  })
+  release()
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(4))
+  expect(post).toHaveBeenCalledWith({ type: 'pub-edit-result', id: 'e1abc', ok: true })
+  expect(post).toHaveBeenCalledWith({ type: 'pub-edit-result', id: 'e2abc', ok: true })
+  expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ ok: false }))
+  expect(onChanged.mock.calls).toEqual([[3], [4]])
+  expect(page.get('s1_a')).toBe('Next steps follow. Thanks all.')
+  expect(page.get('s2_b')).toBe('Revenue was up. Solid quarter.')
+  expect(calls.filter((c) => c.path.endsWith('/edits'))).toHaveLength(2)
+})

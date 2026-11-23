@@ -123,8 +123,8 @@ The three `remember` scenarios cannot write a note, so the ids in the tool resul
 The edit scenario is the only one that calls back into Agnes, the way the real
 engine does: it mints the turn's tickets with the session credential from the
 host JWT, fetches `GET /api/kai/workspace` to find the bound artifact (and
-whether the person may edit it; a Reader gets "I can't change it for you
-here"), and calls the tools on the Streamable-HTTP passthrough. It raises the
+whether the person may edit it; a Reader gets "Only editors can change
+this page. You can leave a comment for <owner>."), and calls the tools on the Streamable-HTTP passthrough. It raises the
 engine's `tool-approval-request` before the edit, so the host's own approval
 policy decides whether a card appears. It needs `KAI_STUB_HOST_URL` (the
 launcher in `.claude/skills/verify-agnes-app` sets it to the app's URL) and

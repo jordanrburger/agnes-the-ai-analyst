@@ -156,34 +156,41 @@ CHANGE_ITEM_CHARS = 80
 
 
 def change_items(changes: list[dict[str, str]]) -> list[dict[str, str]]:
-    return [
-        {
-            "old": str(c.get("old") or "")[:CHANGE_ITEM_CHARS],
-            "new": str(c.get("new") or "")[:CHANGE_ITEM_CHARS],
-            "before": " ".join(str(c.get("before") or "").split()[-3:])[-CHANGE_ITEM_CHARS:],
-        }
-        for c in changes[:CHANGE_ITEMS]
-    ]
+    from src.artifacts.version_notes import tidied
+
+    items = []
+    for c in changes[:CHANGE_ITEMS]:
+        old, new = tidied(str(c.get("old") or ""), str(c.get("new") or ""))
+        items.append(
+            {
+                "old": old[:CHANGE_ITEM_CHARS],
+                "new": new[:CHANGE_ITEM_CHARS],
+                "before": " ".join(str(c.get("before") or "").split()[-3:])[-CHANGE_ITEM_CHARS:],
+            }
+        )
+    return items
 
 
 def _whole(text: str) -> dict[str, str]:
     return {"old": text[:MAX_REMOVED_CHARS], "new": "", "before": ""}
 
 
-def _changes_in_block(before: str, after: str) -> list[dict[str, str]]:
+def _changes_in_block(before: str, after: str, merged: bool = False) -> list[dict[str, str]]:
     if len(before) > MAX_WORD_DIFF_CHARS or len(after) > MAX_WORD_DIFF_CHARS:
         return [_whole(before)]
     old_words = before.split(" ")
     new_words = after.split(" ")
     matcher = difflib.SequenceMatcher(a=old_words, b=new_words, autojunk=False)
+    spans = [(a1, a2, b1, b2) for op, a1, a2, b1, b2 in matcher.get_opcodes() if op != "equal"]
+    if merged and spans:
+        spans = [(spans[0][0], spans[-1][1], spans[0][2], spans[-1][3])]
     return [
         {
             "old": " ".join(old_words[a1:a2])[:MAX_REMOVED_CHARS],
             "new": " ".join(new_words[b1:b2]),
             "before": " ".join(new_words[max(0, b1 - ANCHOR_WORDS) : b1]),
         }
-        for op, a1, a2, b1, b2 in matcher.get_opcodes()
-        if op != "equal"
+        for a1, a2, b1, b2 in spans
     ]
 
 
@@ -208,7 +215,7 @@ def _pair_blocks(old_blocks: list[str], new_blocks: list[str]) -> list[tuple[int
     return pairs
 
 
-def removed_words(this_html: str, other_html: str) -> dict[str, list[dict[str, str]]]:
+def removed_words(this_html: str, other_html: str, merged: bool = False) -> dict[str, list[dict[str, str]]]:
     """Word changes from OTHER to THIS, keyed like :func:`changed_keys`.
 
     Each change is ``{old, new, before}``: the words OTHER had, the words THIS
@@ -239,7 +246,10 @@ def removed_words(this_html: str, other_html: str) -> dict[str, list[dict[str, s
             else:
                 pairs = _pair_blocks(other_blocks[a1:a2], this_blocks[b1:b2])
             for old_index, new_index in pairs:
-                attach(b1 + new_index, _changes_in_block(other_blocks[a1 + old_index], this_blocks[b1 + new_index]))
+                attach(
+                    b1 + new_index,
+                    _changes_in_block(other_blocks[a1 + old_index], this_blocks[b1 + new_index], merged),
+                )
             matched = {old_index for old_index, _ in pairs}
             leftover = [other_blocks[a1 + i] for i in range(a2 - a1) if i not in matched]
             if leftover:
@@ -258,7 +268,7 @@ def _plain_line(line: str) -> str:
     return normalize(_MARKDOWN_MARKERS.sub("", flat))
 
 
-def markdown_changes(before: str, after: str) -> dict[str, Any]:
+def markdown_changes(before: str, after: str, merged: bool = False) -> dict[str, Any]:
     old_lines = [line for line in (before or "").splitlines() if line.strip()]
     new_lines = [line for line in (after or "").splitlines() if line.strip()]
     text: list[dict[str, str]] = []
@@ -280,7 +290,7 @@ def markdown_changes(before: str, after: str) -> dict[str, Any]:
             if old_plain == new_plain:
                 formatting += 1
             else:
-                text.extend(_changes_in_block(old_plain, new_plain))
+                text.extend(_changes_in_block(old_plain, new_plain, merged))
         for i in range(len(old_block)):
             if i not in matched_old:
                 text.append(_whole(_plain_line(old_block[i])))

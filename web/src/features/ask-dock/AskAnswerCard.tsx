@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import { Fragment, useState, type ReactNode } from 'react'
 import { AppLink, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { AnswerMarkdown } from '../chat/AnswerMarkdown'
 import { ApprovalDecisionView } from '../chat/ApprovalDecisionView'
 import type { BlockComponents } from '../chat/SealedBlock'
@@ -66,7 +67,9 @@ export function AskThreadView({
           aria-expanded={!hidden}
           onClick={() => setOpenedAt(hidden ? fold : null)}
         >
-          {hidden ? 'Earlier conversation' : 'Hide earlier conversation'}
+          {hidden
+            ? `Show earlier conversation (${pluralize(hidden, 'message')})`
+            : 'Hide earlier conversation'}
         </Button>
       )}
       {history.map((earlier, i) =>

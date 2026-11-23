@@ -156,6 +156,7 @@ class WorkingCopyRevision(BaseModel):
     text_changes: int | None = None
     summary: str | None = None
     restored_from: int | None = None
+    undid: int | None = None
     chat_session_id: str | None = None
     turn_id: str | None = None
     created_at: datetime | None = None
@@ -167,6 +168,10 @@ class WorkingCopyTurn(BaseModel):
     before_revision: int
     after_revision: int
     clean: bool
+    undoable: bool | None = Field(
+        default=None,
+        description="False when a later change edits the same text, so this one can't be undone on its own.",
+    )
 
 
 class WorkingCopyChangeItem(BaseModel):
@@ -218,6 +223,11 @@ class WorkingCopyPublishResult(BaseModel):
 class WorkingCopyRestoreRequest(BaseModel):
     revision: int = Field(ge=0)
     expected_revision: int = Field(ge=1)
+    only: int | None = Field(
+        default=None,
+        ge=1,
+        description="Undo just the change that made this revision from `revision`, keeping later changes.",
+    )
 
 
 class OutlineSpan(BaseModel):
@@ -636,6 +646,8 @@ def restore_working_copy(
     `revision` is the kept revision to return to and `expected_revision` the revision the caller last saw: if the
     copy has moved on the answer is `409 working_copy_revision_mismatch`. A revision that is no longer kept answers
     `404 working_copy_revision_not_found`. The answer has the same shape as an edit with `to: "working_copy"`.
+    With `only`, just the change from `revision` to `only` is undone and later changes stay; when a later change
+    edits the same text the answer is `409 working_copy_undo_overlaps`.
     """
     from src.artifacts.agnes_working_copy import AgnesWorkingCopies
 
@@ -646,6 +658,7 @@ def restore_working_copy(
             artifact_id=pub["id"],
             revision=body.revision,
             expected_revision=body.expected_revision,
+            only=body.only,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkingCopySummary } from './api'
-import { copyDetail, copyStatus, hasUnpublishedChanges } from './WorkingCopiesSection'
+import {
+  collapsedSummary,
+  copyDetail,
+  copyStatus,
+  hasUnpublishedChanges,
+} from './WorkingCopiesSection'
 
 const base: WorkingCopySummary = {
   id: 'wc1',
@@ -38,5 +43,13 @@ describe('a document with draft pages', () => {
     const detail = copyDetail({ ...base, pending_pages: 2 })
     expect(detail).toContain('2 draft pages')
     expect(detail).toContain('Last saved')
+  })
+})
+
+describe('the collapsed list of unpublished changes', () => {
+  it('names the artifacts in plain words, not by where they were edited', () => {
+    const line = collapsedSummary([{ ...base, title: 'Q3 revenue review' }])
+    expect(line).toBe('1 with unpublished changes: Q3 revenue review')
+    expect(line).not.toContain('editor')
   })
 })

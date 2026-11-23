@@ -54202,6 +54202,7 @@ export interface components {
         };
         WorkingCopyRestoreRequest: {
             expected_revision: number;
+            only?: number | null;
             revision: number;
         };
         WorkingCopyRevision: {
@@ -54214,6 +54215,7 @@ export interface components {
             summary?: string | null;
             text_changes?: number | null;
             turn_id?: string | null;
+            undid?: number | null;
         };
         WorkingCopySaved: {
             artifact_id?: string | null;
@@ -54258,6 +54260,7 @@ export interface components {
             chat_session_id: string;
             clean: boolean;
             turn_id: string;
+            undoable?: boolean | null;
         };
         WorkingCopyUpdate: {
             expected_revision: number;
