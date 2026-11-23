@@ -372,6 +372,8 @@ class LiveDataService:
             entry.update(self._reader_capability(query))
             if getattr(query, "over_fetches", False):
                 entry["over"] = "fetches"
+            if mode == "viewer" and certified_entries.reads_inputs(query):
+                entry["own_sign_in"] = True
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))

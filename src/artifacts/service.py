@@ -2947,16 +2947,15 @@ class ArtifactsService:
         return self.live_data.tables_unreadable_by(identity_user_id, manifest)
 
     def _fetch_free_head_guard(self, artifact_id: str, checked_head: int | None) -> Callable[[Connection], None]:
-        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+        from src.artifacts.mcp_fetch_admission import require_fetch_mode, require_viewer_mode
 
         def guard(conn: Connection) -> None:
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
             head = (locked or {}).get("head_version")
-            if head == checked_head:
-                return
+            require = require_fetch_mode if head == checked_head else require_viewer_mode
             version = self.repo.get_version_in(conn, artifact_id, int(head)) if head is not None else None
             if version is not None:
-                require_viewer_mode("shared", self._inherited_queries(version))
+                require("shared", self._inherited_queries(version))
 
         return guard
 

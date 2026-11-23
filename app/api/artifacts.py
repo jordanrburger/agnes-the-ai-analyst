@@ -3013,7 +3013,6 @@ def get_data(
     covers the artifact's current audience — the same rule the reader host's
     data token enforces (``409 audience_exceeded`` otherwise)."""
     from app.artifacts.access import at_least
-    from src.artifacts import certified_entries
     from src.artifacts.audience import require_audience
     from src.artifacts.code_review import as_seen_at
     from src.artifacts.live_data import live_data_service
@@ -3027,13 +3026,15 @@ def get_data(
     live = live_data_service()
     from src.artifacts.mcp_fetch_admission import enabled as fetches_enabled
 
-    parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" else None
-    has_fetches = fetches_enabled() and bool(getattr(parsed, "fetches", None))
-    runs_as_reader = has_fetches or certified_entries.manifest_reads_inputs(parsed)
-    reader = user if runs_as_reader and _plain_person(user) else None
-    if reader is not None and not _may_see_own_viewer_data(live, pub, reader, request):
-        reader = None
-    manifest = live.manifest_for(pub, viewer=reader) if reader is not None else live.manifest_for(pub)
+    parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
+    has_fetches = bool(getattr(parsed, "fetches", None))
+    manifest = live.manifest_for(pub)
+    runs_as_reader = has_fetches or any(entry.get("own_sign_in") for entry in manifest["queries"])
+    reader = user if runs_as_reader and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    if reader is not None and _may_see_own_viewer_data(live, pub, reader, request):
+        manifest = live.manifest_for(pub, viewer=reader)
+    for entry in manifest["queries"]:
+        entry.pop("own_sign_in", None)
     if has_fetches:
         from src.artifacts.fetch_live import manifest_fetches
 
