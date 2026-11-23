@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
-import { AgnesSparkle, ViewerPage } from '../../patterns'
+import { ViewerPage } from '../../patterns'
 import { KindTile } from '../../patterns/KindTile'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
@@ -10,9 +10,10 @@ import { canOpenApp } from '../../features/artifacts-filters/appRows'
 import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
 import { appState } from '../../features/data-app-detail/present'
-import { AppAskThread } from '../../features/data-app-view/AppAskThread'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
+import { AskSheet } from '../../features/data-app-view/AskSheet'
+import { readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
 import { askAvailability } from '../../features/data-app-view/askModel'
 import {
   ROOT_TAB,
@@ -115,9 +116,20 @@ function DataAppViewRoute() {
     tab: activeAskTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
-  const sendAsk = useRef(ask.ask)
+  const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug))
+  const lastQuestion = useRef('')
+  const askChatId = ask.chatId
   useEffect(() => {
-    sendAsk.current = ask.ask
+    if (askChatId) setChats((known) => rememberAskChat(slug, known, askChatId, lastQuestion.current))
+  }, [askChatId, slug])
+  const submit = (text: string) => {
+    lastQuestion.current = text
+    ask.ask(text)
+    setPanel(ASK_PANEL)
+  }
+  const sendAsk = useRef(submit)
+  useEffect(() => {
+    sendAsk.current = submit
   })
   const appUrl = app?.url
   useEffect(() => {
@@ -141,7 +153,6 @@ function DataAppViewRoute() {
       const question = askFromFrame(event.data)
       if (question === null || !canAsk) return
       sendAsk.current(question)
-      setPanel(ASK_PANEL)
     }
     const watcher = new MutationObserver(() => sendTheme(frameWindow()))
     watcher.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
@@ -169,9 +180,6 @@ function DataAppViewRoute() {
           lead: <KindTile kind="app" size={20} />,
           title: entity.name,
           marks: <StatusMark tone={state.tone} label={state.label} quiet />,
-          panelEntry: agentAccessOn
-            ? { tab: ASK_PANEL, text: brand, icon: <AgnesSparkle /> }
-            : undefined,
           menu: [
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
@@ -207,7 +215,29 @@ function DataAppViewRoute() {
         const withAsk = (content: ReactNode) =>
           canAsk ? (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-              <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">{content}</div>
+              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+                {content}
+                {panel === ASK_PANEL ? (
+                  <AskSheet
+                    brand={brand}
+                    session={ask.session}
+                    chatId={ask.chatId}
+                    chats={chats}
+                    onSelect={ask.openChat}
+                    onClose={() => setPanel(null)}
+                  />
+                ) : (
+                  ask.started && (
+                    <button
+                      type="button"
+                      onClick={() => setPanel(ASK_PANEL)}
+                      className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border tw:bg-background tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
+                    >
+                      Show conversation
+                    </button>
+                  )
+                )}
+              </div>
               <AskAppBar
                 brand={brand}
                 availability={availability}
@@ -217,8 +247,7 @@ function DataAppViewRoute() {
                 onStop={ask.session.stop}
                 onSubmit={(text) => {
                   ask.setValue('')
-                  ask.ask(text)
-                  setPanel(ASK_PANEL)
+                  submit(text)
                 }}
               />
               <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
@@ -238,17 +267,7 @@ function DataAppViewRoute() {
         if (!activeTab) return withAsk(open('', entity.name))
         return withAsk(open(activeTab.path, `${entity.name} — ${activeTab.label}`))
       }}
-      panels={() =>
-        agentAccessOn
-          ? [
-              {
-                value: ASK_PANEL,
-                label: brand,
-                body: <AppAskThread session={ask.session} chatId={ask.chatId} brand={brand} />,
-              },
-            ]
-          : []
-      }
+      panels={() => []}
       panel={panel}
       onPanelChange={setPanel}
       loading="Loading app…"

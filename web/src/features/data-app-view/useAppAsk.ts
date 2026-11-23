@@ -14,6 +14,7 @@ export interface AppAsk {
   setValue: (value: string) => void
   started: boolean
   ask: (text: string) => void
+  openChat: (id: string | null) => void
 }
 
 interface Options {
@@ -71,5 +72,5 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
     [send, slug],
   )
 
-  return { session, chatId, value, setValue, started: session.state.items.length > 0, ask }
+  return { session, chatId, value, setValue, started: session.state.items.length > 0, ask, openChat: setChatId }
 }
