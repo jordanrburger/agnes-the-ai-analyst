@@ -261,14 +261,16 @@ export function useCodeSession({
       mine: onDraft ? draft.slug === activeSlug : isMyDraftBranch(draft.branch, myEmail),
     }))
   }, [app?.is_draft, app?.drafts, parent.data, onDraft, activeSlug, myEmail])
+  const draftsKnown =
+    active && Boolean(app) && (!app?.is_draft || !parent.isPending || parent.fetchStatus === 'idle')
   useEffect(() => {
     const wanted = wantedDraft.current
-    if (!wanted) return
-    const draft = draftRefs.find((ref) => ref.slug === wanted)
-    if (!draft) return
+    if (!wanted || !draftsKnown) return
     wantedDraft.current = null
-    if (!draft.mine) setViewingState({ kind: 'draft', slug: draft.slug, who: draft.who })
-  }, [draftRefs])
+    const draft = draftRefs.find((ref) => ref.slug === wanted)
+    if (draft?.mine) return
+    setViewingState({ kind: 'draft', slug: wanted, who: draft?.who ?? wanted })
+  }, [draftRefs, draftsKnown])
   const mainAhead = (mineChanges.data?.undeployed_main.length ?? 0) > 0
   const liveApp = app?.is_draft ? parent.data : app
   const liveDeployed = liveApp ? Boolean(liveApp.deployed_sha) : true

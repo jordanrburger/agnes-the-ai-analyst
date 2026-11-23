@@ -181,6 +181,9 @@ describe('AppPreviewPane tabs', () => {
       screen.getByText('Agnes is working on the app. You can edit again when she finishes.'),
     ).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Full screen' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Full screen' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
   })
 
   it('restarts the preview after a turn in which Agnes changed files', async () => {
