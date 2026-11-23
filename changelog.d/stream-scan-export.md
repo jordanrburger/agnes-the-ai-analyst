@@ -9,7 +9,7 @@
   scans, policied scans with delegated BigQuery credentials and the DuckDB-backed telemetry
   export still collect their result in memory before writing it. Scan responses keep the same
   body, status, `X-Agnes-*` headers, `Content-Length` and content type. The parquet export
-  now arrives in row groups of at most 50,000 rows (fewer when rows are wide) and carries a
+  now arrives in row groups of 2,000 rows (the file is about 45% larger) and carries a
   `Content-Length`. A scan being sent takes temporary disk about the size of its body, which
   `api.scan.max_result_bytes` bounds only approximately; a parquet export briefly needs room
   for an Arrow staging copy plus the parquet file. Keep `AGNES_TEMP_DIR` on a disk-backed

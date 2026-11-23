@@ -93,9 +93,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 
 _FORMATS = ("csv", "json", "parquet")
-_PARQUET_ROW_GROUP_ROWS = 50_000
-_PARQUET_CONVERT_ROWS = 2_000
-_PARQUET_ROW_GROUP_BYTES = 64 * 1024 * 1024
+_PARQUET_ROW_GROUP_ROWS = 2_000
 
 
 @router.get("/export")
@@ -291,21 +289,6 @@ def _conformed(table, schema):
     return pa.Table.from_pylist(table.to_pylist(), schema=schema)
 
 
-def _row_groups(segments):
-    group: list[tuple[int, int, int]] = []
-    rows = 0
-    size = 0
-    for segment in segments:
-        group.append(segment)
-        size += segment[1]
-        rows += segment[2]
-        if rows >= _PARQUET_ROW_GROUP_ROWS or size >= _PARQUET_ROW_GROUP_BYTES:
-            yield group
-            group, rows, size = [], 0, 0
-    if group:
-        yield group
-
-
 def _merged_schema(merged, schema):
     import pyarrow as pa
 
@@ -319,15 +302,15 @@ def _spool_parquet(cols, rows, sink) -> int:
     staging = new_spool()
     try:
         staging_sink = SpoolSink(staging)
-        segments: list[tuple[int, int, int]] = []
+        segments: list[tuple[int, int]] = []
         schema = None
         row_count = 0
-        for chunk in _chunks(rows, _PARQUET_CONVERT_ROWS):
+        for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
             table = _inferred_table([dict(zip(cols, row)) for row in chunk])
             start = staging_sink.tell()
             with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
                 writer.write_table(table)
-            segments.append((start, staging_sink.tell() - start, table.num_rows))
+            segments.append((start, staging_sink.tell() - start))
             schema = table.schema if schema is None else _merged_schema(schema, table.schema)
             row_count += table.num_rows
         if schema is None:
@@ -336,14 +319,9 @@ def _spool_parquet(cols, rows, sink) -> int:
                 parquet.write_table(empty)
             return 0
         with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
-            for group in _row_groups(segments):
+            for start, length in segments:
                 parquet.write_table(
-                    pa.concat_tables(
-                        [
-                            _conformed(pa.ipc.open_stream(read_spool(staging, start, length)).read_all(), schema)
-                            for start, length, _ in group
-                        ]
-                    )
+                    _conformed(pa.ipc.open_stream(read_spool(staging, start, length)).read_all(), schema)
                 )
         return row_count
     finally:

@@ -194,7 +194,6 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
 
     monkeypatch.setattr(ddb, "connect", _refuse)
     monkeypatch.setattr(admin_usage, "_PARQUET_ROW_GROUP_ROWS", 2)
-    monkeypatch.setattr(admin_usage, "_PARQUET_CONVERT_ROWS", 2)
     cols = ["a", "b", "tags", "meta"]
     rows = [
         (1, None, [], {"z": 1, "flag": True}),
@@ -221,7 +220,7 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         return b"".join(sent)
 
     parquet = pq.ParquetFile(io.BytesIO(asyncio.run(_collect())))
-    whole = pa.Table.from_pylist([dict(zip(cols, row)) for row in rows[1:]] + [dict(zip(cols, rows[0]))])
+    whole = pa.Table.from_pylist([dict(zip(cols, row)) for row in rows])
     assert row_count == 7
     assert parquet.metadata.num_row_groups == 4
     schema = parquet.schema_arrow
@@ -231,7 +230,7 @@ def test_parquet_export_unifies_types_across_row_groups(monkeypatch):
         pa.string(),
     )
     assert schema.field("meta").type == whole.schema.field("meta").type
-    assert parquet.read().to_pylist() == whole.to_pylist()[-1:] + whole.to_pylist()[:-1]
+    assert parquet.read().to_pylist() == whole.to_pylist()
     assert response._spool.closed
 
 
