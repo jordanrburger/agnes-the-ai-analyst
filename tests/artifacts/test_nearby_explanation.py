@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import time
 import unicodedata
 
-
-from src.artifacts.nearby_explanation import excluded_words, explanation, shared_terms
+from src.artifacts.nearby_common_terms import COMMON_TERM_SHARE, common_terms_of, sampled_rows
+from src.artifacts.nearby_explanation import excluded_words, explanation, shared_terms, term_counts
 
 SOURCE = (
     "The warehouse backfill raised consumer lag for two hours. Consumer lag stayed high while the "
@@ -49,7 +50,97 @@ def test_explanation_builds_the_sentence_from_its_fields():
 
     section = explanation(0.81, ("", "Plan"), ["a b"], ["c d"], [], section_level=True)
     assert section["shared_terms"] == []
-    assert section["sentence"] == 'Matches this section at 81%; strongest match: the text without a heading and "Plan".'
+    assert section["top_pair"] == {"source_heading": "", "heading": ""}
+    assert section["sentence"] == "Matches this section at 81%."
+
+
+def test_a_heading_equal_to_a_title_is_not_the_strongest_match():
+    source_title = "Incident 2019-04-13 - Failed orchestrations (Syrup API errors)"
+    target_title = "Incident 2019-04-13 - Failed orchestrations (Elastic 503 responses)"
+    whole = explanation(
+        0.7,
+        (source_title, unicodedata.normalize("NFD", target_title.upper()).replace(" ", "  ")),
+        [SOURCE],
+        [TARGET],
+        [],
+        source_titles=[source_title],
+        target_titles=[target_title],
+    )
+    assert whole["top_pair"] == {"source_heading": "", "heading": ""}
+    assert "strongest match" not in whole["sentence"]
+
+    nested = explanation(
+        0.7,
+        (f"{source_title} > Root cause", f"{target_title} > Timeline"),
+        [SOURCE],
+        [TARGET],
+        [],
+        source_titles=[source_title],
+        target_titles=[target_title],
+    )
+    assert nested["top_pair"] == {"source_heading": "Root cause", "heading": "Timeline"}
+    assert 'strongest match: "Root cause" and "Timeline"' in nested["sentence"]
+
+
+def test_markup_leftovers_are_not_terms():
+    text = (
+        '<strong>Rollback</strong> <span style="color: red">plan</span> &lt;em&gt;agreed&lt;/em&gt; '
+        'data-link=abc123 class="confluenceTable" rollback plan'
+    )
+
+    assert set(term_counts([text])) == {"rollback", "plan", "rollback plan", "agreed", "plan agreed"}
+    assert set(term_counts(['<p title="a b c">Praha</p> &#80;raha'])) == {"praha", "praha praha"}
+    assert term_counts(['x="unclosed ' + "word " * 20])["word"] == 20 - 8
+    assert set(term_counts(['mode="fast", warehouse backlog grows'])) == {
+        "warehouse",
+        "backlog",
+        "grows",
+        "warehouse backlog",
+        "backlog grows",
+    }
+
+
+def test_a_thin_tablesample_draw_falls_back_to_a_full_draw_and_a_thin_one_is_not_cached():
+    row = {"text": "x"}
+    calls: list[bool] = []
+
+    def draw(sizes: dict[bool, int]):
+        def run(tablesample: bool):
+            calls.append(tablesample)
+            return [row] * sizes[tablesample]
+
+        return run
+
+    assert sampled_rows(draw({True: 60, False: 0}), minimum=50) == [row] * 60
+    assert calls == [True]
+    calls.clear()
+    assert sampled_rows(draw({True: 3, False: 70}), minimum=50) == [row] * 70
+    assert calls == [True, False]
+    assert sampled_rows(draw({True: 3, False: 10}), minimum=50) is None
+
+
+def test_adversarial_text_tokenizes_in_linear_time():
+    for text in ("a" * 200_000, "a=" * 100_000, "<a" * 100_000, "](" * 100_000, 'k="' * 70_000, "&" * 200_000):
+        started = time.perf_counter()
+        term_counts([text])
+        assert time.perf_counter() - started < 0.5, text[:8]
+
+
+def test_common_terms_are_the_ones_in_more_than_a_tenth_of_the_sample():
+    bodies = [f"note {i} migrated from confluence" for i in range(8)] + [
+        f"kafka partitions moved {i}" for i in range(5)
+    ]
+    bodies += [f"unrelated text number {i}" for i in range(60 - len(bodies))]
+
+    common = common_terms_of(bodies)
+    assert {"migrated", "confluence"} <= common
+    assert not {"kafka", "partitions"} & common
+    assert COMMON_TERM_SHARE == 0.10
+    assert common_terms_of(bodies[:10]) == frozenset()
+
+    source = ["The kafka partitions migrated from confluence."]
+    target = ["Kafka partitions were migrated from confluence too."]
+    assert shared_terms(source, target, common=common) == ["kafka partitions"]
 
 
 def test_shared_terms_match_composed_and_decomposed_unicode_and_exclude_across_forms():

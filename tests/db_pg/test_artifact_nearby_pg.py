@@ -13,6 +13,10 @@ FILLER = " The field notes run long enough to count as a whole section of the do
 
 @pytest.fixture(autouse=True)
 def _artifacts_env(monkeypatch):
+    from src.artifacts import nearby_common_terms
+
+    nearby_common_terms.reset()
+    monkeypatch.setattr(nearby_common_terms, "background_allowed", lambda: False)
     store = FakeObjectStore()
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")

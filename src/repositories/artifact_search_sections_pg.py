@@ -4,6 +4,7 @@ import hashlib
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -36,6 +37,16 @@ def index_stamp(pages: Sequence[tuple[str, int, str]]) -> str:
 
 def vector_literal(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
+
+
+SAMPLE_OVERDRAW = 4
+
+
+def sample_percent(estimated_rows: float | None, wanted: int) -> float:
+    rows = float(estimated_rows or 0)
+    if rows <= 0:
+        return 100.0
+    return max(0.01, min(100.0, 100.0 * SAMPLE_OVERDRAW * max(1, int(wanted)) / rows))
 
 
 def _bound(conn: sa.Connection, timeout_ms: int) -> None:
@@ -297,6 +308,39 @@ class ArtifactSearchSectionsPgRepository:
             )
             for rows in result.partitions(batch):
                 yield [tuple(r) for r in rows]
+
+    def sample_texts(
+        self, fingerprint: str, limit: int, timeout_ms: int = 0, *, tablesample: bool = True
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
+            estimate = conn.execute(
+                sa.text("SELECT reltuples FROM pg_class WHERE oid = to_regclass('artifact_search_sections')")
+            ).scalar()
+            draw = "TABLESAMPLE SYSTEM (CAST(:pct AS real)) " if tablesample else ""
+            rows = conn.execute(
+                sa.text(
+                    "WITH s AS MATERIALIZED ("
+                    "SELECT artifact_id, page_id, heading_path, text, version_number, page_version "
+                    f"FROM artifact_search_sections {draw}"
+                    "WHERE model_fingerprint = :fp AND text <> '') "
+                    "SELECT s.page_id, s.heading_path, s.text, p.title, ap.title AS page_title "
+                    "FROM s "
+                    "JOIN artifacts p ON p.id = s.artifact_id "
+                    "LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id "
+                    "AND ap.kind = 'page' "
+                    "WHERE p.status <> 'trashed' AND s.version_number = p.head_version "
+                    "AND (s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL "
+                    "AND ap.head_version = s.page_version)) "
+                    "ORDER BY random() LIMIT :limit"
+                ),
+                {
+                    "fp": fingerprint,
+                    "limit": max(0, int(limit)),
+                    **({"pct": sample_percent(estimate, limit)} if tablesample else {}),
+                },
+            ).mappings()
+            return [dict(r) for r in rows]
 
     def enable_vector(self) -> bool:
         with self._engine.begin() as conn:

@@ -2688,8 +2688,11 @@ version just before it, and the targets are still revalidated before the respons
 **Explanation.** Each item carries `explanation: {coverage_pct, top_pair: {source_heading,
 heading}, shared_terms, sentence}`, computed without a model and only for returned items.
 `coverage_pct` is `round(score * 100)` (at the section level the section's similarity).
-`top_pair` holds the last part of the heading paths of the best pair (empty without a
-heading). `shared_terms` are up to six lower-case words and two-word phrases found in both
+`top_pair` holds the last heading of each side of the best pair, after dropping every
+heading path part equal to that side's artifact title or Page title (compared after NFC,
+case-folding and collapsing whitespace, so an imported page whose top heading repeats its title
+does not name the whole document). When either side has no heading left, both are empty strings
+and the sentence leaves the strongest match out. `shared_terms` are up to six lower-case words and two-word phrases found in both
 the source and the target texts of every pair the result's score and eligibility rest on (each
 source section's best match, the two witness pairs and the pairs shown, so more than the three
 pairs listed): the full stored section texts (not the snippet), already loaded for the source and
@@ -2697,14 +2700,33 @@ for the hydration check of those contributors, so no other text is read and only
 passed the caller's read predicate count. Texts and the title, Page title and heading labels are
 normalized to Unicode NFC and case-folded before they are split into words, so a composed and a
 decomposed `příčina` are one word. Stopwords (a short built-in English and Czech list), tokens
-under three characters, pure numbers, link targets and any word of either side's title, Page
-title or heading path are left out. A term ranks by the smaller of its two counts, then
+under three characters, pure numbers, link targets, HTML or XML markup (anything inside
+`<...>`, escaped tags included, since HTML entities are decoded before NFC and case-folding so
+`&#80;raha` is `praha`; and whitespace-separated chunks containing `=`, an attribute value in
+quotes included, which also break a two-word phrase) and any word of either side's title, Page
+title or heading path are left out. The text is split once into chunks, so tokenizing stays
+linear in its length. Terms common across the instance are left out too: a term (word or
+two-word phrase) found in more than 10% (`COMMON_TERM_SHARE`) of a random sample of up to 3,000
+live sections of the current model. The sample is drawn with `TABLESAMPLE SYSTEM` (a percentage
+sized from the table's row estimate to about four times the wanted rows) before the joins to
+artifacts and Pages that keep only live, current rows, in one query under a 30-second statement
+and lock bound. When that draw yields fewer than 50 sections, it is drawn once more without
+`TABLESAMPLE` (the same query ordered by `random()`, same bound). Each process keeps the set per
+database and model fingerprint, computes it in a daemon thread on first need and refreshes it at
+most every six hours; after a failed sample, or when both draws stay under 50 sections, it keeps
+the previous set and tries again in ten minutes. Until a set is ready nothing is filtered, and no
+request waits for it. The thread is not started under `TESTING`. Like the template flag, the sample spans
+every artifact of the instance, including ones the caller cannot read. That is a deliberate
+trade-off with one visible effect: a term missing from `shared_terms` can reveal that it is frequent
+in documents the caller cannot see. No text, ids or counts of those documents are ever returned.
+A term ranks by the smaller of its two counts, then
 alphabetically. A single word is left out when a shared two-word phrase that contains it has the
 same count, since the phrase already says it (`consumer lag` without `consumer` and `lag`); with
 a higher count of its own the word stays next to the phrase. `sentence` is one English sentence built
 only from those three fields (`Covers 62% of this document; strongest match: "Root cause" and
 "Downstream write pressure"; shared terms: warehouse, backfill.`; at the section level
-`Matches this section at 81%; ...`); agents read it, and a UI may render its own text from the
+`Matches this section at 81%; ...`; without a strongest match `Covers 62% of this document;
+shared terms: ...`); agents read it, and a UI may render its own text from the
 fields.
 
 **Statuses.** `ok`; `not_configured` (no embedding model); `pending` (the source is not

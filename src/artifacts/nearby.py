@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import sqlalchemy as sa
 
+from src.artifacts import nearby_common_terms
 from src.artifacts.nearby_explanation import explanation
 from src.artifacts.search_models import deadline_ms, embeddings_config, nearby_min_score
 from src.artifacts.search_sections import HEADING_SEPARATOR, WINDOW_CHARS, section_body
@@ -608,6 +609,7 @@ def explain(
     by_target: Mapping[tuple[str, str, int], Mapping[str, Any]],
     *,
     section_level: bool,
+    common: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     source_texts: dict[int, str] = {}
     target_texts: dict[Target, str] = {}
@@ -620,12 +622,22 @@ def explain(
         source_texts[m.source] = source.text
         labels += [prefix, row["heading_path"] or "", source.prefix, source.heading]
     best = result.pairs[0] if result.pairs else None
+    source_titles: list[str] = []
+    target_titles: list[str] = []
+    if best is not None:
+        source_prefix = by_source[best.source].prefix
+        source_titles = [source_prefix, *source_prefix.split(HEADING_SEPARATOR)]
+        best_row = by_target[(best.target.artifact_id, best.target.page_id, best.target.ordinal)]
+        target_titles = [best_row["title"] or "", best_row["page_title"] or ""]
     return explanation(
         result.score,
         (by_source[best.source].heading, best.target.heading) if best is not None else None,
         list(source_texts.values()),
         list(target_texts.values()),
         labels,
+        source_titles=source_titles,
+        target_titles=target_titles,
+        common=common,
         section_level=section_level,
     )
 
@@ -668,6 +680,7 @@ def _hydrated(
         with req.bounded():
             outlines = artifact_revision_outlines_repo().get_many(page_keys)
     by_source = {s.index: s for s in sources}
+    common = nearby_common_terms.current(req.sections, req.fingerprint)
     out = []
     for artifact_id, page_id, result in kept:
         req.check()
@@ -701,7 +714,7 @@ def _hydrated(
                 "matched": int(result.matched),
                 "already_linked": artifact_id in linked,
                 "pairs": pairs,
-                "explanation": explain(result, by_source, by_target, section_level=req.level == SECTION),
+                "explanation": explain(result, by_source, by_target, section_level=req.level == SECTION, common=common),
             }
         )
     return out

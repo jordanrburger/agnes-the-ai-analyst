@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from collections import Counter
@@ -9,10 +10,12 @@ from src.artifacts.search_sections import HEADING_SEPARATOR
 
 MAX_TERMS = 6
 MIN_TOKEN_CHARS = 3
+MAX_ATTRIBUTE_WORDS = 8
 
 _LINK_TARGET = re.compile(r"\]\([^()\s]*\)")
 _URL = re.compile(r"(?:https?|ftp)://\S+|www\.\S+", re.IGNORECASE)
 _TOKEN = re.compile(r"[^\W_]+|[^\w\s]")
+_TAG = re.compile(r"<[^<>]*>")
 
 STOPWORDS = frozenset(
     """
@@ -37,6 +40,37 @@ def _normal(text: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", text or "").casefold())
 
 
+def _label_key(text: str) -> str:
+    return " ".join(_normal(text).split())
+
+
+def _without_attributes(text: str) -> str:
+    kept: list[str] = []
+    closing = ""
+    skipped = 0
+    for chunk in text.split():
+        if closing and skipped < MAX_ATTRIBUTE_WORDS:
+            skipped += 1
+            if closing in chunk:
+                closing = ""
+            continue
+        closing = ""
+        if "=" in chunk:
+            value = chunk[chunk.index("=") + 1 :]
+            if value[:1] in ('"', "'") and value[0] not in value[1:]:
+                closing = value[0]
+                skipped = 0
+            kept.append(".")
+            continue
+        kept.append(chunk)
+    return " ".join(kept)
+
+
+def _plain(text: str) -> str:
+    decoded = _TAG.sub(" ", _normal(html.unescape(_TAG.sub(" ", text or ""))))
+    return _without_attributes(_URL.sub(" . ", _LINK_TARGET.sub("] ", decoded)))
+
+
 def _words(text: str) -> list[str]:
     return [token for token in _TOKEN.findall(_normal(text)) if token[:1].isalnum()]
 
@@ -48,9 +82,8 @@ def _usable(token: str) -> bool:
 def term_counts(texts: Iterable[str], excluded: frozenset[str] = frozenset()) -> Counter[str]:
     counts: Counter[str] = Counter()
     for text in texts:
-        clean = _URL.sub(" ", _LINK_TARGET.sub("] ", _normal(text)))
         previous: str | None = None
-        for token in _TOKEN.findall(clean):
+        for token in _TOKEN.findall(_plain(text)):
             if not _usable(token) or token in excluded:
                 previous = None
                 continue
@@ -70,10 +103,11 @@ def shared_terms(
     target_texts: Sequence[str],
     excluded: frozenset[str] = frozenset(),
     limit: int = MAX_TERMS,
+    common: frozenset[str] = frozenset(),
 ) -> list[str]:
     source = term_counts(source_texts, excluded)
     target = term_counts(target_texts, excluded)
-    shared = {term: min(source[term], target[term]) for term in source.keys() & target.keys()}
+    shared = {term: min(source[term], target[term]) for term in source.keys() & target.keys() if term not in common}
     for term in [t for t in shared if " " in t]:
         for word in term.split(" "):
             if shared.get(word) == shared[term]:
@@ -82,22 +116,21 @@ def shared_terms(
     return ranked[: max(0, int(limit))]
 
 
-def last_heading(path: str) -> str:
-    return (path or "").split(HEADING_SEPARATOR)[-1].strip()
+def top_heading(path: str, titles: Iterable[str] = ()) -> str:
+    keys = {_label_key(title) for title in titles if title}
+    kept = [part.strip() for part in (path or "").split(HEADING_SEPARATOR) if part.strip()]
+    kept = [part for part in kept if _label_key(part) not in keys]
+    return kept[-1] if kept else ""
 
 
 def coverage_pct(score: float) -> int:
     return max(0, min(100, round(float(score) * 100)))
 
 
-def _quoted(heading: str) -> str:
-    return f'"{heading}"' if heading else "the text without a heading"
-
-
 def sentence(coverage: int, top_pair: dict[str, str] | None, terms: Sequence[str], section_level: bool) -> str:
     parts = [f"Matches this section at {coverage}%" if section_level else f"Covers {coverage}% of this document"]
-    if top_pair is not None:
-        parts.append(f"strongest match: {_quoted(top_pair['source_heading'])} and {_quoted(top_pair['heading'])}")
+    if top_pair is not None and top_pair["source_heading"] and top_pair["heading"]:
+        parts.append(f'strongest match: "{top_pair["source_heading"]}" and "{top_pair["heading"]}"')
     if terms:
         parts.append("shared terms: " + ", ".join(terms))
     return "; ".join(parts) + "."
@@ -110,15 +143,22 @@ def explanation(
     target_texts: Sequence[str],
     labels: Iterable[str],
     *,
+    source_titles: Sequence[str] = (),
+    target_titles: Sequence[str] = (),
+    common: frozenset[str] = frozenset(),
     section_level: bool = False,
 ) -> dict[str, object]:
     coverage = coverage_pct(score)
-    top = (
-        {"source_heading": last_heading(best_pair[0]), "heading": last_heading(best_pair[1])}
-        if best_pair is not None
-        else None
-    )
-    terms = shared_terms(source_texts, target_texts, excluded_words(labels))
+    top: dict[str, str] | None = None
+    if best_pair is not None:
+        source_heading = top_heading(best_pair[0], source_titles)
+        heading = top_heading(best_pair[1], target_titles)
+        top = (
+            {"source_heading": source_heading, "heading": heading}
+            if source_heading and heading
+            else {"source_heading": "", "heading": ""}
+        )
+    terms = shared_terms(source_texts, target_texts, excluded_words(labels), common=common)
     return {
         "coverage_pct": coverage,
         "top_pair": top,
