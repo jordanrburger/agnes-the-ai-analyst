@@ -20,8 +20,9 @@
   are.** It sits at the bottom of the workflow page or, from its header, on the
   right, where the page gets narrower instead of being covered; drag its edge
   to resize it, and your browser remembers both. Opening a step's panel never
-  moves or hides it. **Ask the designer** is no longer repeated in each step's
-  panel: the dock shows **About:** and the open step instead, and a message
+  moves or hides it. Minimized, it is **Ask the designer** in the bottom-right
+  corner, which steps aside while the diagram's zoom buttons pass under it.
+  **Ask the designer** is no longer repeated in each step's panel: the dock shows **About:** and the open step instead, and a message
   that names no step is about that one (clear the chip to ask about the whole
   workflow). Each message carries your unsaved changes too; opening a step
   never makes the designer change anything by itself.

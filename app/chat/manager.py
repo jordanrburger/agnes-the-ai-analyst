@@ -288,13 +288,6 @@ _ORPHAN_SWEEP_MIN_AGE_SEC = 120
 COMPUTER_SANDBOX_PREFIX = "computer:"
 
 
-def computer_fallback_notice(message: str) -> str:
-    return (
-        "This conversation runs in a temporary sandbox, not in the person's computer, so the computer's files "
-        f"and services are not here. The person sees this in the chat: {message}"
-    )
-
-
 _CRASH_PUMP_DRAIN_SEC = 5.0
 
 _DOCUMENT_LINK_BUDGET_SEC = 2.0
@@ -339,6 +332,7 @@ async def _resolve_document_links_off_loop(sources: dict[str, Any], user_email: 
 # a handful covers the racing-spawns case without letting one user's
 # attach sweep every parked conversation off the box.
 _SPAWN_RECLAIM_MAX_ATTEMPTS = 3
+_COMPUTER_RUNNER_RETRY_DELAYS = (2.0, 5.0, 10.0)
 
 #: How long a started pre-warm suppresses the next one for the same chat.
 #: Shorter than the engine's own idle grace (60 s, after which it parks the
@@ -949,6 +943,15 @@ class SessionPluginsChanged(SessionRuntimeUnavailable):
             "This conversation can't continue because its plugins could not be matched to your current plugin access. "
             "Its history and saved files remain readable; start a new conversation to keep working."
         )
+
+
+class ComputerStartFailed(SessionRuntimeUnavailable):
+    code = "computer_start_failed"
+
+    def __init__(self, chat_id: str, reason: str, message: str) -> None:
+        self.chat_id = chat_id
+        self.reason = reason
+        super().__init__(message)
 
 
 class SessionAwaitingImport(SessionRuntimeUnavailable):
@@ -5874,7 +5877,10 @@ class ChatManager:
         provider = self._runtime_for_session(session).provider
         prepare_extra: dict = {}
         if session is not None and getattr(self, "_computer_provider", None) is not None:
-            computer = await self._computer_for_session(session)
+            try:
+                computer = await self._computer_for_session(session, raise_resolver_errors=True)
+            except Exception:
+                return False
             if computer is not None:
                 if computer["status"] == "running":
                     return False
@@ -6344,11 +6350,47 @@ class ChatManager:
             return False
         if not await self._marketplace_snapshot_stale(session, session.sandbox_id):
             return False
-        if session.is_co_session or self._is_computer_session(None, session):
+        if session.is_co_session:
             logger.warning(
                 "session plugins: stale snapshot on %s, which a fresh sandbox cannot clean; refusing", session.id
             )
             raise SessionPluginsChanged(session.id)
+        return True
+
+    async def _computer_plugins_cleared(self, session: ChatSession) -> bool:
+        from app.chat.computer_provider import parse_sandbox_id
+
+        if self._computer_provider is None or not self._is_computer_session(None, session):
+            return False
+        try:
+            computer_id, _ = parse_sandbox_id(str(session.sandbox_id))
+        except ValueError:
+            return False
+        target = await self._computer_for_session(session)
+        if target is None or str(target.get("id")) != computer_id:
+            logger.warning(
+                "session plugins: %s would not respawn on computer %s; replacing it on docker", session.id, computer_id
+            )
+            return False
+        from app.chat.durable_turns import owner_lease_seconds
+
+        lease_seconds = await asyncio.to_thread(owner_lease_seconds)
+        try:
+            cleared = await asyncio.wait_for(
+                self._computer_provider.clear_plugin_installs(target), timeout=lease_seconds / 2
+            )
+        except TimeoutError:
+            cleared = False
+        if not cleared:
+            logger.warning(
+                "session plugins: plugin installs on computer %s not cleared for %s; replacing it on docker",
+                computer_id,
+                session.id,
+            )
+            return False
+        logger.info(
+            "session plugins: cleared plugin installs on computer %s for %s; respawning there", computer_id, session.id
+        )
         return True
 
     def _retire_native_refs(self, chat_id: str) -> None:
@@ -6434,11 +6476,14 @@ class ChatManager:
                 # absolute TTL (mirror of the _resume_from_row legacy path; Devin
                 refs_cleared = False
                 if session is not None:
+                    stays_on_computer = plugins_stale and await self._computer_plugins_cleared(session)
+                    if plugins_stale and self._is_computer_session(None, session):
+                        await self._durable.renew_for_resume(live)
                     if handoff is not None:
                         refs_cleared = await self._handoff_from_foreign_runtime(session, previous=handoff)
                     else:
                         refs_cleared = await self._destroy_old_sandbox(session)
-                    if plugins_stale:
+                    if plugins_stale and not stays_on_computer:
                         await asyncio.to_thread(self._workdir_mgr.pin_session_to_docker, session.id)
                     if not refs_cleared:
                         self._repo.clear_sandbox_ref(live.chat_id)
@@ -6832,8 +6877,12 @@ class ChatManager:
         if plugins_stale:
             from app.chat.critical_threads import critical_thread
 
+            stays_on_computer = await self._computer_plugins_cleared(session)
+            if self._is_computer_session(None, session):
+                await self._durable.renew_prepared(session.id, prepared)
             refs_cleared = await self._destroy_old_sandbox(session)
-            await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
+            if not stays_on_computer:
+                await critical_thread(self._workdir_mgr.pin_session_to_docker, session.id)
             if not refs_cleared:
                 await critical_thread(self._retire_native_refs, session.id)
             elif _requires_verified_retirement(session):
@@ -7916,10 +7965,11 @@ class ChatManager:
         from src.computers.runner_client import ComputersRunnerUnavailable
 
         try:
-            computer = await self._computer_for_session(session, raise_resolver_errors=True)
+            computer = await self._with_runner_retries(
+                session, lambda: self._computer_for_session(session, raise_resolver_errors=True)
+            )
         except ComputerError as exc:
-            await self._computer_fallback(session, None, exc.code)
-            return None
+            raise await self._computer_start_failed(session, None, exc.code) from exc
         provider = self._computer_provider
         if computer is None or provider is None:
             return None
@@ -7934,29 +7984,31 @@ class ChatManager:
             if browser_missing:
                 browser = {}
         try:
-            handle = await provider.spawn(
-                workdir=session_dir,
-                env={**env, "AGNES_SERVER": server_url, **browser},
-                argv=argv,
-                computer=computer,
-                **extra,
+            handle = await self._with_runner_retries(
+                session,
+                lambda: provider.spawn(
+                    workdir=session_dir,
+                    env={**env, "AGNES_SERVER": server_url, **browser},
+                    argv=argv,
+                    computer=computer,
+                    **extra,
+                ),
             )
-            from app.chat.workspace_prompt import computer_rail
-
-            self.__dict__.get("_computer_fallbacks", {}).pop(session.id, None)
-            self._computer_notices[session.id] = computer_rail(
-                server_url,
-                browser=bool(browser),
-                computer_id=browser.get("AGNES_COMPUTER_ID"),
-                logins=bool(browser.get("AGNES_COMPUTER_LOGINS")),
-                browser_missing=browser_missing,
-            )
-            if browser.get("AGNES_COMPUTER_LOGINS"):
-                self._login_scrub_computers[session.id] = computer["id"]
-            return handle
         except (ComputersRunnerUnavailable, ComputerError) as exc:
-            await self._computer_fallback(session, computer["id"], getattr(exc, "code", "computers_runner_unavailable"))
-            return None
+            code = getattr(exc, "code", "computers_runner_unavailable")
+            raise await self._computer_start_failed(session, computer["id"], code) from exc
+        from app.chat.workspace_prompt import computer_rail
+
+        self._computer_notices[session.id] = computer_rail(
+            server_url,
+            browser=bool(browser),
+            computer_id=browser.get("AGNES_COMPUTER_ID"),
+            logins=bool(browser.get("AGNES_COMPUTER_LOGINS")),
+            browser_missing=browser_missing,
+        )
+        if browser.get("AGNES_COMPUTER_LOGINS"):
+            self._login_scrub_computers[session.id] = computer["id"]
+        return handle
 
     async def _computer_for_session(self, session: ChatSession, *, raise_resolver_errors: bool = False) -> dict | None:
         if (
@@ -7992,24 +8044,45 @@ class ChatManager:
                 raise ComputerError(500, "computer_lookup_failed", "The computer could not be looked up.") from exc
         return None
 
-    async def _computer_fallback(self, session: ChatSession, computer_id: str | None, code: str) -> None:
-        from src.computers.service import fallback_message
+    async def _with_runner_retries(self, session: ChatSession, step):
+        from src.computers.errors import ComputerError
+        from src.computers.runner_client import ComputersRunnerUnavailable
 
-        logger.warning("computer unavailable for %s (%s); falling back to docker", session.id, code)
-        message = await asyncio.to_thread(fallback_message, code)
-        self._computer_notices[session.id] = computer_fallback_notice(message)
-        self.__dict__.setdefault("_computer_fallbacks", {})[session.id] = (code, message)
-        await asyncio.to_thread(
-            write_audit,
-            user_email=session.user_email,
-            action="computer.fallback",
-            details={"session_id": session.id, "computer_id": computer_id, "reason": code},
-        )
+        attempt = 0
+        while True:
+            try:
+                return await step()
+            except (ComputersRunnerUnavailable, ComputerError) as exc:
+                code = getattr(exc, "code", "computers_runner_unavailable")
+                if code != "computers_runner_unavailable" or attempt >= len(_COMPUTER_RUNNER_RETRY_DELAYS):
+                    raise
+                logger.warning("computer runner unreachable for %s; retrying", session.id)
+                await asyncio.sleep(_COMPUTER_RUNNER_RETRY_DELAYS[attempt])
+                attempt += 1
 
-    async def _tell_computer_fallback(self, live: LiveSession) -> None:
-        told = self.__dict__.get("_computer_fallbacks", {}).pop(live.chat_id, None)
-        if told is not None:
-            await self._broadcast(live, {"type": "computer_fallback", "reason": told[0], "message": told[1]})
+    async def _computer_start_failed(
+        self, session: ChatSession, computer_id: str | None, code: str
+    ) -> ComputerStartFailed:
+        from src.computers.service import start_failure_message
+
+        logger.warning("computer unavailable for %s (%s); the turn cannot run", session.id, code)
+
+        def record() -> None:
+            from src.repositories import users_repo
+
+            try:
+                user = users_repo().get_by_email(session.user_email)
+            except Exception:
+                logger.warning("could not resolve the audit actor for computer.start_failed", exc_info=True)
+                user = None
+            log_safe(
+                user_id=user["id"] if user else session.user_email,
+                action="computer.start_failed",
+                params={"session_id": session.id, "computer_id": computer_id, "reason": code},
+            )
+
+        await asyncio.to_thread(record)
+        return ComputerStartFailed(session.id, code, await asyncio.to_thread(start_failure_message, code))
 
     def _file_stager(self, handle):
         """An ``async (path, data) -> None`` staging callable for ``handle``,
@@ -10691,7 +10764,6 @@ class ChatManager:
                 live.memory_notes_told.update(notes_to_tell)
                 if computer_notice:
                     self._computer_notices.pop(live.chat_id, None)
-                    await self._tell_computer_fallback(live)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
                     await self._consume_agent_posts(live.chat_id, posts_consumed_upto)
@@ -13470,6 +13542,8 @@ class ChatManager:
                 await self._settle_pending_refusal(chat_id, row, "runner_not_ready")
             except SessionPluginsChanged:
                 await self._settle_pending_refusal(chat_id, row, "session_plugins_changed")
+            except ComputerStartFailed:
+                await self._settle_pending_refusal(chat_id, row, "computer_start_failed")
             except CompanionTurnRefused:
                 await self._settle_pending_refusal(chat_id, row, "companion_access_revoked")
             except Exception:
@@ -14708,7 +14782,6 @@ class ChatManager:
         self._known_protocol_sessions.discard(chat_id)
         self._revocation_checked.pop(chat_id, None)
         self._computer_notices.pop(chat_id, None)
-        self.__dict__.get("_computer_fallbacks", {}).pop(chat_id, None)
         self._login_scrub_computers.pop(chat_id, None)
         # Revoke any broker tickets for this session so the rows don't linger
         # in the DB until TTL expiry (the raw values only ever lived in the

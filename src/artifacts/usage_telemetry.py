@@ -409,6 +409,16 @@ def _use_pg() -> bool:
     return use_pg()
 
 
+def _lookup_user_in(conn: Any, user_id: str) -> dict | None:
+    import sqlalchemy as sa
+
+    with conn.begin_nested():
+        row = (
+            conn.execute(sa.text("SELECT email, name FROM users WHERE id = :uid"), {"uid": user_id}).mappings().first()
+        )
+    return dict(row) if row else None
+
+
 def _lookup_user(user_id: str) -> dict | None:
     from src.repositories import users_repo
 
@@ -461,8 +471,8 @@ def is_human(actor: Any) -> bool:
     return _actor_user_id(actor) is not None
 
 
-def _identity_attributes(user_id: str) -> dict[str, Any]:
-    user = _lookup_user(user_id) or {}
+def _identity_attributes(user_id: str, conn: Any = None) -> dict[str, Any]:
+    user = (_lookup_user(user_id) if conn is None else _lookup_user_in(conn, user_id)) or {}
     return {"user.id": user_id, "user.email": user.get("email"), "user.full_name": user.get("name")}
 
 
@@ -547,7 +557,7 @@ def emit(
         elif guest_id:
             attrs["agnes.actor.kind"] = "guest"
         elif identity:
-            attrs.update(_identity_attributes(str(user_id)))
+            attrs.update(_identity_attributes(str(user_id), conn))
         repo = _repo()
         common = {
             "event_name": event_name,

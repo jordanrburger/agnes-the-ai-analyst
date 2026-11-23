@@ -9,8 +9,8 @@ requires: agent_workflows
 ## What the designer is
 
 The designer is a chat that belongs to one [workflow](/documentation/workflows). On the
-workflow's Diagram tab you open it with **Ask the designer**, the one button for
-it on the tab. It is docked at the bottom of the page, under the diagram, and
+workflow's Diagram tab you open it with **Ask the designer**, or from any tab
+with **Ask the designer** in the page's ⋯ menu. It is docked at the bottom of the page, under the diagram, and
 stays there while you work: opening a step's panel never moves or hides it.
 **Dock the designer on the right** in its header moves it beside the page, which
 gets narrower instead of being covered, and the step's panel then opens left of

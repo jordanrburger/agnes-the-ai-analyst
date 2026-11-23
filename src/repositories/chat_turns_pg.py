@@ -74,6 +74,7 @@ PENDING_REFUSAL_REASONS = frozenset(
         "runner_not_ready",
         "message_missing",
         "admission_disabled",
+        "computer_start_failed",
     }
 )
 

@@ -35,7 +35,6 @@ const SERVER_FRAME_TYPES = {
   turn_state: true,
   standing_instruction: true,
   context_cleared: true,
-  computer_fallback: true,
 } satisfies Record<ServerFrame['type'], true>
 
 const REPLAYABLE_FRAME_TYPES: ReadonlySet<string> = new Set([

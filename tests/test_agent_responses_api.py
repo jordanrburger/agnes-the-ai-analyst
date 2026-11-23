@@ -419,6 +419,29 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
     assert "Retry-After" not in r.headers
 
 
+def test_sync_computer_that_cannot_start_returns_409_with_the_reason(env, monkeypatch):
+    from app.chat.manager import ComputerStartFailed
+
+    async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
+        raise ComputerStartFailed("chat-1", "computer_capacity", "Your computer could not start: the host is full.")
+
+    from app.api import agent_runtime
+
+    monkeypatch.setattr(agent_runtime, "run_one_shot", _boom)
+    monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "computer_start_failed",
+        "message": "Your computer could not start: the host is full.",
+    }
+
+
 # ---------------------------------------------------------------------------
 # background: true -> immediate 202
 # ---------------------------------------------------------------------------
@@ -936,7 +959,6 @@ def test_background_message_limit_errors_use_structured_422():
         status, body = _durable_sync_response({"status": "failed", "error": error}, {}, "request", None, Response())
         assert status == 422
         assert body["detail"]["code"] == "message_too_long"
-
 
     budget_error = TURN_FAILED_ERROR_PREFIX + json.dumps({"code": "budget_exhausted", "message": "budget spent"})
     status, body = _durable_sync_response({"status": "failed", "error": budget_error}, {}, "request", None, Response())

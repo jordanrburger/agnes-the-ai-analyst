@@ -22,6 +22,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, HTTPException, Path, Request
@@ -302,6 +303,39 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
         else:
             levels[key] = grants.get(key) or ("read" if reach and everyone_column_active(artifact) else None)
     return levels
+
+
+def locked_level_reader(user: Any) -> Callable[[dict, Any], str | None]:
+    if isinstance(user, PRINCIPAL_TYPES):
+        return lambda artifact, conn: effective_level(user, artifact)
+    if admin_sees_every_artifact(user):
+        return lambda artifact, conn: None if artifact.get("import_state") else "admin"
+    uid = human_id(user)
+
+    def level(artifact: dict, conn: Any) -> str | None:
+        if artifact.get("import_state"):
+            return None
+        if artifact["owner_user_id"] == uid:
+            return "owner"
+        if artifact.get("status") == "trashed":
+            return None
+        from app.auth.access import reaches_everyone_from_row
+        from src.repositories import artifacts_repo
+
+        facts = artifacts_repo().grant_facts_in(conn, artifact["id"], uid)
+        reach = reaches_everyone_from_row(facts["user_row"])
+        granted = facts["group_level"]
+        if not granted and (facts["read_by_group"] or (reach and facts["read_by_everyone"])):
+            granted = "read"
+        if not granted and reach and everyone_column_active(artifact):
+            granted = "read"
+        if granted == "manage":
+            return granted
+        if _rank(facts["user_level"]) > _rank(granted):
+            return facts["user_level"]
+        return granted
+
+    return level
 
 
 def readable_artifact_ids(user: Any) -> frozenset[str] | None:

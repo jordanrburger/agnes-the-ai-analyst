@@ -244,6 +244,11 @@ export function DiagramTab({
   const about = focusStep && focusStep.name !== clearedStep ? focusStep : null
   const docked = designable && !narrow && surface.dock !== null
   const sideOpen = docked && dockLayout.placement === 'right' && designer.view === 'open'
+  const dockRoom = designer.view === 'open' ? dockHeight(dockLayout) : DOCK_CLOSED_ROOM
+  const reserveDockRoom = useCallback(
+    (element: HTMLDivElement | null) => element?.style.setProperty('height', dockRoom),
+    [dockRoom],
+  )
   const drawn = surface.definition
   const appNames = useServiceAppNames(client, show.instance === true)
   const actions = surface.actions
@@ -523,13 +528,7 @@ export function DiagramTab({
           />
         ) : null}
         {docked && !sideOpen ? (
-          <div
-            aria-hidden
-            className="tw:shrink-0"
-            style={{
-              height: designer.view === 'open' ? dockHeight(dockLayout) : DOCK_CLOSED_ROOM,
-            }}
-          />
+          <div ref={reserveDockRoom} aria-hidden className="tw:shrink-0" />
         ) : null}
       </div>
       {bubble}
