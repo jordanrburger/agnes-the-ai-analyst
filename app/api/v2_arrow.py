@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import logging
+from contextlib import contextmanager
 from typing import IO, Protocol
 
 import pyarrow as pa
@@ -74,12 +75,11 @@ def write_ipc_capped(
     """
     is_reader = isinstance(source, pa.RecordBatchReader)
     batches = source if is_reader else source.to_batches()
-    start = sink.tell()
     truncated = False
     rows = 0
     try:
-        writer = pa.ipc.new_stream(sink, source.schema)
-        try:
+        start = sink.tell()
+        with finalized(pa.ipc.new_stream(sink, source.schema)) as writer:
             for batch in batches:
                 budget = max_bytes - (sink.tell() - start)
                 if budget <= 0:
@@ -97,21 +97,23 @@ def write_ipc_capped(
                     break
                 writer.write_batch(batch)
                 rows += batch.num_rows
-        except BaseException:
-            close_quietly(writer)
-            raise
-        writer.close()
     finally:
         if is_reader:
             source.close()
     return truncated, rows
 
 
-def close_quietly(writer) -> None:
+@contextmanager
+def finalized(writer):
     try:
-        writer.close()
-    except Exception:
-        logger.warning("closing a failed Arrow writer raised", exc_info=True)
+        yield writer
+    except BaseException:
+        try:
+            writer.close()
+        except Exception:
+            logger.warning("closing a failed Arrow writer raised", exc_info=True)
+        raise
+    writer.close()
 
 
 def parse_ipc_bytes(data: bytes | IO[bytes]) -> pa.Table:

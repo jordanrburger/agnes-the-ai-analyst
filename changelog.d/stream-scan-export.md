@@ -8,7 +8,8 @@
   1.6 GB, a 1 million row parquet export at about 375 MB instead of 1.8 GB). Databricks
   scans, policied scans with delegated BigQuery credentials and the DuckDB-backed telemetry
   export still collect their result in memory before writing it. Scan responses keep the same
-  bytes and headers. The parquet export now arrives in row groups of 50,000 rows and carries a
+  body, status, `X-Agnes-*` headers, `Content-Length` and content type. The parquet export now arrives in row groups of 50,000 rows and carries a
   `Content-Length`. A scan being sent takes temporary disk about the size of its body, which
   `api.scan.max_result_bytes` bounds only approximately; a parquet export briefly needs room
-  for an Arrow staging copy plus the parquet file.
+  for an Arrow staging copy plus the parquet file. Keep `AGNES_TEMP_DIR` on a disk-backed
+  filesystem: on a memory-backed one these files count against the container's memory.

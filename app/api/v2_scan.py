@@ -250,7 +250,12 @@ def _build_policied_remote_sql(row: dict, req: ScanRequest, safe_where: str | No
 
 
 def _spool_ipc(table, job_info: dict | None) -> IO[bytes]:
-    spool = new_spool()
+    try:
+        spool = new_spool()
+    except BaseException:
+        if isinstance(table, pa.RecordBatchReader):
+            table.close()
+        raise
     try:
         truncated, rows_written = write_ipc_capped(table, _max_result_bytes(), SpoolSink(spool))
         rewind_spool(spool)

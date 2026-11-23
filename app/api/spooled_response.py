@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 import tempfile
 from typing import IO
@@ -25,13 +26,17 @@ def new_spool() -> IO[bytes]:
         raise SpoolStorageError(f"cannot create a response spool file: {exc}") from exc
 
 
-class SpoolSink:
+class SpoolSink(io.RawIOBase):
     def __init__(self, spool: IO[bytes]) -> None:
+        super().__init__()
         self._spool = spool
 
     @property
     def closed(self) -> bool:
         return self._spool.closed
+
+    def writable(self) -> bool:
+        return True
 
     def write(self, data) -> int:
         try:

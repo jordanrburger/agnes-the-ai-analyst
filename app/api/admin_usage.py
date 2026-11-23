@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.spooled_response import SpooledResponse, SpoolSink, discard_spool, new_spool, read_spool
-from app.api.v2_arrow import close_quietly
+from app.api.v2_arrow import finalized
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_usage_export_statement_timeout_ms
@@ -194,7 +194,7 @@ def _spool_ndjson(cols, rows, sink) -> int:
 
 def _spool_text(spool_rows):
     def spool(cols, rows, sink) -> int:
-        text = io.TextIOWrapper(sink, encoding="utf-8", newline="")
+        text = io.TextIOWrapper(io.BufferedWriter(SpoolSink(sink)), encoding="utf-8", newline="")
         row_count = spool_rows(cols, rows, text)
         text.flush()
         text.detach()
@@ -241,23 +241,20 @@ def _spool_parquet(cols, rows, sink) -> int:
         for chunk in _chunks(rows, _PARQUET_ROW_GROUP_ROWS):
             table = pa.Table.from_pylist([dict(zip(cols, row)) for row in chunk])
             start = staging_sink.tell()
-            with pa.ipc.new_stream(staging_sink, table.schema) as writer:
+            with finalized(pa.ipc.new_stream(staging_sink, table.schema)) as writer:
                 writer.write_table(table)
             segments.append((start, staging_sink.tell() - start))
             schemas.append(table.schema)
             row_count += table.num_rows
         if not segments:
-            pq.write_table(pa.table({c: pa.array([], type=pa.string()) for c in cols}), SpoolSink(sink))
+            empty = pa.table({c: pa.array([], type=pa.string()) for c in cols})
+            with finalized(pq.ParquetWriter(SpoolSink(sink), empty.schema)) as parquet:
+                parquet.write_table(empty)
             return 0
         schema = _with_sorted_struct_fields(pa.unify_schemas(schemas, promote_options="permissive"))
-        parquet = pq.ParquetWriter(SpoolSink(sink), schema)
-        try:
+        with finalized(pq.ParquetWriter(SpoolSink(sink), schema)) as parquet:
             for start, length in segments:
                 parquet.write_table(pa.ipc.open_stream(read_spool(staging, start, length)).read_all().cast(schema))
-        except BaseException:
-            close_quietly(parquet)
-            raise
-        parquet.close()
         return row_count
     finally:
         discard_spool(staging)
