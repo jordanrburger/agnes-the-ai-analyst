@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
@@ -52,6 +52,10 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
     ...extra,
   }
 }
+
+beforeAll(async () => {
+  await import('./index')
+}, 60000)
 
 function mount(
   level: string,
