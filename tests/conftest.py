@@ -347,23 +347,14 @@ _APP_MARKERS = ("app.main", "create_app")
 
 
 def _source_mentions_app(path) -> bool:
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return False
+    text = path.read_text(encoding="utf-8", errors="ignore")
     return any(marker in text for marker in _APP_MARKERS)
 
 
 def _needs_app(session) -> bool:
-    seen = set()
-    for item in session.items:
-        if _APP_FIXTURES.intersection(item.fixturenames):
-            return True
-        if item.path not in seen:
-            seen.add(item.path)
-            if _source_mentions_app(item.path):
-                return True
-    return False
+    return any(_APP_FIXTURES.intersection(item.fixturenames) for item in session.items) or any(
+        _source_mentions_app(path) for path in {item.path for item in session.items}
+    )
 
 
 def pytest_collection_finish(session):
