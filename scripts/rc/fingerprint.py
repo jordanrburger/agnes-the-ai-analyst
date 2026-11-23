@@ -329,8 +329,8 @@ def main(
             "Write a fingerprint of an Agnes instance (version, whether the regression profile is in sync, a hash "
             f"of the overlay sections the profile touches, chat provider, engine). Reads {ap.ENV_URL} and "
             f"{ap.ENV_TOKEN} from the environment. 'fingerprint.py compare CANDIDATE BASELINE' exits 0 when two "
-            "fingerprints agree and 1 when they differ; build tag, version, the listed per-instance paths, "
-            "profile keys unknown on either release and keys the candidate retired are ignored."
+            "fingerprints agree and 1 when they differ. What the comparison leaves out: docs/RELEASING.md, "
+            "S1 align."
         )
     )
     parser.add_argument("--out", type=Path, required=True)
