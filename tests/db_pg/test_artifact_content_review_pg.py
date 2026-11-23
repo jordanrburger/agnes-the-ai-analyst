@@ -695,3 +695,40 @@ def test_review_text_from_authors_is_fenced_and_ids_stay_usable():
     trash = fence_review_trash({"data": [{"id": "art_1", "linked_from": [{"id": "art_2", "title": "Plan"}]}]})
     link = trash["data"][0]["linked_from"][0]
     assert trash["untrusted"] is True and FENCE_BEGIN in link["title"] and link["id"] == "art_2"
+
+
+def test_the_review_commands_warn_about_author_text_and_drop_terminal_controls(monkeypatch):
+    import httpx
+
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    review = {
+        "summary": {"total": 1},
+        "data": [
+            {
+                "id": "art_1",
+                "title": "Plan\x1b[31m",
+                "origin": "person",
+                "owner": {"id": "u1", "name": "Dana\x07", "active": True},
+                "can_trash": True,
+            }
+        ],
+        "has_more": False,
+    }
+    trash = {
+        "data": [{"id": "art_1", "result": "would_trash", "linked_from": [{"id": "art_2", "title": "Doc\x1b[1m"}]}],
+        "counts": {"would_trash": 1},
+    }
+
+    def fake(path, **kwargs):
+        body = trash if path.endswith("/trash") else review
+        return httpx.Response(200, json=body, request=httpx.Request("GET", f"http://agnes.test{path}"))
+
+    monkeypatch.setattr(artifact_mod, "api_get", fake)
+    monkeypatch.setattr(artifact_mod, "api_post", fake)
+    runner = CliRunner()
+    for args in (["artifact", "review"], ["artifact", "review-trash", "art_1", "--dry-run"]):
+        output = runner.invoke(app, args).output
+        assert "UNTRUSTED" in output and "\x1b" not in output and "\x07" not in output
