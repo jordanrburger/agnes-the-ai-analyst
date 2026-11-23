@@ -64,12 +64,14 @@ function blockerName(blocker: DataBlocker): string {
   return blocker.name || (blocker.kind === 'group' ? 'a group' : 'a person with access')
 }
 
-export function blockersText(blockers: readonly DataBlocker[]): string | null {
+export function blockersText(blockers: readonly DataBlocker[], refused = false): string | null {
   if (blockers.length === 0) return null
   if (blockers.some((b) => b.kind === 'account'))
     return 'Nobody can see the live data now: the service account that fetches it is not available. Ask an admin to check it.'
   const names = [...new Set(blockers.map(blockerName))]
   const shown = names.length > 4 ? [...names.slice(0, 3), `${names.length - 3} more`] : names
+  if (refused)
+    return `The service account that fetches the live data may not serve ${joinNames(shown)}, so this cannot be saved. Remove that access, or ask an admin to let the account serve it.`
   return `The live data is blocked for everyone, because its service account may not serve ${joinNames(shown)}. Remove that access, or ask an admin to let the account serve it.`
 }
 
@@ -105,8 +107,28 @@ export function shareBody(m: Model, groupsAlways = true) {
   }
 }
 
-export function skippedCount(outcome: ShareOutcome | undefined): number {
-  return (outcome?.people ?? []).filter((p) => p.disposition === 'skip' && p.user_id).length
+export function withoutSkipped(m: Model, outcome: ShareOutcome | undefined): Model {
+  const skipped = new Set(
+    (outcome?.people ?? []).flatMap((p) =>
+      p.disposition === 'skip' && p.user_id ? [p.user_id] : [],
+    ),
+  )
+  if (skipped.size === 0) return m
+  return {
+    ...m,
+    people: m.people.flatMap((p) =>
+      skipped.has(p.id) ? m.peopleAtOpen.filter((held) => held.id === p.id) : [p],
+    ),
+  }
+}
+
+export function leftOutText(m: Model, outcome: ShareOutcome | undefined): string {
+  const count = (outcome?.people ?? []).filter(
+    (p) => p.disposition === 'skip' && p.user_id && m.people.some((x) => x.id === p.user_id),
+  ).length
+  return count
+    ? `${pluralize(count, 'person needs', 'people need')} data approval and will be left out.`
+    : ''
 }
 
 export function leftOutOf(

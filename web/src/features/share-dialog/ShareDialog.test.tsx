@@ -233,7 +233,9 @@ describe('who will see the live data', () => {
     expect(await dialog.findByText('Needs data approval')).toBeVisible()
     expect(dialog.queryByText('Will see the data')).toBeNull()
     expect(
-      dialog.getByText(/1 person will be left out until they have data approval/),
+      dialog.getByText(
+        'Nothing will be saved yet. 1 person needs data approval and will be left out.',
+      ),
     ).toBeVisible()
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     expect(await dialog.findByText('Bo was not added, needs data approval')).toBeVisible()
@@ -427,7 +429,12 @@ describe('artifact sharing panels', () => {
     await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0]?.body).toEqual({ confirm_broad_share: false, users: [] })
+    expect(calls[0]?.body).toEqual({
+      confirm_broad_share: false,
+      users: [],
+      skip_uncovered: true,
+      expected_share_generation: 1,
+    })
   })
 
   it('retains the group draft after a failed save so it can be retried', async () => {

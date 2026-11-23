@@ -59,10 +59,11 @@ import {
   checkBody,
   CHECKING,
   leftOutOf,
+  leftOutText,
   outcomeLine,
   partialToast,
   shareBody,
-  skippedCount,
+  withoutSkipped,
   type LeftOut,
   type OutcomeLine,
   type PersonOutcome,
@@ -72,7 +73,7 @@ import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { pluralize, pluralWord } from '../../patterns/pluralize'
+import { pluralWord } from '../../patterns/pluralize'
 import { AccessEndField } from '../artifact-detail/AccessEndField'
 import { addPersonProblem } from '../artifact-detail/access'
 import { endSavedText } from '../artifact-detail/accessEnds'
@@ -330,12 +331,14 @@ export function ShareDialog({
   const dirty = Boolean(summary?.dirty) || extraDirty
   const unsaved = dirty || Boolean(draftNote)
   useDiscardGuard({ open: true, dirty: unsaved })
-  const skipping = checking ? 0 : skippedCount(check.data)
-  const summaryText = summary
-    ? skipping
-      ? `${summary.text} ${pluralize(skipping, 'person', 'people')} will be left out until they have data approval.`
-      : summary.text
-    : ''
+  const left = model && !checking ? leftOutText(model, check.data) : ''
+  const effective = model && left ? changeSummary(withoutSkipped(model, check.data)) : summary
+  const summaryText = [
+    left && !effective?.dirty ? 'Nothing will be saved yet.' : (effective?.text ?? ''),
+    left,
+  ]
+    .filter(Boolean)
+    .join(' ')
   const footerText = summary?.dirty
     ? extraDirty
       ? `${summaryText} Link changes save too.`
@@ -650,7 +653,9 @@ export function ShareDialog({
       ? { text: CHECKING, attention: false }
       : null
   }
-  const blocked = check.data ? blockersText(check.data.blockers ?? []) : null
+  const blocked = check.data
+    ? blockersText(check.data.blockers ?? [], check.data.refused === 'audience_exceeded')
+    : null
   const checkFailed = check.isError && check.error.message !== '404'
   const editor: PeopleEditor = {
     people: model?.people ?? [],
@@ -748,8 +753,6 @@ export function ShareDialog({
                   <div className="tw:mb-4">
                     <Note tone="warn" role="status">
                       {blocked}
-                      {check.data?.refused === 'audience_exceeded' &&
-                        ' Saving the group you added would be refused.'}
                       {extraDirty &&
                         ' Link changes you have not saved yet are not part of this check.'}
                     </Note>

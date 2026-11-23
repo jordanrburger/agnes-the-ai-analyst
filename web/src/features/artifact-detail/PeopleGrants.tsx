@@ -88,14 +88,6 @@ export function PeopleRows({
                       {person.email}
                     </span>
                   )}
-                  {line && (
-                    <span
-                      className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
-                      style={line.attention ? { color: 'var(--ds-accent-warn-ink)' } : undefined}
-                    >
-                      {line.text}
-                    </span>
-                  )}
                   {offered && ownership && (
                     <span className="tw:flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
                       Ownership offered
@@ -153,6 +145,17 @@ export function PeopleRows({
                     </IconButton>
                   </span>
                 </span>
+                {line && (
+                  <span
+                    className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
+                    style={{
+                      gridColumn: '2 / -1',
+                      ...(line.attention ? { color: 'var(--ds-accent-warn-ink)' } : {}),
+                    }}
+                  >
+                    {line.text}
+                  </span>
+                )}
                 {showEnd && (
                   <div style={{ gridColumn: '2 / -1' }}>
                     <AccessEndField
