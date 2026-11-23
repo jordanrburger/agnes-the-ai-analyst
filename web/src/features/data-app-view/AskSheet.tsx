@@ -12,18 +12,18 @@ export interface AskSheetProps {
   chats: AskChat[]
   onSelect: (id: string | null) => void
   onClose: () => void
-  width: number
+  share: number
   footer: ReactNode
 }
 
-export function AskSheet({ brand, session, chatId, chats, onSelect, onClose, width, footer }: AskSheetProps) {
+export function AskSheet({ brand, session, chatId, chats, onSelect, onClose, share, footer }: AskSheetProps) {
   return (
     <section
       aria-label={`${brand} conversation`}
-      className="tw:flex tw:min-h-0 tw:shrink-0 tw:flex-col tw:bg-background tw:pl-3"
-      style={{ width }}
+      className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-col tw:bg-background tw:px-3"
+      style={{ flex: `${share} 1 0%` }}
     >
-      <header className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:py-2 tw:pr-2">
+      <header className="tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:py-2">
         <div
           role="tablist"
           aria-label="Conversations about this app"
@@ -64,7 +64,7 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onClose, wid
           <X aria-hidden size={16} />
         </IconButton>
       </header>
-      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:pr-3">
+      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
         <AppAskThread session={session} chatId={chatId} brand={brand} fullChatLink={false} />
       </div>
       {footer}

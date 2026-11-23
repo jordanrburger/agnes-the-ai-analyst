@@ -13,7 +13,7 @@ import { appState } from '../../features/data-app-detail/present'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
-import { SplitHandle, readWidth } from '../../features/data-app-view/SplitHandle'
+import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
 import { readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
@@ -119,7 +119,7 @@ function DataAppViewRoute() {
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
   const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug))
   const lastQuestion = useRef('')
-  const [width, setWidth] = useState(readWidth)
+  const [share, setShare] = useState(readShare)
   const splitArea = useRef<HTMLDivElement | null>(null)
   const askChatId = ask.chatId
   useEffect(() => {
@@ -242,25 +242,25 @@ function DataAppViewRoute() {
         )
         const withAsk = (content: ReactNode) =>
           canAsk ? (
-            <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1">
-              <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-                <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
-                  {content}
-                  {panel !== ASK_PANEL && ask.started && (
-                    <button
-                      type="button"
-                      onClick={() => setPanel(ASK_PANEL)}
-                      className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border-0 tw:bg-muted tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
-                    >
-                      Show conversation
-                    </button>
-                  )}
-                </div>
-                {panel !== ASK_PANEL && askBar}
+            <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+              <div
+                className="tw:relative tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
+                style={{ flex: panel === ASK_PANEL ? `${100 - share} 1 0%` : '1 1 0%' }}
+              >
+                {content}
+                {panel !== ASK_PANEL && ask.started && (
+                  <button
+                    type="button"
+                    onClick={() => setPanel(ASK_PANEL)}
+                    className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border-0 tw:bg-muted tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
+                  >
+                    Show conversation
+                  </button>
+                )}
               </div>
-              {panel === ASK_PANEL && (
+              {panel === ASK_PANEL ? (
                 <>
-                  <SplitHandle width={width} onChange={setWidth} area={() => splitArea.current} />
+                  <SplitHandle share={share} onChange={setShare} area={() => splitArea.current} />
                   <AskSheet
                     brand={brand}
                     session={ask.session}
@@ -268,10 +268,12 @@ function DataAppViewRoute() {
                     chats={chats}
                     onSelect={ask.openChat}
                     onClose={() => setPanel(null)}
-                    width={width}
+                    share={share}
                     footer={askBar}
                   />
                 </>
+              ) : (
+                askBar
               )}
               <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
             </div>

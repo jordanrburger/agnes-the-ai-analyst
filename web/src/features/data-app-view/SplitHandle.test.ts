@@ -1,21 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clampWidth, readWidth, saveWidth } from './SplitHandle'
+import { clampShare, readShare, saveShare } from './SplitHandle'
 
-describe('conversation width', () => {
+describe('conversation share', () => {
   beforeEach(() => window.localStorage.clear())
 
   it('keeps the app and the conversation usable', () => {
-    expect(clampWidth(100)).toBe(280)
-    expect(clampWidth(900)).toBe(560)
-    expect(clampWidth(500, 600)).toBe(360)
-    expect(clampWidth(300.4)).toBe(300)
+    expect(clampShare(5)).toBe(20)
+    expect(clampShare(95)).toBe(80)
+    expect(clampShare(42.4)).toBe(42)
   })
 
-  it('remembers the width and falls back to the default', () => {
-    expect(readWidth()).toBe(340)
-    saveWidth(420)
-    expect(readWidth()).toBe(420)
-    window.localStorage.setItem('agnes.app-ask.width', 'abc')
-    expect(readWidth()).toBe(340)
+  it('remembers the share and falls back to the default', () => {
+    expect(readShare()).toBe(40)
+    saveShare(35)
+    expect(readShare()).toBe(35)
+    window.localStorage.setItem('agnes.app-ask.share', 'abc')
+    expect(readShare()).toBe(40)
   })
 })
