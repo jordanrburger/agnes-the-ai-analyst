@@ -102,4 +102,6 @@ def test_a_corpus_over_the_cap_is_withdrawn_after_counting_only_cap_plus_one_chu
     entry = load_state()[cid]
     assert entry["chunks_at_least"] == 4 and "chunks" not in entry
     assert len(statements) == 1
-    assert re.search(r"COUNT\(\*\)\s+FROM\s*\(\s*SELECT\b.*\bLIMIT\b.*\)", statements[0], re.DOTALL | re.IGNORECASE)
+    after_limit = re.split(r"\bLIMIT\b", statements[0], flags=re.IGNORECASE)[-1]
+    assert re.search(r"COUNT\(\*\)\s+FROM\s*\(", statements[0], re.IGNORECASE)
+    assert after_limit.count(")") > after_limit.count("(")
