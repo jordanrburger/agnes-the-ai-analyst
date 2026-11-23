@@ -6,6 +6,7 @@ import {
   edgeTitles,
   insertPoint,
   labelOnPath,
+  labelSize,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -341,6 +342,62 @@ describe('wrapping into rows', () => {
     const across = wrapped.edges.find((e) => e.from === 's2')!
     expect(across.points[0]!.y).toBeLessThan(across.points[across.points.length - 1]!.y)
     expect(foldRows(row, row.width + 10)).toBe(row)
+  })
+})
+
+describe('wrapping what does not fold', () => {
+  it('stacks the diagram when one group is still wider than the room', async () => {
+    const steps = Array.from({ length: 10 }, (_, i) => card(`l${i}`, { parent: 'loop' }))
+    const nodes = [card('start'), card('loop', { shape: 'group' }), ...steps, card('after')]
+    const edges = [
+      { from: 'start', to: 'loop' },
+      ...steps.slice(1).map((node, i) => ({ from: `l${i}`, to: node.id })),
+      { from: 'loop', to: 'after' },
+    ]
+    const layout = await layoutFlow(nodes, edges, false, false, 900)
+    expect(layout.vertical).toBe(true)
+    expect(layout.width).toBeLessThan(900)
+  })
+
+  it('gives each labelled connector between rows a label of its own, clear of the others', async () => {
+    const nodes = [
+      card('s0'),
+      card('s1'),
+      card('s2'),
+      card('d', { shape: 'pill', glyph: 'decision' }),
+      card('a'),
+      card('b'),
+      card('e', { shape: 'end', glyph: 'end' }),
+    ]
+    const edges = [
+      { from: 's0', to: 's1' },
+      { from: 's1', to: 's2' },
+      { from: 's2', to: 'd' },
+      { from: 'd', to: 'a', label: 'Account: open invoice count is more than 10' },
+      { from: 'd', to: 'b', label: 'Account: open invoice count is less than 10' },
+      { from: 'd', to: 'e', label: 'otherwise' },
+    ]
+    const layout = await layoutFlow(nodes, edges, false, false, 750)
+    const labels = layout.edges.flatMap((edge) => {
+      if (!edge.label || !edge.labelAt) return []
+      const [w, h] = labelSize(edge.label)
+      return [
+        {
+          x1: edge.labelAt.x - w / 2,
+          x2: edge.labelAt.x + w / 2,
+          y1: edge.labelAt.y - h / 2,
+          y2: edge.labelAt.y + h / 2,
+        },
+      ]
+    })
+    expect(layout.wrapped).toBe(true)
+    expect(
+      layout.edges.filter((edge) => edge.label && edge.points.length === 6).length,
+    ).toBeGreaterThan(1)
+    expect(labels).toHaveLength(3)
+    for (const [i, p] of labels.entries())
+      for (const q of labels.slice(i + 1))
+        expect(p.x1 < q.x2 && q.x1 < p.x2 && p.y1 < q.y2 && q.y1 < p.y2).toBe(false)
   })
 })
 

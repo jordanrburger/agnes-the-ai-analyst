@@ -411,7 +411,9 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__node[data-highlighted],
 .flow-diagram__group[data-highlighted] {
-  border-radius: var(--ds-radius-card);
+  outline: var(--ds-focus-outline);
+  outline-color: var(--ai-light-b, var(--ds-ai-violet, var(--ds-primary)));
+  outline-offset: var(--ds-focus-outline-offset);
 }
 
 .flow-diagram__slot {

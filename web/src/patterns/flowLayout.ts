@@ -128,6 +128,8 @@ const FOLD_MARGIN = 12
 const ROW_GAP = 48
 const JOG = 14
 const TRACK = 8
+const LABEL_TRACK = 26
+const FOLD_SLACK = 1.2
 const FOLD_EDGE = FOLD_MARGIN + JOG + TRACK
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
@@ -361,9 +363,14 @@ export async function layoutFlow(
   narrow: boolean,
   width?: number,
 ): Promise<FlowLayout> {
-  const result = await (await engine()).layout(buildElkGraph(nodes, edges, vertical, narrow))
+  const elk = await engine()
+  const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
-  return vertical || width === undefined ? row : foldRows(row, width)
+  if (vertical || width === undefined) return row
+  const folded = foldRows(row, width)
+  if (folded.width <= width * FOLD_SLACK) return folded
+  const stacked = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
+  return readElkResult(stacked, nodes, edges, true, narrow)
 }
 
 interface Band {
@@ -423,8 +430,17 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
   const gapOf = (edge: PlacedEdge) => Math.max(0, (bandOf.get(edge.to) as number) - 1)
   const tracks = new Map<number, PlacedEdge[]>()
   for (const edge of crossing) tracks.set(gapOf(edge), [...(tracks.get(gapOf(edge)) ?? []), edge])
-  const gapHeight = (index: number) =>
-    ROW_GAP + Math.max(0, (tracks.get(index)?.length ?? 1) - 1) * TRACK
+  const offset = new Map<PlacedEdge, number>()
+  const spread = new Map<number, number>()
+  for (const [gap, lane] of tracks) {
+    let at = 0
+    lane.forEach((edge, i) => {
+      if (i > 0) at += edge.label || lane[i - 1]?.label ? LABEL_TRACK : TRACK
+      offset.set(edge, at)
+    })
+    spread.set(gap, at)
+  }
+  const gapHeight = (index: number) => ROW_GAP + (spread.get(index) ?? 0)
   let cursor = FOLD_MARGIN
   bands.forEach((band, index) => {
     band.dy = cursor - band.top
@@ -453,8 +469,9 @@ export function foldRows(row: FlowLayout, width: number): FlowLayout {
     const y =
       over.bottom +
       over.dy +
-      gapHeight(gap) / 2 +
-      (lane.indexOf(edge) - (lane.length - 1) / 2) * TRACK
+      gapHeight(gap) / 2 -
+      (spread.get(gap) ?? 0) / 2 +
+      (offset.get(edge) ?? 0)
     const start = shift(a, edge.points[0] as Point)
     const end = shift(b, edge.points[edge.points.length - 1] as Point)
     const step = JOG + Math.min(lane.indexOf(edge), 1) * TRACK
