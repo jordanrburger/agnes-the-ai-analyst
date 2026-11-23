@@ -1499,7 +1499,9 @@ read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
 workflows use (`marked_read_only`). The admin sets the mark with
 `admin_read_only: true` or `mutating: false` and takes it back with
 `admin_read_only: false`, which leaves the tool non-mutating
-(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`); the
+(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`, or
+**Mark read-only** / **Remove read-only mark** in the tool's ⋯ menu in the source's
+**Registered tools for this source** in the admin UI); the
 next request for that tool on these two harnesses shows a card again unless
 another grant covers it (the kai engine follows `mutating` only). A row registered read-only from the
 upstream server's own `readOnlyHint` keeps asking until an admin confirms it.

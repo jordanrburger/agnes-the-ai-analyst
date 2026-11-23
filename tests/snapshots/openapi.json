@@ -92306,6 +92306,11 @@
             ],
             "title": "Purchased Access Id"
           },
+          "read_only_marks_stored": {
+            "default": true,
+            "title": "Read Only Marks Stored",
+            "type": "boolean"
+          },
           "scope": {
             "default": "shared",
             "title": "Scope",
