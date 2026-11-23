@@ -1615,7 +1615,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Activity page, counted on the day they happened (on an instance that keeps
   its state in DuckDB, on the day the session started); sessions and hours
   count sessions that started in the window. The trend charts count prompts
-  the same way, and everything else by the day a session started.
+  and tokens the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no

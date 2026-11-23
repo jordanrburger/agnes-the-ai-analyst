@@ -197,22 +197,13 @@ def _usage(user_ids: list[str] | None, since: datetime) -> dict[str, dict] | Non
         return None
 
 
-def _prompts_by_day(user_id: str | None, start: date) -> dict[date, int] | None:
+def _turn_days(user_id: str | None, start: date) -> dict[date, dict[str, int]] | None:
     try:
-        days = usage_repo().summary_activity_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
+        days = usage_stats.prompts_and_tokens_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
     except Exception:
-        logger.exception("prompt read failed; the adoption trend falls back to session-start prompts")
+        logger.exception("turn read failed; the adoption trend falls back to session-start prompts and tokens")
         return None
-    return {date.fromisoformat(row["day"]): row["prompts"] for row in days}
-
-
-def _tokens_by_day(user_id: str | None, start: date) -> dict[date, int] | None:
-    try:
-        days = usage_stats.tokens_by_day(user_id, datetime.combine(start, datetime.min.time(), UTC))
-    except Exception:
-        logger.exception("token read failed; the adoption trend falls back to session-start tokens")
-        return None
-    return {date.fromisoformat(day): tokens for day, tokens in days.items()}
+    return {date.fromisoformat(day): totals for day, totals in days.items()}
 
 
 def _connector_calls(since: datetime) -> list[dict]:
@@ -360,8 +351,7 @@ def _build_series(
     events_map: dict,
     start: date,
     connector_map: dict[date, int],
-    prompts_map: dict[date, int] | None,
-    tokens_map: dict[date, int] | None,
+    turn_days: dict[date, dict[str, int]] | None,
     *,
     per_user: bool = False,
 ) -> list[dict]:
@@ -378,11 +368,11 @@ def _build_series(
             "wall_hours": _hours(s.get("wall_seconds", 0)),
             "sessions": s.get("sessions", 0),
             "prompts": s.get("prompts", 0)
-            if prompts_map is None
-            else prompts_map.get(d, 0) + s.get("unattributed_prompts", 0),
+            if turn_days is None
+            else turn_days.get(d, {}).get("prompts", 0) + s.get("unattributed_prompts", 0),
             "tokens": s.get("tokens", 0)
-            if tokens_map is None
-            else tokens_map.get(d, 0) + s.get("unattributed_tokens", 0),
+            if turn_days is None
+            else turn_days.get(d, {}).get("tokens", 0) + s.get("unattributed_tokens", 0),
             "skill_invocations": e.get("skill_events", 0),
             "connector_calls": connector_map.get(d, 0),
         }
@@ -479,8 +469,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
         repo.adoption_events_series(start),
         start,
         _connector_by_day(_connector_calls(datetime.combine(start, datetime.min.time(), UTC))),
-        _prompts_by_day(None, start),
-        _tokens_by_day(None, start),
+        _turn_days(None, start),
     )
     return {"start_date": start.isoformat(), "days": days}
 
@@ -655,8 +644,7 @@ def adoption_user_series(
             _connector_calls(datetime.combine(start, datetime.min.time(), UTC)),
             user_id,
         ),
-        _prompts_by_day(user_id, start),
-        _tokens_by_day(user_id, start),
+        _turn_days(user_id, start),
         per_user=True,
     )
     return {"start_date": start.isoformat(), "days": days}
