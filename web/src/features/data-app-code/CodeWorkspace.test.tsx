@@ -565,10 +565,12 @@ describe('CodeWorkspace', () => {
               ? [
                   { path: 'AAA.md', size: 3, binary: false, status: null },
                   { path: 'README.md', size: 3, binary: false, status: null },
+                  { path: 'public/old.js', size: 3, binary: false, status: 'D' },
                 ]
               : [
                   { path: 'README.md', size: 3, binary: false, status: null },
                   { path: 'public/app.js', size: 12, binary: false, status: null },
+                  { path: 'public/old.js', size: 3, binary: false, status: null },
                 ],
           })
         }
@@ -680,6 +682,16 @@ describe('CodeWorkspace', () => {
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
       await switchTo('back')
       await expectOpen('public/app.js', 'public/app.js in mine\n')
+      await userEvent.click(screen.getByRole('button', { name: 'old.js' }))
+      await expectOpen('public/old.js', 'public/old.js in mine\n')
+      await switchTo(/ann's draft/)
+      await expectOpen('AAA.md', 'AAA.md in ann\n')
+      expect(
+        seen.some(
+          (u) => u.includes('/code/file') && u.includes('old.js') && u.includes('e'.repeat(40)),
+        ),
+      ).toBe(false)
+      expect(screen.queryByText(/no longer exists/)).toBeNull()
     })
 
     it('marks a file changed in both drafts', async () => {
