@@ -19,6 +19,22 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _transfer_failure(resp, slug: str, to: str) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    code = detail.get("error") if isinstance(detail, dict) else detail
+    sentences = {
+        "already_owner": f"{to} already owns {slug}, so there is nothing to transfer.",
+        "operation_in_progress": f"{slug} is being deployed, stopped or restored right now. Try again in a minute.",
+        "unknown_user": f"{to} is not an active person on this instance. Check the address and try again.",
+        "linked_app_has_no_owner_to_transfer": f"{slug} is a linked app and has no owner to transfer.",
+        "use_parent_app_slug": f"{slug} is a draft. Transfer its parent app instead; its drafts move with it.",
+    }
+    return sentences.get(code) if isinstance(code, str) else None
+
+
 @admin_data_apps_app.command("usage")
 def usage(
     limit: int = typer.Option(50, "--limit", min=1, help="Max apps to show"),
@@ -86,6 +102,10 @@ def transfer(
         )
         raise typer.Exit(1)
     if resp.status_code != 200:
+        sentence = _transfer_failure(resp, slug, to)
+        if sentence:
+            typer.echo(f"Failed: {sentence}", err=True)
+            raise typer.Exit(1)
         _fail(resp)
     body = resp.json()
     if as_json:
