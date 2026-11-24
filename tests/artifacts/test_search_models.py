@@ -150,6 +150,7 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
     keys = {("embeddings", "url"): url, ("embeddings", "model"): model}
     monkeypatch.setattr(search_models, "_value", lambda *k: keys.get(k))
     monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: extra)
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-small")
 
     config = search_models.embeddings_config()
 
@@ -160,6 +161,16 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
     assert (config.dimensions, config.fingerprint.split("|")[2] == "builtin") == (
         (384, True) if expected == "builtin" else (1024, False)
     )
+
+
+def test_the_built_in_source_describes_the_active_model(monkeypatch):
+    monkeypatch.setattr(search_models, "_value", lambda *k: None)
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-m3")
+
+    config = search_models.embeddings_config()
+
+    assert (config.model, config.dimensions) == ("BAAI/bge-m3", 1024)
 
 
 class _Model:

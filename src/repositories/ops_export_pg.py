@@ -9,6 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import embedding_dimension
 from src.service_accounts import HUMAN_KIND
 from src.sql_ident import quote_ident
 
@@ -80,7 +81,9 @@ _SEARCH_INDEX_MIN_SAMPLE_PERCENT = 0.01
 _PGVECTOR_INSTALLED = "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')"
 _POSTGRES_MAJOR = "SELECT current_setting('server_version_num')::int / 10000"
 _CHUNKS_TOTAL_ESTIMATE = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = 'corpus_chunks'::regclass"
-_CHUNKS_EMBEDDED_SAMPLE = "SELECT count(*) AS seen, count(embedding) AS embedded FROM corpus_chunks"
+_CHUNKS_EMBEDDED_SAMPLE = (
+    "SELECT count(*) AS seen, count(*) FILTER (WHERE cardinality(embedding) = :dim) AS embedded FROM corpus_chunks"
+)
 _ARTIFACT_SECTIONS_EMBEDDED = "SELECT count(*) AS seen, count(embedding) AS embedded FROM artifact_search_sections"
 
 _STATE_COLUMNS = (
@@ -270,7 +273,7 @@ class OpsExportPgRepository:
                 sample = f"{_CHUNKS_EMBEDDED_SAMPLE} TABLESAMPLE SYSTEM ({percent:.6f})"
             else:
                 sample = _CHUNKS_EMBEDDED_SAMPLE
-            chunks = conn.execute(sa.text(sample)).mappings().one()
+            chunks = conn.execute(sa.text(sample), {"dim": embedding_dimension()}).mappings().one()
             sections = conn.execute(sa.text(_ARTIFACT_SECTIONS_EMBEDDED)).mappings().one()
         if total <= _SEARCH_INDEX_SAMPLE_ROWS:
             total = int(chunks["seen"])

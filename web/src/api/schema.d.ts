@@ -39911,6 +39911,15 @@ export interface components {
             pending_bytes: number;
             pending_rows: number;
         };
+        IndexVerdict: {
+            chunks_current_model?: number | null;
+            chunks_per_second?: number | null;
+            chunks_to_embed?: number | null;
+            chunks_total?: number | null;
+            detail: string;
+            estimated_hours?: number | null;
+            state: string;
+        };
         IndicatorInput: {
             name: string;
             position: number;
@@ -47835,6 +47844,7 @@ export interface components {
         };
         SearchModelCheck: {
             embeddings: components["schemas"]["ModelVerdict"];
+            index: components["schemas"]["IndexVerdict"];
             ready: boolean;
             reranker: components["schemas"]["ModelVerdict"];
         };
@@ -72504,7 +72514,9 @@ export interface operations {
     };
     check_search_models_api_admin_search_check_get: {
         parameters: {
-            query?: never;
+            query?: {
+                throughput?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

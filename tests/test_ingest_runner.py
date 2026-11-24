@@ -730,3 +730,29 @@ def test_transient_lock_outcomes_leave_existing_chunks_intact(e2e_env, tmp_path,
     assert runner_mod.ingest_file(file_id) == "needs_review"
     assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"
     assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+
+
+def test_a_vector_of_another_length_is_left_to_the_backfill_and_never_fails_the_ingest(e2e_env, tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    from src.ingest import runner as runner_mod
+    from src.repositories import corpus_chunks_repo
+
+    corpus_id = _new_corpus("ing-wrong-length")
+    doc = tmp_path / "note.txt"
+    doc.write_text("a short note", encoding="utf-8")
+    file_id = _add_file(corpus_id, "note.txt", "txt", str(doc))
+
+    class _Model:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def encode(self, texts, **kwargs):
+            return [[0.1] * 7 for _ in texts]
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=_Model))
+    monkeypatch.setattr("src.ingest.embeddings._model", None)
+
+    assert runner_mod.ingest_file(file_id) == "indexed"
+    assert [c["embedding"] for c in corpus_chunks_repo().list_for_file(file_id)] == [None]
