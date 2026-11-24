@@ -957,6 +957,7 @@ class MemorySignalsPgRepository:
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
                 table.c.signal_kind.in_(list(kinds)),
                 table.c.created_at >= since,
+                reader.signal_clause(table),
             )
             .order_by(table.c.created_at)
         )
