@@ -161,6 +161,8 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
                     status_code=413,
                     detail=f"File too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB)",
                 )
+            if decomp.eof:
+                raise HTTPException(status_code=400, detail="invalid_gzip")
             buf = chunk
             while buf:
                 try:
@@ -173,6 +175,8 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
                         status_code=413,
                         detail=f"Decompressed content too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB)",
                     )
+                if decomp.unused_data:
+                    raise HTTPException(status_code=400, detail="invalid_gzip")
                 tmp.write(out)
                 buf = decomp.unconsumed_tail
         try:

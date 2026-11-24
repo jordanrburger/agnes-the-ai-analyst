@@ -276,10 +276,9 @@ def _resolve_certification_requests() -> Optional[Signal]:
 
 
 def _resolve_data_requests() -> Optional[Signal]:
-    from app.api.cant_answer import enabled
     from src.repositories import use_pg
 
-    if not use_pg() or not enabled():
+    if not use_pg():
         return None
     total = _waiting_count("data_requests")
     if not total:

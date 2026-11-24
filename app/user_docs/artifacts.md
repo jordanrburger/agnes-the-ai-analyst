@@ -1585,6 +1585,10 @@ shared data, or **Each reader sees their own** with data held or released
 for per-reader data. Selecting another mode does not change the saved
 settings until you choose **Save data settings**.
 
+When a password is set or changed on the link, pages that are already open
+stop getting live data at once, except for the owner and Editors; readers
+reload the page and enter the password to continue.
+
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 A query over a warehouse table that is queried live can be published in one

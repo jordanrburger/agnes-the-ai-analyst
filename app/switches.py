@@ -997,7 +997,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Knowledge and collection search return only results that match the query: a "
             "document chunk needs a content-word match of at least knowledge.retrieval.min_lexical "
-            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.58), "
+            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.5 for bge-m3, 0.58 for bge-small), "
             "question words such as what, is, the do not count as a match for chunks, tables, "
             "metrics and plugins, and the combined search shows each hit's own score instead of "
             "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
@@ -5996,28 +5996,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="cant_answer_reports",
-        purpose="rollout",
-        issue=5589,
-        introduced="2026-10-25",
-        config_keys=("features", "cant_answer_reports"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Can't-Answer Reports: an agent that cannot answer because data or a definition is missing files "
-            "a report with the MCP tool `report_cant_answer` (also `agnes report cant-answer` and "
-            "`POST /api/cant-answer-reports`). Missing data becomes a Data Request, one per missing thing, "
-            "which every admin sees in their Inbox under Needs you and on the Data requests tab of the "
-            "Improvement page; a missing definition goes to the semantic-layer report queue. Off: the tool "
-            "and the admin MCP tools are hidden, the routes answer 404 and the tab is not shown; stored "
-            "requests are kept. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
         name="data_request_source_hints",
         purpose="rollout",
         issue=7774,
@@ -6036,8 +6014,7 @@ SWITCHES: tuple[Switch, ...] = (
             "private conversation); each Data Request lists the hints of its reports, and its Inbox notice names "
             "where to look. An admin can mark an open request in progress "
             "(`POST /api/admin/data-requests/{id}/start`, `agnes admin data-request start`, MCP "
-            "`data_request_start`), which the people who reported it see on their own reports. Needs "
-            "`cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
+            "`data_request_start`), which the people who reported it see on their own reports. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
             "answers 409, the MCP tool is hidden and a request in progress reads as open. Postgres only. Read on every request."
         ),
     ),

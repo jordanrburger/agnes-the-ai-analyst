@@ -1190,12 +1190,18 @@ status. The endpoint requires admin auth (the sidecar's
 ## The `-rich` image variant (office documents)
 
 The standard image ships the `embeddings` extra: CPU-only `torch`,
-sentence-transformers and scikit-learn, plus the bge-small weights, baked
+sentence-transformers and scikit-learn, plus the bge-m3 and bge-small weights, baked
 in under `HF_HOME=/opt/agnes-models/huggingface`. That gives hybrid
 (semantic + lexical) Collections retrieval and session-analysis topic
-clustering on every instance. It costs about 1 to 1.2 GB of image. The process
-that first embeds loads the model and holds about 600 MB more memory: the
-worker for topic clustering, and the API process for Collections search.
+clustering on every instance. It costs about 3.5 GB of image (bge-m3 weights are about 2.2 GB). The process
+that first embeds loads the model and holds it: about 2.3 GB more memory for
+bge-m3 and about 0.5 GB for bge-small, in each of the worker (topic clustering,
+the backfill) and the API process (Collections search). On a CPU bge-m3 embeds about 0.6
+chunks per second and bge-small about 9 (900-character chunks, one machine); a
+model server set under `search.embeddings` replaces the built-in model for
+artifacts and collections, and their text goes to that server. Notes, session
+analysis and corporate memory always use the built-in model, so their text stays
+on the instance; the worker and the API process still load that model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler
@@ -1210,7 +1216,7 @@ the two LIGHT-lane slots for at most about a minute.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
-container with eight or more. One thread embeds about 10–20 chunks a second,
+container with eight or more. On bge-small one thread embeds about 10–20 chunks a second (bge-m3: about 0.6 on a CPU),
 or roughly 36,000–72,000 an hour. So 10,000 chunks take about 10–20 minutes,
 100,000 take two to three hours and a million take about a day. Four
 threads are roughly twice as fast. While a backlog drains, those threads
