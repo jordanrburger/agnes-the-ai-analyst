@@ -303,6 +303,12 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis filed an issue report for a recurring tool failure or capability gap.",
     ),
+    "session_analysis.data_request.filed": AuditEvent(
+        "session_analysis.data_request.filed",
+        "system",
+        "Session analysis found a conversation the assistant could not answer because the data is not in Agnes, "
+        "and added it to a Data Request.",
+    ),
     "session_analysis.failure_issue.evidence_appended": AuditEvent(
         "session_analysis.failure_issue.evidence_appended",
         "system",
@@ -1047,6 +1053,14 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "push.device.remove": AuditEvent(
         "push.device.remove", "mutation", "A user removed one of their push notification devices."
+    ),
+    "push.delivery.open": AuditEvent(
+        "push.delivery.open", "mutation", "A user opened a push notification on their registered device."
+    ),
+    "chat.cards_report.read": AuditEvent(
+        "chat.cards_report.read",
+        "read",
+        "An admin read how chat approvals and questions are answered: counts, times and answering clients.",
     ),
     "phone.enrolment.start": AuditEvent(
         "phone.enrolment.start",
@@ -2878,6 +2892,14 @@ CATALOG: dict[str, AuditEvent] = {
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
+    "data_package.quality_report.set": AuditEvent(
+        "data_package.quality_report.set",
+        "mutation",
+        "An externally computed quality report was stored for a data package, replacing the previous one.",
+    ),
+    "data_package.quality_report.delete": AuditEvent(
+        "data_package.quality_report.delete", "mutation", "A data package's stored quality report was removed."
+    ),
     "prompt.delete": AuditEvent(
         "prompt.delete", "mutation", "An admin-authored system prompt override was reset to its default."
     ),
@@ -4627,6 +4649,32 @@ CATALOG: dict[str, AuditEvent] = {
         "Nothing was changed (params: user_ids of the people who would gain access, people, skipped, blockers, or the "
         "error of a refused check — ids and counts only, never emails).",
     ),
+    "artifact.data_approval.granted": AuditEvent(
+        "artifact.data_approval.granted",
+        "mutation",
+        "An admin allowed one person an artifact's service-account live data (params: approval_id, user_id, "
+        "account_id, tables, ends_at, replaces).",
+    ),
+    "artifact.data_approval.revoked": AuditEvent(
+        "artifact.data_approval.revoked",
+        "mutation",
+        "An admin took one person's approval for an artifact's live data away.",
+    ),
+    "artifact.data_approval.lapsed": AuditEvent(
+        "artifact.data_approval.lapsed",
+        "mutation",
+        "An approval for an artifact's live data stopped holding: it ended, or what it was given for changed.",
+    ),
+    "artifact.data_approval.list": AuditEvent(
+        "artifact.data_approval.list",
+        "read",
+        "An admin read who may see which artifact's live data.",
+    ),
+    "artifact.data_approval.repeat": AuditEvent(
+        "artifact.data_approval.repeat",
+        "mutation",
+        "An admin repeated a decision about an artifact's live data that already held; nothing changed.",
+    ),
     "artifact.access.ended": AuditEvent(
         "artifact.access.ended",
         "mutation",
@@ -4673,7 +4721,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.embed_code.create": AuditEvent(
         "artifact.embed_code.create",
         "auth",
-        "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
+        "One-time embed codes were minted to frame an artifact: a version preview, the companion page, the viewer, "
+        "or the viewer's page as it opened (via page_open). A code is not a read; spending it is.",
     ),
     "artifact.working_copy.create": AuditEvent(
         "artifact.working_copy.create",

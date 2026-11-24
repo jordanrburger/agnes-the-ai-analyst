@@ -1015,6 +1015,8 @@ def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPExce
 
 
 def _validate_directory_sources(before: dict, prospective: dict) -> None:
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
+    from src.directory.sources.hr import validate_source_settings
     from src.directory.sync import (
         INTERVAL_MAX,
         INTERVAL_MIN,
@@ -1022,8 +1024,6 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         SOURCE_KINDS,
         base_url_error,
     )
-    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
-    from src.directory.sources.hr import validate_source_settings
 
     def block(config: dict) -> Any:
         directory = config.get("directory")
@@ -2349,6 +2349,19 @@ def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> 
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _validate_access_requests_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("access_requests")
+    if not isinstance(section, dict):
+        return
+    text = section.get("decided_by_text")
+    if text is None:
+        return
+    if not isinstance(text, str) or len(text) > 200:
+        raise HTTPException(
+            status_code=422, detail="access_requests.decided_by_text must be text of at most 200 characters"
+        )
+
+
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
 
@@ -2500,7 +2513,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("chat_channels", key)] = (int, 1, None)
     for key in ("max_count", "max_chars"):
         rules[("standing_instructions", key)] = (int, 1, None)
-    for key in ("max_devices_per_user", "registrations_per_hour"):
+    for key in ("max_devices_per_user", "registrations_per_hour", "inbox_max_age_minutes", "inbox_burst_limit"):
         rules[("push", key)] = (int, 1, None)
     rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
     rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
@@ -5322,6 +5335,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "backup",
     "telemetry",
     "certified_queries",
+    "access_requests",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -5734,6 +5748,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
+    "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -6105,10 +6120,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "min_cosine": {
                     "kind": "float",
-                    "default": 0.58,
+                    "default": 0.5,
                     "hint": (
                         "Smallest meaning similarity (0 to 1) that keeps a passage that matches few of the "
-                        "query's words. A value outside 0 to 1 is ignored and the default is used. Only used "
+                        "query's words. The default is 0.5 for bge-m3 and 0.58 for bge-small. A value outside "
+                        "0 to 1 is ignored and the default is used. Only used "
                         "while knowledge_search_relevance_floor is on. Read on every search."
                     ),
                 },
@@ -7378,8 +7394,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets artifact search rank by meaning. With url and model empty, the model built into the image is used. Used only while better_search is on.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint. Notes, corporate memory and session analysis always use the built-in model, so their text stays on the instance.",
             "fields": {
+                "builtin_model": {
+                    "kind": "select",
+                    "options": ["bge-m3", "bge-small"],
+                    "default": "bge-m3",
+                    "hint": (
+                        "The model built into the image, used when url and model are empty, by artifact search "
+                        "and Collections, and always by notes, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
+                        "numbers per text. bge-small is the older English model with 384 numbers, kept for "
+                        "instances that already hold large embedded collections. Changing it re-embeds the stored "
+                        "texts in the background; until a text is re-embedded it matches by words only. "
+                        "Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
@@ -8431,6 +8460,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The most one model's answer to an approver-agent check of a workflow action may cost, in US dollars. "
                 "An action whose text would cost more to check is denied without asking the approver. Default 0.05. "
                 "Read on every check."
+            ),
+        },
+    },
+    "access_requests": {
+        "decided_by_text": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "One plain-text sentence (up to 200 characters) shown to a reader under a locked table of a data "
+                "package, saying who decides access to it. Empty means the generic line: Access is decided by "
+                "the people who manage this package. Needs the package_access_requests switch. Read on every "
+                "page load, no restart."
             ),
         },
     },
@@ -9724,6 +9765,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "brain_use": {
+            "kind": "object",
+            "hint": (
+                "Brain definitions used and accepted: which Brain definitions each analysed conversation got and "
+                "whether its answer used them, judged in the same analysis call."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "brain_use", "enabled"), False),
+                    "hint": (
+                        "Off by default. Adds input tokens only to conversations that got a definition; no extra "
+                        "call and no backfill."
+                    ),
+                },
+            },
+        },
         "sensitivity": {
             "kind": "object",
             "hint": (
@@ -10578,8 +10636,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": False,
                     "hint": (
-                        "Send a push notification to a person's registered iPhone when an answer is ready or an approval or question is "
-                        "waiting for them. Needs the team ID, the key IDs and the signing keys below. Off by default."
+                        "Send a push notification to a person's registered iPhone when an answer is ready, an approval or question is "
+                        "waiting for them or something arrives in their Inbox. Needs the team ID, the key IDs and the signing keys below. Off by default."
                     ),
                 },
                 "team_id": {
@@ -10613,6 +10671,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": "Most device registrations one person can make per hour.",
+        },
+        "inbox_max_age_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "An Inbox notification older than this many minutes when Agnes gets to it is not pushed, so a "
+                "backlog after downtime does not arrive on phones all at once. It stays in the Inbox."
+            ),
+        },
+        "inbox_burst_limit": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Most Inbox notifications pushed one by one to one iPhone within a minute. The rest arrive as one "
+                "summary push notification."
+            ),
         },
     },
     "google_chat": {
@@ -11580,23 +11654,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the marks and refuses setting one. Needs a Postgres-backed instance."
             ),
         },
-        "cant_answer_reports": {
-            "kind": "bool",
-            "default": _flag_default("features", "cant_answer_reports", False),
-            "hint": (
-                "Can't-Answer Reports: agents report questions they could not answer because data or a "
-                "definition is missing; missing data becomes a Data Request in the admins' Inbox and on the "
-                "Data requests tab. OFF closes the routes and hides the tools and the tab. Needs a "
-                "Postgres-backed instance."
-            ),
-        },
         "data_request_source_hints": {
             "kind": "bool",
             "default": _flag_default("features", "data_request_source_hints", False),
             "hint": (
                 "Data Requests keep where the person said the data lives (system, table, report) with their "
                 "words, show it to admins, and can be marked in progress. OFF ignores and hides the hints and "
-                "refuses in progress. Needs Can't-Answer Reports on and a Postgres-backed instance."
+                "refuses in progress. Needs a Postgres-backed instance."
             ),
         },
         "access_policy_remote_surfaces": {
@@ -12357,15 +12421,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
-        "data_app_discuss_chat_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_discuss_chat_enabled", False),
-            "hint": (
-                'The "Discuss in Agnes" header menu item on a data app\'s detail '
-                "page and the matching data-app-discuss chat profile. OFF by "
-                "default: new agent behavior on an existing managed surface."
-            ),
-        },
         "semantic_source_vault_token_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
@@ -12373,33 +12428,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
                 "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
                 "environment variable named in token_env gives a source a credential."
-            ),
-        },
-        "data_app_labels_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_labels_enabled", False),
-            "hint": (
-                "My labels on apps: the private labels Artifacts have, on an app's row in the "
-                "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
-                "OFF by default: staged before every instance gets it."
-            ),
-        },
-        "data_app_trash_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_trash_enabled", False),
-            "hint": (
-                "Move to trash for apps: move an app to trash instead of deleting it, restore it, or delete "
-                "it permanently, over the web, REST, the CLI and MCP. Needs a Postgres-backed instance. "
-                "OFF by default: staged before every instance gets it."
-            ),
-        },
-        "data_app_owner_alerts_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_owner_alerts_enabled", False),
-            "hint": (
-                "Owner alerts for apps: the owner of an app is told about deploys and app errors on "
-                "the Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs "
-                "a Postgres-backed instance. OFF by default: staged before every instance gets it."
             ),
         },
         "unsaved_changes_guard": {
@@ -12545,6 +12573,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unattended runs. OFF by default. Takes effect on the next approval card."
             ),
         },
+        "chat_schedule_browser_timezone": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_schedule_browser_timezone", False),
+            "hint": (
+                "Schedules set from the web chat for a person with no time zone of their own use their browser's "
+                "time zone. OFF by default. Takes effect on the next message."
+            ),
+        },
         "settings_follow_approval_level": {
             "kind": "bool",
             "default": _flag_default("features", "settings_follow_approval_level", False),
@@ -12559,6 +12595,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "approval_level_limit": {
+            "kind": "select",
+            "options": ["ask", "except_critical", "everything"],
+            "default": _switch_default_path(("features", "approval_level_limit"), "except_critical"),
+            "hint": (
+                "The highest approval level people may choose: ask, except_critical or everything. "
+                "except_critical by default. Takes effect on the next approval card."
             ),
         },
         "agent_surface_parity": {
@@ -13135,6 +13180,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "not only through a per-artifact webhook. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_data_approvals": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_data_approvals", False),
+            "hint": (
+                "Decide an artifact's service-account live data per person: someone the account may not serve does "
+                "not get the numbers and everyone else keeps them. OFF by default: one such person stops the data "
+                "for everyone. Takes effect on the next request."
+            ),
+        },
         "artifact_settings_redesign": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_settings_redesign", False),
@@ -13179,16 +13233,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Let agents read everything about one artifact in one call: outline, decisions, comments, "
                 "links, versions and live data queries, as the caller may see them. OFF by default. "
                 "Takes effect on the next request."
-            ),
-        },
-        "data_app_query_cost": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_query_cost", False),
-            "hint": (
-                "Stamp every query a hosted data app sends with the app's slug on its audit row and "
-                "as a data_app job label on BigQuery, and show a Query cost section on the app's "
-                "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
-                "Rows written while it is off carry no slug and never appear in the report."
             ),
         },
         "chat_data_overview": {
@@ -15630,6 +15674,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "cant_answer_reports"): (
+        "it is ignored; Can't-Answer Reports are always on where app-state is Postgres. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "copilot_harness"): (
         "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
         "copilot_conversations and its documented prerequisites instead. "
@@ -16120,6 +16168,7 @@ def update_server_config(
     _validate_graph_section(request.sections)
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
+    _validate_access_requests_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
@@ -18771,6 +18820,19 @@ def _read_registry():
                 s["last_sync"] = ls.isoformat() if hasattr(ls, "isoformat") else ls
             t["policy_mapping_status"] = statuses
 
+        try:
+            from src.repositories import user_groups_repo
+
+            known_group_names = {str(g.get("name")) for g in user_groups_repo().list_all()}
+            for t in tables:
+                if not t.get("access_policy_sql"):
+                    continue
+                unknown_groups = _policy_unknown_group_literals(t["access_policy_sql"], known_group_names)
+                if unknown_groups:
+                    t["policy_unknown_groups"] = unknown_groups
+        except Exception:
+            logger.exception("Failed to compute policy_unknown_groups for registry")
+
     return {"tables": tables, "count": len(tables), "packaged_read_ok": packaged_read_ok}
 
 
@@ -19907,7 +19969,7 @@ def register_table_precheck(
         raise HTTPException(
             status_code=403,
             detail=(
-                f"BigQuery access denied for {fq}: {e}. Service account needs bigquery.metadata.get on the dataset."
+                f"BigQuery access denied for {fq}: {e}. If the error names bigquery.tables.get, grant the service account roles/bigquery.dataViewer on the dataset."
             ),
         ) from e
     except Exception as e:
@@ -21621,6 +21683,13 @@ def apply_table_update(
     }
     if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
         response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+        try:
+            unknown_groups = _policy_unknown_group_literals(_final_access_policy_sql)
+        except Exception:
+            logger.warning("policy unknown-group check failed for table %s", table_id, exc_info=True)
+            unknown_groups = []
+        if unknown_groups:
+            response["policy_unknown_groups"] = unknown_groups
     return response, _policy_body_written
 
 
@@ -22706,6 +22775,7 @@ class PolicyPreviewGroupsRequest(BaseModel):
     """
 
     sql: str | None = None
+    groups: list[str] | None = None
 
 
 @router.post("/registry/{table_id}/policy/preview-groups", response_model=PolicyPreviewGroupsResponse)
@@ -22791,6 +22861,9 @@ def preview_table_policy_all_groups(
         )
 
     group_rows = user_groups_repo().list_all()
+    if request.groups is not None:
+        wanted = set(request.groups)
+        group_rows = [g for g in group_rows if g["name"] in wanted]
     group_names = [g["name"] for g in group_rows]
     shown = {g["name"]: group_labels.group_label(g) for g in group_rows}
 
@@ -22971,6 +23044,19 @@ def _policy_preview_group_set_personas(table_id: str, *, max_group_sets: int) ->
     return list(seen.values()), truncated
 
 
+def _policy_unknown_group_literals(policy_sql: str | None, known_group_names: set[str] | None = None) -> list[str]:
+    if not policy_sql or not policy_sql.strip():
+        return []
+    literals = _policy_preview_referenced_group_literals(policy_sql)
+    if not literals:
+        return []
+    if known_group_names is None:
+        from src.repositories import user_groups_repo
+
+        known_group_names = {str(g.get("name")) for g in user_groups_repo().list_all()}
+    return sorted(name for name in literals if name not in known_group_names)
+
+
 def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
     """Group-name literals the policy body itself compares ``$user_groups``
     against -- an sqlglot AST walk, never regex (a policy body is untrusted-
@@ -22996,11 +23082,40 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
     if statement is None:
         return []
 
+    def _is_text_cast(node: exp.Expression) -> bool:
+        if not isinstance(node, exp.Cast):
+            return False
+        target = node.to
+        while target.is_type(exp.DataType.Type.ARRAY, exp.DataType.Type.LIST) and target.expressions:
+            target = target.expressions[0]
+        return target.is_type(*exp.DataType.TEXT_TYPES)
+
+    def _unparen(node: exp.Expression | None) -> exp.Expression | None:
+        while isinstance(node, exp.Paren) or (node is not None and _is_text_cast(node)):
+            node = node.this
+        return node
+
     def _is_user_groups_placeholder(node: exp.Expression | None) -> bool:
+        node = _unparen(node)
         return isinstance(node, exp.Placeholder) and node.name == "user_groups"
 
     def _string_literal(node: exp.Expression | None) -> str | None:
+        node = _unparen(node)
         return node.this if isinstance(node, exp.Literal) and node.is_string else None
+
+    def _projects_user_groups(query: exp.Expression | None) -> bool:
+        while isinstance(query, (exp.Paren, exp.Subquery)):
+            query = query.this
+        if not isinstance(query, exp.Select):
+            return False
+        for projection in query.expressions:
+            value = _unparen(projection.this if isinstance(projection, exp.Alias) else projection)
+            if isinstance(value, (exp.Explode, exp.Unnest)) and (
+                _is_user_groups_placeholder(value.this)
+                or any(_is_user_groups_placeholder(e) for e in value.expressions)
+            ):
+                return True
+        return False
 
     names: set = set()
 
@@ -23031,8 +23146,10 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
         # appears somewhere on the right-hand side, either as a sibling
         # literal-list member or (the "unnest" idiom the docs name) nested
         # inside the `query`/`expressions` subtree via UNNEST/EXPLODE.
-        if any(_is_user_groups_placeholder(c) for c in candidates) or any(
-            _is_user_groups_placeholder(p) for p in in_expr.find_all(exp.Placeholder)
+        if (
+            any(_is_user_groups_placeholder(c) for c in candidates)
+            or _is_user_groups_placeholder(in_expr.args.get("field"))
+            or _projects_user_groups(in_expr.args.get("query"))
         ):
             names.add(lit)
 
@@ -26620,14 +26737,16 @@ async def run_audit_prune(
     corporate-memory + blocked-purge jobs); admins can also run it on demand.
 
     ``retention_days`` comes from ``audit.retention_days`` (default 365, 0
-    keeps rows forever). Only ``audit_log`` has a retention policy — see
+    keeps rows forever). The chat card facts follow the same window. See
     docs/observability.md for the other audit/observability trails.
     """
     from app.instance_config import get_audit_retention_days
-    from src.audit_retention import prune_audit_log
+    from src.audit_retention import prune_audit_log, prune_card_facts
 
     retention_days = get_audit_retention_days()
-    result = prune_audit_log(retention_days=retention_days)
+    card_facts_pruned = await run_in_threadpool(prune_card_facts, retention_days)
+    result = await run_in_threadpool(prune_audit_log, retention_days=retention_days)
+    result["card_facts_pruned"] = card_facts_pruned
 
     audit_repo().log(
         user_id=user.get("id"),

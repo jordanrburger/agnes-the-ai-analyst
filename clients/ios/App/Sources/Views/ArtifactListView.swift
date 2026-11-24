@@ -9,6 +9,7 @@ struct ArtifactRoute: Hashable, Sendable {
   var fragment: String?
   var version: Int?
   var spaceIndex = false
+  var comment: CommentLink?
 }
 
 @MainActor

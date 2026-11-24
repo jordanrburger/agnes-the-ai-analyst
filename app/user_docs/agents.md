@@ -1218,7 +1218,10 @@ reconnect it if not. This needs the Postgres backend.
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent
-you are allowed to run. Delegation goes one hop only: the agent that receives
+you are allowed to run. Tell it which agent by name; it finds the agent among
+the ones you own or that were shared with you, and asks you which one you mean
+when the name fits several. Once a conversation has read data only you can see,
+it can hand requests only to your own agents. Delegation goes one hop only: the agent that receives
 the request cannot hand it on again, and this limit holds across server
 restarts. Conversations started through the agent API before this release
 cannot delegate; start a new conversation to delegate. With the Copilot engine

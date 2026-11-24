@@ -24,17 +24,12 @@ deterministic tie-break (type, then id) so equal-score runs are stable.
 from __future__ import annotations
 
 import json
-import re
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+
+from src.search.words import words as _tokenize
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
-
-_TOKEN = re.compile(r"[a-z0-9]+")
-
-
-def _tokenize(text: str) -> List[str]:
-    return _TOKEN.findall((text or "").lower())
 
 
 def _chunk_search(scope: ReadScope, query: str, k: int = 10) -> List[Dict[str, Any]]:

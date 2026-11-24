@@ -312,6 +312,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
     "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
+    "/api/admin/cards/report": ("admin cards report", "admin_cards_report"),
     "/api/admin/telemetry/worker-load": ("admin telemetry worker-load", "admin_telemetry_worker_load"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
@@ -837,6 +838,7 @@ _COHORT: dict[str, tuple[str, str]] = {
         "admin_artifacts_deactivated_owners",
     ),
     "/api/admin/artifacts/owned-by/{user_id}": ("admin artifacts owned-by", "admin_artifacts_owned_by"),
+    "/api/admin/artifact-data-approvals": ("admin artifacts data-approvals", "admin_artifacts_data_approvals"),
     "/api/admin/artifacts/reassign": ("admin artifacts reassign", "admin_artifacts_reassign"),
     "/api/design-systems/{ref}/versions": ("design-system version", "design_system_version_add"),
     "/api/design-systems/{ref}/fork": ("design-system fork", "design_system_fork"),
@@ -1802,6 +1804,10 @@ _EXEMPT: dict[str, str] = {
         "list path) is refused to agent credentials for the same reason and the MCP tool on that path only "
         "lists; the CLI reaches it through `agnes artifact guests role|extend|remove`"
     ),
+    "/api/admin/artifact-data-approvals/{approval_id}/revoke": (
+        "a decision an admin makes in a browser session (require_session_token + deny_non_human refuse every other "
+        "credential), like allowing the data; the CLI and MCP only list approvals"
+    ),
     "/api/admin/artifact-guests/end-sessions": (
         "an admin's emergency action that signs out every artifact guest at once; deliberately not an MCP tool so "
         "no agent can sign out every guest; the CLI reaches it through `agnes admin artifact-guests end-sessions`"
@@ -2194,8 +2200,9 @@ _EXEMPT: dict[str, str] = {
         "`agnes notifications seen` for a client that shows the Inbox; an agent has no bell, so there is no MCP tool"
     ),
     "/api/notifications/{notification_id}": (
-        "deleting one of your own notifications is a person's inbox housekeeping, reached by "
-        "`agnes notifications delete`; an agent marks an item read instead, so there is no MCP tool"
+        "reading one notification by id serves a client that opens a push notification, reached by "
+        "`agnes notifications show`, and an agent reads the same item from `notifications_list`; deleting one is a "
+        "person's inbox housekeeping, reached by `agnes notifications delete`; so there is no MCP tool"
     ),
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
@@ -3342,6 +3349,10 @@ _EXEMPT: dict[str, str] = {
         "removing one of the caller's iPhone push registrations - `agnes push-devices remove`; "
         "deliberately never MCP-exposed: it is a person's own device binding, not an agent's action"
     ),
+    "/api/v1/me/push-deliveries/opened": (
+        "the iPhone app's report that its owner tapped a push notification - accepted only from the personal "
+        "access token that registered that phone, so neither the CLI nor MCP has a delivery to report"
+    ),
     "/api/admin/push-secrets": (
         "APNs signing key presence (never a value) - CLI-reachable via `agnes admin "
         "push-secret status`, deliberately never MCP-exposed per the 'operator security-posture "
@@ -3855,6 +3866,13 @@ _EXEMPT: dict[str, str] = {
         "admin-only read model for the /admin/data-packages web page — "
         "the same data the grandfathered GET /api/admin/data-packages "
         "plus /api/admin/grants expose to CLI/MCP"
+    ),
+    "/api/admin/data-packages/{pkg_id}/quality-report": (
+        "machine feed: an operator's quality tool pushes an externally computed "
+        "quality-report/v1 document per package on a schedule; reached from the "
+        "CLI (`agnes admin data-package quality-report-set` / `-delete`). "
+        "Deliberately no MCP tool: an agent has no score to compute or push, and "
+        "readers get the stored report through library_show"
     ),
     "/api/admin/data-packages/{pkg_id}/overview": (
         "admin-only read model for the /admin/data-packages/{id} web page — "
@@ -5921,6 +5939,10 @@ _EXEMPT: dict[str, str] = {
         "to keep its running indicator honest; a terminal client holds a stream or "
         "reads the transcript, and an agent sees the same fact as `status` on "
         "GET /api/chat/sessions, so no CLI verb or MCP tool"
+    ),
+    "/api/chat/sessions/{chat_id}/follow-up": (
+        "the web Ask bar's Tab-accepted placeholder for a conversation under a data app; a "
+        "terminal client or agent writes its own next message, so no CLI verb or MCP tool"
     ),
     "/api/chat/sessions/{chat_id}/turns/cancel": (
         "the web page's Stop button for a conversation that may have no live "

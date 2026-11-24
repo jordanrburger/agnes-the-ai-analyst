@@ -738,7 +738,20 @@ and the inline **Sharing** section also say who will get the numbers:
   the service account may not serve. Their groups are never shown.
 - Above the list, once: what blocks the data for everyone, such as a group, the
   public link or a person with access the account may not serve. Until that
-  changes nobody sees the data, also the people you add now.
+  changes nobody sees the data, also the people you add now. Where your admin
+  has turned on **Live data decided per person**, a person is not in this list:
+  only that person does not see the data, and everyone else keeps it.
+- An admin can then choose **Allow data…** for the people who need data approval,
+  and who of them when there are several. The dialog lists every table and view the service account reads for this
+  artifact; they see everything it reads from them, also when a view behind the
+  same name changes later. **Share and allow data** saves it, with an end date if
+  you set one. Beside the person it then says who allowed the data and until
+  when, and an admin can **Revoke data…** it.
+- An approved person sees the numbers only in their own browser. Their agents,
+  the CLI and other tools do not get them. The approval lasts as long as the
+  share. It stops when the artifact reads another table, its service account or
+  its owner changes, or it goes to the bin; undoing that does not bring it back,
+  an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: ask an admin to add
   them to a group the account may serve. A group or Everyone the account may
@@ -961,6 +974,11 @@ decided. You ask only to read it; the owner chooses your role when sharing
 (**Reader** unless they pick another). A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
+
+An admin can open the page of an artifact that is not shared with them to
+manage it, but cannot read its content. The artifact page, the quick look and
+the version comparison (**Side by side**) then say it isn't shared with you and offer
+**Request access**, which opens the same request page.
 
 When your administrator has turned on the Request access context, the page also
 shows who owns the artifact, who your request goes to and when the artifact was
@@ -1570,7 +1588,11 @@ ways they can run:
   use. The account picker on the artifact's Data panel marks an account
   that cannot, and switching to shared (or publishing a new version) with
   it is refused and names the tables; an admin has to give the account
-  access to them.
+  access to them. The account may serve only the groups an admin chose for
+  it. Where **Live data decided per person** is on, a reader it may not serve
+  reads the document without the numbers while the others keep them; through
+  an agent, a team channel, monitoring or an app, everyone who can see the
+  answer has to be in one of those groups.
 - **Per reader** — each query runs as the person reading, so everyone sees
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
@@ -1584,6 +1606,10 @@ when live data is off, **Same for everyone** with the refresh status for
 shared data, or **Each reader sees their own** with data held or released
 for per-reader data. Selecting another mode does not change the saved
 settings until you choose **Save data settings**.
+
+When a password is set or changed on the link, pages that are already open
+stop getting live data at once, except for the owner and Editors; readers
+reload the page and enter the password to continue.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
@@ -1651,8 +1677,8 @@ that metric's numbers when someone opens a report (**Refresh when a reader opens
 a report** on the metric's page). The owner or an admin of a certified query
 can do the same on the certified query's page. Only numbers from approved
 metrics and from certified queries that are due are refreshed, a certified query
-only while its certification is current and its daily check is healthy, and
-never numbers from your own SQL.
+only while its certification is current and its daily check is healthy, or once
+after it was certified again, and never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -1681,11 +1707,22 @@ read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
 A query can also name a certified query by its slug, with fixed parameters.
-It needs a current certification to publish. A certified query that reads
-inputs from MCP tools cannot be used in an artifact yet: publishing it answers
-`certified_query_inputs_not_supported`, so use a certified query without
-inputs. Its number is marked
+It needs a current certification to publish. After that the report follows the
+query: when the query is changed and certified again, the report shows the new
+version at its next refresh, and nobody has to publish again. Until the new
+version has run, or while the changed query is not certified yet, its numbers
+are hidden, and so are they when the parameters stored in the report no longer
+fit (the error names the parameter). While an admin has metric governance turned
+off, the report does not take over a new certification. You get one Inbox
+notification when a query your reports use is certified again: who certified it,
+what changed and which of your reports use it. You do not have to do anything. Its
+number is marked
 *verified* only while that certification stands and its daily check passes.
+When your admin has turned on MCP inputs for certified queries, a query that
+reads inputs from MCP tools works in a report that uses each reader's own
+access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
+who is not signed in to the source sees a link to connect instead of numbers.
+Such a query cannot be used with shared data.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
@@ -1843,6 +1880,11 @@ instance** (while super admin mode is on, only a super admin can open it). Each
 starts from its own, empty set of filters. **Shared with me** leaves out what
 everyone on {{ brand }} can open; those are in **All**. Search sits in the page
 header, and the tab row stays at the top of the page while you scroll.
+
+Artifacts opens on the view you used last, among **All**, **Mine**, **Shared
+with me**, **Recent** and **All on instance**. A link that names a view, such as
+**All artifacts** on Home, opens that view instead. The choice is kept in this
+browser only.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
 to a full-surface personal token. A chat agent, an MCP connector and the token
@@ -2052,7 +2094,8 @@ channel that has one, enter the header again or remove it. After a URL change,
 
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
-artifact is about to expire, or a measured visit ends. Enter the receiver URL, pick the events and select
+artifact is about to expire, a measured visit ends, or a certified query it uses
+is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can

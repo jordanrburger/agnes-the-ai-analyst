@@ -379,6 +379,20 @@ def test_a_note_turned_private_leaves_the_share_at_the_next_sync(shared_world):
     assert {hit["path"] for hit in search.json()["results"]} == {PLAN}
 
 
+def test_a_recipient_finds_a_shared_note_by_a_czech_word(shared_world):
+    w = shared_world
+    head = _commit(
+        w.work, {DESIGN: "---\ntype: project\n---\n# Design\n\nPříloha ke smlouvě o nájmu čeká na podpis.\n"}, "czech"
+    )
+    assert b"ok refs/heads/main" in _push(w, w.tokens.owner, w.head, head).content
+    _index_owner()
+
+    search = w.client.get(
+        "/api/v1/me/shared-knowledge/search", params={"q": "smlouvě nájmu"}, headers=_bearer(w.readers.max)
+    )
+    assert {hit["path"] for hit in search.json()["results"]} == {DESIGN}
+
+
 def test_an_unknown_owner_and_one_who_shares_nothing_answer_alike(shared_world):
     w = shared_world
     headers = _bearer(w.readers.max)
@@ -556,3 +570,20 @@ def test_a_shadow_replay_never_calls_the_shared_tools():
         with pytest.raises(Exception, match=name):
             asyncio.run(gate.call_tool(name, {}, None, tool))
     assert gate.state.write_attempts == 3
+
+
+def test_shared_note_search_never_reaches_a_configured_embedding_endpoint(shared_world, embedding_endpoint):
+    served, _ = embedding_endpoint
+    from src.ingest.embeddings import embed_texts
+
+    assert embed_texts(["probe"]) is not None and len(served["requests"]) == 1
+    served["requests"].clear()
+
+    answer = shared_world.client.get(
+        "/api/v1/me/shared-knowledge/search",
+        params={"q": SHARED_WORD},
+        headers=_bearer(shared_world.readers.max),
+    )
+
+    assert answer.status_code == 200 and answer.json()["results"]
+    assert served["requests"] == []

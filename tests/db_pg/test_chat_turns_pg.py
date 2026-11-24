@@ -15,6 +15,7 @@ from src.repositories.chat_turns_pg import (
     FINALIZE_APPLIED,
     FINALIZE_FENCED,
     FINALIZE_UNTRACKED,
+    RESERVATION_CONCURRENCY_CAP,
     RESERVATION_FENCED,
     RESERVATION_OK,
     RESERVATION_OPEN_TURN,
@@ -802,6 +803,75 @@ def test_admission_caps_count_conversations_and_share_sequence_allocation_with_l
         conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :actor"), {"actor": admission_actor})
     refused = _admit(repo, other_chat, "revoked")
     assert (refused.status, refused.message_id, refused.turn_id) == ("refused", None, None)
+
+
+def test_a_turn_no_live_owner_holds_frees_its_concurrency_slot(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "left-behind", A, generation)
+    other_chat = ChatSessionPgRepository(engine).create_session(user_email="u@x", surface=Surface.WEB).id
+    other_generation = repo.acquire_owner(other_chat, B, LEASE)
+
+    def reserve(turn_id):
+        return repo.reserve_turn(
+            other_chat, turn_id, B, other_generation, "sbx-2", "u@x", LEASE, concurrency_limit=1
+        ).status
+
+    assert reserve("while-owned") == RESERVATION_CONCURRENCY_CAP
+    _expire(engine, chat_id)
+    assert reserve("after-restart") == RESERVATION_OK
+    assert repo.get_turn(chat_id, "left-behind")["exec_state"] == "delivered"
+
+
+def test_a_turn_waiting_on_the_persons_answer_frees_its_slot_unless_another_turn_waits_behind_it(
+    repo, engine, chat_id, admission_actor
+):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "asks-a-question", A, generation)
+    sessions = ChatSessionPgRepository(engine)
+    second = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    third = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    second_generation = repo.acquire_owner(second, B, LEASE)
+    waiting = (chat_id,)
+
+    def reserve(chat, chat_generation, turn_id, limit, awaiting):
+        return repo.reserve_turn(
+            chat,
+            turn_id,
+            B,
+            chat_generation,
+            "sbx-2",
+            "u@x",
+            LEASE,
+            concurrency_limit=limit,
+            awaiting_answer_chat_ids=awaiting,
+        ).status
+
+    assert reserve(second, second_generation, "while-running", 1, ()) == RESERVATION_CONCURRENCY_CAP
+    assert _admit(repo, second, "admit-while-running", concurrency_limit=1).status == "concurrency_cap"
+    assert _admit(repo, third, "admit-while-waiting", concurrency_limit=1, awaiting_answer_chat_ids=waiting).status == (
+        "accepted"
+    )
+    assert reserve(second, second_generation, "while-waiting", 2, waiting) == RESERVATION_OK
+    fourth = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    fourth_generation = repo.acquire_owner(fourth, B, LEASE)
+    assert reserve(fourth, fourth_generation, "before-follow-up", 3, waiting) == RESERVATION_OK
+    _deliver(repo, chat_id, "follow-up-held-by-the-runner", A, generation)
+    fifth = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    fifth_generation = repo.acquire_owner(fifth, B, LEASE)
+    assert reserve(fifth, fifth_generation, "after-follow-up", 4, waiting) == RESERVATION_CONCURRENCY_CAP
+    refused = _admit(repo, fifth, "admit-after-follow-up", concurrency_limit=4, awaiting_answer_chat_ids=waiting)
+    assert refused.status == "concurrency_cap"
+
+
+def test_a_turn_of_an_older_owner_generation_does_not_hold_a_slot(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "old-generation", A, generation)
+    _expire(engine, chat_id)
+    assert repo.acquire_owner(chat_id, B, LEASE) != generation
+    other_chat = ChatSessionPgRepository(engine).create_session(user_email="u@x", surface=Surface.WEB).id
+    other_generation = repo.acquire_owner(other_chat, B, LEASE)
+    reservation = repo.reserve_turn(other_chat, "next", B, other_generation, "sbx-2", "u@x", LEASE, concurrency_limit=1)
+    assert reservation.status == RESERVATION_OK
 
 
 def test_accepted_retry_and_answer_finalization_use_the_same_lock_order(repo, engine, chat_id, admission_actor):

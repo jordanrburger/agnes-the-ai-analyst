@@ -830,6 +830,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
   - → `apiPolicies` Table access policies — Policy-substituted sample, scan, profile and effective schema [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — BigQuery enforcement mode, passthrough refusals and statement admission [in-process]
   - → `wkProfiler` Data profiler — Re-profiles a table on demand [in-process]
+  - → `wkDeliveries` Outbound deliveries — Certifying a query again queues the owner notices in the certify transaction [job queue]
   - → `apiMcpSources` MCP sources — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
 - Used by:
   - ← `apiQuery` Query API — Per-user scan quota and the BigQuery dry-run byte estimate [in-process]
@@ -1308,7 +1309,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
   - ← `apiCatalog` Catalog and table metadata API — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
   - ← `apiAgentAuthority` Agent authority and runs — MCP passthrough and tool policy for agent sessions [in-process]
   - ← `apiWorkflows` Workflows API — Reads whether a connection is enabled, granted and connected, and probes it before activation [in-process]
-  - ← `apiArtifactsLiveData` Artifacts live data — Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service [in-process]
+  - ← `apiArtifactsLiveData` Artifacts live data — Runs viewer-mode MCP tool fetches and the MCP inputs of certified query entries as the reader through the reader-only passthrough service [in-process]
   - ← `cliMcp` Stdio MCP server — Passthrough tools and the caller's own source credentials [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — MCP sources and tool grants [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — MCP sources and tool grants [HTTPS]
@@ -1519,8 +1520,8 @@ Runs an artifact version's queries.json through the same catalog query path as P
   - → `apiArtifactsBlobStore` Artifacts blob store — One JSON object per query for shared snapshots [in-process]
   - → `fetchSqlRunner` Artifact fetch SQL runner — Starts it per run over MCP fetches; typed rows and queries in on stdin, results out on stdout [subprocess, stdio]
   - → `wkRuntime` Job runtime — Queues artifacts-refresh [job queue]
-  - → `apiMcpSources` MCP sources — Runs viewer-mode MCP tool fetches as the reader through the reader-only passthrough service [in-process]
-  - → `coordination` Coordination backend — Viewer-mode per-reader cache, the single-flight lease of a fetch run and its progress [in-process or Redis]
+  - → `apiMcpSources` MCP sources — Runs viewer-mode MCP tool fetches and the MCP inputs of certified query entries as the reader through the reader-only passthrough service [in-process]
+  - → `coordination` Coordination backend — Viewer-mode per-reader cache, the single-flight lease of a fetch or certified input run and its progress [in-process or Redis]
   - → `appState` App state — artifact_data snapshot rows [SQL]
   - → `apiSourceAccess` BigQuery enforcement modes — Refuses passthrough BigQuery in shared mode and view-as; withholds rows the enforcement snapshot gates [in-process]
   - → `apiGrants` Grant resolution — Re-checks the viewer's table access on every serve [in-process]
@@ -2025,10 +2026,10 @@ Report-a-problem REST with attachments, mirrored to an external tracker (while a
 
 *Component · FastAPI*
 
-PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
+POST /api/v1/me/push-deliveries/opened records that a notification was tapped; GET /api/admin/cards/report (admin) reads chat card facts and opened deliveries. PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
 
 - Uses:
-  - → `appState` App state — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - → `appState` App state — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — push.apns settings and the push_notifications switch [in-process]
   - → `coordination` Coordination backend — Pending-card markers and the registration rate limit [in-process or Redis]
   - → `wkPush` Push delivery — Queues a push-deliver job per device [job queue]
@@ -2043,6 +2044,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
 
 - Uses:
   - → `apiPushDevices` Push devices and notification queue — enqueue_push entry point for push notifications [in-process]
+  - → `wkPush` Push delivery — Requests a push-inbox-drain job after an Inbox change [job queue]
   - → `coordination` Coordination backend — Publishes notify:{user} [in-process or Redis]
   - → `webhookReceivers` Webhook receivers — Sync-failure and issue-report posts to operator webhooks [HTTPS]
   - → `supportTracker` Support tracker — Files reports and comments with a shared secret [HTTPS]
@@ -2068,7 +2070,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — One in-app notification per person and batch [in-process]
-  - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
+  - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry, agent results and certified queries certified again [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Mirrors the issue reports it files for recurring tool failures [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
 
@@ -2292,7 +2294,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
   - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
-  - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
@@ -2637,13 +2639,13 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [in-process or Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
-  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs [in-process]
-  - → `wkPush` Push delivery — push-deliver jobs [in-process]
+  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries, certified-query-recertified and service-problem-posts jobs [in-process]
+  - → `wkPush` Push delivery — push-deliver and push-inbox-drain jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
@@ -2740,7 +2742,7 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, the notice and webhook deliveries to owners of artifacts that use a certified query that was certified again, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
@@ -2748,18 +2750,19 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
   - → `googleChat` Google Chat — Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
-  - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
+  - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry, agent results and certified queries certified again [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]
   - → `coordination` Coordination backend — Content-free background-result notice on the current owner's chat status channel after canonical commit [in-process or Redis]
   - → `gwAgentRuns` Agent runs — Starts an agent run for an agent watch channel [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Watch merge rules and share_notify email and chat sends [in-process]
 - Used by:
+  - ← `apiCatalog` Catalog and table metadata API — Certifying a query again queues the owner notices in the certify transaction [job queue]
   - ← `apiArtifactsService` Artifacts service — Owner change webhooks [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Watch digests and relays [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
   - ← `gwAgentRuns` Agent runs — Immediately queues eligible committed background-result delivery; the periodic sweep remains recovery [job queue]
   - ← `gwAgentRuns` Agent runs — Writes webhook and relay deliveries to the outbox when a job ends [job queue]
-  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs [in-process]
+  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries, certified-query-recertified and service-problem-posts jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
 
@@ -2767,15 +2770,16 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
 
 *Component · Python, HTTPS*
 
-The push-deliver job: one APNs push notification per ledger row. When an approval or question card closes, or a card alert was sent after its card closed, a retract row per device that got the alert sends a background push (priority 5, agnes_kind retract with request_id and chat_id) that removes the notification. At send time it reloads the device, the registering PAT, the user and the person's access to the session, then drops the alert if the binding generation changed, the PAT was revoked or expired, the card was answered or its deadline passed, or the person has the chat open on a screen that can answer it. Answer alerts to one device and session within 30 seconds coalesce. One HTTP/2 connection pool per environment signs ES256 provider tokens with the key from the vault (cached for 50 minutes). An unregistered response disables the binding only when newer than its registration; a rate limit or a server error is deferred without spending a job attempt. The claim, the 15-second-capped HTTP call and the settle run in one transaction that holds the device row lock, so a rebind waits for the send and a send never reaches a rebound binding; each claim writes a new claim token and only the holder's settle takes effect; a delivery claimed by a worker that then died is taken over after the job lease, and the push-maintenance job (every 5 minutes) queues a job for any delivery left without one and prunes ledger rows after 30 days.
+The push-inbox-drain job (requested two seconds after an Inbox change, and every minute) turns pending Inbox notifications into ledger rows in one transaction that skips rows another drain holds, sums up a burst per phone, and queues a silent retract for pushed rows that were read, handled or deleted (recorded by a Postgres trigger). The push-deliver job: one APNs push notification per ledger row; an Inbox alert is re-rendered at send time from fixed phrases and the title of an artifact or workflow the person can open, never the row's own text. When an approval or question card closes, or a card alert was sent after its card closed, a retract row per device that got the alert sends a background push (priority 5, agnes_kind retract with request_id and chat_id) that removes the notification. At send time it reloads the device, the registering PAT, the user and the person's access to the session, then drops the alert if the binding generation changed, the PAT was revoked or expired, the card was answered or its deadline passed, or the person has the chat open on a screen that can answer it. Answer alerts to one device and session within 30 seconds coalesce. One HTTP/2 connection pool per environment signs ES256 provider tokens with the key from the vault (cached for 50 minutes). An unregistered response disables the binding only when newer than its registration; a rate limit or a server error is deferred without spending a job attempt. The claim, the 15-second-capped HTTP call and the settle run in one transaction that holds the device row lock, so a rebind waits for the send and a send never reaches a rebound binding; each claim writes a new claim token and only the holder's settle takes effect; a delivery claimed by a worker that then died is taken over after the job lease, and the push-maintenance job (every 5 minutes) queues a job for any delivery left without one and prunes ledger rows after 30 days.
 
 - Uses:
   - → `apns` Apple Push Notification service — One push request per device, alert or silent retract, signed with an ES256 provider token from the instance's own vault copy of the team APNs key [HTTPS]
-  - → `appState` App state — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
+  - → `appState` App state — Devices, delivery ledger, pending Inbox notifications, artifacts, workflows and agents for access checks, PATs, sessions and the signing keys in the vault [SQL]
   - → `coordination` Coordination backend — Reads presence and pending-card markers [in-process or Redis]
 - Used by:
   - ← `apiPushDevices` Push devices and notification queue — Queues a push-deliver job per device [job queue]
-  - ← `wkRuntime` Job runtime — push-deliver jobs [in-process]
+  - ← `apiNotify` Notifications and operator mirrors — Requests a push-inbox-drain job after an Inbox change [job queue]
+  - ← `wkRuntime` Job runtime — push-deliver and push-inbox-drain jobs [in-process]
 
 ##### Product-event jobs — `wkProductEventsJobs`
 
@@ -3197,7 +3201,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-data-requests, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-data-requests adds person-started conversations stopped by missing data, with no failure signature and no Can't-Answer Report of their own, to the instance's Data Requests with only the facet label and summary, with no LLM call. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
@@ -3212,7 +3216,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -3666,7 +3670,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - ← `apiRender` Render service — Stores single-use render grants [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
-  - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache, the single-flight lease of a fetch run and its progress [in-process or Redis]
+  - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache, the single-flight lease of a fetch or certified input run and its progress [in-process or Redis]
   - ← `apiStore` Store guardrails — Review-in-flight marker [in-process or Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [in-process or Redis]
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [in-process or Redis]
@@ -3781,7 +3785,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports [SQL]
-  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
   - ← `apiWalletPayments` Agent wallet payments — Wallets, mandates, purchases and notices; the operating key [SQL]
@@ -3798,7 +3802,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
-  - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox, execution profiles and permanent Copilot background lineage/update receipts [SQL]
   - ← `gwToolRuntime` Tools runtime — Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]
@@ -3810,7 +3814,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
-  - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
+  - ← `wkPush` Push delivery — Devices, delivery ledger, pending Inbox notifications, artifacts, workflows and agents for access checks, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, historical scheduled-result messages and receipts, the agent notify outbox, agent tasks and questions, issue_triage and issue_responder_moves, the Issue Connector feed events it numbers and purges, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkWorkflowWatcher` Workflow watcher — Watch items, the failure streak reset, workflow pause and deputy lookups [SQL]

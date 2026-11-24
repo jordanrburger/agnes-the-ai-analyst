@@ -54,7 +54,7 @@ from app.instance_config import (
 )
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
-from src.ingest.embeddings import embedding_capability, embedding_model_name
+from src.ingest.embeddings import builtin_capability, builtin_model_name
 from src.llm_pricing import call_cost_usd, known_model
 from src.repositories import (
     RequiresPostgresBackend,
@@ -75,6 +75,7 @@ from src.session_analysis.facet_text import EMBEDDING_VERSION
 from src.session_analysis.fit import clustering_available
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import (
+    BRAIN_USE_SECTION,
     abridgement_note,
     ending_is_shortened,
     messages_for_model,
@@ -169,6 +170,25 @@ class AgentRow(BaseModel):
     succeeded: int
 
 
+class BrainUseCounts(BaseModel):
+    with_definition: int = Field(description="Conversations with at least one Brain definition that applied.")
+    used: int = Field(description="Of those, conversations whose answer used one.")
+    with_problem: int = Field(description="Of those, conversations that showed a problem with one.")
+    used_and_accepted: int = Field(
+        description="Of those, conversations where one was used without a problem, the task succeeded and the "
+        "user did not react negatively."
+    )
+
+
+class BrainUseKindRow(BrainUseCounts):
+    kind: Literal["metric", "glossary", "memory"]
+
+
+class BrainUseSummary(BrainUseCounts):
+    analysed: int = Field(description="Conversations analysed while the brain_use_metric switch was on.")
+    by_kind: list[BrainUseKindRow]
+
+
 class SessionAnalysisSummary(BaseModel):
     enabled: bool
     days: int
@@ -193,6 +213,11 @@ class SessionAnalysisSummary(BaseModel):
     by_started_by: list[StartedByRow] = []
     by_person: list[PersonRow] = []
     by_agent: list[AgentRow] = []
+    brain_use: BrainUseSummary | None = Field(
+        default=None,
+        description="Brain definitions used and accepted. Null while the brain_use_metric switch is off and no "
+        "conversation was judged.",
+    )
 
 
 FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
@@ -223,6 +248,8 @@ class FacetRow(BaseModel):
     extracted_at: datetime | None = None
     model: str | None = None
     prompt_version: int | None = None
+    reconcile_version: int | None = None
+    agnes_release: str | None = None
     conversation_language: str | None = None
     contains_code: bool = False
     tools_used: list[str] | None = None
@@ -365,6 +392,11 @@ class PromptDisclosure(BaseModel):
     outcome_types: list[str]
     failure_types: list[str]
     sentiments: list[str]
+    brain_use_section: str | None = Field(
+        default=None,
+        description="Added to the extraction prompt, for conversations that received a Brain definition, while "
+        "the brain_use_metric switch is on.",
+    )
 
 
 class FaithfulExtraction(BaseModel):
@@ -464,6 +496,7 @@ class TopicConversations(BaseModel):
 class RefitResult(BaseModel):
     status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
+
 
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
@@ -673,7 +706,8 @@ def _taxonomy(repo: Any) -> dict:
     _cfg, reason = _clustering_availability(needs_embedder=False)
     return {
         "available": False,
-        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+        "reason": reason
+        or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
     }
 
 
@@ -712,6 +746,7 @@ def summary(
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source, **audience)
     breakdowns = repo.audience(since=since, source=source, **audience)
+    brain_use = repo.brain_use(since=since, source=source, **audience)
     return {
         "enabled": cfg is not None,
         "days": days,
@@ -719,6 +754,7 @@ def summary(
         "taxonomy": _taxonomy(repo),
         **data,
         **breakdowns,
+        "brain_use": brain_use if brain_use["analysed"] or brain_use_on() else None,
     }
 
 
@@ -1196,6 +1232,7 @@ def prompt_disclosure(_user: dict = Depends(require_transcript_access)) -> dict:
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
         "sentiments": list(SENTIMENTS),
+        "brain_use_section": BRAIN_USE_SECTION if brain_use_on() else None,
     }
 
 
@@ -1565,6 +1602,7 @@ def reextract(
         note_delivered_result_rendering()
     if personal_signals:
         note_ending_kept_rendering()
+    definitions = _brain_definitions_for(record)
     facets = extract_facets(
         record,
         extractor,
@@ -1572,6 +1610,7 @@ def reextract(
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
+        **({} if definitions is None else {"brain_definitions": definitions}),
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
@@ -1594,6 +1633,18 @@ def reextract(
         )
     fresh = _facet_row(source, thread_id, include_held=True)
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
+
+
+def _brain_definitions_for(record: Any) -> tuple | None:
+    from src.corporate_memory.brain_links import definitions_for_record
+
+    return definitions_for_record(record)
+
+
+def brain_use_on() -> bool:
+    from src.corporate_memory.brain_links import brain_use_on as switched_on
+
+    return switched_on()
 
 
 CAPTURE_SECONDS = 240.0
@@ -1686,16 +1737,16 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     when a caller has a real clustering config in hand (as every gate test
     past the first one does), masking the other three gates entirely.
 
-    ``embedding_capability()`` returns False BOTH when the extra is absent
+    ``builtin_capability()`` returns False BOTH when the extra is absent
     and when a load/encode already failed — and this endpoint runs in the
     api process, which has no view of a worker process's cached model at
     all. Only the persisted signal (``last_degradation_from_jobs``) can tell
     the two apart, and telling them apart is the difference between
     "rebuild your image" and "restart your worker". Checked BEFORE
-    ``embedding_capability()`` for that reason.
+    ``builtin_capability()`` for that reason.
 
     ``clustering_available()`` (FIX 8, Devin review PR #2746) is a SEPARATE
-    check from ``embedding_capability()``, deliberately: the two guard two
+    check from ``builtin_capability()``, deliberately: the two guard two
     different packages (``sentence-transformers`` for the embedding model,
     ``scikit-learn`` for the fit — see ``src/session_analysis/fit.py``), and
     while ``agnes[embeddings]`` ships both together, a partial install (the
@@ -1703,7 +1754,7 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     every ``session-topics-fit`` job silently skips (``_gate(needs_embedder=
     False)`` in ``app/worker/kinds_session_topics.py`` checks
     ``clustering_available()`` too) while this endpoint, checking only
-    ``embedding_capability()``, would have reported the feature operational.
+    ``builtin_capability()``, would have reported the feature operational.
     Worded differently from the embedding-model message on purpose, so an
     operator fixing one half doesn't stop at "rebuilt the image" while the
     other package is still missing.
@@ -1723,7 +1774,7 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
             return None, (
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
-        if not embedding_capability():
+        if not builtin_capability():
             return (
                 None,
                 "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships",
@@ -1835,7 +1886,7 @@ def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing
         # never-embedded backlog is invisible to it.
-        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, embedding_model_name()),
+        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, builtin_model_name()),
     }
 
 

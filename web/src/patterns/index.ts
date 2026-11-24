@@ -244,6 +244,17 @@ export {
   type KpiTilesProps,
 } from './KpiCharts'
 export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
+export {
+  ScoreBadge,
+  ScoreBar,
+  ScoreRing,
+  type ScoreBadgeProps,
+  type ScoreBarProps,
+  type ScoreGrade,
+  type ScoreRingProps,
+  type ScoreTone,
+  type ScoreValue,
+} from './ScoreBadge'
 export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
 export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'

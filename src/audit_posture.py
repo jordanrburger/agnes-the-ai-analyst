@@ -468,6 +468,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/phone-pin": "phone.pin.set",
     "PUT /api/v1/me/push-devices": "push.device.register",
     "DELETE /api/v1/me/push-devices/{device_id}": "push.device.remove",
+    "POST /api/v1/me/push-deliveries/opened": "push.delivery.open",
     "PUT /api/admin/push-secrets/{environment}": "push.secret.set",
     "DELETE /api/admin/push-secrets/{environment}": "push.secret.clear",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
@@ -917,6 +918,7 @@ POSTURE: dict[str, str] = {
     "PUT /apps/{slug}/{path:path}": "data_app.proxy_mutation",
     # -- app.api.data_packages -------------------------------------------------
     "DELETE /api/admin/data-packages/{pkg_id}": "data_package.delete",
+    "DELETE /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.delete",
     "DELETE /api/admin/data-packages/{pkg_id}/tables/{table_id}": "data_package.remove_table",
     "DELETE /api/admin/data-packages/{pkg_id}/tools/{tool_id}": "data_package.remove_tool",
     "POST /api/admin/data-packages": "data_package.create",
@@ -924,6 +926,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/data-packages/{pkg_id}/tables": "data_package.add_table",
     "POST /api/admin/data-packages/{pkg_id}/tools": "data_package.add_tool",
     "PUT /api/admin/data-packages/{pkg_id}": "data_package.update",
+    "PUT /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.set",
     # -- app.api.db_state ------------------------------------------------------
     "POST /api/admin/db/cancel/{job_id}": "db_migration.cancel",
     "POST /api/admin/db/migrate": "db_migration.start",
@@ -1437,6 +1440,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.comment.delete",
     "POST /api/artifacts/{artifact_id}/comment-images": "artifact.comment.image_upload",
     "POST /api/admin/artifacts/{artifact_id}/transfer-ownership": "artifact.ownership.transfer",
+    "POST /api/admin/artifact-data-approvals": "artifact.data_approval.granted",
+    "POST /api/admin/artifact-data-approvals/{approval_id}/revoke": "artifact.data_approval.revoked",
     "POST /api/admin/artifacts/reassign": "artifact.ownership.bulk_reassign",
     "POST /api/admin/artifacts/{artifact_id}/code-review": "artifact.code_review.override",
     "POST /api/admin/artifacts/{artifact_id}/public-link/off": "artifact.public_link.admin_off",
@@ -2135,6 +2140,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-runs/attention": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
+    "GET /api/notifications/{notification_id}": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -2316,6 +2322,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/follow-up": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.
     "GET /api/chat/landing": "exempt:ui_support",
@@ -2998,6 +3005,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/artifacts/usage": "artifact.usage",
     "GET /api/admin/artifacts/overview": "artifact.admin.overview",
     "GET /api/admin/artifacts/deactivated-owners": "artifact.ownership.deactivated_owners",
+    "GET /api/admin/artifact-data-approvals": "artifact.data_approval.list",
     "GET /api/admin/artifacts/owned-by/{user_id}": "artifact.ownership.owned_list",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
@@ -3149,6 +3157,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/quiet": "telemetry.quiet.read",
     "GET /api/admin/telemetry/health": "telemetry.health.read",
     "GET /api/admin/telemetry/worker-load": "telemetry.worker_load.read",
+    "GET /api/admin/cards/report": "chat.cards_report.read",
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
     "GET /api/v1/help-records": "help_record.list_read",
@@ -3454,6 +3463,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-data-requests": "session_analysis.data_request.filed",
     "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
@@ -3517,6 +3527,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-expiry-reminders": "job.run",
     "artifacts-access-ends": "job.run",
     "certified-queries-check": "job.run",
+    "certified-query-recertified": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
@@ -3555,6 +3566,7 @@ JOB_POSTURE: dict[str, str] = {
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
+    "push-inbox-drain": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
     "directory-sweep": "directory.sweep",
@@ -3782,6 +3794,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_health": "telemetry.health.read",
     "admin_telemetry_worker_load": "telemetry.worker_load.read",
+    "admin_cards_report": "chat.cards_report.read",
     "admin_telemetry_identities": "telemetry.identities.read",
     "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_quiet": "telemetry.quiet.read",
@@ -4231,6 +4244,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_artifacts_transfer": "artifact.ownership.transfer",
     "admin_artifacts_reassign": "artifact.ownership.bulk_reassign",
     "admin_artifacts_owned_by": "artifact.ownership.owned_list",
+    "admin_artifacts_data_approvals": "artifact.data_approval.list",
     "admin_artifacts_deactivated_owners": "artifact.ownership.deactivated_owners",
     "admin_agents_transfer": "agent.admin_transfer",
     # Readers' watches: the caller's own channels and watches.

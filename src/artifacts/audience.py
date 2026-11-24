@@ -38,8 +38,31 @@ the reader host's data token and the main-origin data routes all call
 from __future__ import annotations
 
 from collections.abc import Iterable
+from enum import Enum
+from typing import Any
 
 from src.artifacts.errors import ArtifactError
+from src.artifacts.session_readers import AgentOwner, BrowserReader, SessionReaders, agent_owners, session_readers
+
+READER_SESSION_KEY = "reader_session_id"
+
+
+class NotAPerson(Enum):
+    COMPUTE = "compute"
+    ANYONE = "anyone"
+
+
+COMPUTE = NotAPerson.COMPUTE
+ANYONE = NotAPerson.ANYONE
+
+REASON_READER = "reader"
+REASON_ARTIFACT = "artifact"
+
+
+def data_approvals_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_data_approvals"))
 
 
 def everyone_group_id() -> str:
@@ -226,6 +249,142 @@ def live_audience_covers(artifact: dict) -> bool:
     return audience_covers(artifact, **live_reach(artifact))
 
 
+def artifact_part(reach: dict) -> dict:
+    return {**reach, "grant_user_ids": []}
+
+
+def artifact_part_covers(artifact: dict) -> bool:
+    if (artifact.get("data_mode") or "none") != "shared":
+        return True
+    return audience_covers(artifact, **live_reach(artifact, grant_user_ids=[]))
+
+
+def readers_of(principal: Any) -> frozenset[str]:
+    from app.auth.session_principal import (
+        AgentPrincipal,
+        ChannelPrincipal,
+        DataAppViewerPrincipal,
+        MonitoringPrincipal,
+    )
+
+    if isinstance(principal, tuple):
+        parts = [readers_of(part) for part in principal]
+        return frozenset().union(*parts) if all(parts) else frozenset()
+    if isinstance(principal, BrowserReader):
+        return readers_of(principal.user)
+    if isinstance(principal, SessionReaders):
+        return session_readers(principal.session_id)
+    if isinstance(principal, AgentOwner):
+        return agent_owners({principal.agent_id})
+    ids: tuple[Any, ...]
+    session_id = None
+    if isinstance(principal, AgentPrincipal):
+        ids = (principal.caller_user_id or principal.owner_user_id, principal.owner_user_id)
+        session_id = principal.session_id or ""
+    elif isinstance(principal, DataAppViewerPrincipal):
+        ids = (principal.viewer_user_id, principal.owner_user_id)
+        session_id = principal.chat_session_id
+    elif isinstance(principal, ChannelPrincipal):
+        ids = (principal.actor_user_id, *principal.member_user_ids)
+    elif isinstance(principal, MonitoringPrincipal):
+        ids = principal.member_user_ids
+    elif isinstance(principal, dict):
+        ids = (principal.get("id"),)
+        session_id = principal.get(READER_SESSION_KEY)
+    else:
+        ids = ()
+    if not all(ids):
+        return frozenset()
+    people = frozenset(str(i) for i in ids)
+    if session_id is None:
+        return people
+    behind = session_readers(session_id)
+    return people | behind if behind else frozenset()
+
+
+def with_agent_owner(reader: Any, agent_id: str | None) -> Any:
+    return (reader, AgentOwner(str(agent_id))) if agent_id else reader
+
+
+def _person_active(user_id: str) -> bool:
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    def compute() -> bool:
+        row = users_repo().get_by_id(user_id)
+        return row is not None and bool(row.get("active", True)) and not row.get("deactivated_at")
+
+    return memoized(("artifact_person_active", user_id), compute)
+
+
+def _readers_covered(artifact: dict, reader_ids: frozenset[str]) -> bool:
+    if not reader_ids or not all(_person_active(uid) for uid in reader_ids):
+        return False
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    identity = str(artifact.get("data_identity_user_id") or "")
+    allowed = memoized(("artifact_account_audience", identity), lambda: users_repo().artifact_audience(identity))
+    return allowed is not None and not uncovered_users(artifact, allowed, sorted(reader_ids))
+
+
+def _withheld(artifact: dict, reader: Any) -> str | None:
+    if reader is ANYONE:
+        return None if live_audience_covers(artifact) else REASON_ARTIFACT
+    if not artifact_part_covers(artifact):
+        return REASON_ARTIFACT
+    if reader is COMPUTE:
+        return None
+    if _readers_covered(artifact, readers_of(reader)):
+        return None
+    from src.artifacts.data_approvals import approved
+
+    return None if approved(artifact, reader) else REASON_READER
+
+
+def needs_approval(artifact: dict, reader: BrowserReader) -> bool:
+    return not _readers_covered(artifact, readers_of(reader))
+
+
+def people_without_data(artifact: dict, user_ids: Iterable[str]) -> list[str]:
+    uncovered = people_not_covered(artifact, user_ids)
+    if not uncovered or not data_approvals_enabled():
+        return uncovered
+    from src.artifacts.data_approvals import approved_people
+
+    held = approved_people(artifact)
+    return [uid for uid in uncovered if uid not in held]
+
+
+def conversation_of(principal: Any) -> tuple[str, ...] | None:
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(principal, AgentPrincipal):
+        return (principal.session_id, principal.agent_id, principal.owner_user_id, str(principal.caller_user_id))
+    if isinstance(principal, dict) and principal.get(READER_SESSION_KEY) is not None:
+        return (str(principal[READER_SESSION_KEY]), str(principal.get("id")))
+    return None
+
+
+def all_open_to(artifact_ids: Iterable[str], principal: Any) -> bool:
+    from src.repositories import artifacts_repo
+
+    for artifact_id in artifact_ids:
+        artifact = artifacts_repo().get(artifact_id)
+        shared = artifact is not None and (artifact.get("data_mode") or "none") == "shared"
+        if artifact is not None and shared and _withheld(artifact, principal) is not None:
+            return False
+    return True
+
+
+def reader_open(artifact: dict, *, reader: Any) -> bool | None:
+    if not data_approvals_enabled():
+        return None
+    if (artifact.get("data_mode") or "none") != "shared":
+        return True
+    return _withheld(artifact, reader) is None
+
+
 def owner_covered(artifact: dict, allowed_group_ids: Iterable[str]) -> bool:
     """Whether the account's allowed groups cover the artifact's OWNER.
 
@@ -375,21 +534,35 @@ def data_blockers(artifact: dict, reach: dict) -> list[dict]:
             out.append({"kind": "public_link", "id": None, "name": None})
     if gap["owner_uncovered"]:
         out.append({"kind": "owner", "id": None, "name": None})
-    out += [{"kind": "person", "id": p["user_id"], "name": p["name"]} for p in gap["uncovered_people"]]
+    if not data_approvals_enabled():
+        out += [{"kind": "person", "id": p["user_id"], "name": p["name"]} for p in gap["uncovered_people"]]
     return out
 
 
-def require_audience(artifact: dict, *, status_code: int = 409) -> None:
-    """Raise ``audience_exceeded`` unless the backing account covers the
-    artifact's current audience — the check every data call makes."""
-    if not live_audience_covers(artifact):
+def require_audience(artifact: dict, *, reader: Any, status_code: int = 409) -> None:
+    if (artifact.get("data_mode") or "none") != "shared":
+        return
+    approvals = data_approvals_enabled()
+    reason = _withheld(artifact, reader if approvals else ANYONE)
+    if reason is None:
+        return
+    if reason == REASON_READER:
         raise ArtifactError(
             "audience_exceeded",
             status_code,
-            "this artifact is shared beyond what its backing account may serve",
-            hint="narrow the sharing, or ask an admin to widen the account's artifact audience "
-            "(it must also cover the artifact's owner)",
+            "the live data of this artifact is not open to you",
+            hint="ask the artifact's owner; through an agent, a channel or an app it must be open to everyone "
+            "who can see the answer",
+            extra={"reason": reason},
         )
+    raise ArtifactError(
+        "audience_exceeded",
+        status_code,
+        "this artifact is shared beyond what its backing account may serve",
+        hint="narrow the sharing, or ask an admin to widen the account's artifact audience "
+        "(it must also cover the artifact's owner)",
+        extra={"reason": reason} if approvals else None,
+    )
 
 
 def audience_gap(

@@ -21,7 +21,8 @@ when you are away from your computer. It does a few things well:
 - shows approval and question cards in the conversation, so you can answer
   them with a tap;
 - stops an answer that is still running;
-- lists the artifacts you can open and shows them in the app, read only;
+- lists the artifacts you can open, shows them in the app and lets you read
+  and write comments on them;
 - lists the apps you can open and opens them in Safari.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
@@ -64,16 +65,16 @@ sign-in screen and asks you to sign in again.
 The app can stay signed in to more than one {{ brand }} server at once, for
 example your company's server and a test server. Open the account menu
 (your profile icon) on the Needs you, agents, artifacts or apps list: under
-**Servers** it lists every server you are signed in to, with your account
-and the number of new items waiting on you there. Choose one to switch to it;
+**Servers** it lists every server you are signed in to, with the number of new
+items waiting on you there, for example *agnes.example.com (3)*. Choose one to switch to it;
 the app then shows that server only, from its **Needs you** tab. **Add
 server** asks for the address of another server and signs you in the same
 way as the first time; signing in again to a server you already use
 replaces that sign-in.
 
 Notifications arrive from every server you are signed in to. Each one shows
-under its title the address of the server it came from; with a single server
-this line is left out. Tapping one switches to its server and opens the conversation. The number on the app
+under its title the address of the server it came from, after what it is about;
+with a single server the address is left out. Tapping one switches to its server and opens what it is about. The number on the app
 icon adds up the new items of all your servers; the number on the **Needs
 you** tab counts only the server on screen. The icon stays current while
 the app is closed: each notification brings its server's latest number, and
@@ -96,9 +97,34 @@ later: choose **Turn on notifications** in the account menu (your profile
 icon) or in the **More** tab (it opens the iPhone's Settings when iOS has
 already been told no).
 
-Tapping a notification opens the **Agents** tab on that conversation or topic,
-where its card is waiting; you answer there, never from the lock screen. A
-notification for a chat you started on the web, outside an agent, opens that
+Tapping a notification about a chat opens the **Agents** tab on that conversation
+or topic, at the card it is about; you answer there, never from the lock screen. A
+notification about something else, such as an artifact or a workflow, opens it the
+way it opens from **Needs you**; when it is no longer available or was already
+handled, the app shows **Needs you** and says so. Opening an update this way marks
+it as read.
+
+Press and hold a notification about something that needs you for two choices:
+
+- **Review** opens it, the same as tapping it.
+- **Remind me in 5 min** shows the notification again in 5 minutes. When less than
+  10 minutes are left to answer, it comes back halfway to that time instead, and
+  with less than a minute left the notification simply stays. The reminder is
+  removed once the phone learns that the matter was handled, or when you sign
+  out. This is best effort: a phone that is offline can still show it, and iOS can
+  show it a little late.
+
+Before the app opens something that needs you from a notification, it checks that
+it is you with Face ID, Touch ID or the phone's passcode; right after you unlocked
+the phone with Face ID or Touch ID it does not ask again. If the check is
+cancelled, nothing opens and you can choose **Try again**. A phone without a
+passcode opens it directly, and other notifications open without the check.
+
+Under **Notifications** in the account menu choose, for each server, **Everything**
+or **Only what needs me**. The choice appears once the server supports it and
+returns to **Everything** when you sign out or someone else signs in to that server.
+
+A notification for a chat you started on the web, outside an agent, opens that
 chat in Safari. While
 you are looking at the same conversation the app does not show a banner for
 it. Notifications only arrive from a server whose administrator has set
@@ -120,7 +146,13 @@ you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
 number on the tab and on the app icon counts only the items that arrived or
 came back since you last opened the tab, like the bell on the web, so it
-clears when you open **Needs you** while the items stay listed.
+clears when you open **Needs you** while the items stay listed. A dot marks the
+new items until you go to another tab or server, from the second time you open
+**Needs you** on this phone.
+
+When another server you are signed in to has new items, a row at the top says so,
+for example **3 new on agnes.example.com**. Tap it to switch to that server; only
+opening **Needs you** there clears its part of the number on the icon.
 
 - An item that only points to an artifact to read opens the artifact in the app.
 - An approval or a question waiting in a chat opens that agent's conversation
@@ -218,8 +250,8 @@ passage that matched, with the matched words in bold.
 
 Choose an artifact to read it in the app. The menu with the list icon switches
 between its **Home Page** and its other Pages, the share button shares its
-reader link, and the Safari button opens it in Safari. Reading in the app is
-read only: comments, Ask Agnes, editing and sharing settings stay on the web.
+reader link, and the Safari button opens it in Safari. Ask Agnes,
+editing and sharing settings stay on the web; comments are described below.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
 to; tap **Back** to return to where you were. A link to an artifact on
@@ -234,10 +266,63 @@ pull down to refresh. Tap an artifact to read it; **Back** returns to the
 list. An artifact you do not have access to shows a lock; if you may ask for
 access, tapping it opens the request in Safari. A link to an artifact, Page
 or version you cannot open, and a link that leads to another site, opens in
-Safari, and the artifact you were reading stays on screen. If an
+Safari, and the artifact you were reading stays on screen. Links open only
+when you tap them: an artifact cannot open one by itself. With VoiceOver,
+Switch Control or a hardware keyboard, from the menu of a long press, and when
+what you tapped is not itself a link to that address, for example a button, or
+is a link to an artifact, Page or version you cannot open, the
+app asks before it leaves, for example **Open example.com?**. After **Cancel** it does not ask again until
+you touch the artifact or open it again. If a link does nothing, tap it on
+the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
+
+### Comments on an artifact
+
+While you read an artifact, the speech bubble at the top opens the comments of
+the Page you are reading; it is filled when some of them are open, and **Open**
+in the panel says how many.
+Comments on a passage and comments on the whole document are listed separately,
+newest first, and you can switch between **Open**, **Addressed** and
+**Dismissed**. When the app says **You see only your comments**, the author
+does not show everyone's comments, so there can be others. **This passage has
+changed** marks a comment whose quote can no longer be found in the current version.
+
+To comment on a passage, select its text and press **Comment** at the bottom of
+the screen. The quote you chose is shown above the box, with the comments
+already on that passage, so you can reply instead. Without selecting, open the
+comments, choose **Comment on a phrase** and type words that appear once in the
+text you see. If the server does not find the quote in that version, the app offers to
+comment on the whole document with the quote in the text. Passages with an open
+comment are marked in the text; tap one to open its comment (a link or a button
+in the text still does its own thing). **Show in text** in a comment scrolls to
+its passage. A passage that is missing from the text on screen, or that appears
+more than once, is not marked and its comment says so. A comment on a passage
+that you have not posted is listed under **Unsent on passages**. In a very long
+artifact passages are not marked, and **Comment** puts the quote into a comment
+on the whole document. Marks need iOS 17.2 or later.
+
+A link to a comment opens the artifact with that comment; when the comment
+cannot be found, the list of comments opens.
+
+Choose a comment to read its replies and to reply. **Comment on the whole
+document** writes a new one; the line above the box says which artifact, Page
+and version it is about. Type `@` and the first letters of a name to mention
+someone who can read the comment; the people you mention show as labels you can
+remove. Nothing is sent until you press **Post**. Pictures in comments are not
+shown in the app, and a link asks before it opens.
+
+An Editor can choose **Mark addressed** (in the current version, with an
+optional note), **Dismiss** or **Reopen**; you can **Withdraw** your own open
+comment. Deleting a comment and adding pictures stay on the web.
+
+A comment you have not posted is kept on this iPhone until you post it or sign
+out of that server, or for 30 days after you last changed it. If the connection
+drops while a comment is being posted, the app checks whether it arrived
+instead of sending it again, and says what it found; **Try again** checks once
+more first. If you may not comment, the app shows the comments you can see
+without a box to write in.
 
 ## Opening apps
 
@@ -295,16 +380,17 @@ the first sign-in screen. If the app cannot save what it needs to finish
 signing out, it says **Could not sign out** and stays signed in to that server;
 try again. If you sign out of a server while the phone is
 offline, or the server cannot be reached, that server may keep sending
-notifications for a while. The app asks it again to stop each time you open
-it or bring it back to the foreground, waiting longer between attempts, until
-the server confirms; while you have the app open it
+notifications for a while. The app asks it again to revoke the token and stop
+each time you open it or bring it back to the foreground, waiting longer
+between attempts, until the server confirms the revocation, no longer accepts
+the token, or the token expires; while you have the app open it
 does not show those notifications and it clears the ones from that server when
 it next tries. This is best effort: if notifications from a server you signed
 out of keep arriving, revoke the app's token on that server's
 [Settings › API & CLI](/settings/api) page or remove the phone as described in
 [Push notifications on your iPhone](/documentation/push-notifications).
-If the server could not confirm the revocation, the app tells you; revoke the
-token yourself on [Settings › API & CLI](/settings/api), under **Personal
+If the server could not confirm the revocation, the app tells you and keeps
+trying; to revoke it at once, do it yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.
 
 ## If something does not work

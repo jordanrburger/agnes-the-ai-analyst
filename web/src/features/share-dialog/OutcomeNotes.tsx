@@ -1,4 +1,5 @@
-import { Note } from '../../patterns'
+import { Note, pluralize, Timestamp } from '../../patterns'
+import { lastDayText } from '../artifact-detail/accessEnds'
 import {
   APPROVAL_STEP,
   blockersText,
@@ -35,6 +36,15 @@ export function LeftOutNote({
         dismissLabel: `Dismiss the note about ${p.name}`,
       }))}
     />
+  )
+}
+
+export function AllowDataNote({ count, onAllow }: { count: number; onAllow: () => void }) {
+  if (count === 0) return null
+  return (
+    <Note tone="neutral" role="status" actions={[{ label: 'Allow data…', onClick: onAllow }]}>
+      {pluralize(count, 'person needs', 'people need')} data approval. As an admin you can allow it.
+    </Note>
   )
 }
 
@@ -93,6 +103,12 @@ export function OutcomeText({ line }: { line: OutcomeLine }) {
       style={line.attention ? { color: 'var(--ds-status-warn-ink)' } : undefined}
     >
       {line.text}
+      {line.until && (
+        <>
+          {' '}
+          <Timestamp value={line.until} label={`until ${lastDayText(line.until)}`} />
+        </>
+      )}
     </span>
   )
 }

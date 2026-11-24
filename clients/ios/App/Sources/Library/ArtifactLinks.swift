@@ -9,11 +9,61 @@ enum ArtifactLinkRef: Equatable, Sendable {
   case words(String)
 }
 
+enum CommentLink: Hashable, Sendable {
+  case list
+  case thread(String)
+  case reply(String)
+
+  static func inFragment(_ fragment: String?) -> CommentLink? {
+    guard let fragment else { return nil }
+    for (prefix, make) in [("rv-thread-", CommentLink.thread), ("rv-reply-", CommentLink.reply)]
+    where fragment.hasPrefix(prefix) {
+      let id = String(fragment.dropFirst(prefix.count))
+      return ArtifactLink.isToken(id) ? make(id) : nil
+    }
+    return nil
+  }
+}
+
+enum LinkedPage: Equatable, Sendable {
+  case home
+  case page(String)
+  case missing
+
+  static func resolve(
+    _ ref: String, listed: [String], lookup: () async throws -> LinkedPage
+  ) async throws -> LinkedPage {
+    if ref == "home" { return .home }
+    if listed.contains(ref) { return .page(ref) }
+    do {
+      let found = try await lookup()
+      guard case .page(let id) = found else { return found }
+      guard listed.contains(id) else { throw APIError.invalidResponse }
+      return found
+    } catch APIError.server(404, "not_found", _) {
+      return .missing
+    }
+  }
+}
+
 struct ArtifactLink: Equatable, Sendable {
   let ref: ArtifactLinkRef
   var pageID: String?
   var fragment: String?
   var version: Int?
+  var comment: CommentLink?
+
+  func landing(on page: LinkedPage) throws -> ArtifactLink {
+    var landed = self
+    switch page {
+    case .home: landed.pageID = nil
+    case .page(let id): landed.pageID = id
+    case .missing:
+      guard comment != nil else { throw APIError.invalidResponse }
+      landed = ArtifactLink(ref: ref, comment: comment)
+    }
+    return landed
+  }
 
   private static let notIDs: Set<String> = ["handoff", "design-systems", "open"]
 
@@ -25,27 +75,39 @@ struct ArtifactLink: Equatable, Sendable {
     else { return nil }
     let parts = url.path.split(separator: "/").map(String.init)
     let fragment = components.percentEncodedFragment.flatMap { $0.isEmpty ? nil : $0 }
+    let linked = CommentLink.inFragment(fragment)
+    let section = linked == nil ? fragment : nil
     if parts.count >= 2, parts[0] == "p", isToken(parts[1]) {
-      return readerLink(share: parts[1], rest: Array(parts.dropFirst(2)), fragment: fragment)
+      return readerLink(
+        share: parts[1], rest: Array(parts.dropFirst(2)), section: section, comment: linked,
+        reviewed: queryVersion(components))
     }
     guard let origin, RedirectGuard.sameOrigin(url, origin) else { return nil }
     if parts.count == 2, parts[0] == "a", isWords(parts[1]) {
-      return ArtifactLink(ref: .words(parts[1].lowercased()), fragment: fragment)
+      return ArtifactLink(ref: .words(parts[1].lowercased()), fragment: section, comment: linked)
     }
     let query = components.queryItems ?? []
     func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
     let page = value("page").flatMap { isToken($0) ? $0 : nil }
     let version = versionNumber(value(page == nil ? "version" : "page_version"))
+    let comment = linked ?? (value("comments") == "1" ? .list : nil)
     if parts.count == 2, parts[0] == "artifacts", parts[1] == "open", let share = value("share"), isToken(share) {
-      return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment, version: version)
+      return ArtifactLink(
+        ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
     }
     if parts.count == 2, parts[0] == "artifacts", !notIDs.contains(parts[1]), isToken(parts[1]) {
-      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: fragment, version: version)
+      return ArtifactLink(ref: .id(parts[1]), pageID: page, fragment: section, version: version, comment: comment)
     }
     return nil
   }
 
-  private static func readerLink(share: String, rest: [String], fragment: String?) -> ArtifactLink? {
+  private static func queryVersion(_ components: URLComponents) -> Int? {
+    versionNumber(components.queryItems?.first { $0.name == "v" }?.value)
+  }
+
+  private static func readerLink(
+    share: String, rest: [String], section: String?, comment: CommentLink?, reviewed: Int?
+  ) -> ArtifactLink? {
     var rest = rest
     var page: String?
     if rest.count >= 2, rest[0] == "pages", isToken(rest[1]) {
@@ -53,13 +115,17 @@ struct ArtifactLink: Equatable, Sendable {
       rest.removeFirst(2)
     }
     var version: Int?
-    if rest.count == 2, rest[0] == "v" {
+    if rest.count >= 2, rest[0] == "v" {
       guard let number = versionNumber(rest[1]) else { return nil }
       version = number
-      rest.removeAll()
+      rest.removeFirst(2)
+    }
+    if rest == ["review"] {
+      return ArtifactLink(
+        ref: .share(share), pageID: page, version: version ?? (page == nil ? reviewed : nil), comment: comment ?? .list)
     }
     guard rest.isEmpty else { return nil }
-    return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment, version: version)
+    return ArtifactLink(ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
   }
 
   private static func versionNumber(_ raw: String?) -> Int? {
@@ -67,7 +133,7 @@ struct ArtifactLink: Equatable, Sendable {
     return number
   }
 
-  private static func isToken(_ value: String) -> Bool {
+  static func isToken(_ value: String) -> Bool {
     !value.isEmpty && value.count <= 128
       && value.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
   }
@@ -87,15 +153,29 @@ enum ArtifactLinkResolver {
     case .words(let words): id = try await api.artifactByWords(words).id
     }
     let info = try await api.artifact(id: id)
-    if let pageID = link.pageID {
-      let pages = try await api.artifactPages(id: info.id)
-      guard pages.contains(where: { $0.id == pageID }) else { throw APIError.invalidResponse }
-      if let version = link.version {
-        let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
-        guard versions.contains(version) else { throw APIError.invalidResponse }
+    var link = link
+    if let ref = link.pageID {
+      let listed = try await api.artifactPages(id: info.id).map(\.id)
+      link = try link.landing(
+        on: try await LinkedPage.resolve(ref, listed: listed) {
+          try await api.linkedPage(artifactID: info.id, ref: ref)
+        })
+    }
+    if let version = link.version {
+      let pageID = link.pageID
+      let check = {
+        if let pageID {
+          let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
+          guard versions.contains(version) else { throw APIError.invalidResponse }
+        } else {
+          try await api.requireArtifactVersion(id: info.id, number: version)
+        }
       }
-    } else if let version = link.version {
-      try await api.requireArtifactVersion(id: info.id, number: version)
+      if link.comment != nil {
+        link.version = try await liveVersion(version, check: check)
+      } else {
+        try await check()
+      }
     }
     var homeIsIndex = false
     if link.pageID == nil, link.version == nil {
@@ -104,10 +184,21 @@ enum ArtifactLinkResolver {
     return route(for: link, info: info, homeIsIndex: homeIsIndex)
   }
 
+  static func liveVersion(_ version: Int, check: () async throws -> Void) async throws -> Int? {
+    do {
+      try await check()
+      return version
+    } catch APIError.invalidResponse {
+      return nil
+    } catch APIError.server(404, _, _) {
+      return nil
+    }
+  }
+
   static func route(for link: ArtifactLink, info: ArtifactInfo, homeIsIndex: Bool) -> ArtifactRoute {
     ArtifactRoute(
       id: info.id, title: info.title, pageID: link.pageID, fragment: link.fragment, version: link.version,
-      spaceIndex: homeIsIndex && link.pageID == nil && link.version == nil)
+      spaceIndex: homeIsIndex && link.pageID == nil && link.version == nil, comment: link.comment)
   }
 }
 
@@ -144,22 +235,34 @@ final class ArtifactLinkOpener {
   private(set) var resolving = false
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private let resolve: (ArtifactLink, AgnesAPI) async throws -> ArtifactRoute
 
-  func open(_ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void) {
+  init(
+    resolve: @escaping (ArtifactLink, AgnesAPI) async throws -> ArtifactRoute = {
+      try await ArtifactLinkResolver.route(for: $0, api: $1)
+    }
+  ) {
+    self.resolve = resolve
+  }
+
+  func open(
+    _ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void,
+    openOutside: @escaping @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+  ) {
     task?.cancel()
     generation += 1
     guard let (link, target) = app.linkTarget(for: url), let api = AppModel.api(for: target) else {
       resolving = false
-      UIApplication.shared.open(url)
+      openOutside(url)
       return
     }
     let current = generation
     let revision = app.loginRevision
     resolving = true
-    task = Task { @MainActor [weak self] in
+    task = Task { @MainActor [weak self, resolve] in
       let outcome: Result<ArtifactRoute, Error>
       do {
-        outcome = .success(try await ArtifactLinkResolver.route(for: link, api: api))
+        outcome = .success(try await resolve(link, api))
       } catch {
         outcome = .failure(error)
       }
@@ -177,7 +280,7 @@ final class ArtifactLinkOpener {
       case .failure(APIError.unauthorized):
         return
       case .failure:
-        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        openOutside(url)
       }
     }
   }

@@ -816,6 +816,7 @@ from app.api.admin_agents import router as admin_agents_router
 from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_sensitivity_provider_key import router as admin_sensitivity_provider_key_router
 from app.api.admin_analytics import router as admin_analytics_router
+from app.api.admin_artifact_data_approvals import router as admin_artifact_data_approvals_router
 from app.api.admin_artifact_guests import router as admin_artifact_guests_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
@@ -854,6 +855,7 @@ from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_scheduler import router as admin_scheduler_router
 from app.api.admin_product_events import router as admin_product_events_router
+from app.api.admin_cards import router as admin_cards_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_route_compare import router as admin_route_compare_router
@@ -1126,6 +1128,7 @@ from app.api.otlp import router as otlp_router
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.page_data import router as page_data_router
 from app.api.prompts import router as prompts_router
+from app.api.push_devices import opened_router as push_opened_router
 from app.api.push_devices import router as push_devices_router
 from app.api.query import router as query_router
 from app.api.query_hybrid import router as query_hybrid_router
@@ -4148,6 +4151,7 @@ def create_app() -> FastAPI:
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
+    app.include_router(admin_artifact_data_approvals_router)
     app.include_router(admin_artifact_guests_router)
     app.include_router(admin_doctor_router)
     app.include_router(admin_keboola_test_router)
@@ -4275,6 +4279,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_push_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(push_devices_router)
+    app.include_router(push_opened_router)
+    app.include_router(admin_cards_router)
     app.include_router(me_preferences_router)
     app.include_router(me_memory_router)
     app.include_router(me_conversations_router)

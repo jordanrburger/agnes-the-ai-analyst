@@ -14,6 +14,8 @@ export interface AppAsk {
   setValue: (value: string) => void
   started: boolean
   ask: (text: string) => void
+  openChat: (id: string | null, agentId?: string | null) => void
+  agentId: string | null
 }
 
 interface Options {
@@ -32,12 +34,17 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
   const journeys = useMemo(() => createJourneys(async () => 200, false), [])
   const [chatId, setChatId] = useState<string | null>(null)
   const [value, setValue] = useState('')
+  const [agentId, setAgentId] = useState<string | null>(null)
   const draft = useRef(value)
-  const current = useRef({ tab, appName })
+  const current = useRef<{ tab: AskTab | null; appName: string; question: string }>({
+    tab,
+    appName,
+    question: '',
+  })
 
   useEffect(() => {
     draft.current = value
-    current.current = { tab, appName }
+    current.current = { ...current.current, tab, appName }
   })
 
   const session = useChatSession({
@@ -59,17 +66,38 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
     pickedAgent: () => null,
     onAgentRefused: noop,
     onRestoreContext: noop,
-    createSession: () => client.createDataAppAsk(slug, askTabId(current.current.tab)),
+    createSession: async () => {
+      const created = await client.createDataAppAsk(
+        slug,
+        askTabId(current.current.tab),
+        current.current.question,
+      )
+      setAgentId(created.agent_id ?? null)
+      return created
+    },
   })
 
   const send = session.send
   const ask = useCallback(
     (text: string) => {
       const { tab: now, appName: name } = current.current
+      current.current.question = text
       send(withAskContext(text, appAskContext(slug, name, now)))
     },
     [send, slug],
   )
 
-  return { session, chatId, value, setValue, started: session.state.items.length > 0, ask }
+  return {
+    session,
+    chatId,
+    value,
+    setValue,
+    started: session.state.items.length > 0,
+    ask,
+    agentId,
+    openChat: (id: string | null, agent?: string | null) => {
+      setAgentId(id === null ? null : (agent ?? null))
+      setChatId(id)
+    },
+  }
 }

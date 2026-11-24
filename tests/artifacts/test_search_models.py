@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import http.server
 import json
 import socket
@@ -150,6 +151,7 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
     keys = {("embeddings", "url"): url, ("embeddings", "model"): model}
     monkeypatch.setattr(search_models, "_value", lambda *k: keys.get(k))
     monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: extra)
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-small")
 
     config = search_models.embeddings_config()
 
@@ -160,6 +162,16 @@ def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
     assert (config.dimensions, config.fingerprint.split("|")[2] == "builtin") == (
         (384, True) if expected == "builtin" else (1024, False)
     )
+
+
+def test_the_built_in_source_describes_the_active_model(monkeypatch):
+    monkeypatch.setattr(search_models, "_value", lambda *k: None)
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-m3")
+
+    config = search_models.embeddings_config()
+
+    assert (config.model, config.dimensions) == ("BAAI/bge-m3", 1024)
 
 
 class _Model:
@@ -360,3 +372,53 @@ def test_a_completed_answer_ends_only_the_failures_before_it(flaky_model):
         "last_error": "",
         "retry_in_seconds": 0,
     }
+
+
+def _model_calls(endpoint: str, result: str) -> float:
+    from app.observability.metrics import REGISTRY
+
+    return sum(
+        sample.value
+        for family in REGISTRY.collect()
+        if family.name == "agnes_search_model_calls"
+        for sample in family.samples
+        if sample.name == "agnes_search_model_calls_total"
+        and sample.labels["endpoint"] == endpoint
+        and sample.labels["result"] == result
+    )
+
+
+def test_search_model_calls_are_counted_by_result_and_a_paused_model_counts_as_paused(flaky_model):
+    config, state = flaky_model
+    failed, paused, ok = (_model_calls("embeddings", r) for r in ("error", "paused", "ok"))
+
+    _trip(config)
+    with pytest.raises(search_models.SearchModelUnavailable):
+        _query(config)
+    search_models.breaker_close(config.url)
+    state["status"] = 200
+    _query(config)
+    with pytest.raises(search_models.SearchModelError, match="wrong dimensions"):
+        _query(dataclasses.replace(config, dimensions=3))
+
+    assert _model_calls("embeddings", "error") - failed == search_models.BREAKER_FAILURES_DEFAULT + 1
+    assert _model_calls("embeddings", "paused") - paused == 1
+    assert _model_calls("embeddings", "ok") - ok == 1
+
+
+def test_a_timeout_clipped_by_the_search_deadline_is_counted_but_does_not_hide_the_same_calls_later_failure(
+    flaky_model,
+):
+    config, _ = flaky_model
+    guard = search_models._Guard(search_models._breaker(config.url), "embeddings", 5, 30.0, False, True, None)
+    call = search_models._Call(guard)
+    timeouts, errors = (_model_calls("embeddings", r) for r in ("timeout", "error"))
+
+    call.failed("timed out", timeout=True)
+    assert search_models.breaker_state(config.url)["failures"] == 0
+    call.failed("answered 500")
+    call.failed("answered 500 again")
+
+    assert search_models.breaker_state(config.url)["failures"] == 1
+    assert _model_calls("embeddings", "timeout") - timeouts == 1
+    assert _model_calls("embeddings", "error") - errors == 0

@@ -91,7 +91,8 @@ def render_ontology(models: Sequence[Dict[str, Any]], *, attribute_detail: bool 
                 if not isinstance(rel, dict):
                     continue
                 line = f"  - {rel.get('name')}: {rel.get('from', '?')} -> {rel.get('to', '?')}"
-                note = (rel.get("ai_context") or "").strip()
+                context = rel.get("ai_context")
+                note = str((context.get("instructions") if isinstance(context, dict) else context) or "").strip()
                 if note:
                     line += f" — {note}"
                 lines.append(line)

@@ -142,7 +142,7 @@ import { ToolsNote } from './ToolsNote'
 import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
-import { lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -1246,6 +1246,7 @@ export const ChatPage = ({
   const nudge = useNotifyNudge({
     chatId,
     turnInFlight: session.state.turnInFlight,
+    answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
   const questionOffer = useQuestionOffer({
@@ -1479,7 +1480,7 @@ export const ChatPage = ({
       ]
     : pageMenu
   const menu =
-    contentLoading || titlePending || !chatId
+    contentLoading || titlePending
       ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
       : menuItems
 
@@ -1793,6 +1794,19 @@ export const ChatPage = ({
               memoryOff={memory.headerOff}
               menu={menu}
               titleOpensAgent={embeddedAgent !== null}
+              agentHref={
+                !agent.isDefault && !embeddedAgent && agentId
+                  ? `/agents?open=${encodeURIComponent(agentId)}`
+                  : null
+              }
+              askedIn={
+                discuss.askedInApp
+                  ? {
+                      title: dataAppTitle(discuss.askedInApp.title),
+                      href: subjectHref(discuss.askedInApp.url),
+                    }
+                  : null
+              }
               onOpenAgent={
                 openerAgent
                   ? panelInParent
@@ -2077,8 +2091,10 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            onAskAgainMessage={readOnly ? null : session.askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
+            setupChoices={agentChatSetup}
             citations={{ onOpen: citationPane.open }}
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}

@@ -417,6 +417,24 @@ class TestMaterializePluginComponents:
         assert "agnes" not in mcp
         assert "probe-mcp" in mcp
 
+    def test_a_plugin_server_named_browser_is_reserved_only_while_the_computer_browser_is_on(
+        self, stacked, monkeypatch
+    ):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+        from src.computers import config
+
+        (get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / ".mcp.json").write_text(
+            json.dumps({"mcpServers": {"browser": {"command": "echo", "args": []}}}), encoding="utf-8"
+        )
+
+        monkeypatch.setattr(config, "browser_enabled", lambda: False)
+        assert "browser" in materialize_plugin_components(conn, user)[2]
+
+        monkeypatch.setattr(config, "browser_enabled", lambda: True)
+        assert "browser" not in materialize_plugin_components(conn, user)[2]
+
     def test_the_reserved_name_is_the_one_the_runner_registers(self):
         """Pinned to the constant the approval gate's allowlist is keyed on —
         a rename there must not silently unreserve the name here."""

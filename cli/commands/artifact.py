@@ -3092,7 +3092,7 @@ def nearby(
     resp = api_get(f"{_BASE}/{artifact_id}/nearby", params=params)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
-    from src.artifacts.agent_access import NEARBY_UNTRUSTED_NOTICE, fence_nearby
+    from src.artifacts.agent_access import NEARBY_TEXT_NOTICE, fence_nearby
 
     body = resp.json()
     if as_json:
@@ -3111,7 +3111,7 @@ def nearby(
     if not items:
         typer.echo("Nothing nearby. Search by words with: agnes artifact list QUERY")
     else:
-        typer.echo(NEARBY_UNTRUSTED_NOTICE)
+        typer.echo(NEARBY_TEXT_NOTICE)
     for item in items:
         where = f" / {_printable(item.get('page_title') or item.get('page_id'))}" if item.get("page_id") else ""
         linked = " (linked)" if item.get("already_linked") else ""
@@ -4102,7 +4102,7 @@ def webhook_add(
     events: str = typer.Option(
         "read,version,comment",
         "--events",
-        help="Comma-separated subset of read,version,comment,expiry,final,engagement (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed)",
+        help="Comma-separated subset of read,version,comment,expiry,final,engagement,certification (final: opt-in creation-phase completion, when enabled; engagement: opt-in, a measured visit closed; certification: opt-in, a certified query it uses was certified again)",
     ),
     header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
     header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),

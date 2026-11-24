@@ -369,6 +369,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "artifact_access_ends_repo",
+    "artifact_data_approvals_repo",
     "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
@@ -441,10 +442,12 @@ __all__ = [
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
+    "chat_card_facts_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "google_chat_bindings_repo",
     "home_layouts_repo",
+    "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
     "monitoring_repo",
@@ -1402,6 +1405,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_access_ends": {
         PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
     },
+    "artifact_data_approvals": {
+        PG: ("src.repositories.artifact_data_approvals_pg", "ArtifactDataApprovalsPgRepository"),
+    },
     "artifact_guests": {
         PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
     },
@@ -1641,6 +1647,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "push_devices": {
         PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
     },
+    "chat_card_facts": {
+        PG: ("src.repositories.chat_card_facts_pg", "ChatCardFactsPgRepository"),
+    },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
@@ -1670,6 +1679,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "home_layouts": {
         PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
+    },
+    "data_package_quality_reports": {
+        PG: ("src.repositories.data_package_quality_reports_pg", "DataPackageQualityReportsPgRepository"),
     },
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
@@ -2788,6 +2800,10 @@ def artifact_access_ends_repo() -> Any:
     return _build("artifact_access_ends")
 
 
+def artifact_data_approvals_repo() -> Any:
+    return _build("artifact_data_approvals")
+
+
 def artifact_guests_repo() -> Any:
     return _build("artifact_guests")
 
@@ -3046,6 +3062,10 @@ def push_deliveries_repo() -> Any:
     return _build("push_deliveries")
 
 
+def chat_card_facts_repo() -> Any:
+    return _build("chat_card_facts")
+
+
 def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
@@ -3080,6 +3100,10 @@ def agent_voice_settings_repo() -> Any:
 
 def home_layouts_repo() -> Any:
     return _build("home_layouts")
+
+
+def data_package_quality_reports_repo() -> Any:
+    return _build("data_package_quality_reports")
 
 
 def home_pins_repo() -> Any:

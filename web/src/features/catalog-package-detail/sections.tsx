@@ -1,5 +1,5 @@
 import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
-import { ArrowRightIcon, ChevronRightIcon } from '@keboola/design/icons'
+import { ArrowRightIcon, ChevronRightIcon, LockIcon } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import {
   AppLink,
@@ -7,6 +7,7 @@ import {
   FitGuide,
   ResourceChip,
   ResourceGroup,
+  StatusMark,
   IndexBody,
   KindTile,
   ListSearch,
@@ -27,6 +28,7 @@ import {
   formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { qualityFact, tableQuality, tableQualityMark } from './quality'
 import { StateView } from '../../patterns/StateView'
 import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
@@ -68,6 +70,36 @@ function gotchaBadge(t: DataPackageDetailTable) {
   )
 }
 
+function restrictionMark(t: DataPackageDetailTable) {
+  if (t.access?.state !== 'no_access') return null
+  return (
+    <>
+      <LockIcon aria-hidden size={14} className="tw:text-muted-foreground" />
+      <StatusMark tone="unavailable" label="No access" />
+    </>
+  )
+}
+
+function AccessNotice({ access }: { access: NonNullable<DataPackageDetailTable['access']> }) {
+  return (
+    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:text-sm tw:text-muted-foreground">
+      <span>{access.reason}</span>
+    </span>
+  )
+}
+
+function restrictedCount(tables: DataPackageDetailTable[]): number {
+  return tables.filter((t) => t.access?.state === 'no_access' || t.access?.state === 'partial')
+    .length
+}
+
+function tablesMeta(tables: DataPackageDetailTable[]): string | undefined {
+  if (tables.length === 0) return undefined
+  const restricted = restrictedCount(tables)
+  const base = pluralize(tables.length, 'table')
+  return restricted > 0 ? `${base} · ${formatNumber(restricted)} restricted for you` : base
+}
+
 function TableName({ table }: { table: DataPackageDetailTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
@@ -80,7 +112,9 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
         </AppLink>
         {modeBadge(table)}
         {gotchaBadge(table)}
+        {restrictionMark(table)}
       </span>
+      {table.access && <AccessNotice access={table.access} />}
       {table.description && (
         <span
           className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
@@ -103,13 +137,14 @@ function Updated({ table }: { table: DataPackageDetailTable }) {
   )
 }
 
-function cardMeta(table: DataPackageDetailTable): string {
-  if (!table.last_sync) return 'Not synced yet'
+function cardMeta(table: DataPackageDetailTable, quality: string | null): string {
+  if (!table.last_sync) return quality ? `Not synced yet · ${quality}` : 'Not synced yet'
   const rows = formatRows(table.rows)
   const parts = [
     rows && `${rows} rows`,
     formatBytes(table.size_bytes),
     `Updated ${formatTimestamp(table.last_sync)}`,
+    quality,
   ]
   return parts.filter(Boolean).join(' · ')
 }
@@ -128,10 +163,16 @@ function PackageTables({
   tables,
   canChat,
   term,
+  quality,
 }: {
   tables: DataPackageDetailTable[]
   canChat: boolean
   term: string
+  quality: {
+    label: string
+    of: (tableId: string) => string | null
+    mark: (tableId: string) => ReactNode
+  } | null
 }) {
   const narrow = useNarrow(CARDS_QUERY)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -153,6 +194,17 @@ function PackageTables({
       cell: (t) => <span className="tw:whitespace-nowrap">{formatBytes(t.size_bytes) ?? '—'}</span>,
     },
     { id: 'updated', header: 'Updated', cell: (t) => <Updated table={t} /> },
+    ...(quality
+      ? [
+          {
+            id: 'quality',
+            header: quality.label,
+            cell: (t: DataPackageDetailTable) => (
+              <span className="tw:whitespace-nowrap">{quality.mark(t.id) ?? '—'}</span>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'open',
       header: <span className="tw:sr-only">Details</span>,
@@ -192,7 +244,9 @@ function PackageTables({
               <div className="tw:flex tw:flex-col tw:gap-2">
                 <TableName table={t} />
                 <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{cardMeta(t)}</p>
+                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+                    {cardMeta(t, quality?.of(t.id) ?? null)}
+                  </p>
                   <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
                 </div>
               </div>
@@ -320,7 +374,7 @@ export function mainSections(
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    meta: pkg.tables.length > 0 ? `${formatNumber(pkg.tables.length)} tables` : undefined,
+    meta: tablesMeta(pkg.tables),
     actions:
       pkg.tables.length > 10 ? (
         <ListSearch
@@ -330,7 +384,22 @@ export function mainSections(
           onChange={search.setTerm}
         />
       ) : undefined,
-    body: <PackageTables tables={pkg.tables} canChat={canChat} term={search.term} />,
+    body: (
+      <PackageTables
+        tables={pkg.tables}
+        canChat={canChat}
+        term={search.term}
+        quality={
+          pkg.quality_report && (pkg.quality_report.tables ?? []).length > 0
+            ? {
+                label: pkg.quality_report.source.name,
+                of: (id) => tableQuality(pkg, id),
+                mark: (id) => tableQualityMark(pkg, id),
+              }
+            : null
+        }
+      />
+    ),
   })
 
   if (pkg.example_questions.length > 0) {
@@ -405,7 +474,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const totalSize = formatBytes(pkg.total_size_bytes)
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
-  return [
+  const quality = qualityFact(pkg)
+  const facts: PageHeaderFact[] = [
     ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
     ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
     ...(lastUpdated
@@ -417,10 +487,15 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
           },
         ]
       : []),
+    ...(quality ? [quality] : []),
     ...(pkg.owner_name
       ? [{ label: 'Owner', value: pkg.owner_name, hint: pkg.owner_team ?? undefined }]
       : []),
     ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
     ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
   ]
+  if (quality && facts.length === 1) {
+    return [{ label: 'Tables', value: formatNumber(pkg.tables.length) }, ...facts]
+  }
+  return facts
 }

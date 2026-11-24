@@ -59,11 +59,16 @@ enum BadgeDelivery {
     return label.isEmpty ? nil : label
   }
 
+  static func subtitle(_ phrase: String, label: String) -> String {
+    let phrase = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+    return phrase.isEmpty ? label : "\(phrase) · \(label)"
+  }
+
   static func labeled(_ original: UNNotificationContent, store: BadgeStoring?) -> UNNotificationContent {
     guard let label = serverLabel(for: original.userInfo, store: store),
       let content = original.mutableCopy() as? UNMutableNotificationContent
     else { return original }
-    content.subtitle = label
+    content.subtitle = subtitle(original.subtitle, label: label)
     return content
   }
 }

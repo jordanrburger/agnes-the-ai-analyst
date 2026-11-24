@@ -119,13 +119,14 @@ def _skip_reason(artifact: dict | None, number: int) -> str | None:
 
 
 def _has_fetches(version: dict) -> bool:
+    from src.artifacts import certified_entries
     from src.artifacts.service import service
 
     try:
         manifest = service()._inherited_queries(version)
+        return manifest is not None and (bool(manifest.fetches) or certified_entries.manifest_reads_inputs(manifest))
     except Exception:  # noqa: BLE001
         return True
-    return bool(manifest is not None and manifest.fetches)
 
 
 def _reader_origin() -> tuple[str, str]:

@@ -45,13 +45,19 @@ enum ArtifactReading {
     return url.host?.lowercased()
   }
 
+  static func destination(_ url: URL) -> String {
+    if let host = url.host, !host.isEmpty { return host }
+    let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    return "\(components?.scheme ?? ""):\(components?.percentEncodedPath ?? "")"
+  }
+
   static func stays(_ url: URL, onReaderHost host: String) -> Bool {
     url.scheme?.lowercased() == "https" && url.host?.lowercased() == host
   }
 
   static func opensOutside(_ url: URL) -> Bool {
     switch url.scheme?.lowercased() {
-    case "https", "http", "mailto", "tel": true
+    case "https", "mailto", "tel": true
     default: false
     }
   }
@@ -63,6 +69,13 @@ enum ReaderNavigation: Equatable {
   case showPage(String?, fragment: String?, version: Int?)
   case openArtifact(ArtifactLink)
   case openOutside(URL)
+
+  var opens: Bool {
+    switch self {
+    case .allow, .cancel: false
+    case .showPage, .openArtifact, .openOutside: true
+    }
+  }
 }
 
 struct ReaderNavigationRequest {
@@ -105,13 +118,14 @@ struct ReaderPolicy: Equatable {
       if request.userActivated && !onHost {
         return ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel
       }
-      return .allow
+      return ["https", "http"].contains(url.scheme?.lowercased()) ? .allow : .cancel
     }
     if let initial, Self.withoutFragment(url) == Self.withoutFragment(initial) {
       return .allow
     }
     guard request.userActivated else { return .cancel }
     if onHost, let shareID, let link = ArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
+      if link.comment != nil { return .openArtifact(link) }
       return .showPage(link.pageID, fragment: link.fragment, version: link.version)
     }
     return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)

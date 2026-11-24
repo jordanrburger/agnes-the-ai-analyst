@@ -28,7 +28,7 @@ NOT_EVEN_A_PERSON = {"channel principal"}
 INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock", "mark_captured"}
 VAULT = {
     "knowledge-base/people/sam.md": (
-        f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n"
+        f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n\nPříloha ke smlouvě o nájmu čeká na podpis.\n"
     ),
     "knowledge-base/projects/widget/widget.md": "---\ntype: project\n---\n# Widget\n\nRollout run with [[sam]].\n",
     "knowledge-base/personal/vet.md": "# Vet\n\nThe cat sees the vet on Friday.\n",
@@ -99,6 +99,14 @@ def test_the_owner_finds_a_note_by_content_and_by_backlink(vault):
     ).json()
     assert CANARY in read["text"] and read["frontmatter"]["type"] == "person"
     assert read["label"]["visibility_source"] == "frontmatter"
+
+
+def test_the_owner_finds_a_note_by_a_czech_word(vault):
+    found = _search(vault, _bearer(vault.tokens.owner), "smlouvě nájmu")
+    assert found.status_code == 200, found.text
+    hits = found.json()["results"]
+    assert [h["path"] for h in hits] == ["knowledge-base/people/sam.md"]
+    assert "smlouvě" in hits[0]["snippet"]
 
 
 def test_labels_follow_the_scout_privacy_rules(vault):
@@ -444,3 +452,40 @@ def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repos
             sandbox_route.resolve_owner(chat_session_repo().get_session(session.id))
         after = chat_session_repo().get_session(session.id)
         assert after.private_since is None and after.knowledge_repository_touched_at is None
+
+
+def test_a_model_change_embeds_unchanged_notes_again(vault, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    def lengths() -> set[int]:
+        with get_engine().connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT cardinality(embedding) FROM knowledge_repository_chunks WHERE embedding IS NOT NULL"
+                )
+            ).all()
+        return {row[0] for row in rows}
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.1::real, ARRAY[7])"))
+    assert lengths() == {7}
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_texts", lambda texts: [[0.2] * 384 for _ in texts])
+
+    assert _index_now()["status"] == "indexed"
+
+    assert lengths() == {384}
+
+
+def test_note_search_never_reaches_a_configured_embedding_endpoint(vault, embedding_endpoint):
+    served, _ = embedding_endpoint
+    from src.ingest.embeddings import embed_texts
+
+    assert embed_texts(["probe"]) is not None and len(served["requests"]) == 1
+    served["requests"].clear()
+
+    answer = _search(vault, _bearer(vault.tokens.owner))
+
+    assert answer.status_code == 200 and answer.json()["results"]
+    assert served["requests"] == []

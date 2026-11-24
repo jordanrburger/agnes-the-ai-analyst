@@ -887,6 +887,23 @@ def absolute_http_origin(raw: str | None) -> str:
     return ""
 
 
+def get_public_link_base() -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    sources = (
+        lambda: os.environ.get("PUBLIC_URL"),
+        lambda: get_value("server", "public_url", default=""),
+        lambda: os.environ.get("AGNES_BASE_URL"),
+        lambda: os.environ.get("SERVER_URL"),
+    )
+    for source in sources:
+        value = absolute_http_origin(str(source() or ""))
+        if value:
+            parts = urlsplit(value)
+            return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -1326,18 +1343,6 @@ def get_semantic_source_vault_token_enabled() -> bool:
     return bool(switch_value("semantic_source_vault_token"))
 
 
-def get_data_app_labels_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_labels"))
-
-
-def get_data_app_trash_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_trash"))
-
-
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -1348,22 +1353,15 @@ def get_data_app_alert_tests_per_hour() -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
 
 
-def get_data_app_owner_alerts_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_owner_alerts"))
-
-
-def get_data_app_discuss_chat_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_discuss_chat"))
-
-
 def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(switch_value("agent_data_app_access"))
+    return (
+        bool(switch_value("agent_data_app_access"))
+        and bool(use_pg())
+        and feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
+    )
 
 
 def get_unsaved_changes_guard_enabled() -> bool:

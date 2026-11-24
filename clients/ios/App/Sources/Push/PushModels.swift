@@ -21,26 +21,102 @@ struct PushBinding: Codable, Equatable, Sendable {
   var badgeKey: BadgeKey { BadgeKey(registrationID: id, generation: generation) }
 }
 
+enum PushField {
+  static func text(_ value: Any?) -> String? {
+    (value as? String).flatMap { $0.isEmpty ? nil : $0 }
+  }
+
+  static func integer(_ value: Any?) -> Int? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    return number.intValue
+  }
+
+  static func date(_ value: Any?) -> Date? {
+    let seconds: Double?
+    switch value {
+    case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID(): seconds = number.doubleValue
+    case let string as String: seconds = Double(string)
+    default: seconds = nil
+    }
+    guard let seconds, seconds.isFinite, seconds > 0 else { return nil }
+    return Date(timeIntervalSince1970: seconds > 100_000_000_000 ? seconds / 1000 : seconds)
+  }
+}
+
 struct PushPayload: Equatable, Sendable {
-  let sessionID: String
+  let sessionID: String?
   let registrationID: String
   let generation: Int
+  var requestID: String?
+  var notificationID: String?
+  var deliveryID: String?
+  var kind: String?
+  var category: String?
+  var deadline: Date?
+  var notificationGeneration: Int?
+
+  static let summaryKind = "inbox_summary"
 
   init?(userInfo: [AnyHashable: Any]) {
-    guard let sessionID = userInfo["session_id"] as? String, !sessionID.isEmpty,
-      let registrationID = userInfo["registration_id"] as? String, !registrationID.isEmpty,
+    guard let registrationID = PushField.text(userInfo["registration_id"]),
       let generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
     else { return nil }
+    let sessionID = PushField.text(userInfo["session_id"])
+    let notificationID = PushField.text(userInfo["notification_id"])
+    let kind = PushField.text(userInfo["kind"])
+    guard sessionID != nil || notificationID != nil || kind == Self.summaryKind else { return nil }
+    self.kind = kind
+    notificationGeneration = PushField.integer(userInfo["notification_generation"])
     self.sessionID = sessionID
     self.registrationID = registrationID
     self.generation = generation
+    self.notificationID = notificationID
+    requestID = PushField.text(userInfo["request_id"])
+    deliveryID = PushField.text(userInfo["delivery_id"])
+    category = PushField.text((userInfo["aps"] as? [AnyHashable: Any])?["category"])
+    deadline = PushField.date(userInfo["deadline"])
   }
 
-  init(sessionID: String, registrationID: String, generation: Int) {
+  init(
+    sessionID: String?, registrationID: String, generation: Int, requestID: String? = nil,
+    notificationID: String? = nil, deliveryID: String? = nil, kind: String? = nil, category: String? = nil,
+    deadline: Date? = nil, notificationGeneration: Int? = nil
+  ) {
+    self.notificationGeneration = notificationGeneration
     self.sessionID = sessionID
     self.registrationID = registrationID
     self.generation = generation
+    self.requestID = requestID
+    self.notificationID = notificationID
+    self.deliveryID = deliveryID
+    self.kind = kind
+    self.category = category
+    self.deadline = deadline
   }
+
+  var isSummary: Bool { sessionID == nil && notificationID == nil }
+
+  var needsYou: Bool {
+    guard !isSummary else { return false }
+    return category == PushCategory.needsYou || kind.map(Retraction.cardKinds.contains) == true
+  }
+
+  var cardKey: String {
+    CardKey.of(sessionID: sessionID, requestID: requestID, notificationID: notificationID)
+  }
+}
+
+enum CardKey {
+  static func of(sessionID: String?, requestID: String?, notificationID: String?) -> String {
+    if let requestID { return "card:\(sessionID ?? ""):\(requestID)" }
+    if let notificationID { return "note:\(notificationID)" }
+    return "chat:\(sessionID ?? "")"
+  }
+}
+
+enum AlertLevel: String, CaseIterable, Sendable {
+  case everything
+  case needsYou = "needs_you"
 }
 
 enum PushEnvironment {
@@ -132,7 +208,7 @@ enum PushTeardown {
       return TeardownResult(deviceRemoved: removed, revoked: true)
     } catch let error as APIError {
       let hint = [waitHint(error), retryAfter].compactMap { $0 }.max()
-      return TeardownResult(deviceRemoved: removed, revoked: settles(error), retryAfter: hint)
+      return TeardownResult(deviceRemoved: removed, revoked: endsRevocation(error), retryAfter: hint)
     } catch {
       return TeardownResult(deviceRemoved: removed, revoked: false, retryAfter: retryAfter)
     }
@@ -141,6 +217,14 @@ enum PushTeardown {
   static func waitHint(_ error: APIError) -> TimeInterval? {
     guard case .rateLimited(let seconds) = error else { return nil }
     return seconds.map(TimeInterval.init) ?? 60
+  }
+
+  static func endsRevocation(_ error: APIError) -> Bool {
+    switch error {
+    case .unauthorized: true
+    case .server(404, let code, _): code == "Token not found"
+    default: false
+    }
   }
 
   static func settles(_ error: APIError) -> Bool {
@@ -159,26 +243,52 @@ struct DeliveredCard: Equatable, Sendable {
   let kind: String?
   var registrationID: String? = nil
   var generation: Int? = nil
+  var notificationID: String? = nil
+  var notificationGeneration: Int? = nil
+  var deadline: Date? = nil
 
   init(identifier: String, userInfo: [AnyHashable: Any]) {
     self.identifier = identifier
     sessionID = userInfo["session_id"] as? String
     requestID = userInfo["request_id"] as? String
     kind = userInfo["kind"] as? String
+    notificationID = PushField.text(userInfo["notification_id"])
+    notificationGeneration = PushField.integer(userInfo["notification_generation"])
+    deadline = PushField.date(userInfo["deadline"])
     registrationID = userInfo["registration_id"] as? String
     generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
   }
 
   init(
     identifier: String, sessionID: String?, requestID: String?, kind: String?, registrationID: String? = nil,
-    generation: Int? = nil
+    generation: Int? = nil, notificationID: String? = nil,
+    notificationGeneration: Int? = nil
   ) {
+    self.notificationGeneration = notificationGeneration
     self.identifier = identifier
+    self.notificationID = notificationID
     self.sessionID = sessionID
     self.requestID = requestID
     self.kind = kind
     self.registrationID = registrationID
     self.generation = generation
+  }
+
+  var cardKey: String {
+    CardKey.of(sessionID: sessionID, requestID: requestID, notificationID: notificationID)
+  }
+
+  private func sameCard(as payload: PushPayload) -> Bool {
+    registrationID == payload.registrationID && generation == payload.generation && cardKey == payload.cardKey
+      && (requestID != nil || notificationID != nil)
+  }
+
+  func copies(_ payload: PushPayload) -> Bool {
+    sameCard(as: payload) && (notificationGeneration ?? 0) <= (payload.notificationGeneration ?? 0)
+  }
+
+  func supersedes(_ payload: PushPayload) -> Bool {
+    sameCard(as: payload) && (notificationGeneration ?? 0) > (payload.notificationGeneration ?? 0)
   }
 
   func belongs(to binding: PushBinding) -> Bool {
@@ -195,29 +305,62 @@ struct DeliveredCard: Equatable, Sendable {
 }
 
 struct RetractPayload: Equatable, Sendable {
-  let requestID: String
-  let chatID: String
+  let requestID: String?
+  let chatID: String?
+  let notificationID: String?
   let registrationID: String
   let generation: Int
+  var notificationGeneration: Int?
 
   init?(userInfo: [AnyHashable: Any]) {
-    guard userInfo["agnes_kind"] as? String == "retract",
-      let requestID = userInfo["request_id"] as? String, !requestID.isEmpty,
-      let chatID = userInfo["chat_id"] as? String, !chatID.isEmpty,
-      let registrationID = userInfo["registration_id"] as? String, !registrationID.isEmpty,
+    guard userInfo["agnes_kind"] as? String == "retract" || userInfo["kind"] as? String == "retract",
+      let registrationID = PushField.text(userInfo["registration_id"]),
       let generation = (userInfo["registration_generation"] as? NSNumber)?.intValue
     else { return nil }
+    let requestID = PushField.text(userInfo["request_id"])
+    let chatID = PushField.text(userInfo["chat_id"])
+    let notificationID = PushField.text(userInfo["notification_id"])
+    notificationGeneration = PushField.integer(userInfo["notification_generation"])
+    guard (requestID != nil && chatID != nil) || notificationID != nil else { return nil }
     self.requestID = requestID
     self.chatID = chatID
+    self.notificationID = notificationID
     self.registrationID = registrationID
     self.generation = generation
   }
 
-  init(requestID: String, chatID: String, registrationID: String, generation: Int) {
+  init(
+    requestID: String? = nil, chatID: String? = nil, notificationID: String? = nil, registrationID: String,
+    generation: Int, notificationGeneration: Int? = nil
+  ) {
+    self.notificationGeneration = notificationGeneration
     self.requestID = requestID
     self.chatID = chatID
+    self.notificationID = notificationID
     self.registrationID = registrationID
     self.generation = generation
+  }
+
+  var cardKey: String {
+    CardKey.of(sessionID: chatID, requestID: chatID == nil ? nil : requestID, notificationID: notificationID)
+  }
+
+  private func namesRow(_ card: DeliveredCard) -> Bool {
+    guard let notificationID, card.notificationID == notificationID else { return false }
+    guard let notificationGeneration, let generation = card.notificationGeneration else { return true }
+    return generation <= notificationGeneration
+  }
+
+  func names(_ card: DeliveredCard) -> Bool {
+    if namesRow(card) { return true }
+    guard let requestID, let chatID else { return false }
+    return card.requestID == requestID && (card.sessionID == nil || card.sessionID == chatID)
+  }
+
+  func namesExactly(_ card: DeliveredCard) -> Bool {
+    if namesRow(card) { return true }
+    guard let requestID, let chatID else { return false }
+    return card.requestID == requestID && card.sessionID == chatID
   }
 }
 
@@ -246,8 +389,7 @@ enum Retraction {
 
   static func matching(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
     delivered.filter { card in
-      card.registrationID == retract.registrationID && card.requestID == retract.requestID
-        && (card.sessionID == nil || card.sessionID == retract.chatID)
+      card.registrationID == retract.registrationID && retract.names(card)
     }
     .map(\.identifier)
   }
@@ -255,7 +397,7 @@ enum Retraction {
   static func matchingExactly(_ retract: RetractPayload, in delivered: [DeliveredCard]) -> [String] {
     delivered.filter { card in
       card.registrationID == retract.registrationID && card.generation == retract.generation
-        && card.requestID == retract.requestID && card.sessionID == retract.chatID
+        && retract.namesExactly(card)
     }
     .map(\.identifier)
   }
@@ -268,6 +410,15 @@ enum Retraction {
       ordered.append(session)
     }
     return ordered
+  }
+
+  static func notifications(in delivered: [DeliveredCard]) -> [String] {
+    var seen: Set<String> = []
+    return delivered.compactMap(\.notificationID).filter { seen.insert($0).inserted }
+  }
+
+  static func settled(notifications: Set<String>, in delivered: [DeliveredCard]) -> [String] {
+    delivered.filter { $0.notificationID.map(notifications.contains) == true }.map(\.identifier)
   }
 
   static func nextBatch(_ sessions: [String], checkedAt: [String: Int]) -> [String] {
