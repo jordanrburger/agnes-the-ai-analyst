@@ -5211,6 +5211,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_data_approvals",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_data_approvals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Live data of an artifact that runs under a service account is decided per person: someone with direct "
+            "access whom the account may not serve does not get the numbers, and everyone else keeps them. Through "
+            "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
+            "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
+            "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
+            "person stops the live data for everyone. Live, read per call. Postgres only."
+        ),
+    ),
+    Switch(
         name="artifact_settings_redesign",
         purpose="rollout",
         issue=5318,

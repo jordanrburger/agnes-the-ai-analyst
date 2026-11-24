@@ -6710,6 +6710,15 @@ FIELDS: dict[str, _Field] = {
         "channels instead of adding a webhook to every artifact. Readers never get them.",
         "control": "toggle",
     },
+    "features.artifact_data_approvals": {
+        "label": "Live data decided per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Someone the live-data service account may not serve does not get an artifact's numbers, and "
+        "everyone else keeps them. Off: one such person stops the numbers for everyone.",
+        "control": "toggle",
+    },
     "features.artifact_settings_redesign": {
         "label": "Focused artifact settings",
         "area": "integrations",

@@ -363,6 +363,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_data_approvals": SweptFlag(("features", "artifact_data_approvals")),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_quick_share": SweptFlag(("features", "artifact_quick_share")),

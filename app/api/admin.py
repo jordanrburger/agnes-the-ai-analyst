@@ -13155,6 +13155,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "not only through a per-artifact webhook. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_data_approvals": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_data_approvals", False),
+            "hint": (
+                "Decide an artifact's service-account live data per person: someone the account may not serve does "
+                "not get the numbers and everyone else keeps them. OFF by default: one such person stops the data "
+                "for everyone. Takes effect on the next request."
+            ),
+        },
         "artifact_settings_redesign": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_settings_redesign", False),
