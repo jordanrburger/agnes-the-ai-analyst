@@ -131,10 +131,7 @@ class GcsObjectStore:
         return self._reader_chunks(blob, key, chunk_size)
 
     def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
-        blob = self._get_blob(key)
-        if blob is None:
-            raise KeyError(key)
-        yield from self._reader_chunks(blob, key, chunk_size)
+        yield from self._reader_chunks(self._bucket().blob(self._key(key)), key, chunk_size)
 
     def iter_range(
         self, key: str, start: int, end_inclusive: int, chunk_size: int = _READ_CHUNK_BYTES
