@@ -301,6 +301,7 @@ async def admit_user_message(
     request_digest: str,
     dispatch_options: dict[str, JsonValue],
     other_active_chat_ids: tuple[str, ...] = (),
+    awaiting_answer_chat_ids: tuple[str, ...] = (),
 ) -> Admission:
     from app.chat.manager import (
         UserMessageClaimBusy,
@@ -386,6 +387,7 @@ async def admit_user_message(
                     max_pending=ADMISSION_MAX_PENDING,
                     concurrency_limit=concurrency_cap_for(config, actor.email),
                     other_active_chat_ids=other_active_chat_ids,
+                    awaiting_answer_chat_ids=awaiting_answer_chat_ids,
                 )
                 mark_admission("transaction_returned_committed")
             except BaseException as exc:
