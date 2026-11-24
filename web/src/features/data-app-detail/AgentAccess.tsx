@@ -9,7 +9,6 @@ import {
   PanelFilter,
   QUICK_FILTER_THRESHOLD,
   StateView,
-  StatusMark,
   matchesAllTerms,
 } from '../../patterns'
 import { applyFacets, type Facet, type FacetSelection } from '../../patterns/facets'
@@ -389,23 +388,43 @@ function KnowledgeDialog({
   )
 }
 
-function StatusLine({ access, problems }: { access: AgentAccess; problems: AgentAccessProblem[] }) {
+const WARN_INK = 'tw:text-[var(--ds-accent-warn-ink)]'
+const READY_INK = 'tw:text-[var(--ds-accent-success-ink)]'
+
+function statusLines(
+  access: AgentAccess,
+  problems: AgentAccessProblem[],
+): { key: string; text: string; ink: string }[] {
   const shown = problems.length > 0 ? problems : access.problems
   if (shown.length > 0) {
-    return (
-      <Note
-        items={shown.map((problem, index) => ({
-          id: `${problem.code}-${index}`,
-          tone: 'warn' as const,
-          title: problemText(problem),
-        }))}
-      />
-    )
+    return shown.map((problem, index) => ({
+      key: `${problem.code}-${index}`,
+      text: problemText(problem),
+      ink: WARN_INK,
+    }))
   }
-  if (access.status === 'needs_description') return <Note tone="neutral">{NEEDS_DESCRIPTION}</Note>
-  if (access.status === 'needs_sync') return <Note tone="neutral">{NEEDS_SYNC}</Note>
-  if (access.status === 'ready') return <StatusMark tone="ready" label={READY} />
-  return null
+  if (access.status === 'needs_description')
+    return [{ key: 'needs_description', text: NEEDS_DESCRIPTION, ink: 'tw:text-muted-foreground' }]
+  if (access.status === 'needs_sync')
+    return [{ key: 'needs_sync', text: NEEDS_SYNC, ink: 'tw:text-muted-foreground' }]
+  if (access.status === 'ready') return [{ key: 'ready', text: READY, ink: READY_INK }]
+  return []
+}
+
+function StatusLine({ access, problems }: { access: AgentAccess; problems: AgentAccessProblem[] }) {
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5 tw:text-xs"
+    >
+      {statusLines(access, problems).map((line) => (
+        <span key={line.key} className={line.ink}>
+          {line.text}
+        </span>
+      ))}
+    </span>
+  )
 }
 
 function AgentAudience({
@@ -614,8 +633,7 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
         )}
       />
       {access.enabled && <AgentAudience api={api} slug={slug} access={access} />}
-      {access.enabled && <StatusLine access={access} problems={problems} />}
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
         <Button
           type="button"
           variant="secondary"
@@ -635,6 +653,7 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
         <Button type="button" variant="secondary" onClick={() => setInfoOpen(true)}>
           More info
         </Button>
+        {access.enabled && <StatusLine access={access} problems={problems} />}
       </div>
       <KnowledgeDialog open={infoOpen} access={access} onClose={() => setInfoOpen(false)} />
     </div>

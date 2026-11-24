@@ -52,5 +52,10 @@ describe('AgentAccessBlock', () => {
       await screen.findByText('Give each agent a description of what it is good at'),
     ).toBeTruthy()
     expect(screen.queryByText('Only some agents')).toBeNull()
+    const status = await screen.findByRole('status')
+    expect(status.getAttribute('aria-live')).toBe('polite')
+    expect(status.textContent).toBe('Ready. Agents can read this app.')
+    const buttons = screen.getByRole('button', { name: 'More info' })
+    expect(buttons.parentElement).toBe(status.parentElement)
   })
 })
