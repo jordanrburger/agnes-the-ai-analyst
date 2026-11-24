@@ -298,7 +298,7 @@ def matches(evidence: Any, state: Current) -> bool:
     return state.same_as({"id": evidence.get("certification_id"), "definition_hash": evidence.get("definition_hash")})
 
 
-def servable(evidence: Any, state: Current) -> bool:
+def servable(evidence: Any, state: Current, conn: Any = None) -> bool:
     if not state.frozen:
         return matches(evidence, state)
     newest = state.certification
@@ -308,7 +308,7 @@ def servable(evidence: Any, state: Current) -> bool:
         return False
     if evidence.get("certification_id") == newest["id"]:
         return True
-    own = _certification(str(evidence.get("certification_id") or ""))
+    own = _certification(str(evidence.get("certification_id") or ""), conn)
     return (
         own is not None
         and own.get("revoked_at") is None
@@ -316,9 +316,11 @@ def servable(evidence: Any, state: Current) -> bool:
     )
 
 
-def _certification(certification_id: str) -> dict[str, Any] | None:
+def _certification(certification_id: str, conn: Any) -> dict[str, Any] | None:
     from src.repositories import certified_queries_repo
 
+    if conn is not None:
+        return certified_queries_repo().get_certification_in(conn, certification_id)
     return scoped(
         ("certification", certification_id), lambda: certified_queries_repo().get_certification(certification_id)
     )

@@ -100,9 +100,12 @@ class CertifiedInputsDisabled(ArtifactError):
         )
 
 
-def certified_input_entries(manifest: Manifest | None) -> list[str]:
-    from src.artifacts.certified_entries import reads_inputs
+def certified_input_entries(manifest: Manifest | None, conn: Any = None) -> list[str]:
+    from src.artifacts.certified_entries import locked_current, reads_inputs
 
+    if manifest is not None and conn is not None:
+        states = locked_current(conn, [q for q in manifest.queries if q.certified is not None])
+        return [name for name, state in states.items() if state.has_inputs]
     return [q.name for q in manifest.queries if reads_inputs(q)] if manifest is not None else []
 
 
@@ -126,10 +129,10 @@ def require_fetch_mode(data_mode: str | None, manifest: Manifest | None) -> None
         raise needs_viewer_mode_error()
 
 
-def require_viewer_mode(data_mode: str | None, manifest: Manifest | None) -> None:
+def require_viewer_mode(data_mode: str | None, manifest: Manifest | None, conn: Any = None) -> None:
     require_fetch_mode(data_mode, manifest)
     if data_mode == "shared":
-        names = certified_input_entries(manifest)
+        names = certified_input_entries(manifest, conn)
         if names:
             raise InputNeedsViewerMode(names)
 

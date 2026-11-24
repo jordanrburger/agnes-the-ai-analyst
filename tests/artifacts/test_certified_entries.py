@@ -574,9 +574,20 @@ def test_rows_of_a_newer_certification_are_not_committed_once_governance_is_off(
         run = runner.run
         monkeypatch.setattr(runner, "run", lambda *a, **k: governance.update(on=False) or run(*a, **k))
     else:
-        lock = "lock_commit" if mode == "shared" else "lock_viewer_cache"
-        take = getattr(live.data_repo, lock)
-        monkeypatch.setattr(live.data_repo, lock, lambda *a: governance.update(on=False) or take(*a))
+        name = "_recheck_certified" if mode == "shared" else "_recheck_viewer"
+        recheck = getattr(live, name)
+
+        def second_connection(*_args):
+            raise AssertionError("a lookup inside the commit used a second connection")
+
+        def rechecked(*args):
+            governance["on"] = False
+            with monkeypatch.context() as inside:
+                for lookup in ("get", "get_certification", "newest_active_certifications"):
+                    inside.setattr(certified["repo"], lookup, second_connection)
+                return recheck(*args)
+
+        monkeypatch.setattr(live, name, rechecked)
     refresh()
     shown = live.snapshot(pub, "big", viewer=VIEWER if mode == "viewer" else None)
     assert governance["on"] is False and shown["rows"] == [[1]]

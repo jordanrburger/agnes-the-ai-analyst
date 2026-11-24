@@ -1279,7 +1279,8 @@ class LiveDataService:
             held = certified_entries.moved(query, resolution.certification)
             if held is not None:
                 prior = previous.get(query.name)
-                return self._viewer_superseded(query, held, prior, prior_cache.get("refreshed_at"), attempt)
+                kept = prior if certified_entries.carryable(query, prior) else None
+                return self._viewer_superseded(query, held, kept, prior_cache.get("refreshed_at"), attempt)
         return entry
 
     @staticmethod
@@ -1984,14 +1985,17 @@ class LiveDataService:
             if query is None or state is None:
                 checked.append(write)
                 continue
-            committable = certified_entries.matches if write["succeeded"] else certified_entries.servable
-            if committable(write["evidence"], state):
+            if (
+                certified_entries.matches(write["evidence"], state)
+                if write["succeeded"]
+                else certified_entries.servable(write["evidence"], state, conn)
+            ):
                 checked.append(write)
                 continue
             reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
             message = state.message or _LAPSE_TEXT[reason]
             prior = previous.get(query.name) if write["succeeded"] else None
-            if prior is not None and prior.get("object_key") and certified_entries.servable(prior["evidence"], state):
+            if prior and prior.get("object_key") and certified_entries.servable(prior["evidence"], state, conn):
                 results[query.name] = {"error": message, "row_count": prior.get("row_count") or 0}
                 checked.append(self._carried_write(query, prior, message, prior["evidence"]))
                 continue
@@ -2001,9 +2005,8 @@ class LiveDataService:
 
     @staticmethod
     def _viewer_superseded(
-        query: Any, held: certified_entries.Hold, prior: dict | None, prior_refreshed_at: str | None, attempt: str
+        query: Any, held: certified_entries.Hold, kept: dict | None, prior_refreshed_at: str | None, attempt: str
     ) -> dict[str, Any]:
-        kept = prior if certified_entries.carryable(query, prior) else None
         entry = _viewer_carry_forward(kept, prior_refreshed_at, held.message, attempt)
         if entry.get("evidence") is None:
             entry["evidence"] = certified_entries.lapsed_evidence(query, held.reason)
@@ -2034,7 +2037,9 @@ class LiveDataService:
             reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
             held = certified_entries.Hold(reason, state.message or _LAPSE_TEXT[reason])
             prior = previous.get(query.name)
-            checked[query.name] = self._viewer_superseded(query, held, prior, prior_refreshed_at, attempt)
+            servable = not state.has_inputs and certified_entries.servable((prior or {}).get("evidence"), state, conn)
+            kept = prior if servable else None
+            checked[query.name] = self._viewer_superseded(query, held, kept, prior_refreshed_at, attempt)
         return checked
 
     def _refused_input_verification(
