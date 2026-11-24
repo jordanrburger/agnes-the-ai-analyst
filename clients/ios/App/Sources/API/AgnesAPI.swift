@@ -145,7 +145,18 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend {
+final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
+  static let shared = StayingGuard()
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
+  }
+}
+
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let pushCapabilities = ["structured_v1"]
@@ -354,6 +365,43 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   static func viewPurposeRefused(_ error: APIError) -> Bool {
     guard case .server(let status, let code, _) = error else { return false }
     return status == 422 || (status == 409 && code == "artifact_viewer_disabled")
+  }
+
+  func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String {
+    try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .embed).code
+  }
+
+  func offlineFacts(id: String) async throws -> OfflineTerms {
+    try OfflineTerms.decode(try await offlineRead("/api/artifacts/\(Self.segment(id))"), requested: id)
+  }
+
+  func offlinePages(id: String) async throws -> OfflinePageList {
+    let value = try await offlineRead(
+      "/api/artifacts/\(Self.segment(id))/pages", empty: "artifact_knowledge_spaces_disabled")
+    return value.isNull ? OfflinePageList(pages: []) : try OfflinePageList.decode(value)
+  }
+
+  private func offlineRead(_ path: String, empty: String? = nil) async throws -> JSONValue {
+    guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
+      throw OfflineFailure.unreadable
+    }
+    components.percentEncodedPath = path
+    guard let url = components.url else { throw OfflineFailure.unreadable }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
+    guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
+    let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+    if let empty, http.statusCode == 404, value?["detail"]?["error"]?.stringValue == empty { return .null }
+    guard http.statusCode == 200 else {
+      throw OfflineFailure.of(
+        status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+        sameOrigin: http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false)
+    }
+    guard let value, !value.isNull else { throw OfflineFailure.unreadable }
+    return value
   }
 
   private func mintEmbedCode(

@@ -56,11 +56,11 @@ final class CommentDraftStore {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func owner(of session: AuthSession) -> String {
+  nonisolated static func owner(of session: AuthSession) -> String {
     digest(session.email.isEmpty ? "token:\(session.tokenID)" : "email:\(session.email)")
   }
 
-  private static func path(_ origin: String, _ owner: String) -> String {
+  nonisolated static func path(_ origin: String, _ owner: String) -> String {
     "\(digest(origin))/\(owner)"
   }
 

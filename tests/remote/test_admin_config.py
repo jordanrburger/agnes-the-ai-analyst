@@ -720,6 +720,7 @@ SWEEP: dict[str, SweptFlag] = {
     "graph_record_unknown_sources": SweptFlag(("graph", "record_unknown_sources")),
     "artifact_watch_manager_events": SweptFlag(("features", "artifact_watch_manager_events")),
     "artifact_embeds": SweptFlag(("features", "artifact_embeds")),
+    "artifact_offline_copies": SweptFlag(("features", "artifact_offline_copies")),
     "artifact_live_cursors": SweptFlag(("features", "artifact_live_cursors")),
     "artifact_guests": SweptFlag(("features", "artifact_guests")),
     "artifact_recently_opened": SweptFlag(

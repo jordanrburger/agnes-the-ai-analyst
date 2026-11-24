@@ -23,6 +23,8 @@ when you are away from your computer. It does a few things well:
 - stops an answer that is still running;
 - lists the artifacts you can open, shows them in the app and lets you read
   and write comments on them;
+- saves an artifact on the phone, so you can read it without a connection, if an
+  admin of this server allows it;
 - lists the apps you can open and opens them in Safari.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
@@ -249,16 +251,16 @@ text; while you search, the best matches come first and each row shows the
 passage that matched, with the matched words in bold.
 
 Choose an artifact to read it in the app. The menu with the list icon switches
-between its **Home Page** and its other Pages, the share button shares its
-reader link, and the Safari button opens it in Safari. Ask Agnes,
+between its **Home Page** and its other Pages, and the **More** menu shares its
+reader link, opens it in Safari and, if saved copies are allowed, saves it on the phone. Ask Agnes,
 editing and sharing settings stay on the web; comments are described below.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
 to; tap **Back** to return to where you were. A link to an artifact on
 another of your servers switches the app to that server and opens the
 artifact there; **Back** then stays on that server, so use the account menu to
-switch back. The share button and the Safari
-button then use that version too. A Space that opens on its list of
+switch back. Sharing and opening in Safari
+then use that version too. A Space that opens on its list of
 artifacts shows that list in the app, whether you choose it in the
 **Artifacts** tab, follow a link to it or pick its **Home Page** from the
 menu: its groups, each artifact's cover and summary, more as you scroll, and
@@ -277,6 +279,76 @@ the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
+
+### Reading without a connection
+
+Saved copies are off until an admin of this server turns them on. While they are off, or
+when the server is too old to say, the app does not offer to save and shows **On this
+phone** only if you already have saved copies. Each of your servers decides for itself.
+
+Open an artifact and choose **Save for offline** in its **More** menu. The app saves the version you can read now, with all its Pages, its images, fonts and
+chart libraries. The menu's icon is then an arrow; the menu says whether the saved copy
+is complete, how large it is, what is missing, and offers **Save again** and **Remove from
+this phone**. **On this phone** above the list shows everything you saved; swipe a
+row to remove it. When the list cannot reach the server, the app switches to **On
+this phone** by itself, with your search, and back once there is a connection; if you
+choose another list meanwhile, it stays on it. While you read an older version, saving is not offered: only the
+current version can be saved.
+
+With a connection the app always opens the current version. When the server
+cannot be reached, or does not answer within 4 seconds (a page that is already loading
+is not interrupted), it opens the saved copy and
+says which version it is and when it was last checked. If the server answers later,
+the page on screen stays and you can press **Update**; if the answer is that
+you may no longer read the artifact, the saved copy closes at once and is removed when the server confirms it.
+
+What a saved copy cannot do:
+
+- **Complete** means that everything the app can find in the page itself is saved.
+  Something a script asks for only later, after a tap for example, can be missing.
+  The app runs the page once while saving to look for such parts, and calls the
+  copy partly saved when it finds one.
+- Video and audio, attached files, frames, live data and forms do not work in it.
+  Pages that are sheets are left out and listed.
+- A saved copy cannot send data to a network, even when the phone is online; a script
+  may make an empty connection inside the phone. A link to another saved artifact or Page opens the
+  saved one; a link to one that is not saved says so. A link to another site always
+  asks first and shows the whole address; it asks only after you touched the page, or
+  while VoiceOver, Switch Control or a hardware keyboard is in use.
+- Comments are not shown in a saved copy. A comment you were writing stays as a
+  draft and nothing is posted by itself.
+
+Artifacts protected with a password, artifacts with live data, sheets and Spaces
+that open on their list cannot be saved. Saving also needs a passcode on the phone
+and 500 MB of free space. An artifact with a page over 16 MB, or with something in it
+that looks like a sign-in token, is not saved, nor one over 200 MB in total; of its images
+up to 50 MB together are. A saved page that does not finish within 15 seconds shows what it has.
+
+When you open the app or the connection returns, it checks the saved copies with the
+server, each at most once an hour. A copy of an artifact you can no longer read, that went to
+the trash, got a password or live data, is removed; when its sharing changed or it went
+back to an older version, the copy is locked until it is saved again; a newer version replaces
+the old one once it is complete. When the current version cannot be saved completely, the complete copy you
+have stays and says **Update available**. On mobile data, in Low Data Mode and in Low Power Mode the copy
+only says **Update available**, and you choose **Save again** yourself. An answer that is not from the
+server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
+Page that was removed is removed from the copy. A copy that could not be checked for
+7 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
+sign-in to it has ended; after 30 days it is removed, and when the app starts again after your
+sign-in has ended, the copies of that server are removed at once. Moving
+the phone's clock back by more than an hour from the latest time the app noted (while it runs, and
+when it goes to the background) locks the copies until the next check. This is a rule the app
+keeps, not a technical guarantee against someone who controls the phone.
+
+When an admin turns saved copies off, the app stops saving, and locks and deletes every
+copy from that server at its next check. A phone without a connection cannot learn about
+it, so until it connects its copies still open for up to 7 days after their last check.
+Turning saved copies on again brings none of them back: save them again. A server that cannot be
+reached or answers with an error never counts as turned off.
+
+Saved copies are encrypted by the phone while it is locked, are not part of its
+backups, and are kept per server and per person. Signing out, signing in as someone
+else and an expired sign-in remove them.
 
 ### Comments on an artifact
 

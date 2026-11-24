@@ -4163,6 +4163,18 @@ list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list
 `personal_agent_settings_update` (changes, approved in chat). Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
+## Saved copies in the iPhone app
+
+Behind the rollout switch `artifact_offline_copies` (default off), the iPhone app may
+save an artifact with its Pages and show it without a connection
+([`clients/ios/README.md`](../clients/ios/README.md#saved-copies)).
+`GET /api/artifacts/{id}` carries `offline_copies`, read per request; no list or other
+artifact response does. The app offers saving only on an explicit `true`, reads it again
+before a save commits and on every check, and deletes all copies from that server on an
+explicit `false`. Off therefore takes effect on a phone the next time it connects: until
+then a copy opens for up to 7 days after its last check. The server cannot list or remove
+copies on a phone.
+
 ## Recently opened
 
 Behind the rollout switch `artifact_recently_opened`, each signed-in person keeps

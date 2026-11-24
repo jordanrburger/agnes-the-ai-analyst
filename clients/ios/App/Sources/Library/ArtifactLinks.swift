@@ -256,6 +256,11 @@ final class ArtifactLinkOpener {
       openOutside(url)
       return
     }
+    if let route = app.offline.route(for: link, origin: target.origin) {
+      resolving = false
+      if target.origin == app.session?.origin { push(route) } else { app.showArtifact(route, in: target) }
+      return
+    }
     let current = generation
     let revision = app.loginRevision
     resolving = true
