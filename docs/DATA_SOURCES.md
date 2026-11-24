@@ -259,7 +259,8 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
 ### Service account roles
 
 The service account needs these roles. Grant them before the first table is
-registered: registering a table already runs a query and reads its result.
+registered: building a remote table's view runs a query and reads its result,
+and a materialized table does the same at its first sync.
 
 | Role | Where | What it is for |
 |---|---|---|
