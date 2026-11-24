@@ -760,3 +760,58 @@ def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_mo
     assert change["status"] == "applied", change
     [row] = agent_schedules_repo().list_for_agent(world.agent_id)
     assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")
+
+
+def _conversational_agent(world, key: str, **terms):
+    from app.api.broker import _mint_identity_jwt
+
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(_live_turn(world).id)),
+        json={"key": key, **terms},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _opening(conversation_id: str) -> list[str]:
+    from src.repositories import chat_message_repo
+
+    return [m.content for m in chat_message_repo().list_recent_messages(conversation_id, limit=10)]
+
+
+def test_a_new_agent_opens_ready_and_an_agent_with_open_setup_stops_asking(settings_world):
+    from src.agent_chat_setup.opening import setup_turn_note
+
+    world = settings_world
+    earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
+    assert setup_turn_note(earlier["agent_id"], earlier["conversation_id"]) != ""
+
+    world.flags["agent_opens_ready"] = True
+    assert setup_turn_note(earlier["agent_id"], earlier["conversation_id"]) == ""
+
+    plain = _conversational_agent(world, "plain", name="Pipeline Watch")
+    assert _opening(plain["conversation_id"]) == ["Hi, I'm **Pipeline Watch**. What can I do for you?"]
+    greeted = _conversational_agent(
+        world, "greeted", name="Churn Watch", instructions="Watch churn every week.", greeting="I watch your churn."
+    )
+    assert _opening(greeted["conversation_id"]) == ["I watch your churn."]
+
+
+def test_an_ask_card_says_whether_the_person_chose_the_level(settings_world):
+    from app.api import agent_settings_level as level
+    from app.api.agent_settings_changes import WAIT_REASONS
+    from src.repositories import user_preferences_repo
+
+    world = settings_world
+    world.flags["approval_levels"] = True
+    world.flags["settings_follow_approval_level"] = True
+
+    def reason(tone: str) -> str:
+        return _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": tone}}).json()["reason"]
+
+    assert reason("formal") == WAIT_REASONS[level.ASK_LEVEL]
+    world.flags["agent_opens_ready"] = True
+    assert reason("playful") == WAIT_REASONS[level.ASK_DEFAULT]
+    user_preferences_repo().set_approval_level("owner1", "ask")
+    assert reason("friendly") == WAIT_REASONS[level.ASK_LEVEL]

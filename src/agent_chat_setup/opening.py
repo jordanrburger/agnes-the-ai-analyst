@@ -18,6 +18,7 @@ OPENING: dict[str, dict[str, str]] = {
         "job": "**What should I do for you?** Tell me in a sentence or two.",
         "check": "**What should I check with you before acting?**",
         "answer": "Answer 1–4, or S to skip: I'll ask {default}.",
+        "ready": "Hi, I'm **{name}**. What can I do for you?",
     },
     "cs": {
         "intro": "Ahoj, jsem **{name}**. Než začnu, jedna otázka:",
@@ -25,6 +26,7 @@ OPENING: dict[str, dict[str, str]] = {
         "job": "**Co pro tebe mám dělat?** Napiš mi to jednou nebo dvěma větami.",
         "check": "**Na co se tě mám zeptat, než něco udělám?**",
         "answer": "Odpověz 1–4, nebo S pro přeskočení: zeptám se {default}.",
+        "ready": "Ahoj, jsem **{name}**. S čím ti můžu pomoct?",
     },
 }
 
@@ -80,12 +82,23 @@ def open_questions(agent: dict[str, Any]) -> bool:
     return not _job(agent) or check_before_of(str(agent.get("system_prompt") or "")) is None
 
 
+def ready_greeting(agent: dict[str, Any]) -> str:
+    own = str(agent.get("greeting") or "").strip()
+    if own:
+        return own
+    return OPENING[_language(_owner_language(agent))]["ready"].format(name=str(agent.get("name") or "your agent"))
+
+
 def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
     from app.chat.types import DuplicateClientMessage
+    from src.agent_chat_setup.switch import opens_ready
     from src.repositories import chat_message_repo
 
     greeting = str(agent.get("greeting") or "").strip()
-    if open_questions(agent):
+    if opens_ready():
+        text = ready_greeting(agent)
+        client_msg_id = f"agent-greeting-{agent['id']}"
+    elif open_questions(agent):
         text = opening_text(
             str(agent.get("name") or "your agent"),
             ask_job=not _job(agent),
@@ -110,10 +123,10 @@ def seed_opening(agent: dict[str, Any], conversation_id: str) -> None:
 
 
 def setup_turn_note(agent_id: str, session_id: str) -> str:
-    from src.agent_chat_setup.switch import enabled
+    from src.agent_chat_setup.switch import enabled, opens_ready
     from src.repositories import agents_repo, chat_message_repo
 
-    if not enabled():
+    if not enabled() or opens_ready():
         return ""
     agent = agents_repo().get_by_id(agent_id)
     if agent is None or not open_questions(agent):

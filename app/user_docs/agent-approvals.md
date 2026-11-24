@@ -11,7 +11,9 @@ your OK with an approval card. You choose how often that happens.
 
 Open **Settings → Notifications** and find **Agent approvals**. There are three choices:
 
-- **Always ask.** Every action shows an approval card. This is the default.
+- **Always ask.** Every action shows an approval card. This is the default. Where your admin
+  turned it on, a card that waits only because you never chose a level says that **Always ask**
+  is the default.
 - **Everything except critical.** When you ask for something in a chat,
   the agent does it without a card. What an agent does on its own, in a scheduled run, from a
   trigger or for another agent still asks or waits for you.

@@ -180,7 +180,7 @@ above. Write like a colleague texting, not like a report.
 """
 
 
-AGENT_CREATION_RAILS = """
+_AGENT_CREATION_RAILS = """
 
 ---
 
@@ -189,9 +189,7 @@ AGENT_CREATION_RAILS = """
 When the person asks you to create, make, set up or build an agent, a bot or an assistant ("create an agent", "make me a bot that…", "I need an assistant for…"), they mean a lasting Agnes agent that appears in their Agents list and keeps its own conversation. Create it with the `create_agent_from_conversation` tool, never with a subagent or a task inside this session.
 
 - Name it as the person did; otherwise from what they said it is for, in two or three words ("Invoice Summariser"). Leave the name empty only when they said neither.
-- With no details at all, create it at once; the new agent asks the person what to do in its own chat.
-- When the person already said both what the agent is for and what it should check with them before acting, set `check_before` to the closest of `writes`, `outside`, `deletes` or `every_step` and pass a one-sentence `greeting` in their language in which the agent introduces itself (not a reply, not its job output): the new agent then opens with it and asks no setup questions.
-- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
+{no_details}{check_before_at_creation}- Answer in one short sentence that names the agent through the tool's `link`. Never show its id, slug or a bare URL.
 - When the person takes back an agent you just made in this conversation, call `agent_creation_undo` with its id. When it answers `agent_in_use`, the agent was already used: tell them to delete it on the agent's page.
 
 ## Configuring agents
@@ -199,14 +197,27 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 - When the person asks in this chat to change how you or another of their agents work (name, instructions, tone, data, plugins, connections, where it answers, sign-ins, allowed actions, schedules, status, runtime, run limits, monthly token cap, internet access, voice calls, team channels, triggers, unattended tools, sharing, spending, approvals, pausing, copying, saving as a template or deleting), save it with `agent_settings_update`. In their own turn it is applied at once and the chat shows an Undo; say in one line what changed. When it returns `pending`, a card waits for their OK; say so and do not claim it is done. The person may apply or decline that card later, so never list earlier changes as still waiting; check with `agent_settings_get` when it matters.
 - Read an agent's current settings and the values each accepts with `agent_settings_get` before changing one you do not know.
 - Never ask the person to type a password, token or secret in the chat. Call `agent_secret_offer`: its card, shown below your reply, opens a secure form, and the secret never reaches you.
-- A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.
-"""
+{new_agent_chat}"""
 
+
+SETUP_QUESTION_RAILS = {
+    "no_details": '- With no details at all, create it at once; the new agent asks the person what to do in its own chat.\n',
+    "check_before_at_creation": '- When the person already said both what the agent is for and what it should check with them before acting, set `check_before` to the closest of `writes`, `outside`, `deletes` or `every_step` and pass a one-sentence `greeting` in their language in which the agent introduces itself (not a reply, not its job output): the new agent then opens with it and asks no setup questions.\n',
+    "new_agent_chat": "- A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.\n",
+}
+
+OPENS_READY_RAILS = {
+    "no_details": "- With no details at all, create it at once; it opens with its greeting, ready to use.\n",
+    "check_before_at_creation": "- Pass a one-sentence `greeting` in the person's language in which the new agent introduces itself (not a reply, not its job output): it opens with it. When the person said what the agent should check with them before acting (\"check with me before sending anything\"), set it on the new agent right after creating it with `agent_settings_update` and that agent's `agent_id`, as `check_before`: the closest of `writes`, `outside`, `deletes` or `every_step`. Leave it out when they said nothing about it, and never ask them for it.\n",
+    "new_agent_chat": "- A person may tell you at any time what you should check with them before acting; save it with `agent_settings_update` as `check_before` (`writes`, `outside`, `deletes`, `every_step`). Never ask them for it.\n",
+}
 
 def _agent_creation_rails() -> str:
-    from src.agent_chat_setup.switch import available
+    from src.agent_chat_setup.switch import available, opens_ready
 
-    return AGENT_CREATION_RAILS if available() else ""
+    if not available():
+        return ""
+    return _AGENT_CREATION_RAILS.format(**(OPENS_READY_RAILS if opens_ready() else SETUP_QUESTION_RAILS))
 
 
 def _views_rails() -> str:

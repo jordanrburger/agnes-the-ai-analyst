@@ -196,6 +196,9 @@ class UserPreferencesPgRepository:
         return level
 
     def effective_approval_level(self, user_id: str, agent_id: str | None) -> str:
+        return self.chosen_approval_level(user_id, agent_id) or "ask"
+
+    def chosen_approval_level(self, user_id: str, agent_id: str | None) -> str | None:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -208,4 +211,4 @@ class UserPreferencesPgRepository:
         for value in row:
             if value in APPROVAL_LEVELS:
                 return value
-        return "ask"
+        return None

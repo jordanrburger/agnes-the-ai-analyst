@@ -51,7 +51,7 @@ _VALIDATION_STUB_CONTEXT = {
     "texting_style": {"enabled": True},
     "answer_card": {"enabled": True},
     "quick_choices": {"enabled": True},
-    "agent_chat_setup": {"enabled": True},
+    "agent_chat_setup": {"enabled": True, "opens_ready": True},
     "chief_of_staff": {"enabled": True},
     "collections": {
         "entries": [

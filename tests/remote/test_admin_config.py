@@ -514,6 +514,7 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "chat_schedule_browser_timezone": SweptFlag(("features", "chat_schedule_browser_timezone")),
     "settings_follow_approval_level": SweptFlag(("features", "settings_follow_approval_level")),
+    "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "approval_ask_again": SweptFlag(("features", "approval_ask_again")),
     "approval_levels": SweptFlag(
