@@ -575,7 +575,14 @@ _ONTOLOGY_DOCUMENT = {
                 {"name": "engagement", "source": "ontology_node_type:engagement", "fields": [{"name": "name"}]},
                 {"name": "client", "source": "ontology_node_type:client", "fields": [{"name": "name"}]},
             ],
-            "relationships": [{"name": "for_client", "from": "engagement", "to": "client"}],
+            "relationships": [
+                {
+                    "name": "for_client",
+                    "from": "engagement",
+                    "to": "client",
+                    "ai_context": {"instructions": "Use the primary client"},
+                }
+            ],
         }
     ],
 }
