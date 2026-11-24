@@ -499,7 +499,7 @@ def test_a_view_as_request_leaves_a_shared_usage_result_for_everyone(svc, repos,
     monkeypatch.setattr("app.auth.access._user_group_ids", lambda user_id, conn=None: {"grp-admin"})
     monkeypatch.setattr("app.api.query.can_read_transcripts", lambda user_id, conn=None: False)
     monkeypatch.setattr("app.api.query.reads_transcript_derived", lambda user, conn=None: False)
-    ask = {"viewer": VIEWER, "requested_by": "u2", "raw_params": RANGE}
+    ask = {"viewer": VIEWER, "reader": VIEWER, "requested_by": "u2", "raw_params": RANGE}
     runs.admit(pub, "orders_in_range", None, None, **ask)
     runs.run_job(jobs.enqueued[0])
     identity_id = str(runs.live._identity(pub)["id"])
