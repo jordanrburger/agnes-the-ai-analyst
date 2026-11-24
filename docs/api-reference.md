@@ -8849,8 +8849,7 @@ resolves) and an admin reads the queue with `certification_request_list`.
 A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
 missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
 **Data Request**, one open request per missing thing; a missing definition becomes a semantic-layer
-report with no metric, for admins. Behind the `cant_answer_reports` switch (off: `404
-cant_answer_reports_disabled`). Postgres app-state only: on the DuckDB backend every route answers a
+report with no metric, for admins. Postgres app-state only: on the DuckDB backend every route answers a
 typed `501 requires_postgres_backend`.
 
 - `POST /api/cant-answer-reports` (any signed-in caller acting for a person; `403 needs_person`

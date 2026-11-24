@@ -11,9 +11,6 @@ admin_data_request_app = typer.Typer(help="List and resolve Data Requests, the d
 
 def _fail(resp) -> None:
     detail = error_detail_object(resp)
-    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "cant_answer_reports_disabled":
-        typer.echo("Error: Can't-Answer Reports are turned off on this instance.", err=True)
-        raise typer.Exit(1)
     if isinstance(detail, dict) and detail.get("code") == "data_request_source_hints_disabled":
         typer.echo("Error: tracking data requests in progress is turned off on this instance.", err=True)
         raise typer.Exit(1)
