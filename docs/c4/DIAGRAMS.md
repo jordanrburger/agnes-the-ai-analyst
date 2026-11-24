@@ -2448,7 +2448,7 @@ flowchart LR
   e_apiIssues -->|"Attachments and screenshots [File]"| e_stateDisk
   e_apiIssues -->|"issue_reports and comments, issue_triage, issue_responder_moves and…"| e_appState
   e_apiIssues -->|"Queues an issue-triage job with each new report while a rubric is on [job queue]"| e_wkProductJobs
-  e_apiPushDevices -->|"Device bindings, delivery ledger and signing keys in the vault [SQL]"| e_appState
+  e_apiPushDevices -->|"Device bindings, delivery ledger with first opens, the chat card report and…"| e_appState
   e_apiPushDevices -->|"push.apns settings and the push_notifications switch [in-process]"| e_apiConfig
   e_apiPushDevices -->|"Pending-card markers and the registration rate limit [in-process or Redis]"| e_coordination
   e_apiPushDevices -->|"Queues a push-deliver job per device [job queue]"| e_wkPush

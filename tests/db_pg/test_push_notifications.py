@@ -358,7 +358,7 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["aps"]["thread-id"] == f"{session}:appr-1"
     assert body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
-    assert body["registration_generation"] == 1
+    assert body["registration_generation"] == 1 and body["delivery_id"] == _one_delivery()["id"]
     assert set(body["aps"]["alert"]) == {"title", "body"}
     assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
     as_of = body["agnes_badge_as_of"]
@@ -742,6 +742,31 @@ def test_an_interactive_attachment_of_the_recipient_skips_the_enqueue(pg_only, s
 
     asyncio.run(run())
     assert [r["event_key"] for r in _deliveries()] == ["answer:turn-1"]
+
+
+def test_only_the_registered_phone_marks_its_own_notification_opened_once(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    other_pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    admin_pat, _ = _mint_pat("admin1", "admin@test.com")
+    _register(client, pat)
+    enqueue("analyst1", PushIntent(KIND_APPROVAL, _session_for("analyst@test.com"), "appr-1", 120))
+    delivery = _one_delivery()
+
+    def opened(token: str, delivery_id: str = delivery["id"]) -> int:
+        return client.post("/api/push/opened", json={"delivery_id": delivery_id}, headers=_bearer(token)).status_code
+
+    assert opened(pat) == 404, "a notification that was never sent cannot be opened"
+    assert _run(delivery)["status"] == "sent"
+    assert [opened(other_pat), opened(admin_pat), opened(pat, "no-such")] == [404, 404, 404]
+    assert opened(pg_only["analyst_token"]) == 403
+    assert _one_delivery()["first_opened_at"] is None
+    assert opened(pat) == 204
+    first = _one_delivery()["first_opened_at"]
+    assert first is not None and opened(pat) == 204
+    assert _one_delivery()["first_opened_at"] == first
+    _register(client, admin_pat)
+    assert [opened(pat), opened(admin_pat)] == [404, 404]
 
 
 def test_push_signing_keys_are_write_only_validated_and_admin_only(push_env):

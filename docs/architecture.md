@@ -988,6 +988,23 @@ answering cards and the first-answer rule work with the switch off.
    it sooner. A background push cannot change the app's badge, so a retract
    leaves the badge as it was until the app refreshes.
 
+7. *Measurement.* Independently of push and of the Inbox, `ChatCardFacts`
+   (`app/chat/card_facts.py`) keeps one `chat_card_facts` row per card a person
+   could answer: chat, request, kind, when it was raised, its deadline, outcome,
+   when it closed and the client that answered. No prompt, title, command or
+   answer. A card closed because nobody could answer it (an unattended
+   `api`-surface session, a channel seat) is left out. Writes are best effort
+   on a worker thread and are dropped once 256 wait; a raise and its outcome
+   land in either order, and the first outcome stays. An outcome nobody saw (a
+   restart, a takeover, a lost write) stays unset and is reported as `unknown`
+   once the deadline passed. The answering client comes from the `X-Agnes-Client`
+   header (`iphone`, `macos`, `web`, `cli`, anything else `unknown`) on the REST
+   answer or on the request that minted the WebSocket ticket; it travels with a
+   forwarded answer, is kept with the answer `CardAnswers` let through, and
+   decides nothing. Every alert carries its `delivery_id`; `POST /api/push/opened`
+   sets `push_deliveries.first_opened_at` once. `GET /api/admin/cards/report`
+   (`agnes admin cards report`, MCP `admin_cards_report`) reads both.
+
 **Where state lives.**
 
 | State | Where | Lifetime |
@@ -996,6 +1013,7 @@ answering cards and the first-answer rule work with the switch off.
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
 | Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
 | First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
+| Card facts (`chat_card_facts`) | Postgres | `audit.retention_days`, pruned by `audit-prune` |
 | An open chat card in Needs you (`notifications` rows of kind `chat_approval` / `chat_question`, columns `visible_after`, `expires_at` from migration `0629_notification_visibility`) | Postgres; the per-card order and closure tombstones in the memory of the gateway that runs the chat (each kept until its card's expiry, at least 30 minutes; safety cap 65536) | the inbox retention; hidden after `expires_at` |
 | Idempotency of a workflow approval or human task decision | `idempotency_key` and `idempotency_fingerprint` on the `workflow_approvals` / `workflow_human_tasks` row (migration `0628_decision_idempotency`) | the row's |
 

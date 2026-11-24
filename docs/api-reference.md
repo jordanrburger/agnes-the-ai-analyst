@@ -5370,6 +5370,21 @@ not MCP-exposed. Audit posture `exempt:health`.
 
 - /api/admin/search/check
 
+### `/api/admin/cards/report` - Chat card report
+
+`GET /api/admin/cards/report?days=<1-365>` (admin, default 7) → `{days, since, generated_at, pushes_since,
+kinds: [{kind, raised, answered_by_people, pending, unknown, median_seconds, p90_seconds}], outcomes:
+[{kind, outcome, surface, cards, median_seconds, p90_seconds}], pushes: [{kind, sent, opened}]}`: the
+approval and question cards raised in the window that a person could answer. `outcome` is `approved`,
+`denied`, `answered`, `dismissed`, `timed_out`, `cancelled`, `ended`, `unattended`, `pending` or
+`unknown`; `surface` is the `X-Agnes-Client` value of the answer that won (`iphone`, `macos`, `web`,
+`cli`, else `unknown`), `null` when no person answered. The header is what the client says about itself.
+`pushes` counts deliveries per device from `pushes_since`, at most 30 days back. Postgres-only (`501
+requires_postgres_backend` on DuckDB). Audit action `chat.cards_report.read`. CLI: `agnes admin cards
+report`. MCP: `admin_cards_report`.
+
+- /api/admin/cards/report
+
 ### `/api/admin/push-secrets` - Apple push signing keys
 
 Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the APNs signing key (.p8, an EC P-256 PEM)
@@ -12104,12 +12119,19 @@ another person's device, answers `404 push_device_not_found`.
 
 An alert carries the agent's name and one of "Answered", "Needs your approval",
 "Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
-never message content. Audit actions `push.device.register` (environment, whether
+never message content. It also carries its `delivery_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
 list|remove`. Deliberately not MCP-exposed.
 
+`POST /api/push/opened` with `{"delivery_id": "..."}` (the one in the alert's payload) → `204`: the
+person opened that alert. Accepted with the personal access token that registered the device, for an
+alert sent to its current registration; repeating it keeps the first time. Anything else, and every
+delivery while the push switch is off, answers `404 push_delivery_not_found`; a credential that is not a
+person's own token answers `403 user_pat_required`. Audit action `push.delivery.open`.
+
 - /api/v1/me/push-devices
 - /api/v1/me/push-devices/{device_id}
+- /api/push/opened
 
 ### `/api/me/preferences/language` — Preferred language
 
@@ -14479,7 +14501,7 @@ A session that has read BigQuery under its starter's own credential is private t
 
 **`outcome: "failed"` means NOT CONFIRMED, not "nothing happened".** It covers two different situations: a destination that rejected the id outright (`reason: "unknown_request"`), and a write/publish this server could not confirm within its internal bound — in the second case a timed-out write may already have been applied inside the sandbox. Either way, treat the card as unresolved until the matching `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` event arrives on the SSE stream; do not re-POST the same decision on a `failed` outcome — a blind retry can double-apply a decision the sandbox already took.
 
-`POST /api/v1/sessions/{id}/questions/{request_id}` — body is exactly one of `{answers: {"<question text>": "<label or free text>"}}` or `{dismissed: true}`; both or neither is `400 invalid_answer`. Same `202` shape (including the `failed` caveat above), same auth, same first-answer-wins rule and `Idempotency-Key` header. As on the approval route, a question id the session is not holding (already answered, timed out, or never raised) reports `outcome: "failed", reason: "unknown_request"` instead of a false `accepted_local` — the engine would have dropped it silently and the caller would have waited for a resolution that never comes. Answers are keyed by the question text and a multi-select answer is the chosen option labels joined with `", "` — the same serialization the web composer sends. The server hardens the dict (at most 8 pairs, key ≤ 2000 chars, value ≤ 4000) before it reaches the sandbox; an `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only values, non-string values) is rejected with `400 invalid_answer` rather than silently delivered as a dismissal — sending answers and having them treated as a decline with no signal back would be exactly the kind of silent coercion this API avoids elsewhere. Send `{dismissed: true}` to actually decline the question.
+`POST /api/v1/sessions/{id}/questions/{request_id}` — body is exactly one of `{answers: {"<question text>": "<label or free text>"}}` or `{dismissed: true}`; both or neither is `400 invalid_answer`. Both answer routes read an optional `X-Agnes-Client` header (`iphone`, `macos`, `web`, `cli`), kept only for the chat card report. Same `202` shape (including the `failed` caveat above), same auth, same first-answer-wins rule and `Idempotency-Key` header. As on the approval route, a question id the session is not holding (already answered, timed out, or never raised) reports `outcome: "failed", reason: "unknown_request"` instead of a false `accepted_local` — the engine would have dropped it silently and the caller would have waited for a resolution that never comes. Answers are keyed by the question text and a multi-select answer is the chosen option labels joined with `", "` — the same serialization the web composer sends. The server hardens the dict (at most 8 pairs, key ≤ 2000 chars, value ≤ 4000) before it reaches the sandbox; an `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only values, non-string values) is rejected with `400 invalid_answer` rather than silently delivered as a dismissal — sending answers and having them treated as a decline with no signal back would be exactly the kind of silent coercion this API avoids elsewhere. Send `{dismissed: true}` to actually decline the question.
 
 - /api/v1/agents/{slug}/sessions
 - /api/v1/sessions/{session_id}

@@ -6096,12 +6096,18 @@ def test_approval_decision_forwarded_to_remote_owner(manager: ChatManager):
             patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub,
         ):
             result = await manager.deliver_approval_decision(
-                "chat_remote", "appr-3", "allow", sender_email="u@x", idempotency_key="k-1"
+                "chat_remote",
+                "appr-3",
+                "allow",
+                sender_email="u@x",
+                idempotency_key="k-1",
+                answered_from="iphone",
             )
         pub.assert_awaited_once()
         assert pub.await_args.args[1] == "approval"
         extra = pub.await_args.kwargs["extra"]
         assert extra["idempotency_key"] == "k-1" and extra["fingerprint"]
+        assert extra["answered_from"] == "iphone"
         assert manager._card_answers._get(("chat_remote", "approval", "appr-3")) is None
         assert result.outcome is DeliveryOutcome.PUBLISHED
         assert result.delivered is True
@@ -7558,9 +7564,14 @@ def test_concurrent_answers_from_two_surfaces_send_one_and_tell_the_other_it_was
         _open_card(live, "approval", "appr-1")
         _open_card(live, "question", "ques-1")
         web, phone = await asyncio.gather(
-            manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x", idempotency_key="web"),
-            manager.deliver_approval_decision(s.id, "appr-1", "deny", sender_email="u@x", idempotency_key="phone"),
+            manager.deliver_approval_decision(
+                s.id, "appr-1", "allow", sender_email="u@x", idempotency_key="web", answered_from="web"
+            ),
+            manager.deliver_approval_decision(
+                s.id, "appr-1", "deny", sender_email="u@x", idempotency_key="phone", answered_from="iphone"
+            ),
         )
+        assert manager._card_answers.winning_surface((s.id, "approval", "appr-1")) == "web"
         assert web.outcome is DeliveryOutcome.ACCEPTED_LOCAL
         assert (phone.outcome, phone.reason) == (DeliveryOutcome.FAILED, "already_answered")
         assert _approval_decisions_written(live.handle) == [
@@ -7810,6 +7821,7 @@ def test_a_forwarded_answer_after_the_card_closed_is_not_written(manager: ChatMa
 
         def forwarded(key: str):
             entry = {"request_id": rid, "sender": "u@x", "idempotency_key": key, "decision": "deny", "dismissed": True}
+            entry["answered_from"] = "iphone"
             consume = (
                 functools.partial(manager._consume_forwarded_approval, live, entry, "deny")
                 if kind == "approval"
@@ -7819,6 +7831,7 @@ def test_a_forwarded_answer_after_the_card_closed_is_not_written(manager: ChatMa
 
         first = asyncio.create_task(forwarded("a"))
         assert await _wait_until(lambda: len(written) == 1, timeout=2)
+        assert manager._card_answers.winning_surface((s.id, kind, rid)) == "iphone"
         (live.pending_approvals if kind == "approval" else live.pending_questions).pop(rid)
         await manager._broadcast(live, {"type": f"{kind}_resolved", "request_id": rid, "decision": "deny"})
         await first
