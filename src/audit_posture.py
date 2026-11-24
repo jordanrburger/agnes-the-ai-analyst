@@ -468,7 +468,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/phone-pin": "phone.pin.set",
     "PUT /api/v1/me/push-devices": "push.device.register",
     "DELETE /api/v1/me/push-devices/{device_id}": "push.device.remove",
-    "POST /api/push/opened": "push.delivery.open",
+    "POST /api/v1/me/push-deliveries/opened": "push.delivery.open",
     "PUT /api/admin/push-secrets/{environment}": "push.secret.set",
     "DELETE /api/admin/push-secrets/{environment}": "push.secret.clear",
     "DELETE /api/me/phone-pin": "phone.pin.clear",

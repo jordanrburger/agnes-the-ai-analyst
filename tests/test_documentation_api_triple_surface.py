@@ -3344,7 +3344,7 @@ _EXEMPT: dict[str, str] = {
         "removing one of the caller's iPhone push registrations - `agnes push-devices remove`; "
         "deliberately never MCP-exposed: it is a person's own device binding, not an agent's action"
     ),
-    "/api/push/opened": (
+    "/api/v1/me/push-deliveries/opened": (
         "the iPhone app's report that its owner tapped a push notification - accepted only from the personal "
         "access token that registered that phone, so neither the CLI nor MCP has a delivery to report"
     ),

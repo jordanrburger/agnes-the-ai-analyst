@@ -17,7 +17,7 @@ from src.push.statuses import KNOWN_CAPABILITIES
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/me/push-devices", tags=["push-devices"])
-opened_router = APIRouter(prefix="/api/push", tags=["push-devices"])
+opened_router = APIRouter(prefix="/api/v1/me/push-deliveries", tags=["push-devices"])
 
 DEVICE_TOKEN_PATTERN = r"^[0-9a-fA-F]{64,200}$"
 

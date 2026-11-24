@@ -285787,68 +285787,6 @@
         ]
       }
     },
-    "/api/push/opened": {
-      "post": {
-        "description": "Report that the person opened one push notification.\n\n`delivery_id` is the one in the notification's payload. Counts only for the personal access token and the\nregistration the notification was sent to; repeating it changes nothing. Any other delivery answers 404, as does\nevery delivery while push notifications are switched off.",
-        "operationId": "report_push_opened_api_push_opened_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PushOpened"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "404": {
-            "description": "push_delivery_not_found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Report Push Opened",
-        "tags": [
-          "push-devices"
-        ]
-      }
-    },
     "/api/query": {
       "post": {
         "description": "Execute SQL against the server analytics DuckDB.\n\nThe statement runs on the anyio thread pool, never on the event loop:\n``analytics.execute(sql)`` blocks for the whole statement (including the\nfull BQ jobs.query wait when a referenced view resolves through the BQ\nextension), and holding the single uvicorn event loop that long would\nfreeze every other request (UI, /api/health, auth). See PR #188's\nCHANGELOG entry for the Tier 1 event-loop unblocking rollout.\n\nWhile the statement runs, the event loop watches the connection: when\nthe client disconnects, the statement is interrupted instead of running\non to ``query.timeout_s`` for nobody. A data-app statement that enters the\nshared query cache's single flight is never interrupted this way, because\nother callers may join it and wait for the same result.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
@@ -314763,6 +314701,68 @@
         "summary": "My Share Stop",
         "tags": [
           "knowledge-repository"
+        ]
+      }
+    },
+    "/api/v1/me/push-deliveries/opened": {
+      "post": {
+        "description": "Report that the person opened one push notification.\n\n`delivery_id` is the one in the notification's payload. Counts only for the personal access token and the\nregistration the notification was sent to; repeating it changes nothing. Any other delivery answers 404, as does\nevery delivery while push notifications are switched off.",
+        "operationId": "report_push_opened_api_v1_me_push_deliveries_opened_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushOpened"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "push_delivery_not_found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Push Opened",
+        "tags": [
+          "push-devices"
         ]
       }
     },
