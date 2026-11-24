@@ -131,8 +131,10 @@ Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
 open group: pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
-use **Grant access** to give the group more. To start from
-the resource instead, open [Access by resource](/admin/access/resources): it
+use **Grant access** to give the group more. When available, the owner's email
+appears under an agent's name so you can tell it apart from other agents with
+the same name. You can also search by the owner's email. To start from the
+resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
