@@ -560,6 +560,10 @@ def test_a_shadow_replay_never_calls_the_shared_tools():
 
 def test_shared_note_search_never_reaches_a_configured_embedding_endpoint(shared_world, embedding_endpoint):
     served, _ = embedding_endpoint
+    from src.ingest.embeddings import embed_texts
+
+    assert embed_texts(["probe"]) is not None and len(served["requests"]) == 1
+    served["requests"].clear()
 
     answer = shared_world.client.get(
         "/api/v1/me/shared-knowledge/search",

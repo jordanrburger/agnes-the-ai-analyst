@@ -472,6 +472,10 @@ def test_a_model_change_embeds_unchanged_notes_again(vault, monkeypatch):
 
 def test_note_search_never_reaches_a_configured_embedding_endpoint(vault, embedding_endpoint):
     served, _ = embedding_endpoint
+    from src.ingest.embeddings import embed_texts
+
+    assert embed_texts(["probe"]) is not None and len(served["requests"]) == 1
+    served["requests"].clear()
 
     answer = _search(vault, _bearer(vault.tokens.owner))
 
