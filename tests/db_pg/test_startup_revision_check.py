@@ -1042,17 +1042,15 @@ def _settings_change_withdrawn_old_stamps() -> list[str]:
 
 
 @pytest.mark.parametrize("old_stamp", _settings_change_withdrawn_old_stamps())
-def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(
-    pg_under_app, old_stamp, monkeypatch
-):
+def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(pg_under_app, old_stamp):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
 
-    from src import db_pg
-    from src.db_pg import RENUMBERED_REVISION_REPAIRS, _schema_gaps_in_replayed_revisions, ensure_pg_at_head
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+    from tests.db_pg._schema_replay import drop_public
 
     assert old_stamp in RENUMBERED_REVISION_REPAIRS, f"{old_stamp} was published; keep its repair map"
     assert old_stamp in SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP, f"pin the revision {old_stamp} was built on"
@@ -1069,38 +1067,14 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
 
     ensure_pg_at_head()
 
-    skipped_by_old_stamp = [r.revision for r in script.iterate_revisions(stamp, base_revision) if r.revision != stamp]
-    monkeypatch.setitem(db_pg.RENUMBERED_REVISION_REPAIRS, old_stamp, {"apply": skipped_by_old_stamp, "stamp": stamp})
-    with pg_under_app.connect() as conn:
-        assert _schema_gaps_in_replayed_revisions(conn, [old_stamp], set()) == []
-    inspector = sa.inspect(pg_under_app)
-    assert {"reconcile_version", "agnes_release"} <= {c["name"] for c in inspector.get_columns("session_facets")}
-    assert {"source_kind", "parser_settings"} <= {
-        c["name"] for c in inspector.get_columns("artifact_revision_outlines")
-    }
-    assert {"origin", "section_id", "section_sha256", "parser_version"} <= {
-        c["name"] for c in inspector.get_columns("artifact_search_sections")
-    }
-    assert inspector.has_table("artifact_html_working_copies")
-    assert inspector.has_table("artifact_working_copy_revisions")
-    assert inspector.has_table("artifact_working_copy_md_edits")
-    assert not inspector.has_table("chat_session_participants")
-    assert "is_co_session" not in {c["name"] for c in inspector.get_columns("chat_sessions")}
-    assert inspector.has_table("chat_card_facts")
-    assert inspector.has_table("data_package_quality_reports")
-    assert {"first_opened_at", "notification_id"} <= {c["name"] for c in inspector.get_columns("push_deliveries")}
-    assert {"name": "ix_agent_settings_changes_session", "column_names": ["session_id", "created_at"]} in [
-        {"name": i["name"], "column_names": i["column_names"]} for i in inspector.get_indexes("agent_settings_changes")
-    ]
-    assert "'withdrawn'" in next(
-        c["sqltext"]
-        for c in inspector.get_check_constraints("agent_settings_changes")
-        if c["name"] == "ck_agent_settings_changes_status"
-    )
+    repaired_schema = _public_schema(pg_under_app)
     assert _settings_change_withdrawal_object_ids(pg_under_app) == withdrawal_objects_before
     head = script.get_current_head()
     assert stamp in {r.revision for r in script.iterate_revisions(head, base_revision)}
     assert _current_revision(pg_under_app) == head
+    drop_public(pg_under_app)
+    command.upgrade(cfg, "head")
+    assert _schema_drift(repaired_schema, _public_schema(pg_under_app)) == {}
 
 
 def _settings_change_withdrawal_object_ids(engine):
@@ -1113,3 +1087,50 @@ def _settings_change_withdrawal_object_ids(engine):
                 " (SELECT oid FROM pg_class WHERE relname = 'ix_agent_settings_changes_session')"
             )
         ).one()
+
+
+_PUBLIC_SCHEMA_QUERIES = {
+    "columns": (
+        "SELECT table_name, column_name, data_type, is_nullable, column_default"
+        " FROM information_schema.columns WHERE table_schema = 'public'"
+    ),
+    "constraints": (
+        "SELECT cl.relname, co.conname, pg_get_constraintdef(co.oid) FROM pg_constraint co"
+        " JOIN pg_class cl ON cl.oid = co.conrelid JOIN pg_namespace n ON n.oid = co.connamespace"
+        " WHERE n.nspname = 'public'"
+    ),
+    "indexes": "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'",
+    "views": "SELECT viewname, pg_get_viewdef(viewname::regclass, true) FROM pg_views WHERE schemaname = 'public'",
+    "materialized_views": (
+        "SELECT matviewname, pg_get_viewdef(matviewname::regclass, true) FROM pg_matviews WHERE schemaname = 'public'"
+    ),
+    "sequences": "SELECT sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public'",
+    "functions": (
+        "SELECT p.proname, pg_get_functiondef(p.oid) FROM pg_proc p"
+        " JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind = 'f'"
+    ),
+    "triggers": (
+        "SELECT event_object_table, trigger_name, action_timing, event_manipulation, action_statement"
+        " FROM information_schema.triggers WHERE trigger_schema = 'public'"
+    ),
+}
+
+
+def _public_schema(engine) -> dict[str, set[tuple]]:
+    import sqlalchemy as sa
+
+    with engine.connect() as conn:
+        return {
+            kind: {tuple(row) for row in conn.execute(sa.text(query))} for kind, query in _PUBLIC_SCHEMA_QUERIES.items()
+        }
+
+
+def _schema_drift(repaired: dict[str, set[tuple]], fresh: dict[str, set[tuple]]) -> dict[str, dict[str, list]]:
+    return {
+        kind: {
+            "missing_after_repair": sorted(fresh[kind] - repaired[kind], key=repr),
+            "only_after_repair": sorted(repaired[kind] - fresh[kind], key=repr),
+        }
+        for kind in fresh
+        if fresh[kind] != repaired[kind]
+    }
