@@ -223,6 +223,18 @@ def _markdown_label(text: str) -> str:
     return markdown_label(text)
 
 
+_AGENT_VISIBLE_REQUEST_FIELDS = ("id", "status", "destination", "tables", "requested_at", "decided_at")
+
+
+def _agent_safe_package_card(card: dict) -> dict:
+    tables = []
+    for table in card.get("tables") or []:
+        request = table.get("request")
+        safe = {key: request.get(key) for key in _AGENT_VISIBLE_REQUEST_FIELDS} if isinstance(request, dict) else None
+        tables.append({**table, "request": safe})
+    return {**card, "tables": tables}
+
+
 def _path_segment(value: object) -> str:
     """Percent-encode ONE caller-controlled URL path segment.
 
@@ -1200,6 +1212,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_secret_offer",
     "connections_list",
     "connection_offer",
+    "package_access_offer",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -6303,6 +6316,29 @@ def register_foundation_tools(
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=True)
+    async def package_access_offer(package: str = "", tables: str = "") -> dict:
+        """Show the person a card in this chat for tables of a data package that are restricted for them.
+
+        Call it in the same turn whenever a query response carries `row_scope.restricted_tables` or a 403 with
+        `restricted_by="source"`. Pass the package `slug` from `request_access_packages`, the restricted table ids
+        as comma-separated `tables`, or both. The card lists the restricted tables and, when the operator set up
+        a destination, has a Request access button that sends the request to the operator's own approval process;
+        it never grants access. Without a destination it only links to the package page. In your reply, say in one
+        short sentence what the card does; never repeat its link.
+
+        Mirrors ``GET /api/v1/package-access/card``.
+        """
+        if not package.strip() and not tables.strip():
+            return {"status": "denied", "reason": "package_or_tables_required"}
+        params = {"package": package.strip(), "tables": tables.strip()}
+        status, data = await _wallet_call("GET", "/api/v1/package-access/card", params=params)
+        if status == 200:
+            return {"status": "shown", "package_access_card": _agent_safe_package_card(data)}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
     async def my_settings_get() -> dict:
         """Read the setup of the agent you are running as: its instructions, tone, priorities, schedules (in the person's time zone and in UTC), the connections it uses and whose account each runs with, the owner's standing instructions, and whether a previous version exists for `my_settings_undo`. Free and read-only. Works only inside a live session of the agent's owner.
 
@@ -7598,9 +7634,9 @@ def register_foundation_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
         include_claims: Annotated[int, Field(ge=0, le=3)] = 0,
     ) -> dict:
-        """Search typed facts extracted from documents — entities (people,
-        clients, organizations) and their attributes. Use this FIRST for
-        who/what/which-entity questions ("who worked on what", "who owns X")
+        """Search typed facts extracted from documents — entities of this
+        instance's ontology and their attributes. Use this FIRST for
+        who/what/which-entity questions ("who owns X", "how are these connected")
         — BEFORE any SQL or document search; results are pre-filtered
         server-side to evidence you can read. At most 100 rows, no paging, no
         total: `limit_applied`, `candidates_capped` or `truncated` means the
@@ -7800,7 +7836,7 @@ def register_foundation_tools(
         with a live, exact count of what YOU can see — per whole type, with no
         filter or breakdown. Orient here BEFORE `graph_search` (node types)
         and BEFORE `graph_neighbors` on a well-connected subject (edge types,
-        e.g. `in_industry` for `graph_neighbors(edge_types=[...])`): one small
+        e.g. `owned_by` for `graph_neighbors(edge_types=[...])`): one small
         call, versus an unfiltered traversal of a hub node.
 
         Counted through the same visibility gate `graph_search`/
@@ -7842,11 +7878,11 @@ def register_foundation_tools(
         types: list[str] | None = None,
         limit_per_type: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> dict:
-        """List the entity values documents can be filtered by — clients,
-        industries, service offerings, document types — with a document count
+        """List the entity values documents can be filtered by — the values of
+        this instance's ontology types — with a document count
         each. Use this for "how much do we have on X?" without reading any
         document, and to pick a value for `graph_search`. `limit_per_type`
-        (at most 200) cuts a "which clients" list with no flag: compare with
+        (at most 200) cuts a "which <type>" list with no flag: compare with
         the type's `graph_type_map` count.
 
         Counts cover only documents in collections YOU can read, so a facet
@@ -7857,7 +7893,7 @@ def register_foundation_tools(
         `agnes graph facets`.
 
         Args:
-            types: Node types to facet on. Omit for the default four.
+            types: Node types to facet on. Omit for the first types of this instance's ontology.
             limit_per_type: Max values returned per type.
 
         Returns ``{"facets": {type: [{"subject_id", "label", "document_count"}]},
@@ -7867,7 +7903,7 @@ def register_foundation_tools(
         `truncated_note` (present only when the tool output budget cut a list)
         say what was kept of how many.
         """
-        from app.api.graph import DEFAULT_FACET_TYPES
+        from app.api.graph import default_facet_types
         from app.auth.access import require_graph_enabled
         from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
         from src.repositories import graph_repo
@@ -7875,13 +7911,15 @@ def register_foundation_tools(
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
+        wanted = list(types) if types else await asyncio.to_thread(default_facet_types)
         try:
             facets = await _graph_marked(
                 headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
             )
         except (GraphQueryTimeout, LibraryReadTimeoutMisconfigured) as exc:
             raise ValueError(str(exc)) from None
+        if not types:
+            facets = {t: values for t, values in facets.items() if values}
         return compact_nested_lists(
             protect_graph_content({"facets": facets}),
             "graph_facets",
@@ -7906,11 +7944,10 @@ def register_foundation_tools(
         total.
 
         PASS `edge_types` WHEN YOU KNOW IT — a well-connected node (a hub
-        client, a busy person) can carry many relationship types at once;
+        entity) can carry many relationship types at once;
         omitting `edge_types` returns ALL of them, which costs far more
         context than the one relationship your question needs. If you do
-        not yet know the exact edge type name (e.g. `in_industry`,
-        `owned_by`), call `graph_type_map` FIRST — its `edge_types` list is
+        not yet know the exact edge type name (e.g. `owned_by`), call `graph_type_map` FIRST — its `edge_types` list is
         a one-call, low-cost primer naming every relationship type you can
         see, with a count each. Do not discover it the expensive way by
         reading an unfiltered `graph_neighbors` result.
@@ -7995,8 +8032,8 @@ def register_foundation_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 100,
     ) -> dict:
         """List up to 100 relationships of one type you can see, both ends as
-        full subjects, in ONE call — for lists ("which clients does each
-        sponsor own"), not totals: no paging, no count or sum, and
+        full subjects, in ONE call — for lists ("which <type> does each
+        <other type> own"), not totals: no paging, no count or sum, and
         `truncated.result`, `.extension` or `.output` means edges were cut.
         `graph_type_map`'s `edge_types` has the type names and exact count per
         type; then call this once, not `graph_neighbors` per root, which is
@@ -8018,9 +8055,8 @@ def register_foundation_tools(
 
         Two hops in one call: `extend_edge_type` follows a second
         relationship type from every listed edge's `extend_from` endpoint
-        (e.g. list `owned_by` edges, then from each `src` follow
-        `in_industry`) — the shape of "which sponsor's clients are in which
-        industries".
+        (e.g. list one relationship type, then from each `src` follow
+        a second) — the shape of a two-step relationship question.
 
         Every edge and both its endpoints are filtered to what YOU can read
         (design doc §5): an edge whose evidence you cannot read, or whose
@@ -8403,7 +8439,10 @@ def register_foundation_tools(
         ``request_access_packages`` link; never state, bold or present its empty,
         zero or masked result as a figure, and never answer "no data". A 403 whose
         detail has ``restricted_by="source"`` means the data source refused this
-        person's own permission: say so the same way and give the link.
+        person's own permission: say so the same way and give the link. In the same
+        turn call ``package_access_offer`` with that package slug and the restricted
+        table ids: its card lets the person request access, and in one sentence say
+        what the card does without repeating its link.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint
@@ -18600,6 +18639,7 @@ def register_foundation_tools(
         refresh_min_interval_s: int | None = None,
         remote_allowed: bool | None = None,
         public_snapshot_allowed: bool | None = None,
+        certified_locks: dict[str, bool] | None = None,
     ) -> dict:
         """Read (no arguments beyond the id) or change an artifact's live-data settings — owner or manager only.
 
@@ -18617,10 +18657,15 @@ def register_foundation_tools(
             refresh_min_interval_s:   Minimum seconds between refreshes (author-set cadence).
             remote_allowed:           Whether queries may touch ``query_mode='remote'`` tables.
             public_snapshot_allowed:  Whether public-link visitors get the ``"shared"`` snapshot.
+            certified_locks:          ``{query name: true | false}`` for certified query entries: ``true`` keeps the
+                                      entry on the version of its query that is certified now, ``false`` lets it follow
+                                      the newest certified version again. An earlier version cannot be locked again
+                                      after an unlock, so ask the person first. Not ``artifact_lock``.
 
         Returns ``{"data_mode", "data_identity_user_id",
         "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed",
-        "share_generation"}``. Mirrors
+        "share_generation", "certified_locks"}``; ``certified_locks`` lists each
+        kept version lock with ``behind``, ``revoked`` and ``in_use``. Mirrors
         ``GET``/``PUT /api/artifacts/{id}/data-settings`` and
         ``agnes artifact data-settings``.
         """
@@ -18636,6 +18681,8 @@ def register_foundation_tools(
             fields["remote_allowed"] = remote_allowed
         if public_snapshot_allowed is not None:
             fields["public_snapshot_allowed"] = public_snapshot_allowed
+        if certified_locks is not None:
+            fields["certified_locks"] = certified_locks
         async with _self_call_client() as c:
             if fields:
                 r = await c.put(

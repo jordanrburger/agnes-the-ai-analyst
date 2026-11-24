@@ -108,7 +108,26 @@ export const PageErrorSchema = z.object({
   tone: z.enum(['gone', 'locked', 'broken', 'wait']),
   reason: z
     .discriminatedUnion('kind', [
-      z.object({ kind: z.literal('not_shared'), object_kind: z.string(), name: z.string() }),
+      z.object({
+        kind: z.literal('not_shared'),
+        object_kind: z.string(),
+        name: z.string(),
+        request_destination: z.enum(['url', 'webhook']).nullish(),
+        request: z
+          .object({
+            id: z.string(),
+            status: z.string(),
+            destination: z.string(),
+            tables: z.array(z.string()),
+            requested_at: z.string().nullish(),
+            decided_at: z.string().nullish(),
+            receiver_request_id: z.string().nullish(),
+            status_url: z.string().nullish(),
+            decision_note: z.string().nullish(),
+            form_url: z.string().nullish(),
+          })
+          .nullish(),
+      }),
       z.object({ kind: z.literal('bridge'), href: z.string(), name: z.string() }),
       z.object({ kind: z.literal('view_as_self') }),
       z.object({ kind: z.literal('view_as'), target_email: z.string() }),

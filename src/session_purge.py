@@ -47,6 +47,7 @@ class PurgeReport:
     cap_refusals: int = 0
     agent_scope_snapshots: int = 0
     agent_run_shadows: int = 0
+    card_frames: int = 0
     client_sessions: int = 0
     knowledge_repositories: int = 0
     data_request_reports: int = 0
@@ -111,6 +112,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agent_runs_repo,
         agent_schedule_proposals_repo,
         agents_repo,
+        chat_card_facts_repo,
         company_decision_usage_repo,
         improvement_proposals_repo,
         llm_usage_repo,
@@ -157,6 +159,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.agent_run_shadows += _attempt(
         report, "agent_run_shadows", lambda: agent_run_shadows_repo().delete_for_sessions(ids)
     )
+    report.card_frames += _attempt(report, "chat_card_facts", lambda: chat_card_facts_repo().scrub_sessions(ids))
     return report
 
 

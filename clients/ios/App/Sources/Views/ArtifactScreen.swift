@@ -6,6 +6,7 @@ import WebKit
 struct ArtifactScreen: View {
   @Environment(AppModel.self) private var app
   @Environment(\.pushArtifact) private var push
+  @Environment(\.commentsColumn) private var column
   let route: ArtifactRoute
   let api: AgnesAPI
 
@@ -25,8 +26,8 @@ struct ArtifactScreen: View {
   @State private var pageCheck: Task<Void, Never>?
   @State private var checking = false
   @State private var tapToken = 0
-  @State private var comments: ArtifactCommentsModel?
-  @State private var sheet: CommentsEntry?
+  @State private var panel = CommentsPanel()
+  @AccessibilityFocusState private var commentsFocused: Bool
   @State private var commentLink: URL?
   @State private var linkedComment: CommentLink?
   @State private var passages = PassageReader()
@@ -124,6 +125,7 @@ struct ArtifactScreen: View {
       let key = loadKey
       guard shown != key else { return }
       if await load() { shown = key }
+      if !Task.isCancelled, comments == nil { closeComments() }
     }
     .task(id: comments?.id) {
       await comments?.reload()
@@ -132,20 +134,54 @@ struct ArtifactScreen: View {
     .task(id: markKey) {
       if webLoaded, let listing = comments?.listing { await passages.mark(listing.passageMarks) }
     }
-    .sheet(item: $sheet, onDismiss: sheetClosed) { entry in
-      if let comments {
-        ArtifactCommentsSheet(
-          model: comments, passages: webLoaded ? passages : nil, start: entry.path, notice: entry.notice
-        ) { id in
-          revealing = id
-          sheet = nil
-        } onLink: { url in
-          commentLink = url
-          sheet = nil
-        }
-      }
+    .sheet(isPresented: sheetShown, onDismiss: sheetClosed) {
+      ArtifactCommentsSheet(panel: panel)
+    }
+    .onChange(of: panel.request) { _, request in
+      guard let request else { return }
+      panel.request = nil
+      answer(request)
+    }
+    .onChange(of: webLoaded, initial: true) { _, loaded in panel.passages = loaded ? passages : nil }
+    .onChange(of: column != nil, initial: true) { _, offered in
+      panel.move(to: offered ? .column : .sheet)
+      if panel.isOpen { column?.claim(panel, route: route) }
     }
     .onChange(of: app.loginRevision) { _, _ in closeComments() }
+  }
+
+  private var comments: ArtifactCommentsModel? {
+    get { panel.model }
+    nonmutating set { panel.model = newValue }
+  }
+
+  private var sheetShown: Binding<Bool> {
+    Binding(get: { panel.showsSheet }, set: { if !$0, panel.showsSheet { panel.close() } })
+  }
+
+  private func answer(_ request: CommentsRequest) {
+    let beside = panel.container == .column
+    switch request {
+    case .show(let id):
+      if beside { return reveal(id) }
+      revealing = id
+      panel.close()
+    case .link(let url):
+      commentLink = url
+      if beside { openCommentLink() } else { panel.close() }
+    case .done:
+      panel.close()
+      guard beside else { return }
+      Task {
+        try? await Task.sleep(for: .milliseconds(300))
+        commentsFocused = true
+      }
+    }
+  }
+
+  private func openComments(_ path: [CommentRoute] = [], notice: String? = nil) {
+    panel.open(path, notice: notice)
+    column?.claim(panel, route: route)
   }
 
   private var loadKey: LoadKey {
@@ -158,30 +194,31 @@ struct ArtifactScreen: View {
   }
 
   private func closeComments() {
-    sheet = nil
+    panel.close()
     commentLink = nil
     revealing = nil
     passageNotice = nil
   }
 
   private func openThread(_ id: String) {
-    guard sheet == nil, !checking, !opener.resolving, let comments, comments.thread(id) != nil else { return }
-    sheet = CommentsEntry(path: [.thread(id)])
+    guard panel.mayOpen, !checking, !opener.resolving, let comments, comments.thread(id) != nil else { return }
+    openComments([.thread(id)])
   }
 
   private func commentOnSelection() {
-    guard !capturing, sheet == nil, let model = comments, model.mayComment else { return }
+    guard !capturing, panel.mayOpen, let model = comments, model.mayComment else { return }
     capturing = true
+    let turn = panel.turn
     Task { @MainActor in
       let captured = await passages.capture()
       capturing = false
-      guard comments === model, model.mayComment, sheet == nil else { return }
+      guard comments === model, model.mayComment, panel.mayOpen, panel.turn == turn else { return }
       switch captured {
       case .passage(let selection):
-        sheet = CommentsEntry(path: [.passage(selection)])
+        openComments([.passage(selection)])
       case .text(let quote):
         if model.composer(threadID: nil).receive(quote: quote) == .merged {
-          sheet = CommentsEntry(path: [.compose])
+          openComments([.compose])
         } else {
           passageNotice = CommentText.documentBusy
         }
@@ -205,11 +242,11 @@ struct ArtifactScreen: View {
       }
     }
     linkedComment = nil
-    guard sheet == nil, model.phase != .unavailable else { return }
+    guard panel.mayOpen, model.phase != .unavailable else { return }
     if let thread, model.thread(thread.id) != nil {
-      sheet = CommentsEntry(path: [.thread(thread.id)])
+      openComments([.thread(thread.id)])
     } else {
-      sheet = CommentsEntry(notice: link == .list || model.listing == nil ? nil : CommentText.linkUnresolved)
+      openComments(notice: link == .list || model.listing == nil ? nil : CommentText.linkUnresolved)
     }
   }
 
@@ -308,17 +345,24 @@ struct ArtifactScreen: View {
   private func commentsButton(_ comments: ArtifactCommentsModel) -> some View {
     let open = comments.listing?.openCount ?? 0
     return Button {
-      sheet = CommentsEntry()
+      openComments()
     } label: {
       Image(systemName: open > 0 ? "text.bubble.fill" : "text.bubble")
         .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
     }
+    .accessibilityFocused($commentsFocused)
   }
 
   private func sheetClosed() {
+    panel.sheetDismissed()
     openCommentLink()
-    guard let id = revealing, let model = comments else { return }
+    guard let id = revealing else { return }
     revealing = nil
+    reveal(id)
+  }
+
+  private func reveal(_ id: String) {
+    guard let model = comments else { return }
     Task { @MainActor in
       let shown = await passages.reveal(id)
       guard comments === model, !shown else { return }
@@ -346,9 +390,14 @@ struct ArtifactScreen: View {
         artifactID: info.id, artifactTitle: info.title, pageID: page?.id, pageTitle: page?.title ?? PhoneText.homePage,
         version: version),
       backend: api, drafts: app.commentDrafts(for: api), onUnauthorized: { [app, api] in app.expire(rejecting: api) })
-    model.onPosted = { [weak model] anchor in
-      guard let model, comments === model else { return }
+    model.onPosted = { [weak model, weak panel, passages] anchor in
+      guard let model, panel?.model === model else { return }
       Task { await passages.deselect(anchor) }
+    }
+    model.onSent = { [weak model, weak panel] anchor in
+      guard let model, panel?.model === model else { return }
+      panel?.sent(anchor)
+      UIAccessibility.post(notification: .announcement, argument: CommentText.posted)
     }
     comments = model
   }
@@ -388,9 +437,10 @@ struct ArtifactScreen: View {
     webLoaded = false
     embedURL = nil
     shown = nil
-    comments?.flushDrafts()
-    comments = nil
-    closeComments()
+    panel.documentReplaced()
+    commentLink = nil
+    revealing = nil
+    passageNotice = nil
     passages.documentChanged()
     let fragment = self.fragment
     self.fragment = nil

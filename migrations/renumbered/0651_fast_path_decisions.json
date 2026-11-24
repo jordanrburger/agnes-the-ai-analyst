@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0651_chat_card_parked_frame",
+    "0652_package_access_requests"
+  ],
+  "stamp": "0653_fast_path_decisions"
+}

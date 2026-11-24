@@ -636,6 +636,37 @@ FIELDS: dict[str, _Field] = {
         "reason, and a query that touches such a table says it is restricted instead of answering no data. Off by default.",
         "control": "toggle",
     },
+    "access_requests.destination": {
+        "label": "Where access requests go",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "What the Request access button does on a data package. Off shows no button. Needs the restricted "
+        "tables switch above.",
+        "control": "radio",
+        "option_labels": {
+            "off": ["Off", "No Request access button"],
+            "url": ["Open a web address", "Opens your request form in a new tab"],
+            "webhook": ["Send to a webhook", "Delivers the request, signed, to your system"],
+        },
+    },
+    "access_requests.url_template": {
+        "label": "Request form address",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An https address. It can contain {package}, {package_id}, {table}, {user_email} and {reason}.",
+        "control": "text",
+    },
+    "access_requests.webhook_url": {
+        "label": "Webhook address",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "An https address that receives each request. Set its signing secret with agnes admin "
+        "access-requests webhook-secret-set.",
+        "control": "text",
+    },
     "access_requests.decided_by_text": {
         "label": "Who decides access to a package",
         "area": "access",
@@ -2974,6 +3005,15 @@ FIELDS: dict[str, _Field] = {
         "final value wins over a provisional one, and exact answers leave provisional values out and say how many. "
         "Off, document status is ignored.",
         "control": "toggle",
+    },
+    "graph.facet_types": {
+        "label": "Library filter types",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Node types the Library filter menu lists by default, at most 12. "
+        "Empty means the first four types of the ontology that are not person types.",
     },
     "graph.document_status_attributes": {
         "label": "Document status attributes",

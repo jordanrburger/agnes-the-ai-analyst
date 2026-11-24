@@ -134,6 +134,7 @@ def test_up_creates_volume_launches_and_starts(client, fake):
     assert "COMPUTER_ACCESS_TOKEN=" + "a" * 43 in config["cloud-init.user-data"]
     assert "HTTPS_PROXY=http://proxy:3128" in config["cloud-init.user-data"]
     assert "/etc/agnes-computer/brand" not in config["cloud-init.user-data"]
+    assert "/etc/agnes-computer/launcher" not in config["cloud-init.user-data"]
     assert devices["home"]["path"] == "/home/agent"
     assert devices["home"]["source"] == f"{NAME}-home"
     assert devices["root"]["size"] == "20GiB"

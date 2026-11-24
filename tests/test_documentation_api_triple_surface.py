@@ -3767,6 +3767,25 @@ _EXEMPT: dict[str, str] = {
         "the session sensitivity HTTP provider's token presence/set/clear (write-only vault row), "
         "credential writes are never MCP-exposed; the CLI reaches it through `agnes admin sensitivity-key`"
     ),
+    "/api/data-packages/{slug}/access-requests": (
+        "a reader's own request from the package page, the Not shared with you yet page or the chat card: the "
+        "person's click sends it to the operator's approval process, so a CLI copy would offer nothing the button "
+        "does and no MCP tool sends it, so a model never asks for access on a person's behalf"
+    ),
+    "/api/v1/package-access/card": (
+        "a card in a person's chat: the agent reads and shows it through the `package_access_offer` MCP tool, and "
+        "the person's own click in the browser sends the request; from a terminal the package page shows the same "
+        "state"
+    ),
+    "/api/admin/data-packages/access-requests/decision": (
+        "called by the operator's approval process with a service-account token to close a request; it never "
+        "grants access, so there is no CLI or MCP tool for a person to run"
+    ),
+    "/api/admin/access-requests/webhook-secret": (
+        "access request webhook signing secret (write-only vault row access_requests/webhook_secret), "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md; the CLI reaches it through `agnes admin access-requests webhook-secret-status|set|clear`"
+    ),
     "/api/admin/ai/key": (
         "AI key presence/set/clear (write-only vault row ai/api_key), "
         "deliberately never MCP-exposed per the 'admin credential-provisioning "
@@ -4762,6 +4781,11 @@ _EXEMPT: dict[str, str] = {
         "connection's own corpus_file_events log — admin-only wizard/ops display "
         "primitive, no analyst CLI/MCP analogue; the eventual document surface is "
         "`agnes graph …`, already triple-surface in _COHORT above"
+    ),
+    "/api/admin/sharepoint/server-credentials": (
+        "names (never values) of the allowlisted server variables that hold a usable "
+        "SharePoint certificate, so the connect wizard offers the server-certificate "
+        "option only where it works — admin-only wizard primitive, no analyst CLI/MCP analogue"
     ),
     "/api/admin/sharepoint/connections/{connection_id}/certificate": (
         "read-only certificate metadata (thumbprint/subject/issuer/expiry) for the "

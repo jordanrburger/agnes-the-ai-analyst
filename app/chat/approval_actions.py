@@ -800,11 +800,23 @@ _DATA_SETTING_NAMES = (
 
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
+    changing = any(ctx.has(n) for n in (*_DATA_SETTING_NAMES, "certified_locks"))
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
     _data_settings_facts(ctx, ctx.get, "Live data")
+    _version_locks(ctx, ctx.get("certified_locks"))
+
+
+def _version_locks(ctx: _Ctx, choices: Any) -> None:
+    from app.chat.approval_preview import version_lock_facts
+
+    if not isinstance(choices, dict):
+        return
+    facts, warnings = version_lock_facts({str(n)[:64]: v for n, v in choices.items() if isinstance(v, bool)})
+    ctx.facts.extend(facts)
+    for text in warnings:
+        ctx.warn(text)
 
 
 def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
@@ -1574,6 +1586,9 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    from src.artifacts.queries import lock_choices_of
+
+    _version_locks(ctx, lock_choices_of(queries))
     settings = ctx.get("data_settings")
     if isinstance(settings, str):
         try:

@@ -5,7 +5,10 @@
     "0646_artifact_data_approvals",
     "0647_cq_recertified_notices",
     "0648_ops_llm_account_id",
-    "0649_ops_llm_user_daily_filter"
+    "0649_ops_llm_user_daily_filter",
+    "0650_artifact_certified_locks",
+    "0651_chat_card_parked_frame",
+    "0652_package_access_requests"
   ],
-  "stamp": "0650_fast_path_decisions"
+  "stamp": "0653_fast_path_decisions"
 }

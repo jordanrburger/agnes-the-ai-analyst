@@ -1,7 +1,9 @@
 import { Button, ButtonInline, Collapsible, Textarea } from '@keboola/design'
 import { Clock } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
 import type { PageError } from '../../bootstrap'
+import { RequestPackageAccess } from '../package-access/RequestPackageAccess'
 import { AppLink } from '../../patterns/AppLink'
 import { useCopy } from '../../patterns/useCopy'
 import { StateView, type ViewState } from '../../patterns/StateView'
@@ -21,7 +23,7 @@ function linkButton(label: string, href: string, variant: 'primary' | 'secondary
   )
 }
 
-export function ErrorPage({ error }: { error: PageError }) {
+export function ErrorPage({ error, api }: { error: PageError; api?: ApiClient }) {
   const reason = error.reason
   let title = error.title
   let message: ReactNode = error.explain
@@ -36,7 +38,16 @@ export function ErrorPage({ error }: { error: PageError }) {
     )
     action = (
       <>
-        <CopyRequest kind={reason.object_kind} name={reason.name} />
+        {api && reason.request_destination ? (
+          <RequestPackageAccess
+            api={api}
+            slug={reason.name}
+            destination={reason.request_destination}
+            initial={reason.request}
+          />
+        ) : (
+          <CopyRequest kind={reason.object_kind} name={reason.name} />
+        )}
         {linkButton('Back to Library', '/library', 'secondary')}
       </>
     )

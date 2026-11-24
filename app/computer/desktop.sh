@@ -3,6 +3,8 @@ set -euo pipefail
 
 ENV_FILE=/etc/agnes-computer/env
 WALLPAPER=/run/agnes-computer/wallpaper.png
+LAUNCHER_FLAG=/etc/agnes-computer/launcher
+PANEL=/opt/agnes-computer/tint2rc
 export DISPLAY=:99
 
 install -d -m 0700 "$(dirname "$ENV_FILE")"
@@ -48,8 +50,14 @@ pids+=($!)
     for socket in /tmp/.X11-unix/X*; do
         DISPLAY=":${socket##*X}" timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
     done
+    if [[ ! -e "$LAUNCHER_FLAG" ]]; then
+        bare=/run/agnes-computer/tint2rc
+        if sed 's/^panel_items = .*/panel_items = TC/' "$PANEL" > "$bare" 2>/dev/null; then
+            PANEL="$bare"
+        fi
+    fi
     while true; do
-        tint2 -c /opt/agnes-computer/tint2rc >/dev/null 2>&1 || true
+        tint2 -c "$PANEL" >/dev/null 2>&1 || true
         sleep 2
     done
 ) &

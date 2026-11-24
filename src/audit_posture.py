@@ -927,6 +927,10 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/data-packages/{pkg_id}/tools": "data_package.add_tool",
     "PUT /api/admin/data-packages/{pkg_id}": "data_package.update",
     "PUT /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.set",
+    "POST /api/data-packages/{slug}/access-requests": "package_access_request.create",
+    "POST /api/admin/data-packages/access-requests/decision": "package_access_request.decide",
+    "PUT /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.update",
+    "DELETE /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.update",
     # -- app.api.db_state ------------------------------------------------------
     "POST /api/admin/db/cancel/{job_id}": "db_migration.cancel",
     "POST /api/admin/db/migrate": "db_migration.start",
@@ -1972,6 +1976,7 @@ READ_POSTURE: dict[str, str] = {
     # no secrets, no other user's data. Same class as the extraction
     # observability counters exempted above.
     "GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": "exempt:ui_support",
+    "GET /api/admin/sharepoint/server-credentials": "exempt:ui_support",
     "GET /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scopes_read",
     "GET /api/sharepoint/connections/{connection_id}/sites": "sharepoint_site.list",
     "GET /api/admin/sharepoint/connections/{connection_id}/tree": "sharepoint_connection.tree_browse",
@@ -1988,6 +1993,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sharepoint/connections/{connection_id}/shard-plan": "sharepoint_connection.shard_plan_read",
     "GET /api/admin/session-analysis/sensitivity/provider-key": "sensitivity.provider_key.read",
     "GET /api/admin/ai/key": "ai.key.read",
+    "GET /api/admin/access-requests/webhook-secret": "access_requests.webhook_secret.read",
     "GET /api/admin/ai/providers/{name}/key": "ai.key.read",
     "GET /api/admin/ai/chat-gateway/key": "ai.key.read",
     # -- app.api.admin_slack_secrets --
@@ -2710,6 +2716,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/share-requests": "exempt:ui_support",
     "GET /api/v1/chat-connections": "exempt:self",
     "GET /api/v1/chat-connections/card": "exempt:self",
+    "GET /api/v1/package-access/card": "exempt:self",
     "GET /api/v1/agent-settings-changes": "agent.settings_change.read",
     "GET /api/v1/agent-settings-changes/current": "exempt:self",
     "GET /api/v1/agent-settings-changes/secret-card": "agent.settings_change.read",
@@ -3939,6 +3946,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_secret_offer": "exempt:self",
     "connections_list": "exempt:self",
     "connection_offer": "exempt:self",
+    "package_access_offer": "exempt:self",
     "agent_schedule_list": "exempt:self",
     "agent_computer": "exempt:self",
     "agent_computer_start": "computer.start",

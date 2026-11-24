@@ -415,6 +415,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/access-requests/webhook-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["webhook_secret_status_api_admin_access_requests_webhook_secret_get"];
+        put: operations["set_webhook_secret_api_admin_access_requests_webhook_secret_put"];
+        post?: never;
+        delete: operations["remove_webhook_secret_api_admin_access_requests_webhook_secret_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/access/resources/{resource_type}/search": {
         parameters: {
             query?: never;
@@ -1705,6 +1721,22 @@ export interface paths {
         get: operations["list_data_packages_api_admin_data_packages_get"];
         put?: never;
         post: operations["create_data_package_api_admin_data_packages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-packages/access-requests/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_access_request_api_admin_data_packages_access_requests_decision_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7545,6 +7577,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["cancel_extraction_run_api_admin_sharepoint_extraction_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/server-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["server_credentials_api_admin_sharepoint_server_credentials_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -13737,6 +13785,22 @@ export interface paths {
         get: operations["view_data_package_api_data_packages__slug__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/data-packages/{slug}/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_access_request_api_data_packages__slug__access_requests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -24847,6 +24911,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/package-access/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["package_access_card_api_v1_package_access_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/schedule-proposals/{proposal_id}": {
         parameters: {
             query?: never;
@@ -30116,6 +30196,17 @@ export interface components {
             public_links: boolean;
             share: boolean;
         };
+        ArtifactCertifiedLock: {
+            behind: boolean;
+            certification_id: string;
+            certified_at: string;
+            certified_query_slug: string;
+            in_use: boolean;
+            locked_at: string;
+            locked_by_email?: string | null;
+            query_name: string;
+            revoked: boolean;
+        };
         ArtifactChatAgentOption: {
             label: string;
             value: string;
@@ -30471,6 +30562,8 @@ export interface components {
             state: string;
         };
         ArtifactDataQuery: {
+            behind?: boolean | null;
+            certified_query?: string | null;
             complete?: boolean | null;
             completeness?: {
                 [key: string]: unknown;
@@ -30478,6 +30571,7 @@ export interface components {
             description?: string | null;
             last_attempt_at?: string | null;
             last_error?: string | null;
+            locked?: boolean | null;
             max_rows?: number | null;
             name: string;
             over?: string | null;
@@ -30488,6 +30582,7 @@ export interface components {
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            revoked?: boolean | null;
             row_count?: number | null;
             run_date?: string | null;
             sql?: string | null;
@@ -30518,6 +30613,7 @@ export interface components {
             };
         };
         ArtifactDataSettings: {
+            certified_locks?: components["schemas"]["ArtifactCertifiedLock"][];
             data_identity_user_id?: string | null;
             data_mode: string;
             public_snapshot_allowed: boolean;
@@ -31678,6 +31774,7 @@ export interface components {
         };
         ArtifactVerification: {
             approved_by_email?: string | null;
+            behind?: boolean | null;
             certified_by_email?: string | null;
             certified_query_slug?: string | null;
             certified_query_title?: string | null;
@@ -31687,6 +31784,7 @@ export interface components {
             expires_at?: string | null;
             kind: string;
             last_check_at?: string | null;
+            locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
             reason?: string | null;
@@ -36292,6 +36390,7 @@ export interface components {
             publisher_kind?: string | null;
             quality_report?: components["schemas"]["QualityReport"] | null;
             quality_reports_shown: boolean;
+            request_access?: components["schemas"]["DataPackageRequestAccess"] | null;
             slug: string;
             tables: components["schemas"]["DataPackageDetailTable"][];
             tags: string[];
@@ -36301,6 +36400,7 @@ export interface components {
         };
         DataPackageDetailTable: {
             access?: components["schemas"]["DataPackageTableAccess"] | null;
+            access_request?: components["schemas"]["DataPackageTableRequest"] | null;
             description?: string | null;
             display_name?: string | null;
             gotchas: components["schemas"]["TableGotcha"][];
@@ -36317,10 +36417,24 @@ export interface components {
             size_bytes: number;
             source_type?: string | null;
         };
+        DataPackageRequestAccess: {
+            destination: "url" | "webhook";
+        };
         DataPackageTableAccess: {
             hidden_columns: string[];
             reason: string;
             state: "no_access" | "partial" | "passthrough";
+        };
+        DataPackageTableRequest: {
+            decided_at?: string | null;
+            decision_note?: string | null;
+            destination: "url" | "webhook";
+            form_url?: string | null;
+            id: string;
+            receiver_request_id?: string | null;
+            requested_at?: string | null;
+            status: "pending" | "opened" | "declined";
+            status_url?: string | null;
         };
         DataPackagesOverview: {
             domains: components["schemas"]["InventoryDomain"][];
@@ -36393,6 +36507,9 @@ export interface components {
             table_ids?: string[];
         };
         DataSettingsUpdate: {
+            certified_locks?: {
+                [key: string]: boolean;
+            } | null;
             data_identity_user_id?: string | null;
             data_mode?: ("none" | "shared" | "viewer") | null;
             public_snapshot_allowed?: boolean | null;
@@ -43689,6 +43806,7 @@ export interface components {
         };
         MonitoringVerificationOut: {
             approved_by_email?: string | null;
+            behind?: boolean | null;
             certified_by_email?: string | null;
             certified_query_slug?: string | null;
             certified_query_title?: string | null;
@@ -43699,6 +43817,7 @@ export interface components {
             expires_at?: string | null;
             kind?: string | null;
             last_check_at?: string | null;
+            locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
             number_verified?: boolean | null;
@@ -43934,6 +44053,8 @@ export interface components {
             kind: "not_shared";
             name: string;
             object_kind: string;
+            request?: components["schemas"]["PackageAccessRequestState"] | null;
+            request_destination?: ("url" | "webhook") | null;
         };
         NoteCreateRequest: {
             client?: ("claude_code" | "codex") | null;
@@ -44859,6 +44980,60 @@ export interface components {
             email?: string | null;
             id: string;
             name?: string | null;
+        };
+        PackageAccessCard: {
+            destination: "off" | "url" | "webhook";
+            kind: "request_access" | "requested" | "link_only" | "nothing_restricted";
+            package: components["schemas"]["PackageAccessCardPackage"];
+            tables: components["schemas"]["PackageAccessCardTable"][];
+        };
+        PackageAccessCardPackage: {
+            name: string;
+            slug: string;
+            url: string;
+        };
+        PackageAccessCardTable: {
+            id: string;
+            name: string;
+            request?: components["schemas"]["PackageAccessRequestState"] | null;
+            state: "no_access" | "partial" | "passthrough";
+        };
+        PackageAccessDecision: {
+            decision: "approved" | "declined";
+            note?: string | null;
+            request_id: string;
+        };
+        PackageAccessDecisionResult: {
+            request_id: string;
+            status: string;
+        };
+        PackageAccessRequestCreate: {
+            reason?: string | null;
+            tables?: string[];
+        };
+        PackageAccessRequestCreated: {
+            created: boolean;
+            request: components["schemas"]["PackageAccessRequestState"];
+            requests: components["schemas"]["PackageAccessRequestState"][];
+            url?: string | null;
+        };
+        PackageAccessRequestState: {
+            decided_at?: string | null;
+            decision_note?: string | null;
+            destination: string;
+            form_url?: string | null;
+            id: string;
+            receiver_request_id?: string | null;
+            requested_at?: string | null;
+            status: string;
+            status_url?: string | null;
+            tables: string[];
+        };
+        PackageAccessWebhookSecretBody: {
+            value: string;
+        };
+        PackageAccessWebhookSecretStatus: {
+            set: boolean;
         };
         PackageDraft: {
             description: string;
@@ -49131,6 +49306,9 @@ export interface components {
             sections_updated: string[];
             status: "ok";
             warnings: string[];
+        };
+        ServerCredentials: {
+            certificate_envs: string[];
         };
         ServerResourcesResponse: {
             cpu: components["schemas"]["CpuResources"];
@@ -55925,6 +56103,129 @@ export interface operations {
             };
         };
     };
+    webhook_secret_status_api_admin_access_requests_webhook_secret_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageAccessWebhookSecretStatus"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_webhook_secret_api_admin_access_requests_webhook_secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageAccessWebhookSecretBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_webhook_secret_api_admin_access_requests_webhook_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     search_grantable_resources_api_admin_access_resources__resource_type__search_get: {
         parameters: {
             query: {
@@ -60224,6 +60525,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_access_request_api_admin_data_packages_access_requests_decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageAccessDecision"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageAccessDecisionResult"];
                 };
             };
             401: {
@@ -80694,6 +81040,47 @@ export interface operations {
             };
         };
     };
+    server_credentials_api_admin_sharepoint_server_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerCredentials"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_due_subscription_renewal_api_admin_sharepoint_subscriptions_run_due_post: {
         parameters: {
             query?: never;
@@ -89802,6 +90189,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
             };
             422: {
                 headers: {
@@ -102099,6 +102494,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_access_request_api_data_packages__slug__access_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackageAccessRequestCreate"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageAccessRequestCreated"];
                 };
             };
             401: {
@@ -138748,6 +139190,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PolicyOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    package_access_card_api_v1_package_access_card_get: {
+        parameters: {
+            query?: {
+                package?: string;
+                tables?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageAccessCard"];
                 };
             };
             401: {
