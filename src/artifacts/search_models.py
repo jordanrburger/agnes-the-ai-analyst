@@ -291,13 +291,15 @@ class _Call:
 
     def failed(self, error: str, *, timeout: bool = False) -> None:
         guard = self._guard
-        if guard is None or (timeout and not guard.counts_timeouts):
+        if guard is None:
             return
+        clipped = timeout and not guard.counts_timeouts
         with self._lock:
             if self._recorded:
                 return
             self._recorded = True
-        guard.breaker.failed(error, guard.threshold, guard.pause)
+        if not clipped:
+            guard.breaker.failed(error, guard.threshold, guard.pause)
         if guard.closes:
             _count_call(guard.endpoint, "timeout" if timeout else "error")
 
@@ -305,6 +307,10 @@ class _Call:
         if self._guard is not None and self._guard.closes:
             self._guard.breaker.ok(self.finished_at, self._guard.threshold)
             _count_call(self._guard.endpoint, "ok")
+
+    def rejected(self) -> None:
+        if self._guard is not None and self._guard.closes:
+            _count_call(self._guard.endpoint, "error")
 
     def release_claim(self) -> None:
         guard = self._guard
@@ -604,6 +610,9 @@ class PendingCall:
     def succeeded(self) -> None:
         self._call.succeeded()
 
+    def rejected(self) -> None:
+        self._call.rejected()
+
     def cancel(self) -> None:
         if self._cancelled or self._future.done():
             self._call.close()
@@ -709,7 +718,12 @@ def _checked(
     parse: Callable[[Any], Any],
 ) -> Any:
     pending = _start(url, body, deadline, mode, allowance, endpoint)
-    value = parse(pending.result(deadline))
+    payload = pending.result(deadline)
+    try:
+        value = parse(payload)
+    except SearchModelError:
+        pending.rejected()
+        raise
     pending.succeeded()
     return value
 
@@ -782,7 +796,12 @@ class PendingEmbedding:
         self._deadline = deadline
 
     def result(self) -> list[float]:
-        [vector] = _vectors(self._config, self._call.result(self._deadline), 1)
+        payload = self._call.result(self._deadline)
+        try:
+            [vector] = _vectors(self._config, payload, 1)
+        except SearchModelError:
+            self._call.rejected()
+            raise
         self._call.succeeded()
         return vector
 

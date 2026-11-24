@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import http.server
 import json
 import socket
@@ -397,7 +398,9 @@ def test_search_model_calls_are_counted_by_result_and_a_paused_model_counts_as_p
     search_models.breaker_close(config.url)
     state["status"] = 200
     _query(config)
+    with pytest.raises(search_models.SearchModelError, match="wrong dimensions"):
+        _query(dataclasses.replace(config, dimensions=3))
 
-    assert _model_calls("embeddings", "error") - failed == search_models.BREAKER_FAILURES_DEFAULT
+    assert _model_calls("embeddings", "error") - failed == search_models.BREAKER_FAILURES_DEFAULT + 1
     assert _model_calls("embeddings", "paused") - paused == 1
     assert _model_calls("embeddings", "ok") - ok == 1
