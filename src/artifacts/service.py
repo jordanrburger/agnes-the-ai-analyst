@@ -5049,7 +5049,12 @@ class ArtifactsService:
             removed = previews.revoke_in(conn, self.repo, artifact_id, previews.DELETED_VERSION, version_number=number)
             if recompute_head:
                 before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
-                after = self.repo.recompute_head(conn, artifact_id, head_tables=head_tables)
+                after = self.repo.recompute_head(
+                    conn,
+                    artifact_id,
+                    previous_hash=row.get("queries_hash") if before == number else None,
+                    head_tables=head_tables,
+                )
                 if after != before:
                     from src.artifacts.composed_publish import enforce_head_look
 

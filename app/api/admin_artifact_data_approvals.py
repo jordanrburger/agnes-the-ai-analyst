@@ -168,17 +168,6 @@ def _why(artifact: dict | None, row: dict[str, Any], groups: dict[str, list[str]
     return None if _covered(artifact, groups) else BLOCKED
 
 
-def _share_groups(artifact_ids: list[str]) -> dict[str, list[str]]:
-    from src.repositories import artifact_data_approvals_repo, resource_grants_repo
-
-    out = artifact_data_approvals_repo().grant_groups(artifact_ids)
-    wanted = set(artifact_ids)
-    for grant in resource_grants_repo().list_all(resource_type="artifact"):
-        if grant.get("resource_id") in wanted and grant.get("group_id"):
-            out.setdefault(str(grant["resource_id"]), []).append(str(grant["group_id"]))
-    return out
-
-
 def _prepare(artifacts: dict[str, dict]) -> None:
     from src.artifacts.audience import prefetch_ended_targets
     from src.artifacts.data_approvals import tables_read
@@ -215,19 +204,11 @@ def _out(row: dict[str, Any], why: str | None, title: str | None, names: dict[st
     )
 
 
-def _matches(row: dict[str, Any], q: str, titles: dict[str, tuple[str | None, bool]]) -> bool:
-    title = (titles.get(row["artifact_id"]) or (None, True))[0]
-    seen = " ".join(str(v).lower() for v in (row["person_name"], row["person_email"], title) if v)
-    return all(word in seen for word in q.lower().split())
-
-
 @router.get("", response_model=ArtifactDataApprovalList)
 def list_artifact_data_approvals(
     artifact_id: str | None = Query(None, max_length=64),
     user_id: str | None = Query(None, max_length=64),
-    q: str | None = Query(
-        None, max_length=200, description="Part of the person's name or email, or of the artifact's title."
-    ),
+    q: str | None = Query(None, max_length=200, description="Part of the person's name or email."),
     state: Literal["valid", "not_valid"] | None = Query(None),
     limit: int = Query(50, ge=1, le=50),
     cursor: str | None = Query(None, max_length=400),
@@ -252,14 +233,12 @@ def list_artifact_data_approvals(
             more = len(rows) > limit
             artifact_ids = sorted({str(r["artifact_id"]) for r in rows})
             artifacts = artifacts_repo().get_many(artifact_ids)
-            groups = _share_groups(artifact_ids)
+            groups = repo.grant_groups(artifact_ids)
             judged = {str(r["artifact_id"]) for r in rows if r["why"] is None}
             _prepare({aid: a for aid, a in artifacts.items() if aid in judged})
             titles.update(_title_view(artifacts_repo(), user, artifact_ids))
             for row in rows:
                 before = (row["created_at"], row["id"])
-                if q and not _matches(row, q, titles):
-                    continue
                 why = _why(artifacts.get(row["artifact_id"]), row, groups)
                 if state is None or (why is None) == (state == "valid"):
                     found.append((row, why))

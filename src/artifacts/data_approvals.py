@@ -120,17 +120,12 @@ def result_open(artifact: dict, reader: Any, tables: Any) -> bool:
 
 
 def result_closed(artifact: dict, reader: Any, name: str, generation: Any) -> bool:
-    stored = _stored_results(artifact, reader)
-    if stored is None:
-        return False
-    wanted = (name, int(generation or 0))
-    return not any(opened and (row["query_name"], int(row.get("generation") or 0)) == wanted for row, opened in stored)
+    opened = _opened_results(artifact, reader)
+    return opened is not None and (name, int(generation or 0)) not in opened
 
 
 def open_manifest(artifact: dict, reader: Any, manifest: dict) -> dict:
-    closed = {row["query_name"] for row, opened in _stored_results(artifact, reader) or () if not opened}
-    if not closed:
-        return manifest
+    opened = _opened_results(artifact, reader)
     hidden = {
         "refreshed_at": None,
         "stale_seconds": None,
@@ -139,11 +134,15 @@ def open_manifest(artifact: dict, reader: Any, manifest: dict) -> dict:
         "last_error": None,
         "last_attempt_at": None,
     }
-    queries = [{**q, **hidden} if q.get("name") in closed else q for q in manifest.get("queries") or []]
+    queries = []
+    for query in manifest.get("queries") or []:
+        entry = {k: v for k, v in query.items() if k != "result_generation"}
+        built_from = (query.get("name"), int(query.get("result_generation") or 0))
+        queries.append(entry if opened is None or built_from in opened else {**entry, **hidden})
     return {**manifest, "queries": queries}
 
 
-def _stored_results(artifact: dict, reader: Any) -> list[tuple[dict[str, Any], bool]] | None:
+def _opened_results(artifact: dict, reader: Any) -> set[tuple[str, int]] | None:
     from src.artifacts.audience import data_approvals_enabled, needs_approval
     from src.repositories import artifact_data_repo
     from src.request_memo import memoized
@@ -156,7 +155,11 @@ def _stored_results(artifact: dict, reader: Any) -> list[tuple[dict[str, Any], b
     row = approved_people(artifact).get(str(reader.user.get("id") or ""))
     allowed = set(row["tables"]) if row is not None else None
     stored = memoized(("artifact_stored_results", artifact_id), lambda: artifact_data_repo().list(artifact_id))
-    return [(result, _within(result.get("source_tables"), allowed)) for result in stored]
+    return {
+        (str(result["query_name"]), int(result.get("generation") or 0))
+        for result in stored
+        if _within(result.get("source_tables"), allowed)
+    }
 
 
 def _within(tables: Any, allowed: set[str] | None) -> bool:
@@ -236,6 +239,13 @@ def grant_in(
     if locked is None or any(locked[name] != artifact.get(name) for name in locked):
         raise tables_changed()
     repo = artifact_data_approvals_repo()
+    if not repo.all_usable(conn, sorted(people), str(artifact["data_identity_user_id"])):
+        raise ArtifactError(
+            "approval_account_inactive",
+            409,
+            "the person or the service account is not active any more, or the account may serve nobody",
+            hint="check both accounts, then look at the sharing again",
+        )
     out: list[dict[str, Any]] = []
     for user_id in sorted(people):
         if not repo.holds_access(conn, artifact_id, user_id):

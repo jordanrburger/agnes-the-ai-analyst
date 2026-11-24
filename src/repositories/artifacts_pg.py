@@ -3634,6 +3634,7 @@ class ArtifactsPgRepository:
         artifact_id: str,
         *,
         previous_head: int | None = -1,
+        previous_hash: str | None = None,
         head_tables: dict[int, Any] | None = None,
     ) -> int | None:
         if previous_head == -1:
@@ -3642,13 +3643,16 @@ class ArtifactsPgRepository:
             ).scalar()
         head = self._recompute_head(conn, artifact_id)
         if head is not None and head != previous_head and data_approvals.has_approved_in(conn, artifact_id):
-            from src.artifacts.data_approvals import lapse_for_head_in, version_tables
+            from src.artifacts.data_approvals import UNKNOWN, lapse_for_head_in, version_tables
 
+            version = self.get_version_in(conn, artifact_id, head) or {}
             prepared = head_tables or {}
-            if head in prepared:
-                tables = prepared[head]
-            else:
-                tables = version_tables(artifact_id, self.get_version_in(conn, artifact_id, head))
+            tables = prepared[head] if head in prepared else version_tables(artifact_id, version)
+            if tables is UNKNOWN:
+                if previous_hash is None and previous_head is not None:
+                    previous_hash = (self.get_version_in(conn, artifact_id, previous_head) or {}).get("queries_hash")
+                if previous_hash is None or previous_hash != version.get("queries_hash"):
+                    tables = None
             lapse_for_head_in(conn, artifact_id, tables)
         return head
 

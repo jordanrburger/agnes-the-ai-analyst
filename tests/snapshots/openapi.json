@@ -186958,7 +186958,7 @@
             }
           },
           {
-            "description": "Part of the person's name or email, or of the artifact's title.",
+            "description": "Part of the person's name or email.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -186972,7 +186972,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Part of the person's name or email, or of the artifact's title.",
+              "description": "Part of the person's name or email.",
               "title": "Q"
             }
           },

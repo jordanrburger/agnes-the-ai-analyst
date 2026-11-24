@@ -398,42 +398,47 @@ def test_a_version_published_before_the_decision_lands_refuses_it(world, monkeyp
     assert _rows() == []
 
 
-def _pin_to_first(world) -> None:
+def _pin(world, number: int) -> None:
     def pin(repo, conn) -> None:
         before = repo.get_in(conn, world.id, for_update=True)["head_version"]
-        repo.update_settings_in(conn, world.id, head_mode="pinned", head_version=1)
+        repo.update_settings_in(conn, world.id, head_mode="pinned", head_version=number)
         repo.recompute_head(conn, world.id, previous_head=before)
 
     _run(pin)
 
 
-@pytest.mark.parametrize("failure,lapsed", [("store", False), ("registry", False), ("query", True)])
-def test_only_a_query_that_cannot_be_resolved_lapses(world, monkeypatch, failure, lapsed):
+@pytest.mark.parametrize("failure", ["store", "registry", "query"])
+@pytest.mark.parametrize("sql", ["SELECT 7 AS n", "SELECT 8 AS n -- t_sales t_payroll"])
+def test_an_outage_lapses_only_when_the_queries_changed(world, monkeypatch, failure, sql):
     from app.api.query import UnresolvedTableDependency
     from src.artifacts.live_data import live_data_service
 
     _publish(world, "SELECT 7 AS n")
+    _publish(world, "SELECT 7 AS n")
+    _publish(world, sql)
+    _pin(world, 2)
     assert _grant(world).status_code == 201
 
-    def broken(self, sql, *rest):
+    def broken(self, text, *rest):
         raise {"registry": OSError("down"), "query": UnresolvedTableDependency("gone")}[failure]
 
-    if failure == "store":
-        store = live_data_service().store
+    with monkeypatch.context() as outage:
+        if failure == "store":
 
-        def unreachable(key):
-            raise OSError("object store timeout")
+            def unreachable(key):
+                raise OSError("object store timeout")
 
-        monkeypatch.setattr(store, "get_bytes", unreachable)
-    else:
-        monkeypatch.setattr(LiveDataService, "_query_tables", broken)
-    _run(lambda repo, conn: repo.recompute_head(conn, world.id))
-    assert [r["status"] for r in _rows()] == ["approved"]
-    _pin_to_first(world)
-    expected = ("lapsed", "tables_unknown") if lapsed else ("approved", None)
+            outage.setattr(live_data_service().store, "get_bytes", unreachable)
+        else:
+            outage.setattr(LiveDataService, "_query_tables", broken)
+        _run(lambda repo, conn: repo.recompute_head(conn, world.id))
+        assert [r["status"] for r in _rows()] == ["approved"]
+        _pin(world, 4)
+    changed = "t_payroll" in sql
+    expected = ("lapsed", "tables_unknown") if changed or failure == "query" else ("approved", None)
     assert [(r["status"], r["lapse_reason"]) for r in _rows()] == [expected]
-    if lapsed:
-        assert _refusal(world, _browser(CAROL)) == "reader"
+    _pin(world, 2)
+    assert [(r["status"], r["lapse_reason"]) for r in _rows()] == [expected]
 
 
 def test_a_publish_resolves_the_tables_before_it_locks_the_artifact(world, monkeypatch):
@@ -637,7 +642,7 @@ def test_the_list_and_revoking(world):
     assert (first["has_more"], second["has_more"]) == (True, False)
     assert {r["person"]["user_id"] for r in (*first["data"], *second["data"])} == {CAROL, "erin1"}
     assert world.c.get(API, params={"limit": 51}, headers=world.admin).status_code == 422
-    for q, found in (("doc", 2), ("CAROL", 1), ("nothing", 0)):
+    for q, found in (("doc", 0), ("CAROL", 1), ("nothing", 0)):
         assert len(listed(q=q)["data"]) == found, q
     row = listed(user_id=CAROL, artifact_id=world.id, state="valid")["data"][0]
     assert (row["state"], row["tables"], row["account"]["user_id"]) == (
@@ -908,3 +913,102 @@ def test_real_table_resolution_including_a_certified_entry(world, monkeypatch):
     unknown = parse_manifest({"schema": 1, "queries": [{"name": "a", "sql": "SELECT n FROM nowhere.real_sales"}]})
     with pytest.raises(data_approvals.TablesUnresolvable):
         data_approvals.manifest_tables(live, unknown)
+
+
+def test_metadata_of_a_replaced_result_stays_hidden(world, monkeypatch):
+    from src.artifacts.reader_data_status import summarise
+
+    assert _grant(world).status_code == 201
+    _set_stored_tables('["t_sales", "t_payroll"]')
+    built = LiveDataService.manifest_for
+
+    def replaced_meanwhile(self, artifact, **kw):
+        manifest = built(self, artifact, **kw)
+        _run(
+            lambda repo, conn: conn.execute(
+                sa.text(
+                    "UPDATE artifact_data_snapshots SET generation = generation + 1, source_tables = CAST(:v AS JSONB)"
+                ),
+                {"v": '["t_sales"]'},
+            )
+        )
+        return manifest
+
+    def counts(body: dict) -> list:
+        return [q["row_count"] for q in body["queries"]]
+
+    with monkeypatch.context() as race:
+        race.setattr(LiveDataService, "manifest_for", replaced_meanwhile)
+        for read in (
+            lambda: _data(world, CAROL, "data").json(),
+            lambda: _host_call(world, CAROL, _cookie(CAROL, _org()), "data").json(),
+            lambda: _host_call(world, CAROL, _cookie(CAROL, _org()), "data/refresh", "POST").json(),
+        ):
+            _set_stored_tables('["t_sales", "t_payroll"]')
+            body = read()
+            assert counts(body) == [None, None]
+            assert not any("result_generation" in q for q in body["queries"])
+            assert summarise(body)["last_attempt_at"] is None
+    assert counts(_data(world, CAROL, "data").json()) == [1, 0]
+
+
+@pytest.mark.parametrize(
+    "column,value,who",
+    [
+        ("active", False, "account"),
+        ("deactivated_at", "2026-01-01", "account"),
+        ("artifact_audience_group_ids", None, "account"),
+        ("artifact_audience_group_ids", "[]", "account"),
+        ("active", False, "person"),
+    ],
+)
+def test_an_account_lost_after_the_preflight_is_never_approved(world, monkeypatch, column, value, who):
+    from src.artifacts import data_approvals
+
+    lock = data_approvals.lock_people
+
+    def lost(conn, user_ids):
+        target = world.account if who == "account" else CAROL
+        _run(
+            lambda repo, other: other.execute(
+                sa.text(f"UPDATE users SET {column} = :v WHERE id = :u"), {"v": value, "u": target}
+            )
+        )
+        return lock(conn, user_ids)
+
+    monkeypatch.setattr(data_approvals, "lock_people", lost)
+    refused = _grant(world)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "approval_account_inactive")
+    assert _rows() == []
+
+
+def test_deleting_a_person_and_allowing_them_at_once_does_not_deadlock(world):
+    import threading
+
+    from src.artifacts import data_approvals
+    from src.repositories import artifacts_repo, users_repo
+
+    assert _grant(world).status_code == 201
+    artifact = _artifact(world)
+    found = data_approvals.data_tables(artifact)
+    failures: list[BaseException] = []
+
+    def remove() -> None:
+        try:
+            users_repo().delete(CAROL)
+        except BaseException as exc:
+            failures.append(exc)
+
+    deleting = threading.Thread(target=remove)
+    with artifacts_repo().engine.begin() as conn:
+        data_approvals.lock_people(conn, [CAROL, world.account])
+        deleting.start()
+        waited = threading.Event()
+        for _ in range(100):
+            if _rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"):
+                break
+            waited.wait(0.05)
+        data_approvals.grant_in(conn, artifact, {CAROL: None}, found, decided_by="admin1")
+    deleting.join(10)
+    assert failures == [] and not deleting.is_alive()
+    assert users_repo().get_by_id(CAROL) is None and _rows() == []

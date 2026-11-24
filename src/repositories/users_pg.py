@@ -539,6 +539,7 @@ class UsersPgRepository:
         from src.repositories.copilot_background_runs_pg import scrub_bindings_on
 
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT 1 FROM users WHERE id = :user_id FOR UPDATE"), {"user_id": user_id})
             scrub_bindings_on(conn, actor_id=user_id)
             from src.repositories.artifact_access_ends_pg import ArtifactAccessEndsPgRepository
 
@@ -549,7 +550,6 @@ class UsersPgRepository:
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
                 {"user_id": user_id},
             )
-            conn.execute(sa.text("SELECT 1 FROM users WHERE id = :user_id FOR UPDATE"), {"user_id": user_id})
             ArtifactReaderDraftsPgRepository.delete_reader_in(conn, "u", user_id)
             from src.repositories.artifact_response_receipts_pg import ArtifactResponseReceiptsPgRepository
 

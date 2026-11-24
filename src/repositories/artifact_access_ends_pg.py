@@ -320,10 +320,6 @@ class ArtifactAccessEndsPgRepository:
         )
         for artifact_id in pending:
             self.record_ended_in(conn, artifact_id, kind, target_id)
-        if kind == USER:
-            from src.repositories.artifact_data_approvals_pg import lapse_for_person_in
-
-            lapse_for_person_in(conn, target_id)
         conn.execute(
             sa.text("DELETE FROM artifact_access_ends WHERE target_kind = :k AND target_id = :t"),
             {"k": kind, "t": target_id},

@@ -381,6 +381,7 @@ class LiveDataService:
                 held = self._certified_hold(artifact, query, row, "shared")
                 hidden = withheld or query.name in stale or held is not None
                 entry.update(
+                    result_generation=int(row.get("generation") or 0),
                     refreshed_at=_iso(refreshed),
                     stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
                     row_count=None if hidden else row.get("row_count"),

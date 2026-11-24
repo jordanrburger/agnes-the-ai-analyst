@@ -51,7 +51,7 @@ _WHY = (
 _COLUMNS = (
     "d.id, d.artifact_id, d.user_id, d.identity_user_id, d.tables, d.status, d.lapse_reason, d.decided_by, "
     "d.decided_at, d.ends_at, d.closed_by, d.closed_at, d.reason, d.revision, d.created_at, "
-    "a.title AS artifact_title, p.email AS person_email, p.name AS person_name, i.email AS account_email, i.name AS account_name, "
+    "p.email AS person_email, p.name AS person_name, i.email AS account_email, i.name AS account_name, "
     f"c.name AS decided_by_name, c.email AS decided_by_email, {_WHY} AS why"
 )
 
@@ -205,6 +205,17 @@ class ArtifactDataApprovalsPgRepository:
         with self._engine.connect() as own:
             return [_row(r) for r in own.execute(statement, {"a": artifact_id}).mappings()]
 
+    def all_usable(self, conn: Connection, user_ids: list[str], identity_user_id: str) -> bool:
+        usable = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM users WHERE id = ANY(:ids) AND COALESCE(active, TRUE) AND deactivated_at IS NULL "
+                "AND (id <> :identity OR (artifact_audience_group_ids IS NOT NULL "
+                "AND artifact_audience_group_ids <> '[]'::jsonb))"
+            ),
+            {"ids": [*user_ids, identity_user_id], "identity": identity_user_id},
+        ).scalar_one()
+        return int(usable) == len({*user_ids, identity_user_id})
+
     def holds_access(self, conn: Connection, artifact_id: str, user_id: str) -> bool:
         return bool(
             conn.execute(
@@ -336,9 +347,7 @@ class ArtifactDataApprovalsPgRepository:
             where.append("d.user_id = :u")
             params["u"] = user_id
         for i, word in enumerate((q or "").split()):
-            where.append(
-                f"(p.name ILIKE :q{i} ESCAPE '!' OR p.email ILIKE :q{i} ESCAPE '!' OR a.title ILIKE :q{i} ESCAPE '!')"
-            )
+            where.append(f"(p.name ILIKE :q{i} ESCAPE '!' OR p.email ILIKE :q{i} ESCAPE '!')")
             params[f"q{i}"] = "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
         if before is not None:
             where.append("(d.created_at, d.id) < (:ts, :id)")
@@ -356,7 +365,11 @@ class ArtifactDataApprovalsPgRepository:
     def grant_groups(self, artifact_ids: list[str]) -> dict[str, list[str]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT artifact_id, group_id FROM artifact_grants WHERE artifact_id = ANY(:ids)"),
+                sa.text(
+                    "SELECT artifact_id, group_id FROM artifact_grants WHERE artifact_id = ANY(:ids) "
+                    "UNION SELECT resource_id, group_id FROM resource_grants "
+                    "WHERE resource_type = 'artifact' AND resource_id = ANY(:ids)"
+                ),
                 {"ids": artifact_ids},
             ).all()
         out: dict[str, list[str]] = {}

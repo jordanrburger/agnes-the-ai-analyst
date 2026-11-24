@@ -2066,15 +2066,16 @@ the approved list too.
   was keep it. The person deactivated, and the service account deactivated or its
   artifact audience cleared, lapse too. The tables of a new head are worked out
   before the artifact is locked; a store or registry that does not answer lapses
-  nothing (the read predicate still decides), a query that cannot be resolved
-  lapses every approval.
+  every approval when the new head's queries differ (by stored hash) and nothing
+  when they are the same; a query that cannot be resolved lapses every approval.
 - *Stored results.* Each shared snapshot keeps the tables it was read from
   (`artifact_data_snapshots.source_tables`). An approved reader gets one only when
   all of them are in the approved list; one without them reads as not computed
   until the next refresh. Other readers are not affected. A filtered result
   closed this way answers as failed and is not computed again.
-- *Lock order.* Reach lock, artifact row (`FOR NO KEY UPDATE`) on the writing
-  connection, approval rows by id.
+- *Lock order.* Reach lock, users (`FOR SHARE`, rechecked: active, audience not
+  empty), artifact row (`FOR NO KEY UPDATE`) on the writing connection, approval
+  rows by id. Deactivation and user deletion take the user row first.
 - *Audit.* `artifact.data_approval.granted`, `.revoked`, `.lapsed`, `.repeat`,
   `.list`. The person is notified when allowed, the owner when revoked.
 
