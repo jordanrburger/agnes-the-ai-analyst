@@ -972,6 +972,15 @@ def memory_pipeline(
             f"questions offered in chat: {offers['asked']}  answered={offers['answered']}  "
             f"not_me={offers['not_me']}  unanswered={offers['unanswered']}"
         )
+    cards = body.get("decision_offers")
+    if cards:
+        hours = cards.get("median_hours_to_settled")
+        typer.echo(
+            f"decision cards: {cards['shown']}  settled={cards['settled']}  disagreed={cards['disagreed']}  "
+            f"asked={cards['asked']}  not_sure={cards['not_sure']}  not_me={cards['not_me']}  "
+            f"stopped={cards['stopped']}  open={cards['open']}  "
+            f"median_to_settled={'—' if hours is None else f'{hours:.1f}h'}"
+        )
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):

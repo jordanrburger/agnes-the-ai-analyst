@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+TWO_ANSWERS = "two_answers"
+RULE_VS_DEFINITION = "rule_vs_definition"
+NOT_CONFIRMED = "not_confirmed"
+KINDS = (TWO_ANSWERS, RULE_VS_DEFINITION, NOT_CONFIRMED)
+UNCONFIRMED = ("unverified", "failing")
+MATCH_TERM = "term"
+MATCH_EMBEDDING = "embedding"
+MATCH_LEXICAL = "lexical"
+SAME_TOPIC_EMBEDDING = 0.62
+SAME_TOPIC_LEXICAL = 0.3
+STATEMENT_MAX = 600
+
+_DEFINING = (
+    r"(?:compute|computes|computed|calculate|calculates|calculated|count|counts|counted|define|defines|defined|"
+    r"measure|measures|measured|derive|derives|derived)\s+(?:the\s+)?{t}\b",
+    r"\b{t}\s+(?:is|=|means|equals|should be|must be|is computed|is calculated|is defined)\b",
+    r"\b{t}\s+(?:source|definition|formula|calculation)\b",
+    r"\b(?:definition|formula|source|calculation)\s+(?:of|for)\s+(?:the\s+)?{t}\b",
+)
+
+
+@dataclass(frozen=True)
+class Reading:
+    label: str
+    statement: str
+    source: str
+
+
+@dataclass(frozen=True)
+class OpenItem:
+    key: str
+    kind: str
+    subject: str
+    question: str
+    readings: tuple[Reading, ...]
+    terms: tuple[str, ...] = ()
+    domain_id: str | None = None
+    item_ids: tuple[str, ...] = ()
+    proposal_id: str | None = None
+    author_ids: frozenset[str] = field(default_factory=frozenset)
+    waits_for_review: bool = False
+
+    @property
+    def public_id(self) -> str:
+        return public_id(self.key)
+
+
+@dataclass(frozen=True)
+class Definition:
+    term: str
+    text: str
+    source: str
+    variants: frozenset[str]
+
+
+def public_id(key: str) -> str:
+    return "oi_" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
+
+
+def _short(text: Any) -> str:
+    value = " ".join(str(text or "").split())
+    return value if len(value) <= STATEMENT_MAX else value[: STATEMENT_MAX - 1].rstrip() + "…"
+
+
+def _fold(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def term_pattern(term: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![\w])" + re.escape(_fold(term)) + r"(?![\w])")
+
+
+def names_term(text: str, term: str) -> bool:
+    return bool(term) and term_pattern(term).search(_fold(text)) is not None
+
+
+def defines_term(text: str, term: str) -> bool:
+    folded = _fold(text)
+    escaped = re.escape(_fold(term))
+    return any(re.search(pattern.format(t=escaped), folded) for pattern in _DEFINING)
+
+
+def load_definitions() -> list[Definition]:
+    from src.repositories import glossary_repo, metric_repo
+
+    found: dict[str, Definition] = {}
+    for row in glossary_repo().list(limit=1000):
+        term = str(row.get("term") or "").strip()
+        text = _short(row.get("definition"))
+        if term and text:
+            found.setdefault(_fold(term), Definition(term, text, f"Glossary: {term}", frozenset({_fold(term)})))
+    for row in metric_repo().list():
+        name = str(row.get("display_name") or row.get("name") or "").strip()
+        text = _short(row.get("description"))
+        if not name or not text:
+            continue
+        variants = {_fold(v) for v in (row.get("name"), row.get("display_name"), *(row.get("synonyms") or [])) if v}
+        key = _fold(name)
+        if key not in found:
+            found[key] = Definition(name, text, f"Metric: {row.get('name') or name}", frozenset(variants))
+    return list(found.values())
+
+
+def _support_source(item: Mapping[str, Any], support: int) -> str:
+    people = "1 person" if support == 1 else f"{support} people"
+    when = item.get("updated_at")
+    month = when.strftime("%b %Y") if isinstance(when, datetime) else ""
+    return f"Learned from {people}" + (f", {month}" if month else "")
+
+
+def _clash_items(
+    items: Sequence[Mapping[str, Any]], definitions: Sequence[Definition], support: Mapping[str, int]
+) -> list[OpenItem]:
+    out: list[OpenItem] = []
+    for item in items:
+        text = f"{item.get('title') or ''}. {item.get('statement') or ''}"
+        for definition in definitions:
+            term = next((v for v in sorted(definition.variants, key=len, reverse=True) if defines_term(text, v)), None)
+            if term is None:
+                continue
+            statement = _short(item.get("statement"))
+            if _fold(statement) == _fold(definition.text):
+                continue
+            out.append(
+                OpenItem(
+                    key=f"clash:{item['id']}:{_fold(definition.term)}",
+                    kind=RULE_VS_DEFINITION,
+                    subject=f"How to count {definition.term}",
+                    question=f"Agnes knows two ways to count {definition.term}. Which is right?",
+                    readings=(
+                        Reading("A", definition.text, f"Company definition. {definition.source}"),
+                        Reading("B", statement, _support_source(item, support.get(str(item["id"]), 1))),
+                    ),
+                    terms=tuple(sorted(definition.variants)),
+                    domain_id=(item.get("domain_ids") or [None])[0],
+                    item_ids=(str(item["id"]),),
+                )
+            )
+            break
+    return out
+
+
+def _unconfirmed_items(items: Sequence[Mapping[str, Any]], definitions: Sequence[Definition]) -> list[OpenItem]:
+    out: list[OpenItem] = []
+    for item in items:
+        if item.get("verification") not in UNCONFIRMED:
+            continue
+        text = f"{item.get('title') or ''}. {item.get('statement') or ''}"
+        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
+        statement = _short(item.get("statement"))
+        out.append(
+            OpenItem(
+                key=f"unconfirmed:{item['id']}",
+                kind=NOT_CONFIRMED,
+                subject=_short(item.get("title") or statement),
+                question=f'Agnes uses a fact nobody has confirmed: "{statement}" Is it right?',
+                readings=(
+                    Reading("yes", "Yes, it's right", ""),
+                    Reading("no", "No, it's wrong", ""),
+                ),
+                terms=tuple(terms),
+                domain_id=(item.get("domain_ids") or [None])[0],
+                item_ids=(str(item["id"]),),
+            )
+        )
+    return out
+
+
+def _proposal_authors(proposal: Mapping[str, Any]) -> frozenset[str]:
+    people = {str(p) for p in proposal.get("evidence_people") or [] if p}
+    if proposal.get("created_by"):
+        people.add(str(proposal["created_by"]))
+    for row in proposal.get("evidence") or []:
+        if row.get("user_id"):
+            people.add(str(row["user_id"]))
+    return frozenset(people)
+
+
+def _conflicts(
+    proposals: Sequence[Mapping[str, Any]],
+    items_by_id: Mapping[str, Mapping[str, Any]],
+    definitions: Sequence[Definition],
+) -> list[OpenItem]:
+    out: list[OpenItem] = []
+    for proposal in proposals:
+        payload = proposal.get("payload") or {}
+        targets = [str(i) for i in payload.get("conflict_item_ids") or [] if i]
+        if proposal.get("action") == "resolve_conflict" and proposal.get("target_id"):
+            targets.insert(0, str(proposal["target_id"]))
+        current = [items_by_id[i] for i in dict.fromkeys(targets) if i in items_by_id]
+        if not current:
+            continue
+        newer = _short(payload.get("statement") or proposal.get("statement"))
+        subject = _short(payload.get("title") or current[0].get("title") or newer)
+        readings = [Reading("A", _short(current[0].get("statement")), "What company memory says now")]
+        readings.append(Reading("B", newer, "A newer statement"))
+        text = f"{subject}. {newer}"
+        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)})
+        out.append(
+            OpenItem(
+                key=f"conflict:{proposal['id']}",
+                kind=TWO_ANSWERS,
+                subject=subject,
+                question=f"Agnes has two answers about {subject}. Which is right?",
+                readings=tuple(readings),
+                terms=tuple(terms),
+                domain_id=(payload.get("domain_ids") or [None])[0],
+                item_ids=tuple(str(i["id"]) for i in current),
+                proposal_id=str(proposal["id"]),
+                author_ids=_proposal_authors(proposal),
+            )
+        )
+    return out
+
+
+def _waiting_reviews(proposals: Sequence[Mapping[str, Any]], definitions: Sequence[Definition]) -> list[OpenItem]:
+    out: list[OpenItem] = []
+    for proposal in proposals:
+        payload = proposal.get("payload") or {}
+        if payload.get("conflict_item_ids") or proposal.get("action") not in ("create", "update"):
+            continue
+        statement = _short(payload.get("statement") or proposal.get("statement"))
+        if not statement:
+            continue
+        subject = _short(payload.get("title") or statement)
+        text = f"{subject}. {statement}"
+        named = [str(t) for t in payload.get("defined_terms") or []]
+        terms = sorted({v for d in definitions for v in d.variants if names_term(text, v)} | {_fold(t) for t in named})
+        out.append(
+            OpenItem(
+                key=f"waiting:{proposal['id']}",
+                kind=NOT_CONFIRMED,
+                subject=subject,
+                question=f'A colleague taught Agnes: "{statement}" Is it right?',
+                readings=(Reading("yes", "Yes, it's right", ""), Reading("no", "No, it's wrong", "")),
+                terms=tuple(terms),
+                domain_id=(payload.get("domain_ids") or [None])[0],
+                proposal_id=str(proposal["id"]),
+                author_ids=_proposal_authors(proposal),
+                waits_for_review=True,
+            )
+        )
+    return out
+
+
+def approval_policy() -> str:
+    from app.instance_config import get_memory_config
+
+    return str((get_memory_config() or {}).get("approval_policy") or "review")
+
+
+def _open_memory_proposals() -> list[dict[str, Any]]:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
+    repo = improvement_proposals_repo()
+    reader = MemoryReader.organisation()
+    rows: list[dict[str, Any]] = []
+    for status in OPEN_STATUSES:
+        rows.extend(repo.list(status=status, limit=500, reader=reader))
+    out = []
+    for row in rows:
+        full = repo.get(str(row["id"]), reader=reader) or row
+        out.append(dict(full))
+    return out
+
+
+def _reaches_proposal(proposal: Mapping[str, Any], user_id: str, domain_ids: frozenset[str] | None) -> bool:
+    payload = proposal.get("payload") or {}
+    if payload.get("admin_only") is True or (proposal.get("scope") or payload.get("scope") or "all") != "all":
+        return False
+    domains = [str(d) for d in payload.get("domain_ids") or []]
+    if domain_ids is not None and domains and not set(domains) & domain_ids:
+        return False
+    return user_id not in _proposal_authors(proposal)
+
+
+def _screened(item: OpenItem, people: Any) -> bool:
+    from src.corporate_memory.question_screen import blocked_by
+
+    return blocked_by([item.subject, *(r.statement for r in item.readings)], people) is None
+
+
+def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = ()) -> list[OpenItem]:
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.corporate_memory.question_screen import load_people
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    user_id = str(user["id"])
+    audience = audience_for(dict(user))
+    visible = select_items(audience)
+    items_by_id = {str(i["id"]): i for i in visible}
+    definitions = load_definitions()
+    support = memory_items_repo().support_counts(list(items_by_id), reader=MemoryReader.organisation())
+    proposals = [p for p in _open_memory_proposals() if _reaches_proposal(p, user_id, audience.domain_ids)]
+    conflict_proposals = [
+        p
+        for p in proposals
+        if (p.get("payload") or {}).get("conflict_item_ids") or p.get("action") == "resolve_conflict"
+    ]
+    found = _conflicts(conflict_proposals, items_by_id, definitions)
+    disputed = {i for item in found for i in item.item_ids}
+    calm = [i for i in visible if str(i["id"]) not in disputed]
+    found += _clash_items(calm, definitions, support)
+    clashed = {i for item in found for i in item.item_ids}
+    found += _unconfirmed_items([i for i in calm if str(i["id"]) not in clashed], definitions)
+    if approval_policy() != "auto":
+        found += _waiting_reviews(proposals, definitions)
+    done = set(settled_keys)
+    people = load_people()
+    return [
+        item for item in found if item.key not in done and user_id not in item.author_ids and _screened(item, people)
+    ]
+
+
+def match(
+    text: str,
+    items: Sequence[OpenItem],
+    *,
+    embed: Callable[[list[str]], list[list[float]] | None] | None = None,
+) -> tuple[OpenItem, str] | None:
+    folded = _fold(text)
+    if not folded or not items:
+        return None
+    for item in items:
+        if any(names_term(folded, term) for term in item.terms):
+            return item, MATCH_TERM
+    if embed is not None:
+        vectors = embed([folded, *(item.subject for item in items)])
+        if vectors and len(vectors) == len(items) + 1:
+            query = vectors[0]
+            scored = [
+                (sum(a * b for a, b in zip(query, v, strict=False)), item)
+                for v, item in zip(vectors[1:], items, strict=True)
+            ]
+            best = max(scored, key=lambda pair: pair[0])
+            return (best[1], MATCH_EMBEDDING) if best[0] >= SAME_TOPIC_EMBEDDING else None
+    from src.corporate_memory.retrieval import lexical_score
+
+    score, best_item = max(((lexical_score(folded, item.subject), item) for item in items), key=lambda pair: pair[0])
+    return (best_item, MATCH_LEXICAL) if score >= SAME_TOPIC_LEXICAL else None

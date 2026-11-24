@@ -1746,6 +1746,71 @@ offered), `memory.question_offer_answered`, `memory.question_offer_declined`,
 - An approval records `edited_fields` on the proposal: which of title,
   statement, entities, audience and domains the reviewer changed.
 
+## Decision cards (`memory_decision_offers`)
+
+Behind the rollout switch `memory_decision_offers` (off by default, needs
+`corporate_memory_v2` and `company_decisions`; Postgres-only; no LLM calls), a
+person whose conversation is about an **Open Item** is asked to settle it with
+a **Decision Card**. The server finds the item and writes the card; no other
+person's words enter the model's context. Code: `src/company_decisions/
+open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
+`app/api/decision_offers.py`.
+
+- **Open items, per person.**
+  - *Two answers:* an open conflict proposal (`resolve_conflict` or
+    `conflict_item_ids`) whose contradicted items reach the person. Readings:
+    A what memory says now, B the newer statement.
+  - *A rule against a definition:* an active item the person receives that
+    defines a glossary term or metric (name, display name or synonym) in words
+    like "compute ARR as…", "ARR is…", "ARR source…", "definition of ARR". It
+    is deterministic and matches the defining phrasing only, so an item that
+    merely uses the term ("renewals are valued in ARR") is not one. Readings:
+    A the definition, B the item.
+  - *Not confirmed:* an active item with `verification` unverified or failing
+    (Yes, No); under `approval_policy: review` also a waiting create or update
+    proposal (Yes approves, No rejects).
+  - Never an item the person taught; screened with `question_is_offerable`'s
+    word lists; an item already settled is gone for everyone.
+- **When and how often.** After a finished turn in the person's own plain web
+  conversation (same rules as question offers). The item matches when one of
+  its terms appears as a whole word in the person's message, else on wording
+  (bge-small ≥ 0.62, lexical ≥ 0.3). One card per conversation, counting a
+  question offer; three a week per person, counting question offers and inbox
+  asks; never the same item twice in a week, never again after Not me; off
+  for a person who chose "Don't ask me about this".
+- **Answering.** Under `approval_policy: auto` the first answer records an
+  active Company Decision in the person's name (title the subject, statement
+  the chosen reading, the others in the rationale, sources the card and the
+  items). Choosing the definition, or the newer of two statements, files
+  retire proposals for the losing items (`contradictions.propose_retirements`);
+  a conflict proposal is approved or rejected as the person's review. A later
+  different answer is recorded as `disagreed` and the area's Memory Curators
+  (or the admins) are told with both readings. Not confirmed: Yes marks the
+  item verified, No retires it; under review the waiting proposal is approved
+  or rejected. The decision then reaches every conversation through the
+  decisions bundle, which outranks memory and definitions.
+- **Ask someone.** Up to three colleagues with a reason: the metric's owner,
+  the people who taught the item, the area's curators, the person whose job
+  description covers the term (`directory_route`) and their manager. Nothing
+  is sent before the click. The colleague gets a card of their own
+  (`/settle/<offer_id>`) in the inbox (`decision_offer_asked`) and through
+  `share_notify.send_user_chat` (Telegram, Slack, Google Chat), or by email
+  when they linked none. Their answer tells the person who asked
+  (`decision_offer_answered`).
+- **Claude Code** (`memory_decision_offers_claude_code`, also off). In an
+  Agnes workspace a Stop hook (`agnes hook open-items`) matches the person's
+  last prompt and Claude's answer against a local cache of their open items
+  (`agnes open-items refresh`, run by `agnes update`) and prints one hook
+  `systemMessage` with the readings and a settle link. The hook makes no
+  network call and sends no prompt text; it records the showing in the
+  background (`POST /api/decision-offers/claude-code/shown`) so the limits
+  hold. There is no CLI answer on purpose: Claude Code auto-allows `agnes`
+  commands, so settling stays a click in the browser.
+- **Tracking.** `GET /api/memory/pipeline` gains `decision_offers {shown,
+  settled, disagreed, not_sure, asked, not_me, stopped, closed, open,
+  median_hours_to_settled}`, null while the switch is off;
+  `agnes admin memory pipeline` prints a "decision cards" line.
+
 ## Re-checks and staleness (M6)
 
 A memory item's adopted checks are run again, so an item that stopped being

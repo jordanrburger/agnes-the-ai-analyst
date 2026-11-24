@@ -91,6 +91,26 @@ On [Decision requests](/decisions/requests), **To decide** lists the open reques
 
 When you record a decision, you can list memory notes it contradicts. Each one gets a proposal to retire it in memory review, which the curator of the note's domain approves. A decision never removes a note by itself.
 
+## Settling something in a conversation
+
+When your organization turns decision cards on, Agnes may ask you to settle
+something its knowledge has not settled, right under its answer, when your
+conversation is about it. For example, Agnes may know two ways to count ARR,
+or use a fact nobody has confirmed. The card shows each answer with a button,
+and **Not sure**, **Ask someone** and **Not me**.
+
+- Your answer is recorded as a company decision in your name, and Agnes
+  follows it for everyone from then on. If someone answers differently later,
+  the curators of that area decide.
+- **Ask someone** suggests up to three colleagues and says why. Agnes sends
+  your question only when you pick one: in their Agnes inbox and in the chat
+  app they use with Agnes, or by email. You see their answer here.
+- You get at most one card in a conversation and three a week. **Don't ask
+  me about this** turns cards off for you.
+- In Claude Code, an Agnes workspace shows the same question after Claude's
+  answer, with a link to settle it in Agnes. `agnes open-items` lists what you
+  may settle; `agnes open-items off` turns it off.
+
 ## From the command line
 
 ```bash

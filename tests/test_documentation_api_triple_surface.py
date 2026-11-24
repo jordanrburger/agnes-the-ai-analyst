@@ -3313,6 +3313,43 @@ _EXEMPT: dict[str, str] = {
         "answers an open knowledge question offered under a web chat answer - web chat only; admins answer "
         "questions through /api/memory/open-questions, which the CLI and MCP already reach"
     ),
+    "/api/chat/{chat_id}/decision-offer": (
+        "the decision card under a finished web chat answer - web chat only by design: it must never run in agent, "
+        "API or scheduled conversations, so it has no CLI or MCP surface"
+    ),
+    "/api/decision-offers/{offer_id}": (
+        "reads one of the caller's decision cards for the settle page - web only; answering is the person's own "
+        "click, never an agent's"
+    ),
+    "/api/decision-offers/items/{item_id}": (
+        "opens the decision card for one open item from a link (Claude Code note, the open items list) - web only, "
+        "so settling stays a person's click"
+    ),
+    "/api/decision-offers/{offer_id}/answer": (
+        "answers a decision card - web only and never MCP or CLI: Claude Code auto-allows agnes commands, so a CLI "
+        "answer could be given by the agent instead of the person"
+    ),
+    "/api/decision-offers/{offer_id}/not-sure": ("a person's own answer to a decision card - web only, never an agent's"),
+    "/api/decision-offers/{offer_id}/not-me": ("declines a decision card - web only, a person's own choice"),
+    "/api/decision-offers/{offer_id}/people": (
+        "suggests colleagues for the Ask someone step of a decision card - web only, part of the card"
+    ),
+    "/api/decision-offers/{offer_id}/ask": (
+        "forwards a decision card to a colleague the person picked - web only: a message to another person is "
+        "always the person's own click, never an agent's"
+    ),
+    "/api/decision-offers": (
+        "lists the open items a person may settle - CLI (agnes open-items) and web only, never MCP: the readings are "
+        "colleagues' statements, which must not enter a model's context"
+    ),
+    "/api/decision-offers/stop": (
+        "caller's own choice of whether Agnes shows them decision cards - CLI (agnes open-items off|on) and the card, "
+        "a personal setting, never an agent's"
+    ),
+    "/api/decision-offers/claude-code/shown": (
+        "records that the Claude Code Stop hook showed a decision card - reached by the CLI (agnes open-items shown), "
+        "never MCP: it exists for the hook's limits"
+    ),
     "/api/question-offers/{ask_id}/not-me": (
         "declines an open knowledge question offered under a web chat answer - web chat only, a person's own "
         "choice, never an agent's"

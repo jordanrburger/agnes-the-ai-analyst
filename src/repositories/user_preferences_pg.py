@@ -84,6 +84,27 @@ class UserPreferencesPgRepository:
             )
         return enabled
 
+    def get_decision_offers(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT decision_offers FROM user_preferences WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return value is not False
+
+    def set_decision_offers(self, user_id: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_preferences (user_id, decision_offers, updated_at)
+                       VALUES (:u, :v, :now)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         decision_offers = EXCLUDED.decision_offers,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "v": enabled, "now": datetime.now(UTC)},
+            )
+        return enabled
+
     def get_google_chat_notifications(self, user_id: str) -> bool:
         with self._engine.connect() as conn:
             value = conn.execute(

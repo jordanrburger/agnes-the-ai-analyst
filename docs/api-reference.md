@@ -12309,6 +12309,59 @@ answered meanwhile.
 - /api/question-offers/{ask_id}/answer
 - /api/question-offers/{ask_id}/not-me
 
+### `/api/chat/{chat_id}/decision-offer` and `/api/decision-offers` — decision cards
+
+Behind `memory_decision_offers` (needs `corporate_memory_v2` and
+`company_decisions`); `404 decision_offers_disabled` while off. A card asks the
+caller to settle an open item the company knowledge has not settled: two
+statements that contradict each other (`two_answers`), a memory item that
+counts a defined term differently from its definition (`rule_vs_definition`),
+or a fact that never passed its check (`not_confirmed`). See
+[corporate-memory-v2.md](corporate-memory-v2.md) → *Decision cards*.
+
+`POST /api/chat/{chat_id}/decision-offer` with `{"turn_id": "…"}` after a
+finished turn in the caller's own web conversation offers one item the
+conversation is about, if any; `GET` returns the conversation's card. A
+conversation gets one card, counting a question offer; three a week per
+person, counting question asks. Envelope: `{"offer": {offer_id, item_id, kind,
+subject, question, readings: [{label, statement, source}], turn_id, asked_by,
+note, outcome, reading, waits_for_review} | null, "sent_to": {name, channel} |
+null}`.
+
+`POST /api/decision-offers/{offer_id}/answer` with `{"reading": "A", "note"?}`
+settles it: the first answer records a company decision in the caller's name
+(an unconfirmed fact: Yes confirms, No retires; with `review` approval the
+waiting proposal is approved or rejected); a later different answer is
+`disagreed` and goes to the area's curators. `/not-sure` and `/not-me` record
+the caller's answer. `GET /api/decision-offers/{offer_id}/people` suggests up to
+three colleagues with a reason; `POST /api/decision-offers/{offer_id}/ask` with
+`{"user_id", "note"?}` forwards the card: the colleague gets it in the inbox and
+in the chat app they linked, or by email. `GET /api/decision-offers/{offer_id}`
+reads one of the caller's cards; `POST /api/decision-offers/items/{item_id}`
+opens the card for an item from a link. `POST /api/decision-offers/stop` with
+`{"enabled": false|true}` turns cards off or on. Errors: `404 offer_not_found`,
+`404 item_not_found`, `404 person_not_found`, `409 offer_settled`,
+`409 item_gone`, `409 item_not_for_person`, `422 unknown_reading`.
+
+`GET /api/decision-offers[?topic=…][&surface=claude_code]` lists the open
+items the caller may settle with `settle_path` and `terms`, and `weekly_left`.
+With `surface=claude_code` it needs `memory_decision_offers_claude_code`
+(`404 decision_offers_claude_code_disabled`); the Claude Code Stop hook caches
+it. `POST /api/decision-offers/claude-code/shown` with `{"item_id",
+"session_id"}` records that the hook showed an item, so the limits count it.
+
+- /api/chat/{chat_id}/decision-offer
+- /api/decision-offers
+- /api/decision-offers/{offer_id}
+- /api/decision-offers/items/{item_id}
+- /api/decision-offers/{offer_id}/answer
+- /api/decision-offers/{offer_id}/not-sure
+- /api/decision-offers/{offer_id}/not-me
+- /api/decision-offers/{offer_id}/people
+- /api/decision-offers/{offer_id}/ask
+- /api/decision-offers/stop
+- /api/decision-offers/claude-code/shown
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions

@@ -2294,6 +2294,49 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="memory_decision_offers",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-11-24",
+        config_keys=("corporate_memory_v2", "decision_offers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Asks a person in web chat to settle something the company knowledge has not settled, when their "
+            "conversation is about it: two statements that contradict each other, a team rule that differs from "
+            "the definition of a term, or a fact that never passed its check. A card under the finished answer shows "
+            "the readings with a button each, Not sure, Ask someone and Not me. With automatic approval the first "
+            "answer becomes a company decision and a different later answer goes to the area's curators; with "
+            "review the answer approves or rejects the waiting fact. Ask someone suggests up to three people and "
+            "sends only after the person picks one, in the Agnes inbox and the chat app or email they use. At most "
+            "one card per conversation and three per person in seven days, shared with question offers. Needs "
+            "`corporate_memory_v2` and `company_decisions`. Postgres-only. Makes no LLM calls. Off: no cards."
+        ),
+    ),
+    Switch(
+        name="memory_decision_offers_claude_code",
+        purpose="rollout",
+        issue=0,
+        introduced="2026-11-24",
+        config_keys=("corporate_memory_v2", "decision_offers_claude_code"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brings the decision cards to Claude Code in Agnes workspaces. After Claude answers, a Stop hook "
+            "matches the person's question against their open items on their own computer and shows one note to "
+            "the person, with a link to settle it in Agnes; Claude does not see the note and no prompt text is "
+            "sent. Same limits as web chat. Needs `memory_decision_offers`. Off: the hook prints nothing."
+        ),
+    ),
+    Switch(
         name="memory_question_offers",
         purpose="rollout",
         issue=3258,

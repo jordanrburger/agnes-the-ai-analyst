@@ -1,0 +1,589 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.company_decisions.errors import DecisionError
+from src.company_decisions.open_items import (
+    NOT_CONFIRMED,
+    RULE_VS_DEFINITION,
+    TWO_ANSWERS,
+    OpenItem,
+    collect,
+    match,
+)
+from src.repositories import decision_offers_repo
+
+logger = logging.getLogger(__name__)
+
+SWITCH = "memory_decision_offers"
+CLAUDE_CODE_SWITCH = "memory_decision_offers_claude_code"
+WEB = "web"
+CLAUDE_CODE = "claude_code"
+LINK = "link"
+WEEKLY = 3
+WINDOW = timedelta(days=7)
+NOTE_MAX = 500
+PEOPLE_MAX = 3
+SETTLED = "settled"
+DISAGREED = "disagreed"
+NOT_SURE = "not_sure"
+ASKED = "asked"
+NOT_ME = "not_me"
+STOPPED = "stopped"
+
+
+@dataclass(frozen=True)
+class Person:
+    user_id: str
+    name: str
+    title: str | None
+    reason: str
+
+
+def on() -> bool:
+    from app.switches import switch_value
+
+    return (
+        bool(switch_value("corporate_memory_v2"))
+        and bool(switch_value("company_decisions"))
+        and bool(switch_value(SWITCH))
+    )
+
+
+def claude_code_on() -> bool:
+    from app.switches import switch_value
+
+    return on() and bool(switch_value(CLAUDE_CODE_SWITCH))
+
+
+def wants(user: Mapping[str, Any]) -> bool:
+    from src.repositories import user_preferences_repo
+
+    return bool(user_preferences_repo().get_decision_offers(str(user["id"])))
+
+
+def set_wanted(user: Mapping[str, Any], enabled: bool) -> bool:
+    from src.repositories import user_preferences_repo
+
+    return bool(user_preferences_repo().set_decision_offers(str(user["id"]), enabled))
+
+
+def _settled_keys() -> set[str]:
+    return decision_offers_repo().settled_keys()
+
+
+def _budget(user_id: str, now: datetime) -> tuple[set[str], int]:
+    from src.repositories import memory_question_asks_repo
+
+    since = now - WINDOW
+    excluded: set[str] = set()
+    used = 0
+    for row in decision_offers_repo().history(user_id):
+        if row["outcome"] in (NOT_ME, STOPPED):
+            excluded.add(row["item_key"])
+        if row["offered_at"] >= since:
+            excluded.add(row["item_key"])
+            if row["surface"] in (WEB, CLAUDE_CODE):
+                used += 1
+    used += sum(1 for row in memory_question_asks_repo().history(user_id) if row["asked_at"] >= since)
+    return excluded, used
+
+
+def items_for(user: Mapping[str, Any]) -> list[OpenItem]:
+    return collect(user, settled_keys=_settled_keys())
+
+
+def eligible(user: Mapping[str, Any], *, now: datetime | None = None) -> list[OpenItem]:
+    excluded, used = _budget(str(user["id"]), now or datetime.now(UTC))
+    if used >= WEEKLY:
+        return []
+    return [item for item in items_for(user) if item.key not in excluded]
+
+
+def _item(user: Mapping[str, Any], key: str) -> OpenItem | None:
+    return next((item for item in collect(user) if item.key == key), None)
+
+
+def _by_public_id(user: Mapping[str, Any], public_id: str) -> OpenItem | None:
+    return next((item for item in items_for(user) if item.public_id == public_id), None)
+
+
+def view(row: Mapping[str, Any] | None, user: Mapping[str, Any]) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    item = _item(user, str(row["item_key"]))
+    if item is None and row["outcome"] is None:
+        return None
+    asked_by = None
+    if row.get("asked_by"):
+        from src.repositories import users_repo
+
+        asker = users_repo().get_by_id(row["asked_by"]) or {}
+        asked_by = asker.get("name") or asker.get("email")
+    return {
+        "offer_id": row["id"],
+        "item_id": item.public_id if item else None,
+        "kind": row["item_kind"],
+        "subject": row["subject"],
+        "question": item.question if item else row["subject"],
+        "readings": [{"label": r.label, "statement": r.statement, "source": r.source} for r in item.readings]
+        if item
+        else [],
+        "turn_id": row.get("turn_id"),
+        "asked_by": asked_by,
+        "note": row.get("note"),
+        "outcome": row["outcome"],
+        "reading": row.get("reading"),
+        "waits_for_review": bool(item and item.waits_for_review),
+    }
+
+
+def _embedder() -> Any:
+    from src.corporate_memory.retrieval import default_embedder
+
+    return default_embedder()
+
+
+def offer_after_turn(
+    user: Mapping[str, Any], *, chat_id: str, turn_id: str, text: str, now: datetime | None = None
+) -> dict[str, Any] | None:
+    from src.repositories import memory_question_asks_repo
+
+    repo = decision_offers_repo()
+    existing = repo.for_conversation(WEB, chat_id)
+    if existing is not None:
+        return view(existing, user)
+    if memory_question_asks_repo().for_chat(chat_id) is not None or not wants(user):
+        return None
+    candidates = eligible(user, now=now)
+    found = match(text, candidates, embed=_embedder()) if candidates else None
+    if found is None:
+        return None
+    item, how = found
+    row = repo.record(
+        item_key=item.key,
+        item_kind=item.kind,
+        subject=item.subject,
+        user_id=str(user["id"]),
+        surface=WEB,
+        chat_id=chat_id,
+        turn_id=turn_id,
+        match=how,
+    )
+    return view(row or repo.for_conversation(WEB, chat_id), user)
+
+
+def offer_for_chat(chat_id: str, user: Mapping[str, Any]) -> dict[str, Any] | None:
+    return view(decision_offers_repo().for_conversation(WEB, chat_id), user)
+
+
+def shown_in_claude_code(user: Mapping[str, Any], *, item_id: str, session_id: str) -> dict[str, Any] | None:
+    repo = decision_offers_repo()
+    existing = repo.for_conversation(CLAUDE_CODE, session_id)
+    if existing is not None:
+        return view(existing, user)
+    item = next((i for i in eligible(user) if i.public_id == item_id), None)
+    if item is None:
+        return None
+    row = repo.record(
+        item_key=item.key,
+        item_kind=item.kind,
+        subject=item.subject,
+        user_id=str(user["id"]),
+        surface=CLAUDE_CODE,
+        chat_id=session_id,
+        match="term",
+    )
+    return view(row or repo.for_conversation(CLAUDE_CODE, session_id), user)
+
+
+def for_link(user: Mapping[str, Any], item_id: str) -> dict[str, Any] | None:
+    repo = decision_offers_repo()
+    item = _by_public_id(user, item_id)
+    if item is None:
+        return None
+    row = repo.open_for_user_item(str(user["id"]), item.key)
+    if row is None:
+        row = repo.record(
+            item_key=item.key, item_kind=item.kind, subject=item.subject, user_id=str(user["id"]), surface=LINK
+        )
+    return view(row, user)
+
+
+def get(offer_id: str, user: Mapping[str, Any]) -> dict[str, Any] | None:
+    row = decision_offers_repo().get(offer_id)
+    if row is None or row["user_id"] != str(user["id"]):
+        return None
+    return view(row, user)
+
+
+def _own_open(offer_id: str, user_id: str) -> dict[str, Any]:
+    row = decision_offers_repo().get(offer_id)
+    if row is None or row["user_id"] != user_id:
+        raise DecisionError("offer_not_found", 404)
+    if row["outcome"] is not None:
+        raise DecisionError("offer_settled", 409)
+    return row
+
+
+def _settle(offer_id: str, user_id: str, outcome: str, **fields: Any) -> dict[str, Any]:
+    settled = decision_offers_repo().settle(offer_id, user_id=user_id, outcome=outcome, **fields)
+    if settled is None:
+        raise DecisionError("offer_settled", 409)
+    return settled
+
+
+def _person_name(user: Mapping[str, Any]) -> str:
+    return str(user.get("name") or user.get("email") or "A colleague")
+
+
+def _decision_row(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str) -> dict[str, Any]:
+    from src.repositories.company_decisions_pg import ACTIVE, new_decision_id
+
+    now = datetime.now(UTC)
+    others = "; ".join(f"{r.label}: {r.statement}" for r in item.readings if r.label != chosen.label)
+    refs = [{"type": "decision_offer", "id": offer_id}]
+    refs += [{"type": "memory_item", "id": i} for i in item.item_ids]
+    if item.proposal_id:
+        refs.append({"type": "memory_proposal", "id": item.proposal_id})
+    return {
+        "id": new_decision_id(),
+        "title": item.subject[:200],
+        "statement": chosen.statement,
+        "rationale": f"Settled in a conversation by {_person_name(user)}. Not chosen: {others}"[:2000],
+        "domain_id": item.domain_id,
+        "status": ACTIVE,
+        "decided_by_user_id": str(user["id"]),
+        "decided_by_name": _person_name(user),
+        "decided_at": now,
+        "recorded_by": str(user["id"]),
+        "confirmed_at": now,
+        "supersedes_id": None,
+        "review_by": None,
+        "source_refs": refs,
+    }
+
+
+def _record_decision(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str) -> str:
+    from src.company_decisions.contradictions import propose_retirements
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import company_decisions_repo, memory_items_repo
+
+    created = company_decisions_repo().insert(_decision_row(user, item, chosen, offer_id))
+    losing: list[str] = []
+    if item.kind == RULE_VS_DEFINITION and chosen.label == "A":
+        losing = list(item.item_ids)
+    if item.kind == TWO_ANSWERS and chosen.label == "B":
+        losing = list(item.item_ids)
+    if losing:
+        reader = MemoryReader.organisation()
+        rows = [r for r in (memory_items_repo().get(i, reader=reader) for i in losing) if r]
+        propose_retirements(created, rows, str(user["id"]))
+    return str(created["id"])
+
+
+def _decide_proposal(user: Mapping[str, Any], item: OpenItem, approve: bool, note: str | None) -> None:
+    from src.corporate_memory.review import decide
+
+    decide(
+        str(item.proposal_id),
+        decision="approve" if approve else "reject",
+        actor_id=str(user["id"]),
+        note=note or ("Confirmed in a conversation" if approve else "Rejected in a conversation"),
+        curated=({item.domain_id} if item.domain_id else set()),
+    )
+
+
+def _confirm_item(user: Mapping[str, Any], item: OpenItem, right: bool, note: str | None) -> str:
+    from src.repositories import memory_items_repo
+
+    items = memory_items_repo()
+    item_id = item.item_ids[0]
+    with items.transaction() as conn:
+        if right:
+            items.set_verification(item_id, "verified", conn=conn)
+        else:
+            items.retire(item_id, by=str(user["id"]), note=note or "Rejected in a conversation", conn=conn)
+    return item_id
+
+
+def _apply(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, note: str | None) -> str:
+    if item.kind == NOT_CONFIRMED:
+        right = chosen.label == "yes"
+        if item.waits_for_review:
+            _decide_proposal(user, item, right, note)
+            return str(item.proposal_id)
+        return _confirm_item(user, item, right, note)
+    decision_id = _record_decision(user, item, chosen, offer_id)
+    if item.kind == TWO_ANSWERS and item.proposal_id:
+        try:
+            _decide_proposal(user, item, chosen.label == "B", note)
+        except Exception:
+            logger.warning("decision-offer: proposal %s left for review", item.proposal_id, exc_info=True)
+    return decision_id
+
+
+def _tell(user_id: str, payload: dict[str, Any]) -> None:
+    from app.notifications import publish_notification
+
+    try:
+        publish_notification(user_id, payload)
+    except Exception:
+        logger.warning("decision-offer: notification %s failed", payload.get("kind"), exc_info=True)
+
+
+def _tell_curators(item: OpenItem, user: Mapping[str, Any], chosen: Any, earlier: Mapping[str, Any]) -> None:
+    from src.corporate_memory.who_decides import curators_of
+
+    curators = curators_of(item.domain_id) if item.domain_id else []
+    if not curators:
+        from src.repositories import users_repo
+
+        curators = [str(u["id"]) for u in users_repo().list_all() if u.get("role") == "admin" and u.get("active", True)]
+    body = (
+        f"{_person_name(user)} chose {chosen.label} ({chosen.statement}); it was settled as {earlier.get('reading')}."
+    )
+    for curator in curators:
+        _tell(
+            curator,
+            {
+                "kind": "decision_offer_disagreed",
+                "title": f"People disagree: {item.subject}"[:200],
+                "body": body[:500],
+                "event_key": f"decision_offer_disagreed:{item.key}:{user['id']}"[:200],
+                "url": f"/decisions/{earlier.get('result_ref')}" if earlier.get("result_ref") else "/decisions",
+            },
+        )
+
+
+def answer(offer_id: str, *, user: Mapping[str, Any], reading: str, note: str | None = None) -> dict[str, Any]:
+    if note and len(note) > NOTE_MAX:
+        raise DecisionError("note_too_long", 422)
+    user_id = str(user["id"])
+    row = _own_open(offer_id, user_id)
+    item = _item(user, str(row["item_key"]))
+    repo = decision_offers_repo()
+    earlier = next((r for r in repo.item_outcomes(str(row["item_key"])) if r["outcome"] == SETTLED), None)
+    if item is None and earlier is None:
+        raise DecisionError("item_gone", 409)
+    labels = {r.label: r for r in item.readings} if item else {}
+    if item is not None and reading not in labels:
+        raise DecisionError("unknown_reading", 422)
+    if earlier is not None:
+        if earlier.get("reading") == reading:
+            settled = _settle(offer_id, user_id, SETTLED, reading=reading, result_ref=earlier.get("result_ref"))
+        else:
+            settled = _settle(offer_id, user_id, DISAGREED, reading=reading, result_ref=earlier.get("result_ref"))
+            if item is not None:
+                _tell_curators(item, user, labels[reading], earlier)
+        return view(settled, user) or {}
+    assert item is not None
+    result = _apply(user, item, labels[reading], offer_id, note)
+    settled = _settle(offer_id, user_id, SETTLED, reading=reading, result_ref=result)
+    if row.get("asked_by"):
+        _tell(
+            str(row["asked_by"]),
+            {
+                "kind": "decision_offer_answered",
+                "title": f"{_person_name(user)} settled: {item.subject}"[:200],
+                "body": f"{labels[reading].statement}"[:500],
+                "event_key": f"decision_offer_answered:{offer_id}",
+                "url": "/decisions",
+            },
+        )
+    return view(settled, user) or {}
+
+
+def not_sure(offer_id: str, *, user: Mapping[str, Any]) -> dict[str, Any]:
+    _own_open(offer_id, str(user["id"]))
+    return view(_settle(offer_id, str(user["id"]), NOT_SURE), user) or {}
+
+
+def not_me(offer_id: str, *, user: Mapping[str, Any]) -> dict[str, Any]:
+    _own_open(offer_id, str(user["id"]))
+    return view(_settle(offer_id, str(user["id"]), NOT_ME), user) or {}
+
+
+def stop(offer_id: str | None, *, user: Mapping[str, Any]) -> None:
+    if offer_id:
+        row = decision_offers_repo().get(offer_id)
+        if row is not None and row["user_id"] == str(user["id"]) and row["outcome"] is None:
+            decision_offers_repo().settle(offer_id, user_id=str(user["id"]), outcome=STOPPED)
+    set_wanted(user, False)
+
+
+def _candidate_ids(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str, str]]:
+    from src.corporate_memory.who_decides import curators_of
+    from src.semantic.metric_owner_routes import live_owners
+
+    found: list[tuple[str, str]] = []
+    owners = live_owners()
+    for metric_id, owner in owners.items():
+        if any(term in metric_id.casefold() for term in item.terms) or metric_id.casefold() in item.terms:
+            found.append((owner, f"Owns the metric {metric_id}"))
+    for author in sorted(item.author_ids):
+        found.append((author, "Taught Agnes this"))
+    if item.item_ids:
+        found += [(p, "Taught Agnes this") for p in _item_teachers(item.item_ids)]
+    if item.domain_id:
+        found += [(c, "Curates this area's knowledge") for c in curators_of(item.domain_id)]
+    found += _responsible(item, caller)
+    return found
+
+
+def _item_teachers(item_ids: Sequence[str]) -> list[str]:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+
+    reader = MemoryReader.organisation()
+    people: list[str] = []
+    for item_id in item_ids:
+        row = memory_items_repo().get(item_id, reader=reader) or {}
+        proposal_id = row.get("proposal_id")
+        if not proposal_id:
+            continue
+        proposal = improvement_proposals_repo().get(str(proposal_id), reader=reader) or {}
+        people += [str(e["user_id"]) for e in proposal.get("evidence") or [] if e.get("user_id")]
+    return list(dict.fromkeys(people))
+
+
+def _responsible(item: OpenItem, caller: Mapping[str, Any]) -> list[tuple[str, str]]:
+    topic = item.terms[0] if item.terms else item.subject
+    try:
+        from src.people.route import route
+
+        result = route(topic, dict(caller), agents_visible=False)
+    except Exception:
+        logger.warning("decision-offer: directory route failed", exc_info=True)
+        return []
+    out: list[tuple[str, str]] = []
+    best = result.get("answers_for") or {}
+    person = best.get("person") or {}
+    if person.get("user_id"):
+        out.append((str(person["user_id"]), str(best.get("why") or "Their job covers this")[:120]))
+    for step in result.get("escalation") or []:
+        ref = step.get("person") or step
+        if ref.get("user_id"):
+            out.append((str(ref["user_id"]), "Leads the people who own this"))
+    return out
+
+
+def people(offer_id: str, *, user: Mapping[str, Any]) -> list[Person]:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    row = _own_open(offer_id, str(user["id"]))
+    item = _item(user, str(row["item_key"]))
+    if item is None:
+        raise DecisionError("item_gone", 409)
+    users = users_repo()
+    seen: set[str] = {str(user["id"])}
+    out: list[Person] = []
+    for user_id, reason in _candidate_ids(item, user):
+        if user_id in seen:
+            continue
+        seen.add(user_id)
+        found = users.get_by_id(user_id)
+        if not found or not is_person(found) or found.get("active") is False:
+            continue
+        out.append(Person(user_id, str(found.get("name") or found.get("email")), _title_of(found), reason))
+        if len(out) >= PEOPLE_MAX:
+            break
+    return out
+
+
+def _title_of(user: Mapping[str, Any]) -> str | None:
+    try:
+        from src.directory.resolve import person as directory_person
+
+        person = directory_person(str(user.get("email") or ""))
+    except Exception:
+        return None
+    return (person or {}).get("title")
+
+
+def _send_outside(target: Mapping[str, Any], text: str, subject: str, url: str) -> str:
+    from src.artifacts.share_notify import send_user_chat, send_user_email
+
+    status = send_user_chat(str(target["id"]), text)
+    if status == "sent":
+        return "chat"
+    html = f'<p>{_escape(text)}</p><p><a href="{_escape(url)}">Decide in Agnes</a></p>'
+    return "email" if send_user_email(dict(target), subject, f"{text}\n\n{url}", html) else "inbox"
+
+
+def _escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _absolute(path: str) -> str:
+    try:
+        from app.auth.public_url import pinned_public_base_url, shareable_origin
+
+        origin = shareable_origin() or pinned_public_base_url()
+    except Exception:
+        origin = None
+    return f"{origin.rstrip('/')}{path}" if origin else path
+
+
+def ask(offer_id: str, *, user: Mapping[str, Any], target_id: str, note: str | None = None) -> dict[str, Any]:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    if note and len(note) > NOTE_MAX:
+        raise DecisionError("note_too_long", 422)
+    user_id = str(user["id"])
+    row = _own_open(offer_id, user_id)
+    target = users_repo().get_by_id(target_id)
+    if not target or not is_person(target) or target.get("active") is False or target_id == user_id:
+        raise DecisionError("person_not_found", 404)
+    item = _item(target, str(row["item_key"]))
+    if item is None:
+        raise DecisionError("item_not_for_person", 409)
+    repo = decision_offers_repo()
+    forwarded = repo.record(
+        item_key=item.key,
+        item_kind=item.kind,
+        subject=item.subject,
+        user_id=target_id,
+        surface=LINK,
+        asked_by=user_id,
+        note=(note or None),
+    )
+    if forwarded is None:
+        raise DecisionError("offer_not_recorded", 409)
+    path = f"/settle/{forwarded['id']}"
+    readings = " ".join(f"{r.label}: {r.statement}" for r in item.readings)
+    text = f"{_person_name(user)} asks you to decide: {item.subject}. {readings}"
+    if note:
+        text += f' Note: "{note}"'
+    _tell(
+        target_id,
+        {
+            "kind": "decision_offer_asked",
+            "title": f"Please decide: {item.subject}"[:200],
+            "body": text[:500],
+            "event_key": f"decision_offer_asked:{forwarded['id']}",
+            "url": path,
+        },
+    )
+    channel = _send_outside(
+        target, f"{text} {_absolute(path)}", f"Please decide: {item.subject}"[:150], _absolute(path)
+    )
+    settled = _settle(offer_id, user_id, ASKED, result_ref=forwarded["id"])
+    out = view(settled, user) or {}
+    out["sent_to"] = {"name": str(target.get("name") or target.get("email")), "channel": channel}
+    return out
+
+
+def loop_health(*, since: datetime) -> dict[str, Any] | None:
+    if not on():
+        return None
+    repo = decision_offers_repo()
+    counts = repo.counts_since(since)
+    counts["median_hours_to_settled"] = repo.median_hours_to_settle(since)
+    return counts

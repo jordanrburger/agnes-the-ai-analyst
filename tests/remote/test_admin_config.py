@@ -579,6 +579,15 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_question_offers": SweptFlag(
         ("corporate_memory_v2", "question_offers"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_decision_offers": SweptFlag(
+        ("corporate_memory_v2", "decision_offers"),
+        (StatusProbe("analyst_a", "/api/decision-offers", (404,), (200, 501), off_code="decision_offers_disabled"),),
+        inert_while_off=("corporate_memory_v2", "company_decisions"),
+    ),
+    "memory_decision_offers_claude_code": SweptFlag(
+        ("corporate_memory_v2", "decision_offers_claude_code"),
+        inert_while_off=("corporate_memory_v2", "company_decisions", "memory_decision_offers"),
+    ),
     "memory_question_decide": SweptFlag(
         ("corporate_memory_v2", "question_decide"), inert_while_off=("corporate_memory_v2",)
     ),
