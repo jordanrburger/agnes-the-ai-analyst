@@ -2943,9 +2943,9 @@ def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
     row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
     assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
     assert repo.summary_activity_by_day("u-olga", since) == [
-        {"day": "2026-09-01", "sessions": 1, "prompts": 0},
-        {"day": "2026-09-02", "sessions": 1, "prompts": 0},
-        {"day": "2026-09-03", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-01", "sessions": 1, "prompts": 0, "tokens": 42},
+        {"day": "2026-09-02", "sessions": 1, "prompts": 0, "tokens": 0},
+        {"day": "2026-09-03", "sessions": 1, "prompts": 0, "tokens": 0},
     ]
 
 

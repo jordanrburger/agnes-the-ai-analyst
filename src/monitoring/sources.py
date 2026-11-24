@@ -217,14 +217,20 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
         )
     }
     if artifact.get("data_mode") == "shared":
-        live._require_audience(artifact)
+        from functools import partial
+
+        from app.auth.elevation import run_unnarrowed
+
+        live._require_audience(artifact, reader=principal)
         identity = live._identity(artifact)
         data["identity"] = identity.get("active", True)
         data["policies"] = {
-            query.name: live._dependencies(query.sql, identity) for query in queries if getattr(query, "sql", None)
+            query.name: run_unnarrowed(partial(live._dependencies, query.sql, identity))
+            for query in queries
+            if getattr(query, "sql", None)
         }
         certified = {
-            query.name: live.certified_fingerprint(query, identity, inputs=False)
+            query.name: run_unnarrowed(partial(live.certified_fingerprint, query, identity, inputs=False))
             for query in queries
             if getattr(query, "certified", None) is not None
         }
@@ -463,7 +469,7 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
             elif artifact.get("data_mode") != "shared":
                 raise MonitoringRefused("monitoring_live_value_unavailable")
             if artifact.get("data_mode") == "shared":
-                live._require_audience(artifact)
+                live._require_audience(artifact, reader=principal)
                 live._identity(artifact)
             result = live.snapshot(artifact, source["query_name"], viewer=viewer) or {}
         else:

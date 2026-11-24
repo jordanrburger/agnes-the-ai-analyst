@@ -3,13 +3,28 @@ import Foundation
 import Observation
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct AgentRoute: Hashable, Sendable {
   let slug: String
   let name: String
   var threadID: String? = nil
   var nonce: Int = 0
+  var requestID: String? = nil
 }
+
+@MainActor
+struct TapRoute {
+  let valid: () -> Bool
+  let opened: () -> Void
+}
+
+protocol ConversationLookup: Sendable {
+  func agentConversations() async throws -> [AgentConversationRow]
+  func turnState(sessionID: String) async throws -> String?
+}
+
+extension AgnesAPI: ConversationLookup {}
 
 enum MainTab: Hashable {
   case needsYou
@@ -50,6 +65,8 @@ final class AppModel {
   private(set) var signInError: String?
   private(set) var notice: String?
   private(set) var noticeKind: NoticeKind?
+  private(set) var blockedTap: PendingTap?
+  private(set) var needsYouRequests = 0
   private(set) var visibleSessionID: String?
   private(set) var restored = false
   private(set) var loginRevision = 0
@@ -83,7 +100,13 @@ final class AppModel {
   @ObservationIgnored private var sweeps: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var cardSweeps: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let now: () -> Date
-  @ObservationIgnored private var pendingTap: PushPayload?
+  @ObservationIgnored private(set) var pendingTap: PendingTap?
+  @ObservationIgnored private var tapSerial = 0
+  @ObservationIgnored private var reportedDeliveries: Set<String> = []
+  @ObservationIgnored private let deviceCheck: any DeviceOwnerChecking
+  @ObservationIgnored private let pushInbox: (AgnesAPI) -> any PushInboxBackend
+  @ObservationIgnored private let dismissSheets: @MainActor () -> Void
+  @ObservationIgnored private let conversationLookup: (AgnesAPI) -> any ConversationLookup
   @ObservationIgnored private var routeSerial = 0
   @ObservationIgnored private var readerHosts: [String: Set<String>] = [:]
   @ObservationIgnored private var readerOrigins: [String: URL] = [:]
@@ -97,7 +120,9 @@ final class AppModel {
     teardown: Teardown? = nil, openExternal: (@MainActor (URL) -> Void)? = nil,
     needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil,
     readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil,
-    pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil
+    pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil,
+    deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
+    dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -109,6 +134,10 @@ final class AppModel {
     self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
     self.pendingStore = pendingUnregisters ?? PendingUnregisterKeychain()
     self.now = now ?? Date.init
+    self.deviceCheck = deviceCheck ?? SystemDeviceOwnerCheck()
+    self.pushInbox = pushInbox ?? { $0 }
+    self.dismissSheets = dismissSheets ?? Self.dismissPresented
+    self.conversationLookup = conversationLookup ?? { $0 }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     push.badgeSeed = { [weak self] origin in
@@ -116,6 +145,13 @@ final class AppModel {
     }
     start(store.load())
     push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }
+  }
+
+  private static func dismissPresented() {
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+      guard let root = scene.keyWindow?.rootViewController, root.presentedViewController != nil else { continue }
+      root.dismiss(animated: false)
+    }
   }
 
   private func start(_ loaded: AccountsLoad) {
@@ -258,6 +294,7 @@ final class AppModel {
   func adopt(_ account: Account) {
     let replaced = accounts.first { $0.origin == account.origin }
     let replacedBinding = push.bindings[account.origin]
+    if replaced?.session.tokenID != account.session.tokenID, let replacedBinding { leave(replacedBinding) }
     accounts.removeAll { $0.origin == account.origin }
     counts[account.origin] = nil
     readings[account.origin] = nil
@@ -268,9 +305,15 @@ final class AppModel {
     push.begin(account)
     show(account)
     if let replaced, replaced.session.tokenID != account.session.tokenID {
-      let teardown = teardown
-      Task { [weak self] in
-        _ = await teardown(replaced.session, replacedBinding)
+      let pending = PendingUnregister(session: replaced.session, binding: replacedBinding)
+      let saved = pendingStore.save(pending)
+      if saved { unregistering.insert(pending.key) }
+      Task { [weak self, teardown] in
+        if saved {
+          _ = await self?.attempt(pending)
+        } else {
+          _ = await teardown(replaced.session, replacedBinding)
+        }
         if let replacedBinding { await self?.retireCards(of: replacedBinding) }
       }
     }
@@ -304,6 +347,8 @@ final class AppModel {
   private func showSignedOut(notice: String?) {
     resetSelectedState()
     pendingTap = nil
+    blockedTap = nil
+    tapSerial += 1
     store.select(nil)
     phase = .signedOut(notice: notice)
   }
@@ -318,17 +363,24 @@ final class AppModel {
     accounts.removeAll { $0.origin == account.origin }
     store.remove(origin: account.origin)
     if !accounts.isEmpty { reconciler.tray.setBadge(iconBadge) }
+    if let binding { leave(binding) }
     return binding
+  }
+
+  private func leave(_ binding: PushBinding) {
+    if pendingTap?.payload.registrationID == binding.id { pendingTap = nil }
+    if blockedTap?.payload.registrationID == binding.id { blockedTap = nil }
+    Task { [reconciler] in await reconciler.dropReminders(where: { $0.issued(under: binding) }) }
   }
 
   func signOut() async {
     guard let account = selectedAccount else { return }
-    let pending = push.bindings[account.origin].map { PendingUnregister(session: account.session, binding: $0) }
-    if let pending, !pendingStore.save(pending) {
+    let pending = PendingUnregister(session: account.session, binding: push.bindings[account.origin])
+    guard pendingStore.save(pending) else {
       say(PhoneText.signOutFailed(account.session.displayHost), kind: .signOutFailed(origin: account.origin))
       return
     }
-    if let pending { unregistering.insert(pending.key) }
+    unregistering.insert(pending.key)
     let binding = removeLocally(account)
     let others = !accounts.isEmpty
     if let next = accounts.first {
@@ -339,12 +391,7 @@ final class AppModel {
     let revision = loginRevision
     teardownTask = Task { [weak self] in
       guard let self else { return }
-      let result: TeardownResult
-      if let pending {
-        result = await self.attempt(pending)
-      } else {
-        result = await self.teardown(account.session, nil)
-      }
+      let result = await self.attempt(pending)
       if others, let binding { await self.retireCards(of: binding) }
       guard !result.revoked, self.loginRevision == revision else { return }
       if case .signedOut = self.phase {
@@ -395,18 +442,23 @@ final class AppModel {
     guard sweeps[pending.key] == nil, pendingStore.loadAll().contains(where: { $0.key == pending.key }) else {
       return TeardownResult(confirmed: true)
     }
-    let result = await teardown(pending.session, pending.binding)
-    if result.stopsPushes {
-      sweeps[pending.key] = Task { [weak self] in
-        guard let self else { return }
-        await self.retireCards(of: pending.binding)
-        self.pendingStore.remove(pending)
-        self.sweeps[pending.key] = nil
-      }
-    } else {
+    let result = await teardown(pending.session, pending.liveBinding)
+    if !result.revoked {
       _ = pendingStore.save(pending.retried(after: result, at: now()))
     }
+    if result.stopsPushes {
+      sweep(pending, finished: result.revoked)
+    }
     return result
+  }
+
+  private func sweep(_ pending: PendingUnregister, finished: Bool) {
+    sweeps[pending.key] = Task { [weak self] in
+      guard let self else { return }
+      if let binding = pending.binding { await self.retireCards(of: binding) }
+      if finished { self.pendingStore.remove(pending) }
+      self.sweeps[pending.key] = nil
+    }
   }
 
   func retryPendingUnregisters() async {
@@ -425,11 +477,16 @@ final class AppModel {
       guard let pending = pendingStore.loadAll().first(where: { $0.key == listed.key }), pending.due(at: now()),
         !unregistering.contains(pending.key), sweeps[pending.key] == nil
       else { continue }
-      _ = await attempt(pending)
+      if Self.isExpired(pending.session, now: now()) || pending.abandoned(at: now()) {
+        sweep(pending, finished: true)
+      } else {
+        _ = await attempt(pending)
+      }
     }
     for pending in pendingStore.loadAll() where sweeps[pending.key] == nil && cardSweeps[pending.key] == nil {
+      guard let binding = pending.binding else { continue }
       cardSweeps[pending.key] = Task { [weak self] in
-        await self?.retireCards(of: pending.binding)
+        await self?.retireCards(of: binding)
         self?.cardSweeps[pending.key] = nil
       }
     }
@@ -527,10 +584,7 @@ final class AppModel {
     resumeIfLocked()
     await push.refresh()
     restored = true
-    if let tap = pendingTap {
-      pendingTap = nil
-      await handleTap(tap)
-    }
+    await resumePendingTap()
     await reconcileDelivered()
     await refreshOtherCounts()
     await refreshReaderOrigins()
@@ -541,11 +595,8 @@ final class AppModel {
     guard restored else { return }
     if phase == .locked {
       guard resumeIfLocked() else { return }
-      if let tap = pendingTap {
-        pendingTap = nil
-        await handleTap(tap)
-      }
     }
+    await resumePendingTap()
     push.retainCurrentBadges()
     await push.refresh()
     await reconcileDelivered()
@@ -704,10 +755,51 @@ final class AppModel {
   }
 
   private func reconcileDelivered() async {
+    if phase != .locked {
+      let time = now()
+      await reconciler.dropReminders { [push] card in
+        if let deadline = card.deadline, deadline <= time { return true }
+        guard let id = card.registrationID, let generation = card.generation else { return true }
+        return push.target(registrationID: id, generation: generation) == nil
+      }
+    }
     for account in accounts {
       guard let binding = push.bindings[account.origin], isCurrent(account) else { continue }
-      await reconciler.reconcile(binding: binding, settled: settledCheck(account))
+      await reconciler.reconcile(
+        binding: binding, settled: settledCheck(account), notificationSettled: notificationSettledCheck(account))
     }
+  }
+
+  private func notificationSettledCheck(_ account: Account) -> NotificationReconciler.SettledCheck {
+    guard let api = Self.api(for: account) else { return { _ in false } }
+    let backend = pushInbox(api)
+    return { [weak self] id in
+      do {
+        let item = try await backend.notification(id: id)
+        return item.resolved || item.read
+      } catch APIError.server(404, let code, _) {
+        return code == Self.notificationGone
+      } catch APIError.unauthorized {
+        self?.expire(account)
+        return false
+      } catch {
+        return false
+      }
+    }
+  }
+
+  nonisolated static let notificationGone = "notification_not_found"
+
+  func remind(_ payload: PushPayload, content: UNNotificationContent, deliveredAt: Date) async {
+    await reconciler.remind(payload, content: content, deliveredAt: deliveredAt) { [weak self] in
+      self?.mayRemind(payload) ?? false
+    }
+  }
+
+  private func mayRemind(_ payload: PushPayload) -> Bool {
+    guard phase == .locked else { return push.target(for: payload).flatMap(account(for:)) != nil }
+    let key = BadgeKey(registrationID: payload.registrationID, generation: payload.generation)
+    return push.badges?.row(key)?.tombstoned != true
   }
 
   private func settledCheck(_ account: Account) -> NotificationReconciler.SettledCheck {
@@ -751,57 +843,226 @@ final class AppModel {
     guard let target = push.target(for: payload), let account = account(for: target) else { return false }
     if account.origin == session?.origin {
       Task { await refreshNeedsYou(for: account) }
-      return payload.sessionID != visibleSessionID
+      return payload.sessionID == nil || payload.sessionID != visibleSessionID
     }
     Task { await refreshCounts(of: [account]) }
     return true
   }
 
-  func handleTap(_ payload: PushPayload) async {
-    guard restored, resumeIfLocked() else {
-      pendingTap = payload
-      return
-    }
-    guard let target = push.target(for: payload), let account = account(for: target) else { return }
-    if account.origin != session?.origin { show(account) }
-    await openConversation(sessionID: payload.sessionID)
+  func handleTap(_ payload: PushPayload, action: PushAction = .open) async {
+    let credential = phase == .locked ? nil : push.target(for: payload)?.credential
+    await handleTap(PendingTap(payload: payload, action: action, credential: credential))
   }
 
-  func openConversation(sessionID: String, webURL: URL? = nil) async {
-    guard let api else { return }
+  private func resumePendingTap() async {
+    guard let tap = pendingTap else { return }
+    pendingTap = nil
+    await handleTap(tap)
+  }
+
+  func dismissBlockedTap() {
+    blockedTap = nil
+  }
+
+  func retryBlockedTap(_ tap: PendingTap) async {
+    blockedTap = nil
+    await handleTap(tap)
+  }
+
+  private func handleTap(_ tap: PendingTap) async {
+    tapSerial += 1
+    let serial = tapSerial
+    let payload = tap.payload
+    blockedTap = nil
+    guard restored, resumeIfLocked(), sceneActive || !payload.needsYou else {
+      pendingTap = tap
+      return
+    }
+    pendingTap = nil
+    guard let target = push.target(for: payload), let account = account(for: target),
+      tap.credential == nil || tap.credential == target.credential
+    else { return }
+    addingServer = false
+    dismissSheets()
+    if payload.needsYou {
+      let outcome = await deviceCheck.check(reason: PhoneText.deviceCheckReason)
+      guard serial == tapSerial, isCurrent(account), holds(target, for: payload) else { return }
+      if outcome == .refused {
+        blockedTap = PendingTap(payload: payload, action: tap.action, credential: target.credential)
+        return
+      }
+    }
+    if account.origin != session?.origin { show(account) }
+    if let sessionID = payload.sessionID {
+      await openConversation(
+        sessionID: sessionID, requestID: payload.requestID,
+        tap: TapRoute(
+          valid: { [weak self] in
+            guard let self else { return false }
+            return serial == self.tapSerial && self.isCurrent(account) && self.holds(target, for: payload)
+          },
+          opened: { [weak self] in self?.reportOpened(payload, account: account) }))
+    } else if payload.isSummary {
+      openNeedsYou()
+      reportOpened(payload, account: account)
+    } else if let notificationID = payload.notificationID {
+      await openNotification(notificationID, payload: payload, account: account, target: target, serial: serial)
+    }
+  }
+
+  private func holds(_ target: PushRegistrar.Target, for payload: PushPayload) -> Bool {
+    guard let current = push.target(for: payload) else { return false }
+    return current.origin == target.origin && current.credential == target.credential
+  }
+
+  private func reportOpened(_ payload: PushPayload, account: Account) {
+    guard let deliveryID = payload.deliveryID, let api = Self.api(for: account),
+      reportedDeliveries.insert("\(payload.registrationID):\(deliveryID)").inserted
+    else { return }
+    let backend = pushInbox(api)
+    Task { try? await backend.reportPushOpened(deliveryID: deliveryID) }
+  }
+
+  private func openNotification(
+    _ id: String, payload: PushPayload, account: Account, target: PushRegistrar.Target, serial: Int
+  ) async {
+    guard let api = Self.api(for: account) else { return }
     let revision = loginRevision
+    let backend = pushInbox(api)
+    func opened(_ item: NeedsYouItem) {
+      reportOpened(payload, account: account)
+      guard !payload.needsYou, !item.waiting, !item.read else { return }
+      Task { try? await backend.markNotificationRead(id: id) }
+    }
+    func stillCurrent() -> Bool {
+      serial == tapSerial && revision == loginRevision && isCurrent(account) && holds(target, for: payload)
+    }
+    let outcome: Result<NeedsYouItem, Error>
+    do {
+      outcome = .success(try await backend.notification(id: id))
+    } catch {
+      outcome = .failure(error)
+    }
+    if case .failure(APIError.unauthorized) = outcome {
+      expire(account)
+      return
+    }
+    guard stillCurrent() else { return }
+    let item: NeedsYouItem
+    switch outcome {
+    case .success(let found): item = found
+    case .failure(let error):
+      showNeedsYou(Self.lookupMessage(error))
+      return
+    }
+    if payload.needsYou, item.resolved {
+      showNeedsYou(PhoneText.itemHandled)
+      return
+    }
+    switch NeedsYouAction.of(item, api: api, classify: { self.linkTarget(for: $0)?.link }) {
+    case .artifact(let link, let url):
+      let linked = linkTarget(for: url)?.account ?? account
+      guard let linkAPI = Self.api(for: linked) else { return }
+      do {
+        let route = try await ArtifactLinkResolver.route(for: link, api: linkAPI)
+        guard stillCurrent() else { return }
+        clearNotice()
+        showArtifact(route, in: linked)
+        opened(item)
+      } catch APIError.unauthorized {
+        expire(linked)
+      } catch {
+        guard stillCurrent() else { return }
+        clearNotice()
+        openExternal(url)
+        opened(item)
+      }
+    case .web(let url):
+      clearNotice()
+      openExternal(url)
+      opened(item)
+    case .conversation(let sessionID, let requestID):
+      await openConversation(
+        sessionID: sessionID, requestID: requestID, webURL: item.url.flatMap(api.resolve),
+        tap: TapRoute(valid: stillCurrent, opened: { opened(item) }))
+    case .unavailable:
+      showNeedsYou(PhoneText.itemUnavailable)
+    }
+  }
+
+  nonisolated static func lookupMessage(_ error: Error) -> String {
+    switch error {
+    case APIError.transport, APIError.rateLimited: (error as? APIError)?.userMessage ?? PhoneText.itemUnavailable
+    case APIError.server(let status, _, _) where status >= 500: APIError.server(status: status, code: nil, message: nil).userMessage
+    default: PhoneText.itemUnavailable
+    }
+  }
+
+  private func showNeedsYou(_ message: String) {
+    openNeedsYou()
+    say(message)
+  }
+
+  func sayCardUnavailable() {
+    say(PhoneText.cardUnavailable)
+  }
+
+  private func openNeedsYou() {
+    tab = .needsYou
+    needsYouRequests += 1
+    Task { await refreshNeedsYou() }
+  }
+
+  private func clearNotice() {
+    notice = nil
+    noticeKind = nil
+  }
+
+  func openConversation(
+    sessionID: String, requestID: String? = nil, webURL: URL? = nil, tap: TapRoute? = nil
+  ) async {
+    guard let api else { return }
+    let lookup = conversationLookup(api)
+    let login = loginRevision
+    func stillCurrent() -> Bool { login == loginRevision && tap?.valid() != false }
+    func fail(_ message: String) {
+      if tap == nil { say(message) } else { showNeedsYou(message) }
+    }
     do {
       let rows: [AgentConversationRow]
       do {
-        rows = try await api.agentConversations()
+        rows = try await lookup.agentConversations()
       } catch let apiError as APIError where PushRouting.lookupUnavailable(apiError) {
         rows = []
       }
-      guard revision == loginRevision else { return }
+      guard stillCurrent() else { return }
       routeSerial += 1
-      if let route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
+      if var route = PushRouting.route(for: sessionID, in: rows, nonce: routeSerial) {
+        route.requestID = requestID
         notice = nil
         noticeKind = nil
         open(route)
+        tap?.opened()
         return
       }
-      _ = try await api.turnState(sessionID: sessionID)
-      guard revision == loginRevision else { return }
+      _ = try await lookup.turnState(sessionID: sessionID)
+      guard stillCurrent() else { return }
       if let url = webURL ?? PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
         notice = nil
         noticeKind = nil
         openExternal(url)
+        tap?.opened()
       } else {
-        say(PhoneText.notificationUnavailable)
+        fail(PhoneText.notificationUnavailable)
       }
     } catch APIError.server(let status, _, _) where status == 403 || status == 404 {
-      guard revision == loginRevision else { return }
-      say(PhoneText.notificationUnavailable)
+      guard stillCurrent() else { return }
+      fail(PhoneText.notificationUnavailable)
     } catch APIError.unauthorized {
       expire(rejecting: api)
     } catch let apiError as APIError {
-      guard revision == loginRevision else { return }
-      say(apiError.userMessage)
+      guard stillCurrent() else { return }
+      fail(apiError.userMessage)
     } catch {
       return
     }

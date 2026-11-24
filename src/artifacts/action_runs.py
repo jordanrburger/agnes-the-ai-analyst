@@ -80,7 +80,8 @@ def describe(version: dict[str, Any], action: dict[str, Any], reader: dict) -> d
     return {"agent": {"id": agent["id"], "name": agent.get("name")}, "runnable": True}
 
 
-def payload_allowed(artifact: dict, reader: dict, http_request: Any = None) -> bool:
+def payload_allowed(artifact: dict, reader: dict, http_request: Any = None, agent_id: str | None = None) -> bool:
+    from src.artifacts.audience import with_agent_owner
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
 
@@ -90,7 +91,7 @@ def payload_allowed(artifact: dict, reader: dict, http_request: Any = None) -> b
         if mode == "viewer":
             return live.viewer_inspection_gate(artifact, reader, http_request) is None
         if mode == "shared":
-            live._require_audience(artifact)
+            live._require_audience(artifact, reader=with_agent_owner(reader, agent_id))
     except (ArtifactError, SourceAccessRefusal):
         return False
     return True
@@ -180,7 +181,7 @@ def prepare(
     if unknown:
         raise _refuse("unknown_action_input", 422, f"this action has no input {', '.join(unknown)}")
     resolved = [
-        action_inputs.resolve_input(artifact, alias, query, result_ids.get(alias), reader, http_request)
+        action_inputs.resolve_input(artifact, alias, query, result_ids.get(alias), reader, http_request, agent["id"])
         for alias, query in action["inputs"].items()
     ]
     task = actions.render_task(action["task"], {i.alias: i.serialized for i in resolved})
@@ -294,7 +295,7 @@ def load_preview(
             hint="prepare the action again on the current version",
         )
     _declared(version, action_id)
-    if not payload_allowed(artifact, reader, http_request):
+    if not payload_allowed(artifact, reader, http_request, run["agent_id"]):
         raise _refuse(
             "action_input_unavailable",
             409,

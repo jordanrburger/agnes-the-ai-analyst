@@ -401,6 +401,8 @@ turned on for any of your groups — ask an admin.
 
 The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
 
+A line opens its run on the agent's page. A run of {{ brand }} itself opens the conversation it ran in when {{ brand }} has no row of its own on the Agents page; such a run with no conversation you can open shows its details in a panel on the Agents page: how it ended, when, what it cost and what it did.
+
 The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
 
 ## How an agent looks

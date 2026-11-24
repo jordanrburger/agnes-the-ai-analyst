@@ -1246,6 +1246,7 @@ class Coordinator:
                 json=payload,
                 timeout=deadline,
                 on_client=canceller.adopt,
+                headers={"X-Agnes-Client": "cli"},
             ),
             deadline,
             cancel=canceller.cancel,

@@ -100,6 +100,49 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
+  func testAFocusedCardStopsFollowingUntilTheBottomOrASend() {
+    guard #available(iOS 18.0, *) else { return }
+    let place = TranscriptPlace()
+    place.record(atBottom: true, height: 400)
+    place.focus("card")
+    place.record(atBottom: false, height: 400)
+    place.record(atBottom: false, height: 200)
+    XCTAssertFalse(place.follows)
+    XCTAssertEqual(place.focused, "card")
+
+    place.record(atBottom: true, height: 200)
+    XCTAssertTrue(place.follows)
+
+    place.focus("card")
+    place.followBottom()
+    XCTAssertTrue(place.follows)
+
+    place.focus("card")
+    place.userScroll(true)
+    place.userScroll(false)
+    XCTAssertNil(place.focused)
+    XCTAssertFalse(place.follows)
+    place.record(atBottom: true, height: 400)
+    XCTAssertTrue(place.follows)
+  }
+
+  @MainActor
+  func testAFocusedCardScrolledOutOfViewIsNotBroughtBack() {
+    let place = TranscriptPlace()
+    place.record(atBottom: false, height: 400)
+    place.focus("card")
+    XCTAssertNil(place.visibleFocus)
+    place.record("card", CGRect(x: 0, y: 300, width: 300, height: 90))
+    XCTAssertEqual(place.visibleFocus, "card")
+    place.record("card", CGRect(x: 0, y: 450, width: 300, height: 90))
+    XCTAssertNil(place.visibleFocus)
+    place.record("card", CGRect(x: 0, y: -100, width: 300, height: 90))
+    XCTAssertNil(place.visibleFocus)
+    place.record("card", nil)
+    XCTAssertNil(place.visibleFocus)
+  }
+
+  @MainActor
   func testASecondFoldKeepsTheFirstTarget() {
     let place = TranscriptPlace()
     XCTAssertEqual(place.hold(), .bottom)

@@ -459,6 +459,7 @@ def read_query(
     schedule_review: bool = True,
     http_request: Any = None,
     compute: bool = True,
+    reader: Any = None,
 ) -> dict:
     """One published query's current result, as ``viewer`` would see it.
 
@@ -511,7 +512,7 @@ def read_query(
     if mode == "shared":
         from src.artifacts.audience import require_audience
 
-        require_audience(artifact)
+        require_audience(artifact, reader=reader if reader is not None else viewer)
         snapshot = live.snapshot(artifact, name)
     elif mode == "viewer":
         from app.auth.session_principal import PRINCIPAL_TYPES

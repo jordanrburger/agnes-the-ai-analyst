@@ -2779,6 +2779,12 @@ def _run_push_maintenance(payload: dict) -> dict:
     return run_push_maintenance(payload)
 
 
+def _run_push_inbox_drain(payload: dict) -> dict:
+    from src.push.inbox import run_inbox_drain
+
+    return run_inbox_drain(payload)
+
+
 def _run_push_deliver(payload: dict):
     from src.push.delivery import run_push_deliver
 
@@ -3625,6 +3631,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="push-maintenance",
             handler=_run_push_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="push-inbox-drain",
+            handler=_run_push_inbox_drain,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

@@ -40,6 +40,7 @@ class NotificationItem(BaseModel):
     resolution: str | None = None
     resolved_by_you: bool = False
     needs_you: bool = False
+    deadline: datetime | None = None
 
 
 class NotificationList(BaseModel):
@@ -162,11 +163,20 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
 
 
 def _item(
-    row: dict[str, Any], caller_id: str, user: dict | None = None, evaluations: dict[str, dict] | None = None
+    row: dict[str, Any],
+    caller_id: str,
+    user: dict | None = None,
+    evaluations: dict[str, dict] | None = None,
+    *,
+    withhold_refused: bool = False,
 ) -> NotificationItem:
     resolution, by_you = _own_resolution(row, caller_id)
     url = _url(row)
-    projected = _monitoring_text(row, user, {} if evaluations is None else evaluations) if user else None
+    projected: tuple[str, str | None] | None = (
+        _monitoring_text(row, user, {} if evaluations is None else evaluations) if user else None
+    )
+    if projected is None and withhold_refused and row.get("target_type") == "monitoring_finding":
+        projected = (f"A number {'needed' if row.get('resolved_at') else 'needs'} attention", None)
     return NotificationItem(
         id=row["id"],
         kind=row["kind"],
@@ -183,6 +193,7 @@ def _item(
         resolution=resolution,
         resolved_by_you=by_you,
         needs_you=needs_you(row),
+        deadline=row.get("expires_at"),
     )
 
 
@@ -263,6 +274,22 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
         agents_need_you=agent_attention_count(user["id"]) if extras else None,
         admin_signals=_cached_admin_signals(user) if extras else None,
     )
+
+
+@router.get("/{notification_id}", response_model=NotificationItem)
+def get_notification(
+    notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)
+) -> NotificationItem:
+    """One of your notifications, as the list shows it.
+
+    For a client that opens a push notification. ``deadline`` is when the request stops accepting an answer, when it
+    has one. An id that is not yours, or an item your inbox does not show (deleted, expired, not shown yet), answers
+    ``404``.
+    """
+    row = repo.get_for_user(user["id"], notification_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    return _item(row, user["id"], user, {}, withhold_refused=True)
 
 
 @router.post("/seen", status_code=204, response_class=Response)

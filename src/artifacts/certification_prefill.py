@@ -12,6 +12,7 @@ def resolve(
     result_id: str | None,
     http_request: Any = None,
 ) -> dict[str, Any]:
+    from src.artifacts.audience import reader_open
     from src.artifacts.filtered_runs import FilteredRuns
     from src.artifacts.live_data import live_data_service
     from src.repositories import artifacts_repo
@@ -33,6 +34,7 @@ def resolve(
             query = manifest.get(query_name)
         if result_id:
             held = artifact.get("data_mode") == "viewer" and live.viewer_inspection_hold(artifact, user, http_request)
+            held = held or reader_open(artifact, reader=user) is False
             owned_name = None
             if not held:
                 owned_name = FilteredRuns(live).owned_query_name(

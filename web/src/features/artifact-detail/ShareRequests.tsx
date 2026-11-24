@@ -2,13 +2,15 @@ import { Button, Select } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ListRow, ListSearch, Timestamp } from '../../patterns'
+import { ListRow, ListSearch } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
+import { approveRefusal } from './requestOutcome'
+import { RequestRow } from './RequestRow'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -222,20 +224,11 @@ export function ShareRequests({
               />
             )
           return (
-            <ListRow
+            <RequestRow
               key={request.id}
-              interactive={false}
-              title={name}
-              sub={
-                <>
-                  {request.requester.name && request.requester.email
-                    ? `${request.requester.email} · `
-                    : ''}
-                  <Timestamp value={request.created_at} />
-                </>
-              }
-              note={request.message || undefined}
-              action={
+              request={request}
+              name={name}
+              actions={
                 <div className="tw:flex tw:items-center tw:gap-1">
                   {quickShare && (
                     <Select
@@ -263,6 +256,7 @@ export function ShareRequests({
                     variant="secondary"
                     size="small"
                     aria-label={`Approve ${name}'s request`}
+                    disabledReason={approveRefusal(request)}
                     onClick={() => answer(request, 'approve')}
                   >
                     Approve

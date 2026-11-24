@@ -347,6 +347,25 @@ def _user_id(user: Any) -> str | None:
     return None
 
 
+def _group_target(ctx: _Ctx, ref: Any) -> Any | None:
+    uid = _user_id(ctx.user)
+    if not uid or not isinstance(ref, str) or not ref.strip():
+        return None
+    try:
+        from app.auth.access import is_user_admin
+        from app.services.library_sharing import share_targets
+        from src.group_refs import AmbiguousGroup, match_group
+
+        targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
+        try:
+            return targets.get(match_group(ref.strip(), [t.as_dict() for t in targets.values()]) or "")
+        except AmbiguousGroup:
+            return None
+    except Exception:
+        logger.debug("action approval preview: group lookup failed", exc_info=True)
+        return None
+
+
 def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     """A group id or name as the person knows it: its name when it is one
     of the audiences they may share into (the Share dialog's own list),
@@ -354,24 +373,8 @@ def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     a scoped agent sees the reference."""
     if not isinstance(ref, str) or not ref.strip():
         return None
-    ref = ref.strip()
-    uid = _user_id(ctx.user)
-    if uid:
-        try:
-            from app.auth.access import is_user_admin
-            from app.services.library_sharing import share_targets
-            from src.group_refs import AmbiguousGroup, match_group
-
-            targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
-            try:
-                match = match_group(ref, [t.as_dict() for t in targets.values()])
-            except AmbiguousGroup:
-                return _bounded(ref)
-            if match in targets:
-                return _bounded(targets[match].name or ref)
-        except Exception:
-            logger.debug("action approval preview: group lookup failed", exc_info=True)
-    return _bounded(ref)
+    target = _group_target(ctx, ref)
+    return _bounded((target.name if target else None) or ref.strip())
 
 
 def _user_label(ctx: _Ctx, user_id: Any) -> str | None:
@@ -411,6 +414,82 @@ def _access_end(value: Any) -> str | None:
     if value is None or (isinstance(value, str) and value.strip().lower() == "none"):
         return "No end date"
     return _str(value)
+
+
+_DATA_OUTCOME_WORDS = {
+    "will_see_data": "will see the data",
+    "needs_data_approval": "needs data approval",
+    "blocked": "data is blocked for everyone",
+    "not_possible": "no active account",
+}
+
+
+def _blocker_words(blockers: list[dict]) -> str:
+    words = {
+        "account": "the service account is not available",
+        "everyone": "Everyone",
+        "public_link": "the public link",
+        "owner": "the owner",
+    }
+    return ", ".join(_bounded(str(b.get("name") or words.get(str(b.get("kind")), "other access"))) for b in blockers)
+
+
+def _share_outcome(ctx: _Ctx, raw_group: Any, people: list[str], level: Any) -> None:
+    artifact = ctx.artifact
+    if not artifact or artifact.get("data_mode") != "shared" or not _user_id(ctx.user) or not (people or raw_group):
+        return
+    from fastapi import HTTPException
+
+    try:
+        from app.api.mcp.foundation_tools import _NO_END_ARG, _access_end_arg, _artifact_share_body
+        from app.api.sharing import ShareOutcomeRequest, _artifact_levels, _share_users, share_outcome
+        from app.artifacts.access import normalize_level
+        from app.services.library_sharing import current_share_group_ids
+
+        artifact_id = str(artifact["id"])
+        target = _group_target(ctx, raw_group)
+        group = target.id if target else None
+        state = {
+            "users": _share_users(artifact_id),
+            "group_ids": sorted(current_share_group_ids("artifact", artifact_id)),
+            "levels": _artifact_levels(artifact_id),
+        }
+        given, end = _access_end_arg("ends_at", ctx.args.get("ends_at"))
+        body = _artifact_share_body(
+            state,
+            group,
+            [p for p in people if "@" in p],
+            normalize_level(level) if isinstance(level, str) else None,
+            end_value=end if given else _NO_END_ARG,
+        )
+        if not body:
+            return
+        answer = share_outcome(artifact_id, ShareOutcomeRequest(**body), dict(ctx.user), metered=False)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            ctx.note("Who would get the live data could not be checked.")
+        return
+    except Exception:
+        logger.debug("action approval preview: share outcome failed", exc_info=True)
+        ctx.note("Who would get the live data could not be checked.")
+        return
+    named = {p.strip().lower() for p in people}
+    shown = [p for p in answer["people"] if str(p.get("email") or "").lower() in named]
+    ctx.fact(
+        "Live data",
+        "; ".join(
+            f"{_bounded(str(p['email']))}: {_DATA_OUTCOME_WORDS[p['data']]}"
+            for p in shown
+            if p["data"] in _DATA_OUTCOME_WORDS
+        ),
+    )
+    skipped = [p for p in shown if p["disposition"] == "skip" and p["user_id"]]
+    if skipped and ctx.args.get("skip_uncovered") is not True:
+        ctx.refuse("the artifact's live-data account may not serve " + _names([str(p["email"]) for p in skipped]))
+    if answer["refused"] == "audience_exceeded":
+        ctx.refuse("the artifact's live-data account may not serve " + _blocker_words(answer["blockers"]))
+    elif answer["blockers"]:
+        ctx.warn("The live data stays blocked for everyone because of " + _blocker_words(answer["blockers"]) + ".")
 
 
 def _share(ctx: _Ctx) -> None:
@@ -453,6 +532,11 @@ def _share(ctx: _Ctx) -> None:
     if ctx.has("ends_at"):
         ends_at = ctx.get("ends_at")
         ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    _share_outcome(ctx, raw_group, people, level)
+    if ctx.get("skip_uncovered") is True:
+        ctx.note("People whom the artifact's live-data account may not serve are left out; the rest is saved.")
+    if level is None and not end_only:
+        ctx.note("Anyone named who already has a role keeps it.")
     if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
     elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
@@ -977,6 +1061,26 @@ def _quick_share_enabled() -> bool:
         return False
 
 
+def _request_outcome(ctx: _Ctx, row: dict | None) -> None:
+    if not row:
+        return
+    try:
+        from src.artifacts.access_requests import data_outcomes
+
+        outcome = data_outcomes([row], ctx.user).get(row["id"])
+    except Exception:
+        logger.debug("action approval preview: request outcome failed", exc_info=True)
+        ctx.note("Whether they would get the live data could not be checked.")
+        return
+    if not outcome:
+        return
+    ctx.fact("Live data", _DATA_OUTCOME_WORDS.get(outcome["data"]))
+    if not outcome["approvable"]:
+        ctx.refuse("the artifact's live-data account may not serve this person")
+    elif outcome["blockers"]:
+        ctx.warn("The live data stays blocked for everyone because of " + _blocker_words(outcome["blockers"]) + ".")
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
@@ -1009,6 +1113,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
     if decision != "approve" and isinstance(role_arg, str) and role_arg:
         ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
+        _request_outcome(ctx, row)
         ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")

@@ -13,6 +13,8 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   let waiting: Bool
   var targetType: String? = nil
   var targetID: String? = nil
+  var resolved = false
+  var read = false
 
   static let questionKind = "agent_question"
   static let chatApprovalKind = "chat_approval"
@@ -20,14 +22,18 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   static let chatCardKinds: Set<String> = [chatApprovalKind, chatQuestionKind]
   static let chatCardTarget = "chat_card"
 
-  var chatSessionID: String? {
+  var chatSessionID: String? { chatCard?.sessionID }
+
+  var chatRequestID: String? { chatCard?.requestID }
+
+  private var chatCard: (sessionID: String, requestID: String)? {
     guard Self.chatCardKinds.contains(kind), targetType == Self.chatCardTarget, let targetID else { return nil }
     let parts = targetID.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
     guard parts.count == 3, !parts[2].isEmpty,
       parts[1] == kind || "chat_\(parts[1])" == kind,
       Self.isSessionID(parts[0])
     else { return nil }
-    return parts[0]
+    return (parts[0], parts[2])
   }
 
   static func isSessionID(_ value: String) -> Bool {
@@ -52,7 +58,9 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
       createdAt: text("created_at"),
       waiting: (value["needs_you"]?.boolValue ?? true) && !resolved,
       targetType: text("target_type"),
-      targetID: text("target_id"))
+      targetID: text("target_id"),
+      resolved: resolved,
+      read: text("read_at") != nil)
   }
 }
 
@@ -93,7 +101,7 @@ struct NeedsYouPage: Equatable, Sendable {
 enum NeedsYouAction: Equatable {
   case artifact(ArtifactLink, URL)
   case web(URL)
-  case conversation(String)
+  case conversation(String, requestID: String?)
   case unavailable
 
   static let webOnlyKinds: Set<String> = [
@@ -104,7 +112,7 @@ enum NeedsYouAction: Equatable {
   static func of(
     _ item: NeedsYouItem, api: AgnesAPI, classify: ((URL) -> ArtifactLink?)? = nil
   ) -> NeedsYouAction {
-    if let sessionID = item.chatSessionID { return .conversation(sessionID) }
+    if let sessionID = item.chatSessionID { return .conversation(sessionID, requestID: item.chatRequestID) }
     guard let raw = item.url, let url = api.resolve(raw) else {
       return api.resolve(Vocabulary.Path.inbox).map(NeedsYouAction.web) ?? .unavailable
     }
