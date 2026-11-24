@@ -1,4 +1,5 @@
-import { Note, pluralize } from '../../patterns'
+import { Note, pluralize, Timestamp } from '../../patterns'
+import { lastDayText } from '../artifact-detail/accessEnds'
 import {
   APPROVAL_STEP,
   blockersText,
@@ -102,6 +103,12 @@ export function OutcomeText({ line }: { line: OutcomeLine }) {
       style={line.attention ? { color: 'var(--ds-status-warn-ink)' } : undefined}
     >
       {line.text}
+      {line.until && (
+        <>
+          {' '}
+          <Timestamp value={line.until} label={`until ${lastDayText(line.until)}`} />
+        </>
+      )}
     </span>
   )
 }

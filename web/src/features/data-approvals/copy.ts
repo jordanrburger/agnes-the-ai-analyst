@@ -10,6 +10,7 @@ const REASONS: Record<string, string> = {
   tables_changed: 'The artifact reads a table that was not allowed',
   tables_unknown: 'The tables it reads could not be worked out',
   person_inactive: "The person's account is deactivated",
+  replaced: 'A newer approval replaced it',
   artifact_blocked: 'The live data is blocked for everyone',
 }
 

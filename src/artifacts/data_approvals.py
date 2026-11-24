@@ -207,7 +207,14 @@ def expected_tables(artifact: dict, fingerprint: str) -> DataTables:
     return found
 
 
-def lock_people(conn: Connection, user_ids: list[str]) -> None:
+def lock_people(conn: Connection, artifact_id: str, user_ids: list[str]) -> None:
+    conn.execute(
+        sa.text(
+            "SELECT 1 FROM artifact_access_ends WHERE artifact_id = :a AND target_kind = 'user' "
+            "AND target_id = ANY(:ids) ORDER BY target_id FOR UPDATE"
+        ),
+        {"a": artifact_id, "ids": sorted(set(user_ids))},
+    )
     conn.execute(
         sa.text("SELECT id FROM users WHERE id = ANY(:ids) ORDER BY id FOR SHARE"), {"ids": sorted(set(user_ids))}
     )

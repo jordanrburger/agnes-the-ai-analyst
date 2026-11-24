@@ -666,6 +666,58 @@ def test_the_list_and_revoking(world):
     assert [n["user_id"] for n in owner_notice] == [OWNER]
 
 
+def test_a_replaced_approval_stays_in_the_history(world, cli_client_both):
+    assert _grant(world).status_code == 201
+    replaced = _rows()[0]["id"]
+    assert _grant(world, ends_at="2099-01-01T00:00:00Z").status_code == 201
+    _run(
+        lambda repo, conn: conn.execute(
+            sa.text(
+                "INSERT INTO artifact_data_approvals (id, artifact_id, user_id, identity_user_id, tables, status) "
+                "SELECT 'ada_undecided', artifact_id, user_id, identity_user_id, tables, 'withdrawn' "
+                "FROM artifact_data_approvals WHERE id = :id"
+            ),
+            {"id": replaced},
+        )
+    )
+
+    def listed(**params) -> list[tuple]:
+        rows = world.c.get(API, params=params, headers=world.admin).json()["data"]
+        return [(r["state"], r["reason"], r["can_revoke"]) for r in rows]
+
+    old, new = ("not_valid", "replaced", False), ("valid", None, True)
+    assert (listed(), listed(state="valid"), listed(state="not_valid")) == ([new, old], [new], [old])
+    refused = world.c.post(f"{API}/{replaced}/revoke", json={}, headers=world.admin)
+    assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "approval_not_active")
+    shown = cli_client_both["invoke"](["admin", "artifacts", "data-approvals", "--state", "not_valid"])
+    assert "not valid (replaced)" in shown.output, shown.output
+
+
+def test_people_are_found_without_diacritics(world):
+    from src.repositories import users_repo
+
+    users_repo().update(id=CAROL, name="Karolína Žižková")
+    assert _grant(world).status_code == 201
+    for q, found in (("zizkova", 1), ("ŽIŽKOVÁ karol", 1), ("Karolína", 1), ("carol1@", 1), ("100%", 0), ("_", 0)):
+        assert len(world.c.get(API, params={"q": q}, headers=world.admin).json()["data"]) == found, q
+
+
+def test_a_title_the_admin_may_not_read_stays_hidden(world, super_admin_on):
+    from src.repositories import users_repo
+
+    def titles() -> list:
+        return [r["artifact_title"] for r in world.c.get(API, headers=world.admin).json()["data"]]
+
+    assert _grant(world).status_code == 201
+    assert titles() == ["Doc"]
+    super_admin_on(["root@example.com"])
+    assert titles() == [None]
+    users_repo().update(id=OWNER, active=False)
+    assert titles() == [None]
+    handover = world.c.get(f"/api/admin/artifacts/owned-by/{OWNER}", headers=world.admin)
+    assert handover.status_code == 200 and '"Doc"' in handover.text
+
+
 def test_the_recorder_stamps_what_ended(world):
     from app.worker.kinds_artifact_access_ends import run_access_ends
 
@@ -967,14 +1019,14 @@ def test_an_account_lost_after_the_preflight_is_never_approved(world, monkeypatc
 
     lock = data_approvals.lock_people
 
-    def lost(conn, user_ids):
+    def lost(conn, artifact_id, user_ids):
         target = world.account if who == "account" else CAROL
         _run(
             lambda repo, other: other.execute(
                 sa.text(f"UPDATE users SET {column} = :v WHERE id = :u"), {"v": value, "u": target}
             )
         )
-        return lock(conn, user_ids)
+        return lock(conn, artifact_id, user_ids)
 
     monkeypatch.setattr(data_approvals, "lock_people", lost)
     refused = _grant(world)
@@ -982,12 +1034,16 @@ def test_an_account_lost_after_the_preflight_is_never_approved(world, monkeypatc
     assert _rows() == []
 
 
-def test_deleting_a_person_and_allowing_them_at_once_does_not_deadlock(world):
+@pytest.mark.parametrize("share_ends", [False, True])
+def test_deleting_a_person_and_allowing_them_at_once_does_not_deadlock(world, share_ends):
     import threading
 
     from src.artifacts import data_approvals
-    from src.repositories import artifacts_repo, users_repo
+    from src.repositories import artifact_access_ends_repo, artifacts_repo, users_repo
 
+    later = datetime.now(UTC) + timedelta(days=2)
+    if share_ends:
+        artifact_access_ends_repo().set(world.id, "user", CAROL, later, set_by=OWNER)
     assert _grant(world).status_code == 201
     artifact = _artifact(world)
     found = data_approvals.data_tables(artifact)
@@ -1001,13 +1057,16 @@ def test_deleting_a_person_and_allowing_them_at_once_does_not_deadlock(world):
 
     deleting = threading.Thread(target=remove)
     with artifacts_repo().engine.begin() as conn:
-        data_approvals.lock_people(conn, [CAROL, world.account])
+        data_approvals.lock_people(conn, world.id, [CAROL, world.account])
         deleting.start()
         waited = threading.Event()
         for _ in range(100):
             if _rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"):
                 break
             waited.wait(0.05)
+        if share_ends:
+            moved = later + timedelta(days=1)
+            artifact_access_ends_repo().set_in(conn, world.id, "user", CAROL, moved, set_by=OWNER)
         data_approvals.grant_in(conn, artifact, {CAROL: None}, found, decided_by="admin1")
     deleting.join(10)
     assert failures == [] and not deleting.is_alive()

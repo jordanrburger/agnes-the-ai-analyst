@@ -1,5 +1,4 @@
-import { AppLink, pluralize, type Column } from '../../patterns'
-import { relativeAgo } from '../../patterns/moment'
+import { AppLink, pluralize, Timestamp, type Column } from '../../patterns'
 import { untilText } from '../artifact-detail/accessEnds'
 import type { DataApproval } from './api'
 import { personText, reasonText } from './copy'
@@ -48,7 +47,9 @@ export const approvalColumns: Column<DataApproval>[] = [
     cell: (row) => (
       <>
         {row.decided_by || 'Unknown'}
-        <div className="index-cell-muted">{relativeAgo(row.decided_at)}</div>
+        <div className="index-cell-muted">
+          <Timestamp value={row.decided_at} />
+        </div>
       </>
     ),
   },
@@ -56,7 +57,12 @@ export const approvalColumns: Column<DataApproval>[] = [
     id: 'ends',
     compact: 'hide',
     header: 'Lasts',
-    cell: (row) => (row.ends_at ? untilText(row.ends_at) : 'As long as the share'),
+    cell: (row) =>
+      row.ends_at ? (
+        <Timestamp value={row.ends_at} label={untilText(row.ends_at)} />
+      ) : (
+        'As long as the share'
+      ),
   },
   {
     id: 'state',

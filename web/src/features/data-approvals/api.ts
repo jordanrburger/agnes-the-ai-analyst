@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type DataApproval = components['schemas']['ArtifactDataApprovalOut']
@@ -28,7 +28,7 @@ export function dataApprovalsApi(api: ApiClient) {
         }),
       ),
     revoke: (id: string, reason: string) =>
-      unwrap(
+      irreversible(
         api.POST('/api/admin/artifact-data-approvals/{approval_id}/revoke', {
           params: { path: { approval_id: id } },
           body: { reason: reason || null },

@@ -23790,8 +23790,10 @@ def register_foundation_tools(
 
         An approval lets one person see the numbers of one artifact in their
         browser although the artifact's service account may not serve them. It
-        never applies through an agent, the CLI or MCP. Allowing and revoking
-        are decisions an admin makes in the web app; there is no tool for them.
+        never applies through an agent, the CLI or MCP. One that a newer
+        approval took the place of stays listed as ``not_valid`` with reason
+        ``replaced``. Allowing and revoking are decisions an admin makes in the
+        web app; there is no tool for them.
 
         Args:
             artifact_id: Only this artifact.

@@ -1,6 +1,5 @@
 import type { components } from '../../api/schema'
 import { pluralize } from '../../patterns/pluralize'
-import { lastDayText } from '../artifact-detail/accessEnds'
 import {
   desiredGroupIds,
   groupEndsBody,
@@ -24,6 +23,7 @@ export const APPROVAL_STEP =
 export interface OutcomeLine {
   text: string
   attention: boolean
+  until?: string
   action?: { label: string; description: string; onClick: () => void }
 }
 
@@ -42,7 +42,8 @@ export function outcomeLine(outcome: PersonOutcome, isNew: boolean): OutcomeLine
     case 'will_see_data':
       if (outcome.approved_by)
         return {
-          text: `Data allowed by ${outcome.approved_by}${outcome.approved_until ? ` until ${lastDayText(outcome.approved_until)}` : ''}`,
+          text: `Data allowed by ${outcome.approved_by}`,
+          ...(outcome.approved_until ? { until: outcome.approved_until } : {}),
           attention: false,
         }
       return isNew ? { text: 'Will see the data', attention: false } : null

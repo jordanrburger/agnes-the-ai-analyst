@@ -16211,7 +16211,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why it is not valid: revoked | ended | share_ended | access_removed | account_changed | account_unavailable | owner_changed | trashed | tables_changed | tables_unknown | person_inactive | artifact_blocked",
+            "description": "Why it is not valid: revoked | ended | share_ended | access_removed | account_changed | account_unavailable | owner_changed | trashed | tables_changed | tables_unknown | person_inactive | artifact_blocked | replaced (a newer approval took its place)",
             "title": "Reason"
           },
           "state": {
@@ -186920,7 +186920,7 @@
     },
     "/api/admin/artifact-data-approvals": {
       "get": {
-        "description": "Who an admin allowed the live data of which artifact, newest first, with whether each approval still\nholds and why not. A page can be shorter than ``limit`` while ``has_more`` is true.",
+        "description": "Who an admin allowed the live data of which artifact, newest first, with whether each approval still\nholds and why not, replaced ones included. A page can be shorter than ``limit`` while ``has_more`` is true.",
         "operationId": "list_artifact_data_approvals_api_admin_artifact_data_approvals_get",
         "parameters": [
           {
@@ -186958,7 +186958,7 @@
             }
           },
           {
-            "description": "Part of the person's name or email.",
+            "description": "Words of the person's name or email, accents ignored.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -186972,7 +186972,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Part of the person's name or email.",
+              "description": "Words of the person's name or email, accents ignored.",
               "title": "Q"
             }
           },

@@ -108,10 +108,17 @@ function AdminArtifactDataApprovalsRoute() {
       query={{
         data: rows,
         isPending: approvals.isPending,
-        isError: approvals.isError,
+        isError: approvals.isError && !approvals.isFetchNextPageError,
         error: approvals.error,
+        truncated: approvals.hasNextPage,
+        narrowed: Boolean(state || artifactId),
         more: approvals.hasNextPage
-          ? { busy: approvals.isFetchingNextPage, onLoad: () => void approvals.fetchNextPage() }
+          ? {
+              busy: approvals.isFetchingNextPage,
+              auto: !approvals.isFetchNextPageError,
+              error: approvals.isFetchNextPageError,
+              onLoad: () => void approvals.fetchNextPage(),
+            }
           : undefined,
         refetch: () => approvals.refetch(),
       }}

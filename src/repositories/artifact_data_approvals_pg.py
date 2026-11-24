@@ -23,6 +23,7 @@ OWNER_CHANGED = "owner_changed"
 TRASHED = "trashed"
 TABLES_CHANGED = "tables_changed"
 PERSON_INACTIVE = "person_inactive"
+REPLACED = "replaced"
 
 _FROM = (
     "FROM artifact_data_approvals d JOIN artifacts a ON a.id = d.artifact_id "
@@ -33,6 +34,7 @@ _FROM = (
 _WHY = (
     "CASE "
     "WHEN d.status = 'lapsed' THEN COALESCE(d.lapse_reason, 'lapsed') "
+    f"WHEN d.status = 'withdrawn' THEN '{REPLACED}' "
     "WHEN d.status <> 'approved' THEN d.status "
     f"WHEN d.ends_at <= clock_timestamp() THEN '{ENDED}' "
     f"WHEN a.status = 'trashed' THEN '{TRASHED}' "
@@ -338,7 +340,11 @@ class ArtifactDataApprovalsPgRepository:
         before: tuple[datetime, str] | None,
         limit: int,
     ) -> list[dict[str, Any]]:
-        where = ["d.status IN ('approved', 'revoked', 'lapsed')"]
+        from src.repositories.artifacts_pg import _ACCENTED, _UNACCENTED, _escape_like, _fold
+
+        where = [
+            "(d.status IN ('approved', 'revoked', 'lapsed') OR (d.status = 'withdrawn' AND d.decided_at IS NOT NULL))"
+        ]
         params: dict[str, Any] = {"n": limit}
         if artifact_id:
             where.append("d.artifact_id = :a")
@@ -346,9 +352,10 @@ class ArtifactDataApprovalsPgRepository:
         if user_id:
             where.append("d.user_id = :u")
             params["u"] = user_id
+        folded = "lower(translate(COALESCE(p.name, '') || ' ' || COALESCE(p.email, ''), :acc, :unacc))"
         for i, word in enumerate((q or "").split()):
-            where.append(f"(p.name ILIKE :q{i} ESCAPE '!' OR p.email ILIKE :q{i} ESCAPE '!')")
-            params[f"q{i}"] = "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+            where.append(f"{folded} LIKE :q{i} ESCAPE '\\'")
+            params |= {"acc": _ACCENTED, "unacc": _UNACCENTED, f"q{i}": f"%{_escape_like(_fold(word).lower())}%"}
         if before is not None:
             where.append("(d.created_at, d.id) < (:ts, :id)")
             params["ts"], params["id"] = before

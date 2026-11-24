@@ -1753,7 +1753,7 @@ def _validate_and_write_artifact_shares(
         # together, so a failure part-way can never leave half a share.
         with repo.engine.begin() as conn:
             if found is not None:
-                lock_people(conn, [*share.approving, str(artifact["data_identity_user_id"])])
+                lock_people(conn, resource_id, [*share.approving, str(artifact["data_identity_user_id"])])
             if group_ids is not None:
                 result = set_shares(
                     resource_type="artifact",

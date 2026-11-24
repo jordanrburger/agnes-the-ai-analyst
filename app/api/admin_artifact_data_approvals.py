@@ -67,7 +67,7 @@ class ArtifactDataApprovalOut(BaseModel):
         default=None,
         description="Why it is not valid: revoked | ended | share_ended | access_removed | account_changed | "
         "account_unavailable | owner_changed | trashed | tables_changed | tables_unknown | person_inactive | "
-        "artifact_blocked",
+        "artifact_blocked | replaced (a newer approval took its place)",
     )
     can_revoke: bool
     decided_by: str | None = None
@@ -208,14 +208,14 @@ def _out(row: dict[str, Any], why: str | None, title: str | None, names: dict[st
 def list_artifact_data_approvals(
     artifact_id: str | None = Query(None, max_length=64),
     user_id: str | None = Query(None, max_length=64),
-    q: str | None = Query(None, max_length=200, description="Part of the person's name or email."),
+    q: str | None = Query(None, max_length=200, description="Words of the person's name or email, accents ignored."),
     state: Literal["valid", "not_valid"] | None = Query(None),
     limit: int = Query(50, ge=1, le=50),
     cursor: str | None = Query(None, max_length=400),
     user: dict = Depends(require_admin),
 ) -> ArtifactDataApprovalList:
     """Who an admin allowed the live data of which artifact, newest first, with whether each approval still
-    holds and why not. A page can be shorter than ``limit`` while ``has_more`` is true."""
+    holds and why not, replaced ones included. A page can be shorter than ``limit`` while ``has_more`` is true."""
     from app.api.artifacts_handover import _title_view
     from src.artifacts.data_approvals import table_labels
     from src.repositories import artifact_data_approvals_repo, artifacts_repo
@@ -236,7 +236,7 @@ def list_artifact_data_approvals(
             groups = repo.grant_groups(artifact_ids)
             judged = {str(r["artifact_id"]) for r in rows if r["why"] is None}
             _prepare({aid: a for aid, a in artifacts.items() if aid in judged})
-            titles.update(_title_view(artifacts_repo(), user, artifact_ids))
+            titles.update(_title_view(artifacts_repo(), user, artifact_ids, leavers=False))
             for row in rows:
                 before = (row["created_at"], row["id"])
                 why = _why(artifacts.get(row["artifact_id"]), row, groups)
@@ -296,7 +296,9 @@ def create_artifact_data_approvals(
             found = data_approvals.expected_tables(artifact, body.expected_tables)
             data_approvals.require_needed(artifact, body.user_ids)
             with repo.engine.begin() as conn:
-                data_approvals.lock_people(conn, [*body.user_ids, str(artifact["data_identity_user_id"])])
+                data_approvals.lock_people(
+                    conn, body.artifact_id, [*body.user_ids, str(artifact["data_identity_user_id"])]
+                )
                 granted = data_approvals.grant_in(
                     conn,
                     artifact,
