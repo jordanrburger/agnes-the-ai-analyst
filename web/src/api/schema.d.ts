@@ -7551,6 +7551,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/server-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["server_credentials_api_admin_sharepoint_server_credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/subscriptions/run-due": {
         parameters: {
             query?: never;
@@ -49087,6 +49103,9 @@ export interface components {
             status: "ok";
             warnings: string[];
         };
+        ServerCredentials: {
+            certificate_envs: string[];
+        };
         ServerResourcesResponse: {
             cpu: components["schemas"]["CpuResources"];
             disk: components["schemas"]["DiskResources"];
@@ -80625,6 +80644,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    server_credentials_api_admin_sharepoint_server_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerCredentials"];
                 };
             };
             401: {

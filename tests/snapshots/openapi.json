@@ -142595,6 +142595,22 @@
         "title": "ServerConfigUpdateResponse",
         "type": "object"
       },
+      "ServerCredentials": {
+        "properties": {
+          "certificate_envs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Certificate Envs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "certificate_envs"
+        ],
+        "title": "ServerCredentials",
+        "type": "object"
+      },
       "ServerResourcesResponse": {
         "properties": {
           "cpu": {
@@ -225130,6 +225146,62 @@
           }
         },
         "summary": "Cancel Extraction Run",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/server-credentials": {
+      "get": {
+        "description": "Names of the server environment variables that hold a usable SharePoint\ncertificate, default first, so the connect wizard offers the server\ncertificate only where one exists. Never a value.",
+        "operationId": "server_credentials_api_admin_sharepoint_server_credentials_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerCredentials"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Server Credentials",
         "tags": [
           "admin"
         ]
