@@ -93,6 +93,31 @@ test.describe('layout: detection', () => {
   })
 })
 
+test('layout: a very long Documentation query does not widen the page', async ({ page }) => {
+  const term = 'x'.repeat(200)
+  await installReturningReader(page)
+  await page.goto('/documentation')
+  const search = page.getByRole('search').getByRole('searchbox')
+  await search.fill('x'.repeat(10_000))
+  await search.press('Enter')
+
+  const assertSearchFits = async () => {
+    await expect(page).toHaveURL((url) => url.searchParams.get('q') === term)
+    await page.getByRole('heading', { name: new RegExp(term) }).waitFor()
+    await page.getByRole('link', { name: 'browse every page' }).waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const overflow = await page.evaluate(() => {
+      const root = document.documentElement
+      return root.scrollWidth - root.clientWidth
+    })
+    expect(overflow, 'horizontal document overflow in pixels').toBe(0)
+  }
+
+  await assertSearchFits()
+  await page.reload()
+  await assertSearchFits()
+})
+
 test.describe('layout: React pages have no stacked frames, padding or unstyled links', () => {
   if (spaRoutes.length === 0) {
     test('no spa:true route in web/pages yet', () => {
