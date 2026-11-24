@@ -37,10 +37,12 @@ class Agents:
     def __init__(self):
         self.rows = {
             "mine": {"id": "mine", "name": "Mine", "owner_user_id": OWNER},
+            "a-a": {"id": "a-a", "name": "Ann", "owner_user_id": OWNER},
+            "a-b": {"id": "a-b", "name": "Bee", "owner_user_id": OWNER},
             "theirs": {"id": "theirs", "name": "Theirs", "owner_user_id": OTHER},
         }
 
-    def get_by_id(self, agent_id):
+    def get_by_id(self, agent_id, include_managed=False):
         return self.rows.get(agent_id)
 
     def get_by_slug(self, owner_user_id, slug):
@@ -227,6 +229,131 @@ def test_an_agent_asks_for_the_hand_the_owner_takes_control_and_hands_back(world
     assert back.status_code == 200, back.text
     assert (back.json()["held"], back.json()["hand_request"]) == (False, None)
     assert resolved == ["Handed back"] and resumed[0][0] == "s-1" and resumed[0][1].endswith("Done.")
+
+
+def _screens_world(world, monkeypatch, request_session):
+    from app.chat.types import Surface
+    from src.computers import config, hand, logins, screens
+    from src.repositories import chat_session_repo
+
+    live = [
+        {"index": 2, "agent_id": "a-b", "session_id": "s-b", "display": ":101"},
+        {"index": 1, "agent_id": "a-a", "session_id": "s-a", "display": ":100"},
+    ]
+    guest_calls = []
+
+    def guest(computer, cmd, timeout):
+        guest_calls.append(cmd)
+        return 0, json.dumps(live).encode(), b""
+
+    monkeypatch.setattr(computers_api, "browser_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
+    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(hand, "computers_repo", lambda: world.repo)
+    monkeypatch.setattr(hand, "write_audit", lambda **kw: None)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: world.agents)
+    monkeypatch.setattr(logins, "extension_token", lambda computer_id: "tok")
+    monkeypatch.setattr(screens, "_guest", guest)
+    monkeypatch.setattr(world.client, "write_file", lambda *args: {}, raising=False)
+    monkeypatch.setattr("src.computers.runner_client.runner_client", lambda: world.client)
+    row = make(world, status="running")
+    session = chat_session_repo().create_session(
+        user_email="analyst@test.com", surface=Surface("web"), agent_id="a-a", session_id=f"s-a-{uuid.uuid4().hex[:6]}"
+    )
+    world.session_id = session.id
+    live[1]["session_id"] = session.id
+    if request_session:
+        row = request(world, row, session.id if request_session == "s-a" else request_session)
+    world.live, world.guest_calls = live, guest_calls
+    return row
+
+
+def request(world, row, session_id):
+    from src.computers import hand
+
+    return world.repo.update(
+        row["id"],
+        hand_request_reason="Sign in",
+        hand_request_session_id=session_id,
+        hand_requested_at=hand.datetime.now(hand.UTC).isoformat(),
+    )
+
+
+def owner_browser_started(world):
+    from src.computers import screens
+
+    return any(screens.OWNER_BROWSER_SCRIPT in cmd for cmd in world.guest_calls)
+
+
+def _capture_pending(row, monkeypatch):
+    from app.coordination.memory import MemoryCoordinationBackend
+    from src.computers import login_store
+
+    bus = MemoryCoordinationBackend()
+    monkeypatch.setattr(login_store, "_coordination", lambda: bus)
+    return lambda: login_store._pending(row["id"])
+
+
+def test_a_hand_request_hold_is_the_asking_agents_screen_and_its_sign_ins_are_captured(world, monkeypatch):
+    from app.api import computers as computers_api
+    from src.computers import config, teach
+    from src.computers.errors import ComputerError
+
+    row = _screens_world(world, monkeypatch, "s-a")
+    monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
+    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
+    capture_pending = _capture_pending(row, monkeypatch)
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert held["held_screen"]["view_path"].startswith(f"/computers/{row['id']}/view/screen-1/")
+    assert held["held_screen"]["agent_id"] == "a-a"
+    assert not owner_browser_started(world)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] == "agent-a-a"
+    one = world.http.get(base, headers=world.owner).json()
+    assert one["held_screen"]["display"] == ":100"
+    assert [screen["display"] for screen in one["screens"]] == [":101", ":100"]
+    with pytest.raises(ComputerError) as refused:
+        teach.start(world.repo.get(row["id"]), {"id": world.repo.get(row["id"])["held_by_user_id"]})
+    assert (refused.value.status_code, refused.value.code) == (409, "teach_needs_own_screen")
+    monkeypatch.setattr(config, "screens_enabled", lambda: False)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: False)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
+    monkeypatch.setattr(config, "screens_enabled", lambda: True)
+    monkeypatch.setattr(computers_api, "screens_enabled", lambda: True)
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert capture_pending() is None
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.repo.get(row["id"])["held_profile"] is None
+
+
+def test_a_manual_hold_keeps_the_owners_browser_even_when_a_request_opens_later(world, monkeypatch):
+    row = _screens_world(world, monkeypatch, None)
+    monkeypatch.setattr("src.computers.hand._resolve", lambda *a, **k: None)
+    monkeypatch.setattr("src.computers.hand._stop_recording", lambda *a, **k: None)
+    capture_pending = _capture_pending(row, monkeypatch)
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert (held["held"], held["held_screen"]) == (True, None)
+    assert owner_browser_started(world)
+    request(world, world.repo.get(row["id"]), world.session_id)
+    one = world.http.get(base, headers=world.owner).json()
+    assert (one["held"], one["held_screen"]) == (True, None)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    assert world.http.post(f"{base}/hand-back", json={}, headers=world.owner).status_code == 200
+    assert capture_pending()
+
+
+def test_a_hand_request_whose_agent_has_no_screen_falls_back_to_the_owners_screen(world, monkeypatch):
+    row = _screens_world(world, monkeypatch, "s-a")
+    world.live[:] = [item for item in world.live if item["agent_id"] != "a-a"]
+    base = f"/api/v1/computers/{row['id']}"
+    held = world.http.post(f"{base}/take-control", headers=world.owner).json()
+    assert (held["held"], held["held_screen"]) == (True, None)
+    assert owner_browser_started(world)
+    assert world.http.get(f"{base}/hold", headers=world.owner).json()["held_profile"] is None
+    world.live.append({"index": 3, "agent_id": "a-a", "session_id": world.session_id, "display": ":102"})
+    assert world.http.get(base, headers=world.owner).json()["held_screen"] is None
 
 
 def test_an_agent_starts_its_owners_computer_and_shows_its_source(world):

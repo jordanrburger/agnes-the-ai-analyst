@@ -29,6 +29,18 @@ class ArtifactPagesPgRepository:
             ).mappings()
             return [dict(row) for row in rows]
 
+    def has_any(self, artifact_id: str) -> bool:
+        with self.engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' "
+                        "AND head_version IS NOT NULL AND trashed_at IS NULL)"
+                    ),
+                    {"id": artifact_id},
+                ).scalar()
+            )
+
     def get(
         self,
         artifact_id: str,

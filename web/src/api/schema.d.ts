@@ -28813,6 +28813,7 @@ export interface components {
             hand_request?: components["schemas"]["HandRequestOut"] | null;
             held: boolean;
             held_at?: string | null;
+            held_screen?: components["schemas"]["ScreenOut"] | null;
             id: string;
             is_default: boolean;
             kind: string;
@@ -34324,6 +34325,7 @@ export interface components {
             hand_request?: components["schemas"]["HandRequestOut"] | null;
             held: boolean;
             held_at?: string | null;
+            held_screen?: components["schemas"]["ScreenOut"] | null;
             id: string;
             is_default: boolean;
             kind: string;
@@ -39661,6 +39663,7 @@ export interface components {
             hand_request?: components["schemas"]["HandRequestOut"] | null;
             held: boolean;
             held_at?: string | null;
+            held_profile?: string | null;
         };
         HomeAgent: {
             capability: "commands" | "connector";
@@ -52703,6 +52706,7 @@ export interface components {
             agents_need_you?: number | null;
             count: number;
             needs_you: number;
+            needs_you_badge: number;
             needs_you_new: number;
             needs_you_new_as_of?: number | null;
             updates_unread: number;

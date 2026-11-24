@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.worker.registry import Deferred
+from src.inbox_roll_up import asks_person
 from src.push import apns, presence
 from src.push import statuses as ledger
 from src.push.config import ApnsConfig, apns_config, inbox_burst_limit, signing_key
@@ -164,7 +165,7 @@ def _inbox_preflight(
         return Verdict(ledger.SUPPRESSED_RESOLVED, "superseded")
     if item["kind"] in ledger.INBOX_EXCLUDED_KINDS:
         return Verdict(ledger.SUPPRESSED_RESOLVED, "excluded_kind")
-    if device["alert_level"] == ledger.ALERT_NEEDS_YOU and item["kind"] not in NEEDS_YOU_KINDS:
+    if device["alert_level"] == ledger.ALERT_NEEDS_YOU and not asks_person(item, NEEDS_YOU_KINDS):
         return Verdict(ledger.SUPPRESSED_PREFERENCE, "needs_you_only")
     return None
 
@@ -312,7 +313,7 @@ def _badge(user_id: str) -> tuple[int, int] | None:
 
     try:
         counts = inbox_counts(user_id)
-        return max(0, int(counts["needs_you_new"])), int(counts["needs_you_new_as_of"])
+        return max(0, int(counts["needs_you_badge"])), int(counts["needs_you_new_as_of"])
     except Exception:
         logger.warning("push badge count failed for user %s", user_id, exc_info=True)
         return None

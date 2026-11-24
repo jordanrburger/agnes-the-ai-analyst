@@ -59,6 +59,11 @@ class HoldStateOut(BaseModel):
     held: bool
     held_at: str | None = None
     hand_request: HandRequestOut | None = None
+    held_profile: str | None = Field(
+        default=None,
+        description="With the `computer_screens` switch on and the hold taken for an agent's hand request: the "
+        "browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+    )
 
 
 class HandRequestBody(BaseModel):
@@ -129,6 +134,12 @@ class ComputerOut(BaseModel):
     )
     teach: TeachStateOut | None = Field(
         default=None, description="Teach a task is on for this computer (the `computer_teach` switch) and its state."
+    )
+    held_screen: ScreenOut | None = Field(
+        default=None,
+        description="While the owner holds the computer for an agent's hand request, the screen of the agent that "
+        "asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only "
+        "with the `computer_screens` switch on and only on the single-computer read and the take-control answer.",
     )
     screens: list[ScreenOut] | None = Field(
         default=None,
@@ -291,6 +302,14 @@ def _with_screens(out: ComputerOut, row: dict) -> ComputerOut:
     from src.computers import screens
 
     out.screens = [ScreenOut(**item) for item in screens.screens_for(row)] if row.get("status") == "running" else []
+    return _with_held_screen(out, row)
+
+
+def _with_held_screen(out: ComputerOut, row: dict) -> ComputerOut:
+    if not screens_enabled() or not row.get("held_by_user_id"):
+        return out
+    item = hand.held_screen(row)
+    out.held_screen = ScreenOut(**item) if item else None
     return out
 
 
@@ -507,7 +526,8 @@ def take_control(computer_id: str, request: Request, user: dict = Depends(_calle
     row = owned_computer(computer_id, user)
     if row["status"] != "running" and not row.get("held_by_user_id"):
         raise HTTPException(status_code=409, detail="computer_not_running")
-    return _out(hand.hold(row, user))
+    updated = hand.hold(row, user)
+    return _with_held_screen(_out(updated), updated)
 
 
 @router.post(
@@ -588,7 +608,8 @@ def request_hand(
 def hold_state(computer_id: str, request: Request, caller: Any = Depends(get_current_user)) -> HoldStateOut:
     """Whether the owner holds the computer's screen and whether an agent asked for the hand. Read by the agent's browser before each browser tool, and by the owner. Only the owner."""
     user, _ = _agent_side(request, caller)
-    return HoldStateOut(**hand.state(owned_computer(computer_id, user)))
+    row = owned_computer(computer_id, user)
+    return HoldStateOut(**hand.state(row), held_profile=hand.held_profile(row))
 
 
 @router.put(
