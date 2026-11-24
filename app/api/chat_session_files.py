@@ -818,7 +818,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     excluded at the top level — they are the operator's bundled
     skills/scaffolds, present in every session for every provider, and listing
     them buried the actual deliverable. Within what remains, ``outputs/`` sorts
-    ahead of everything else and the rest is newest-first.
+    ahead of everything else and the rest is newest-first. The sandbox's
+    staged ``runner.py`` is also excluded at the session root only.
     """
     sdir = _session_dir(email, chat_id)
     if not sdir.is_dir():
@@ -852,6 +853,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         dirs[:] = kept_dirs
 
         for fname in files:
+            if at_top and fname == "runner.py":
+                continue
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break
