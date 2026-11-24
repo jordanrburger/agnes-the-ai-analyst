@@ -188,7 +188,8 @@ sign-out dialog live on the parent. The comments of an artifact in the detail co
 (`CommentsColumn`, offered to the detail through the environment only in a regular width): the list stays mounted
 underneath, hidden from VoiceOver, so **Done** returns it unchanged. `CommentsPanel` holds the open comment, the filter and
 the container; the same `CommentsContent` is the sheet everywhere else. A fold only changes the container, the column waits
-until the sheet is gone, and any change of the detail path closes the panel. An inspector is not used: it opens on the
+until the sheet is gone, and any change of the detail path closes the panel. The column hides its navigation bar and draws its own header:
+on the iPhone Duo the bar added last takes over the system side bar, and the artifact's own buttons would disappear. An inspector is not used: it opens on the
 trailing side, over the artifact. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
 from a screen pushed inside the detail column. The column split follows the
 division the system reserves at the hinge (`reservedRegions(kind: .division)`,

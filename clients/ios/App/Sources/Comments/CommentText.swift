@@ -45,6 +45,7 @@ enum CommentText {
   static let earlierPosted = "Your earlier text was already posted. Post to add what is in the box as another comment."
   static let tooManyMentions = "You can mention at most \(CommentLimits.mentions) people in one comment."
   static let savedText = "Your unsent text"
+  static let back = "Back"
   static let done = "Done"
   static let passageRefused = "The quoted passage is not in this version's text. Your text is kept."
   static let replyInstead = "Reply instead"

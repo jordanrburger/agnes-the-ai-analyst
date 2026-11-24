@@ -27,31 +27,34 @@ struct CommentsContent: View {
 
   @Environment(\.scenePhase) private var scenePhase
   @State private var link: URL?
-  @AccessibilityFocusState private var doneFocused: Bool
+  @AccessibilityFocusState private var titleFocused: Bool
 
   var body: some View {
     @Bindable var panel = panel
-    NavigationStack(path: Binding(get: { panel.path }, set: { panel.setPath($0, from: container) })) {
-      Group {
-        if let model = panel.model {
-          CommentListView(
-            model: model, panel: panel, status: $panel.status
-          )
-          .id(model.id)
-        } else {
-          ProgressView()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Paper.canvas)
+    VStack(spacing: 0) {
+      if container == .column { header }
+      NavigationStack(path: Binding(get: { panel.path }, set: { panel.setPath($0, from: container) })) {
+        Group {
+          if let model = panel.model {
+            CommentListView(
+              model: model, panel: panel, status: $panel.status
+            )
+            .id(model.id)
+          } else {
+            ProgressView()
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .background(Paper.canvas)
+          }
         }
-      }
-      .ignoresSafeArea(.container, edges: edges)
-      .toolbar { done }
-      .navigationDestination(for: CommentRoute.self) { route in
-        if let model = panel.model {
-          destination(route, model)
-            .id(route)
-            .ignoresSafeArea(.container, edges: edges)
-            .toolbar { done }
+        .ignoresSafeArea(.container, edges: edges)
+        .modifier(bar)
+        .navigationDestination(for: CommentRoute.self) { route in
+          if let model = panel.model {
+            destination(route, model)
+              .id(route)
+              .ignoresSafeArea(.container, edges: edges)
+              .modifier(bar)
+          }
         }
       }
     }
@@ -78,14 +81,50 @@ struct CommentsContent: View {
     .task {
       guard container == .column else { return }
       try? await Task.sleep(for: .milliseconds(300))
-      doneFocused = true
+      titleFocused = true
     }
   }
 
-  private var done: some ToolbarContent {
-    ToolbarItem(placement: .topBarTrailing) {
-      Button(CommentText.done) { panel.request = .done }
-        .accessibilityFocused($doneFocused)
+  private var bar: CommentsBar {
+    CommentsBar(hidden: container == .column) { panel.request = .done }
+  }
+
+  private var header: some View {
+    HStack(spacing: 8) {
+      if !panel.path.isEmpty {
+        Button {
+          panel.setPath(Array(panel.path.dropLast()), from: container)
+        } label: {
+          Image(systemName: "chevron.backward")
+            .font(.body.weight(.semibold))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(CommentText.back)
+      }
+      Text(title)
+        .font(.headline)
+        .foregroundStyle(Paper.text)
+        .lineLimit(2)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityFocused($titleFocused)
+      Spacer(minLength: 8)
+      if panel.path.isEmpty {
+        Button(CommentText.done) { panel.request = .done }
+          .frame(minWidth: 44, minHeight: 44)
+      }
+    }
+    .padding(.leading, panel.path.isEmpty ? 20 : 8)
+    .padding(.trailing, 20)
+    .padding(.vertical, 12)
+    .background(Paper.canvas.ignoresSafeArea())
+  }
+
+  private var title: String {
+    switch panel.path.last {
+    case nil, .thread: CommentText.title
+    case .compose: CommentText.commentOnDocument
+    case .passage: CommentText.commentOnPassage
     }
   }
 
@@ -101,6 +140,21 @@ struct CommentsContent: View {
     }
   }
 
+}
+
+private struct CommentsBar: ViewModifier {
+  let hidden: Bool
+  let onDone: () -> Void
+
+  func body(content: Content) -> some View {
+    content
+      .toolbar(hidden ? .hidden : .automatic, for: .navigationBar)
+      .toolbar {
+        if !hidden {
+          ToolbarItem(placement: .topBarTrailing) { Button(CommentText.done, action: onDone) }
+        }
+      }
+  }
 }
 
 private struct CommentListView: View {
