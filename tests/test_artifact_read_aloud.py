@@ -42,6 +42,9 @@ def test_speakable_text_drops_symbols_and_says_abbreviations():
     assert speakable("Ztráta (1 200) k 2026-11-24, CI/CD < 5.", "cs") == (
         "Ztráta minus 1200 k 24. 11. 2026, CI CD méně než 5."
     )
+    assert speakable("Krysař (1915), marže (12 %), změna (1,2 mil. Kč).", "cs") == (
+        "Krysař, 1915, marže, 12 procent, změna minus 1,2 milionu korun."
+    )
 
 
 def test_a_long_document_is_cut_at_a_word_and_says_so(monkeypatch):

@@ -546,6 +546,13 @@ def _currency(match: re.Match[str], words: dict[str, str]) -> str:
     return f"{spoken} {words[match.group(1)]}"
 
 
+def _negative(match: re.Match[str], words: dict[str, str]) -> str:
+    currency, amount, unit = match.group(1) or "", match.group(2), match.group(3) or ""
+    if not currency and not unit.strip() and not re.search(r"\d[\s.,]\d", amount):
+        return match.group(0)
+    return f"{words['-']} {currency}{amount}{unit}"
+
+
 def _abbreviation(spoken: str, ends: bool) -> Any:
     def replace(match: re.Match[str]) -> str:
         return spoken + ("." if ends and match.group(1) else "")
@@ -560,8 +567,8 @@ def speakable(text: str, language: str) -> str:
     out = _QUOTES.sub("", out)
     out = _ISO_DATE.sub(lambda m: _iso_date(m, language), out)
     out = re.sub(
-        r"\(\s*([$€£])?\s?(\d[\d.,\s]*\d|\d)\s*\)",
-        lambda m: f"{words['-']} {m.group(2)}{' ' + words[m.group(1)] if m.group(1) else ''}",
+        r"\(\s*([$€£])?\s?(\d[\d.,\s]*\d|\d)((?:\s?(?:mil\.|mld\.|tis\.|bn|m|k|Kč|CZK|EUR|USD|€))*)\s*\)",
+        lambda m: _negative(m, words),
         out,
     )
     out = re.sub(r"\s*[(\[{]\s*", ", ", out)
