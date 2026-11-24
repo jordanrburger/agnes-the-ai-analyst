@@ -2288,7 +2288,9 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
-            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql, narrowed=narrowed)
+            source, candidate_visibility = scope.search_candidates(
+                len(filters), withheld_sql, narrowed=narrowed, exact_indexes=plan.exact_indexes
+            )
             params.update(merge_params(source, candidate_visibility))
             page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""

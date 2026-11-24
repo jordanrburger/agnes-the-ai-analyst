@@ -1134,7 +1134,8 @@ class ReadScope:
 
     def search_evidence(self, vis_ec: Sql, node_type: str | None, filtered: bool) -> tuple[AnyEvidenceSql, bool]:
         narrowed = filtered and self.narrows_filtered_search(node_type)
-        return self.any_evidence_sql(vis_ec, unbounded=narrowed), narrowed
+        evidence = self.any_evidence_sql(vis_ec, unbounded=True) if narrowed else self.any_evidence_sql(vis_ec)
+        return evidence, narrowed
 
     def narrows_filtered_search(self, node_type: str | None) -> bool:
         if self.all_evidence:
@@ -1147,17 +1148,19 @@ class ReadScope:
         nodes = self._execute(_TYPE_NODES_UP_TO, {"type": node_type, "cap": FILTER_NARROWING_MIN_NODES})[0][0]
         return nodes >= FILTER_NARROWING_MIN_NODES
 
-    def search_candidates(self, filter_count: int, withheld_sql: str, *, narrowed: bool) -> tuple[Sql, Sql]:
+    def search_candidates(
+        self, filter_count: int, withheld_sql: str, *, narrowed: bool, exact_indexes: tuple[int, ...] = ()
+    ) -> tuple[Sql, Sql]:
         if filter_count:
             if not narrowed:
                 return Sql("nodes"), Sql(withheld_sql)
-            return Sql("nodes"), self._filter_value_narrowing(withheld_sql, filter_count)
+            return Sql("nodes"), self._filter_value_narrowing(withheld_sql, exact_indexes)
         return self._search_node_source(), self.node_visible("f.id")
 
-    def _filter_value_narrowing(self, withheld_sql: str, filter_count: int) -> Sql:
+    def _filter_value_narrowing(self, withheld_sql: str, exact_indexes: tuple[int, ...]) -> Sql:
         clauses = [withheld_sql]
         params: dict[str, Any] = {}
-        for i in range(filter_count):
+        for i in exact_indexes:
             readable_value = self.claim_visible(f"fc{i}")
             params.update(readable_value.params)
             clauses.append(
