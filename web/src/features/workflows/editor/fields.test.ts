@@ -233,37 +233,24 @@ describe('a destination that takes several bindings', () => {
     problems: (key: string) => (key === 'input.to' ? [DUPLICATE] : []),
   }
 
-  it('picks bindings with toggles and writes a list, keeping values it does not offer', () => {
+  it('lists the bindings with a switch each and writes a list, keeping values it does not offer', () => {
     const body = { call: 'email.send', input: { to: ['$bindings.ops', 'cfo@example.com'] } }
     const [control] = fieldControls(INPUTS, body, ctx)
-    const [summary, ops, sales] = control!.fields
-    expect(summary).toMatchObject({ kind: 'readonly', label: 'To' })
-    expect(ops).toMatchObject({
-      kind: 'toggle',
-      label: 'Ops (ops@example.com)',
-      problems: [DUPLICATE],
-    })
-    expect(sales).toMatchObject({
-      kind: 'toggle',
-      label: 'Sales (sales@example.com)',
-      problems: [],
-    })
-    expect(control!.read(body)).toEqual({ [ops!.name]: true, [sales!.name]: false })
-    expect(control!.write!({ [ops!.name]: true, [sales!.name]: true }, body)).toEqual([
+    const [list] = control!.fields
+    expect(control!.fields).toHaveLength(1)
+    expect(list).toMatchObject({ kind: 'custom', label: 'To', problems: [DUPLICATE] })
+    expect(control!.read(body)).toEqual({ [list!.name]: '$bindings.ops' })
+    expect(control!.write!({ [list!.name]: '$bindings.ops\n$bindings.sales' }, body)).toEqual([
       'cfo@example.com',
       '$bindings.ops',
       '$bindings.sales',
     ])
     expect(
       control!.write!(
-        { [ops!.name]: false, [sales!.name]: false },
+        { [list!.name]: '' },
         { call: 'email.send', input: { to: ['$bindings.ops'] } },
       ),
     ).toBeNull()
-    const value = summary!.kind === 'readonly' ? summary!.value : null
-    expect(typeof value === 'function' && value({ [ops!.name]: true })).toBe(
-      'cfo@example.com, Ops (ops@example.com)',
-    )
   })
 })
 

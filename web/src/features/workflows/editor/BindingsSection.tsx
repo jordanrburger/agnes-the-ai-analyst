@@ -1,4 +1,4 @@
-import { Button, ButtonInline, FieldItem, Select, useFieldContext } from '@keboola/design'
+import { Button, ButtonInline, FieldItem, Select, Switch, useFieldContext } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -345,6 +345,125 @@ export function bindingField(spec: {
         kinds={spec.kinds}
         tools={spec.tools}
         required={spec.required}
+      />
+    ),
+  }
+}
+
+export interface BindingChoice {
+  reference: string
+  name: string
+  value: string
+}
+
+const ADDRESS_KINDS = new Set(['email', 'phone'])
+
+function BindingChecklist({
+  label,
+  help,
+  value,
+  onChange,
+  choices,
+  fixed,
+  kinds,
+  tools,
+}: CustomFieldProps & {
+  choices: readonly BindingChoice[]
+  fixed: readonly string[]
+  kinds: readonly string[]
+  tools?: BindingTools
+}) {
+  const chosen = value.split('\n').filter(Boolean)
+  const toggle = (reference: string, on: boolean) => {
+    const rest = chosen.filter((each) => each !== reference)
+    onChange((on ? [...rest, reference] : rest).join('\n'))
+  }
+  const creatable = tools ? kinds.filter((kind) => tools.kinds.includes(kind)) : []
+  const addresses = kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
+  return (
+    <FieldItem
+      label={label}
+      help={help}
+      labelling="aria-labelledby"
+      action={
+        tools && creatable.length > 0 ? (
+          <ButtonInline
+            type="button"
+            onClick={() => tools.create(creatable, (reference) => toggle(reference, true))}
+          >
+            {addresses ? 'Add an address…' : 'Add a binding…'}
+          </ButtonInline>
+        ) : undefined
+      }
+    >
+      {(control) => (
+        <ul
+          id={control.id}
+          aria-labelledby={control['aria-labelledby']}
+          aria-describedby={control['aria-describedby']}
+          className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0"
+        >
+          {fixed.map((text) => (
+            <li key={`fixed-${text}`} className="tw:text-sm tw:text-muted-foreground">
+              {text}
+            </li>
+          ))}
+          {choices.map((choice) => {
+            const shown = choice.value || humanize(choice.name)
+            return (
+              <li key={choice.reference} className="tw:flex tw:items-center tw:gap-3">
+                <Switch
+                  aria-label={`Use ${shown}`}
+                  checked={chosen.includes(choice.reference)}
+                  onCheckedChange={(next) => toggle(choice.reference, next)}
+                />
+                <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
+                  <span className="tw:truncate tw:text-sm">{shown}</span>
+                  <span className="tw:text-xs tw:text-muted-foreground">
+                    {`Binding ${humanize(choice.name)}`}
+                  </span>
+                </span>
+                {tools ? (
+                  <ButtonInline
+                    type="button"
+                    aria-label={`Change the binding ${humanize(choice.name)}`}
+                    onClick={() => tools.change(choice.name)}
+                  >
+                    {addresses ? 'Change address' : 'Change'}
+                  </ButtonInline>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </FieldItem>
+  )
+}
+
+export function bindingChecklistField(spec: {
+  name: string
+  label: string
+  help?: ComputedNode
+  choices: readonly BindingChoice[]
+  fixed: readonly string[]
+  kinds: readonly string[]
+  tools?: BindingTools
+  problems?: readonly string[]
+}): FormField {
+  return {
+    kind: 'custom',
+    name: spec.name,
+    label: spec.label,
+    help: spec.help,
+    problems: spec.problems,
+    render: (field) => (
+      <BindingChecklist
+        {...field}
+        choices={spec.choices}
+        fixed={spec.fixed}
+        kinds={spec.kinds}
+        tools={spec.tools}
       />
     ),
   }
