@@ -93,6 +93,10 @@ TABLES = {
             "claims",
             "documents_with_claims",
             "graph_enabled",
+            "ontology_models",
+            "ontology_node_types",
+            "ontology_edge_types",
+            "ontology_fingerprint",
         ],
         "primaryKey": ["instance", "as_of"],
     },
@@ -524,8 +528,13 @@ def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, m
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     _, on = read_instance_table("graph_size")
 
-    assert off == [{"nodes": 0, "edges": 0, "claims": 0, "documents_with_claims": 0, "graph_enabled": False}]
-    assert on == [{"nodes": 11, "edges": 23, "claims": 32, "documents_with_claims": 5, "graph_enabled": True}]
+    no_ontology = {"ontology_models": 0, "ontology_node_types": 0, "ontology_edge_types": 0, "ontology_fingerprint": ""}
+    assert off == [
+        {"nodes": 0, "edges": 0, "claims": 0, "documents_with_claims": 0, "graph_enabled": False, **no_ontology}
+    ]
+    assert on == [
+        {"nodes": 11, "edges": 23, "claims": 32, "documents_with_claims": 5, "graph_enabled": True, **no_ontology}
+    ]
 
 
 def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monkeypatch):
@@ -552,7 +561,70 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
             conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
             conn.execute(sa.text("DELETE FROM claims"))
 
-    assert exported == [{"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}]
+    assert [{k: v for k, v in row.items() if not k.startswith("ontology_")} for row in exported] == [
+        {"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}
+    ]
+
+
+_ONTOLOGY_DOCUMENT = {
+    "version": "0.1.0",
+    "semantic_model": [
+        {
+            "name": "Contoso ontology",
+            "datasets": [
+                {"name": "engagement", "source": "ontology_node_type:engagement", "fields": [{"name": "name"}]},
+                {"name": "client", "source": "ontology_node_type:client", "fields": [{"name": "name"}]},
+            ],
+            "relationships": [
+                {
+                    "name": "for_client",
+                    "from": "engagement",
+                    "to": "client",
+                    "ai_context": {"instructions": "Use the primary client"},
+                }
+            ],
+        }
+    ],
+}
+
+
+def test_graph_size_counts_the_ontology_without_naming_it(env, monkeypatch):
+    import json
+    import re
+
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import semantic_model_repo
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    semantic_model_repo().upsert(
+        id="sm_ontology_export",
+        slug="contoso-ontology",
+        name="Contoso ontology",
+        description="ontology",
+        document=json.dumps(_ONTOLOGY_DOCUMENT),
+        document_json=_ONTOLOGY_DOCUMENT,
+        spec_version="0.1.0",
+        content_hash="hash1",
+        source="upload",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    try:
+        columns, [row] = read_instance_table("graph_size")
+    finally:
+        semantic_model_repo().delete("sm_ontology_export")
+
+    assert (row["ontology_models"], row["ontology_node_types"], row["ontology_edge_types"]) == (1, 2, 1)
+    assert re.fullmatch(r"[0-9a-f]{16}", row["ontology_fingerprint"])
+    assert {c["name"] for c in columns if c["name"].startswith("ontology_")} == {
+        "ontology_models",
+        "ontology_node_types",
+        "ontology_edge_types",
+        "ontology_fingerprint",
+    }
+    assert "Contoso" not in json.dumps(row) and "engagement" not in json.dumps(row)
 
 
 @pytest.mark.parametrize("sampled", [False, True], ids=["exact_count", "page_sample"])

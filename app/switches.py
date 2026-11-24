@@ -659,6 +659,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_schedule_browser_timezone",
+        purpose="rollout",
+        issue=8035,
+        introduced="2026-11-23",
+        config_keys=("features", "chat_schedule_browser_timezone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A schedule an agent sets or proposes from the web chat for a person with no time zone of their own "
+            "uses the time zone of the browser they are chatting from, for that change only; it is never saved "
+            "to their profile. A schedule set in a time zone other than the person's own keeps that zone, so the "
+            "card and the schedule say, for example, Mondays at 09:00 Europe/Prague. Off: such a schedule uses "
+            "the instance default time zone and is stored in UTC, as before."
+        ),
+    ),
+    Switch(
         name="settings_follow_approval_level",
         purpose="rollout",
         issue=7614,
@@ -5229,6 +5249,27 @@ SWITCHES: tuple[Switch, ...] = (
             "webhook's body and an agent channel runs its agent once with the reminder; reads arrive in the digest. "
             "Off: a watch takes `version` and `comment` only (`400 invalid_content` otherwise) and no read or "
             "expiry reaches a watch. Live, read per call. Postgres only."
+        ),
+    ),
+    Switch(
+        name="artifact_data_approvals",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_data_approvals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Live data of an artifact that runs under a service account is decided per person: someone with direct "
+            "access whom the account may not serve does not get the numbers, and everyone else keeps them. Through "
+            "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
+            "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
+            "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
+            "person stops the live data for everyone. Live, read per call. Postgres only."
         ),
     ),
     Switch(

@@ -2234,7 +2234,7 @@ def test_a_service_mode_shared_snapshot_is_refused_once_passthrough_is_on(svc, r
     assert live.snapshot(pub, "sessions")["rows"] == [[1]]
 
     _passthrough_mode(monkeypatch)
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
 
     with pytest.raises(SourceAccessRefusal) as exc:
         live.snapshot(pub, "sessions")
@@ -2330,7 +2330,7 @@ def test_a_shared_snapshot_of_a_service_table_is_served_next_to_a_passthrough_ta
     _records_service_bases(monkeypatch, live.runner, [("data-prj", "ops", "web_src")])
     pub = _bq_shared_artifact(svc, repos, live)
     live.refresh_shared(pub, actor_user_id="u1")
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
 
     assert live.snapshot(pub, "sessions")["rows"] == [[1]]
 
@@ -2343,7 +2343,7 @@ def test_a_shared_snapshot_is_refused_when_only_its_own_table_turns_passthrough(
     _service_mode(monkeypatch)
     live.refresh_shared(pub, actor_user_id="u1")
     _set_table_modes(monkeypatch, web_sessions="passthrough")
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
 
     with pytest.raises(SourceAccessRefusal):
         live.snapshot(pub, "sessions")

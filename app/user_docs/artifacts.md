@@ -738,7 +738,9 @@ and the inline **Sharing** section also say who will get the numbers:
   the service account may not serve. Their groups are never shown.
 - Above the list, once: what blocks the data for everyone, such as a group, the
   public link or a person with access the account may not serve. Until that
-  changes nobody sees the data, also the people you add now.
+  changes nobody sees the data, also the people you add now. Where your admin
+  has turned on **Live data decided per person**, a person is not in this list:
+  only that person does not see the data, and everyone else keeps it.
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: ask an admin to add
   them to a group the account may serve. A group or Everyone the account may
@@ -961,6 +963,11 @@ decided. You ask only to read it; the owner chooses your role when sharing
 (**Reader** unless they pick another). A declined request cannot be sent
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
+
+An admin can open the page of an artifact that is not shared with them to
+manage it, but cannot read its content. The artifact page, the quick look and
+the version comparison (**Side by side**) then say it isn't shared with you and offer
+**Request access**, which opens the same request page.
 
 When your administrator has turned on the Request access context, the page also
 shows who owns the artifact, who your request goes to and when the artifact was
@@ -1570,7 +1577,11 @@ ways they can run:
   use. The account picker on the artifact's Data panel marks an account
   that cannot, and switching to shared (or publishing a new version) with
   it is refused and names the tables; an admin has to give the account
-  access to them.
+  access to them. The account may serve only the groups an admin chose for
+  it. Where **Live data decided per person** is on, a reader it may not serve
+  reads the document without the numbers while the others keep them; through
+  an agent, a team channel, monitoring or an app, everyone who can see the
+  answer has to be in one of those groups.
 - **Per reader** — each query runs as the person reading, so everyone sees
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data

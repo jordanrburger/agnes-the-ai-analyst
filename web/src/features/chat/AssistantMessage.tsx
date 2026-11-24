@@ -112,6 +112,7 @@ export const AssistantMessage = ({
   decisions,
   decisionHandlers,
   suggest,
+  setupSuggest,
   artifactCards,
   scheduleProposals,
   settingsChanges,
@@ -140,6 +141,7 @@ export const AssistantMessage = ({
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
+  setupSuggest?: Suggest | undefined
   artifactCards: ArtifactCards | undefined
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
@@ -266,7 +268,8 @@ export const AssistantMessage = ({
         })
         .filter(Boolean)
         .join('\n\n')
-  const setup = suggest && latest && !live ? setupChoicesOf(messageText(message.parts)) : []
+  const setupHandler = setupSuggest
+  const setup = setupHandler && !live ? setupChoicesOf(messageText(message.parts)) : []
   const cantHelp = decisionHandlers.quickChoices && !live ? message.sources?.cant_help : undefined
   const suggestions =
     suggest && cantHelp && actions.length > 0 ? (
@@ -280,12 +283,15 @@ export const AssistantMessage = ({
             : suggest.onPick(text, message.turnId ?? null)
         }
       />
-    ) : suggest && setup.length > 0 ? (
+    ) : setupHandler && setup.length > 0 ? (
       <SetupChoices
         choices={setup}
-        disabled={suggest.disabled}
+        disabled={setupHandler.disabled}
+        focus={latest}
         onPick={(text) =>
-          suggest.onSend ? suggest.onSend(text) : suggest.onPick(text, message.turnId ?? null)
+          setupHandler.onSend
+            ? setupHandler.onSend(text)
+            : setupHandler.onPick(text, message.turnId ?? null)
         }
       />
     ) : suggest && actions.length > 0 && !live ? (

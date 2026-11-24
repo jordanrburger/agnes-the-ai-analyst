@@ -81,11 +81,13 @@ export const GATE_PASSWORD =
   'This artifact is password-protected. Open it once on the reader host to unlock it, then show it here again.'
 export const GATE_SIGN_IN =
   'Open the artifact once on the reader host to sign in there, then show it here again.'
+export const GATE_NO_ACCESS =
+  'This artifact isn’t shared with you. Only people it’s shared with can read it. Ask its owner to share it.'
 export const CANNOT_SHOW = 'This artifact cannot be shown beside the chat.'
 export const STARTER_PROMPT = 'Summarize this artifact and its key numbers.'
 
 export const gateCopy = (reason: unknown): string =>
-  reason === 'password' ? GATE_PASSWORD : GATE_SIGN_IN
+  reason === 'password' ? GATE_PASSWORD : reason === 'no_access' ? GATE_NO_ACCESS : GATE_SIGN_IN
 
 export const unreachableCopy = (brand: string): string =>
   `Could not reach ${brand} to open the document. Try again.`

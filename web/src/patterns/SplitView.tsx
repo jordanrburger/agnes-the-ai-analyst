@@ -35,6 +35,7 @@ export interface SplitViewProps {
   framed?: boolean
   paneKey?: string
   listWidth?: 'narrow'
+  narrowQuery?: string
 }
 
 function bottomInsets(el: HTMLElement): number {
@@ -87,6 +88,7 @@ export function SplitView({
   framed = false,
   paneKey,
   listWidth,
+  narrowQuery = SPLIT_QUERY,
 }: SplitViewProps) {
   const ref = useRef<HTMLDivElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
@@ -97,7 +99,7 @@ export function SplitView({
     paneRef.current?.scrollTo?.({ top: 0 })
   }, [paneKey])
   const height = useViewportRest(ref, framed)
-  const narrow = useNarrow(SPLIT_QUERY)
+  const narrow = useNarrow(narrowQuery)
   const asideRef = useRef<PanelImperativeHandle | null>(null)
   const [wide, setWide] = useState(false)
   const settled = useRef(false)

@@ -65,6 +65,7 @@ from app.chat.agent_display import (
 )
 from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.answer_card import attach_card
+from app.chat.browser_zone import remember_browser_zone
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -5446,6 +5447,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                 received_ns = time.monotonic_ns()
                 kind = frame.get("type")
                 if kind == "user_msg":
+                    await asyncio.to_thread(remember_browser_zone, chat_id_v, user_email, frame.get("timezone"))
                     if "admission_protocol" in frame:
                         await _admit_on_socket(
                             ws,

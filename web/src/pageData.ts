@@ -70,7 +70,8 @@ async function loadArtifactSettings(api: ApiClient): Promise<PageFields> {
 export const PAGE_LOADERS: Record<string, PageLoader> = {
   settings: {
     fields: ['settings'],
-    applies: (b, pathname) => b.user.id !== null && pathname.startsWith('/settings/'),
+    applies: (b, pathname) =>
+      b.user.id !== null && (pathname.startsWith('/settings/') || pathname === '/computers'),
     load: async (api) => ({ settings: await data(api.GET('/api/page-data/settings')) }),
   },
   memory_review: {
