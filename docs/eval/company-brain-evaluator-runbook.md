@@ -382,8 +382,8 @@ A paid run names its judge credential and a cap:
 ```
 
 - `--tier proposal` is the everyday check: at most 3 targets, the nearest regression cases and a leak probe, and a
-  cached baseline. `--tier comparison` runs the whole regression set with a second judge; it is for Tests A and B and
-  runs only on approval.
+  cached baseline. `--tier comparison` runs the whole regression set with a second judge; it is for Tests A and B. Like
+  any paid run, it needs the Brain owner's approval only when its estimate is over $100 (see [Ground rules](#ground-rules)).
 - `--kind` names the change; `run_eval check --help` lists the kinds.
 - The run writes `result.json`, `summary.md` and `answers.jsonl` to `--out`, and exits 0 only on `verified`.
 - **`--max-usd` stops on real spend, but can't stop an answer already running.** Before each answer the check reads the

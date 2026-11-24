@@ -1,5 +1,5 @@
 ---
-paths: ["src/corporate_memory/**", "src/session_analysis/**", "src/company_decisions/**", "src/semantic/**", "src/memory_*.py", "src/knowledge_*.py", "src/repositories/memory_*.py", "src/repositories/improvement_proposals_pg.py", "src/repositories/company_decision*.py", "src/repositories/session_*.py", "src/repositories/client_sessions_pg.py", "services/session_processors/**", "src/session_telemetry/**", "app/api/otlp.py", "app/api/admin_telemetry_ingest.py", "app/api/upload.py", "src/conversation_export.py", "src/session_sensitivity/**", "app/auth/session_sensitivity.py", "app/chat/session_memory.py", "app/chat/session_context.py", "app/chat/memory_rules.py", "app/chat/user_memory*.py", "app/api/kai.py", "src/claude_md.py", "config/claude_md_template.txt", "cli/lib/pull.py", "cli/lib/personal_rules.py", "app/api/memory*.py", "app/api/me_memory.py", "app/api/agent_memory.py", "app/api/knowledge_*.py", "app/api/company_decisions.py", "app/api/admin_session_*.py", "app/worker/kinds_session_*.py", "app/worker/kinds_corporate_memory.py", "app/worker/kinds_client_session_projection.py", "src/observability/llm_context.py", "scripts/eval/**", "docs/eval/**", "tests/fixtures/eval/**", "docs/corporate-memory-v2.md", "docs/session-analysis.md", "app/user_docs/brain.md", "app/user_docs/corporate-memory.md", "app/user_docs/chat-memory.md"]
+paths: ["src/corporate_memory/**", "src/session_analysis/**", "src/session_telemetry/**", "src/session_sensitivity/**", "src/company_decisions/**", "src/semantic/**", "src/*memory*.py", "src/knowledge_*.py", "src/conversation_export.py", "src/claude_md.py", "src/repositories/*memory*.py", "src/repositories/*session*.py", "src/repositories/improvement_proposals_pg.py", "src/repositories/company_decision*.py", "services/session_processors/**", "services/*_bot/**", "services/scheduler/**", "app/api/*memory*.py", "app/api/knowledge_*.py", "app/api/otlp.py", "app/api/admin_telemetry_ingest.py", "app/api/upload.py", "app/api/kai.py", "app/api/company_decisions.py", "app/api/admin_session_*.py", "app/auth/session_sensitivity.py", "app/chat/*memory*.py", "app/chat/session_context.py", "app/chat/manager.py", "app/worker/kinds_*memory*.py", "app/worker/kinds_*session*.py", "config/claude_md_template.txt", "cli/lib/pull.py", "cli/lib/personal_rules.py", "scripts/eval/**", "docs/eval/**", "app/user_docs/brain.md"]
 ---
 
 # The Brain
@@ -192,7 +192,7 @@ skip what does not apply, and say in the PR what you checked.
 ### D. How to run the checks
 
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
-- On the synthetic company: `scripts/eval/run_eval check`, baseline arm
+- On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
   ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)). The free
   stub stack proves the plumbing; a paid run measures quality. A run prints its
