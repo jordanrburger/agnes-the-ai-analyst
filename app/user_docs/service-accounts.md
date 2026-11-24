@@ -243,14 +243,12 @@ agnes admin service-account update sync-dw --purpose "Nightly load and checks"
 agnes admin service-account update sync-dw --owner-group ""
 agnes admin service-account update sync-dw --job-right write:service-problems
 agnes admin service-account update sync-dw --no-job-rights
-agnes admin service-account token sync-dw --name github-actions \
-  --scope read:data --ttl 90d --raw
 agnes admin service-account revoke-token <token id>
 agnes admin service-account deactivate sync-dw
 ```
 
-`--scope` can be given several times; `--ttl` takes days or hours (`30d`,
-`12h`) and, when left out, the lifetime from Instance settings.
+Mint tokens with **Mint token** in the browser: the CLI signs in with a
+token, so `agnes admin service-account token` is refused there.
 `--owner-group` takes a group's name or id; an empty value gives the account
 back to Admin. `--job-right` can be given several times, on `create` and on
 `update`; on `update` it replaces the account's job rights, and
