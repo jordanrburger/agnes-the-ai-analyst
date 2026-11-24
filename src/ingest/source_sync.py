@@ -166,10 +166,17 @@ class CollectionSink:
     def _free_path(collection_id: str, document: IncomingDocument, current_id: str | None) -> tuple[str, bool]:
         from src.repositories import corpus_files_repo
 
-        holder = corpus_files_repo().get_by_path(collection_id, document.path)
+        files = corpus_files_repo()
+        holder = files.get_by_path(collection_id, document.path)
         if holder is None or holder["id"] == current_id:
             return document.path, False
-        return f"{document.path}~{document.stable_id}", True
+        aside = f"{document.path}~{document.stable_id}"
+        aside_holder = files.get_by_path(collection_id, aside)
+        if aside_holder is not None and aside_holder["id"] != current_id:
+            raise PathTaken(
+                f"{document.stable_id}: its path and the temporary path {aside} are held by other documents"
+            )
+        return aside, True
 
     def delete(self, collection_id: str, stable_id: str) -> bool:
         from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete

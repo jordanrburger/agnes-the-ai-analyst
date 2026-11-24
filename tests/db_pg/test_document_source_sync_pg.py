@@ -234,3 +234,18 @@ def test_a_synced_document_is_chunked_and_searchable_through_the_real_index(repo
     assert repos.corpus_files_repo().get(file_id)["processing_status"] == "indexed"
     texts = repos.corpus_chunks_repo().list_text_for_file(file_id)
     assert texts and "embedding model per instance" in " ".join(texts)
+
+
+def test_a_temporary_path_held_by_another_document_is_refused_without_writing(repos, indexed):
+    wiki = Wiki()
+    wiki.edit(_doc("a", "# A\n\nFirst."))
+    wiki.edit(IncomingDocument("d", "ENG/a~c", "d.md", "# D\n\nA page whose path looks like a temporary one."))
+    sync_documents(wiki, CORPUS_ID)
+    sources = repos.corpus_file_sources_repo()
+    id_a, id_d = sources.resolve(CORPUS_ID, "a"), sources.resolve(CORPUS_ID, "d")
+
+    wiki.edit(IncomingDocument("c", "ENG/a", "c.md", "# C\n\nNew page on a held path."))
+    result = sync_documents(wiki, CORPUS_ID, "2")
+
+    assert result.failed["c"].startswith("PathTaken") and sources.resolve(CORPUS_ID, "c") is None
+    assert (sources.resolve(CORPUS_ID, "a"), sources.resolve(CORPUS_ID, "d")) == (id_a, id_d)
