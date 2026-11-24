@@ -115,34 +115,6 @@ description records the approval, and the copy follows this procedure:
    one while something still runs the earlier digest (a fleet platform keeps
    naming it); the pull request states the digest of the published copy or build.
 
-The pgvector Postgres image a fleet platform names is built rather than
-copied, from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile`, and
-replaces steps 1-3 above:
-
-- Pin by digest a base from a private registry: the Alpine variant of the
-  Postgres patch release the tag names. A public base is first copied
-  privately by steps 1-5, with its own approval and register row.
-- Pin pgvector to the commit of the release the tag names
-  (`git ls-remote https://github.com/pgvector/pgvector refs/tags/<tag> 'refs/tags/<tag>^{}'`;
-  the `^{}` line, when present, is the commit of an annotated tag).
-- Pass both as `POSTGRES_IMAGE` and `PGVECTOR_COMMIT` rather than relying on
-  the recipe's defaults and build for `linux/amd64`, the fleet VMs' only
-  platform, loading the result locally without pushing.
-- Before pushing, run the built image in a throwaway container with
-  `--platform linux/amd64`, `--network none`, a fresh data directory and
-  `POSTGRES_HOST_AUTH_METHOD=trust`, wait for `pg_isready -h 127.0.0.1` inside
-  it (the final server, not the initialization one), and check
-  `postgres --version` and the extension's `extversion` after
-  `CREATE EXTENSION vector` against the tag.
-- Push under the tag `<postgres version>-alpine-pgvector<pgvector version>`,
-  the only form the fleet accepts, and only when neither the registry nor the
-  register below has it: a registered tag is never moved or reused. Verify that
-  `crane digest <registry>/<name>:<tag>` returns the digest the push
-  reported and that it is a single `linux/amd64` manifest, not an index.
-
-For a pgvector build the register's Source column names the base, the
-pgvector commit and the recipe's revision; the build toolchain the recipe installs is not pinned.
-
 ### Register of manual copies
 
 | Image | Source | Private copy | Approved by, date | Replaced by automation when |
@@ -150,7 +122,7 @@ pgvector commit and the recipe's revision; the build toolchain the recipe instal
 | `data-app-python-js:1.6.2_python-3.13_node-24` | `us-central1-docker.pkg.dev/keboola-prod-artifacts/data-apps/data-app-python-js@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | `europe-west1-docker.pkg.dev/kids-ai-data-analysis/agnes-sidecars/data-app-python-js:1.6.2_python-3.13_node-24@sha256:79c81b548c9d02f0e29f2cf57df42a9ab1701003340ad2e96ef397aedf67377f` | Renat Magadiev, 2026-11-05 | The runtime publisher mirrors new versions into this registry |
 | `postgres:16.15-alpine-pgvector0.8.5` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/postgres:plat-2026.10.26-1@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab` with pgvector `v0.8.5` (`159b79aaad5983fb7459c1e3df2897fbb2d11788`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.15-alpine-pgvector0.8.5@sha256:b5148c5195fd17a2d5ef32bf60e739458cf9cd8494102c8dc903d7c3a1212d02` | Ondřej Hlaváček, 2026-11-06 | A fleet workflow builds the pgvector Postgres image |
 | `postgres:16.15-alpine-pgvector0.8.7` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases/postgres:plat-2026.11.13-1@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139` with pgvector `v0.8.7` (`f37c13f68b57d2c3472b2214fbcff699d6d34876`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.15-alpine-pgvector0.8.7@sha256:cd15c2e085cc5fb40c6b373c144c43dd82f02c1a18aeda540d4e490aca655ff0` | Ondřej Hlaváček, 2026-11-23 | A fleet workflow builds the pgvector Postgres image |
-| `postgres:16.16-alpine-pgvector0.8.7` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `docker.io/library/postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` (no earlier fleet platform carried Postgres 16.16, so this build used Docker Hub's image by digest directly; a rebuild mirrors that base privately first) with pgvector `v0.8.7` (`f37c13f68b57d2c3472b2214fbcff699d6d34876`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.16-alpine-pgvector0.8.7@sha256:8bdd012de40b933c98b86e2c155008baefdd295fc9900976864b50fdf39dabf9` | Ondřej Hlaváček, 2026-11-24 | A fleet workflow builds the pgvector Postgres image |
+| `postgres:16.16-alpine-pgvector0.8.7` | Built from keboola/agnes-fleet `images/postgres-pgvector/Dockerfile` at `948c1219056b37ce16b9d7eca67ab674532a17ee` on `docker.io/library/postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` (no earlier fleet platform carried Postgres 16.16, so this build used Docker Hub's image by digest directly) with pgvector `v0.8.7` (`f37c13f68b57d2c3472b2214fbcff699d6d34876`) | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream/postgres:16.16-alpine-pgvector0.8.7@sha256:8bdd012de40b933c98b86e2c155008baefdd295fc9900976864b50fdf39dabf9` | Ondřej Hlaváček, 2026-11-24 | A fleet workflow builds the pgvector Postgres image |
 
 ## References that still break the rule
 
