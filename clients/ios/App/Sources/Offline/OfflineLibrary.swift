@@ -403,11 +403,11 @@ final class OfflineLibrary {
         if shelf.scope.policy(artifactID) != capture.policy { await suspend(artifactID, origin: origin) }
       }
     case .failure(let error):
-      guard !cancelled else { return }
       let failure = OfflineFailure.of(error)
+      if failure == .refused(.turnedOff) { await heard(false, ask) }
+      guard !cancelled, current(shelf) else { return }
       shelves[origin]?.activity[artifactID] = failure.refusal.map(OfflineActivity.refused)
       handle(failure, artifactID: artifactID, shelf: shelf)
-      if failure == .refused(.turnedOff) { await heard(false, ask) }
       if failure == .refused(.notOffered) { await heard(nil, ask) }
     }
   }
