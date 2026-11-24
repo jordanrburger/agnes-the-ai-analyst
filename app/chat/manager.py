@@ -8885,6 +8885,9 @@ class ChatManager:
                 continue
             if live.handle is not handle or live.runner_generation != generation:
                 return
+            exception_type = frame.pop("exception_type", None)
+            if frame.get("type") == "error" and frame.get("kind") == "runner_exception":
+                self._log_runner_exception_type(live, exception_type)
             if live.chat_id in self._login_scrub_computers and frame.get("type") in _LOGIN_SCRUBBED_FRAMES:
                 frame = await self._scrub_saved_logins(live.chat_id, frame)
             if frame.get("type") == "runner_ready":
@@ -9067,8 +9070,6 @@ class ChatManager:
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
                 await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live)))
-            if ftype == "error" and "exception_type" in frame:
-                self._log_runner_exception_type(live, frame.pop("exception_type"))
             self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -10281,7 +10282,9 @@ class ChatManager:
         logger.warning(
             "session %s: runner reported an unhandled exception of type %s",
             live.chat_id,
-            exception_type if exception_type in _RUNNER_EXCEPTION_TYPES else "other",
+            exception_type
+            if isinstance(exception_type, str) and exception_type in _RUNNER_EXCEPTION_TYPES
+            else "other",
         )
 
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
