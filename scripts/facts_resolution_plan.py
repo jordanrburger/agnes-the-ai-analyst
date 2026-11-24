@@ -69,7 +69,6 @@ from scripts.facts_fragmentation_report import _redactor, read_only_engine
 from src.facts.match_keys import (
     ALIAS,
     IDENTIFIER,
-    MERGE,
     PERSON_NAME,
     WORDS,
     TypeIdentity,
@@ -150,47 +149,27 @@ def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
 
 
 def _claim_keys(conn, type_: str, natural_key: str, identity: dict[str, TypeIdentity], word_order: bool) -> list:
-    rows = conn.execute(
-        sa.text(
-            "SELECT c.attrs FROM claims c "
-            "JOIN node_aliases a ON a.fact_id = c.fact_id "
-            "JOIN node_match_key_sources s ON s.type = a.type AND s.natural_key = a.natural_key "
-            "AND s.corpus_file_id = c.corpus_file_id "
-            "WHERE a.type = :type AND a.natural_key = :nk AND c.attrs IS NOT NULL ORDER BY c.id"
-        ),
-        {"type": type_, "nk": natural_key},
-    )
-    out: list = []
-    for (attrs,) in rows:
-        if isinstance(attrs, str):
-            try:
-                attrs = json.loads(attrs)
-            except ValueError:
-                continue
-        if isinstance(attrs, dict):
-            out.extend(match_keys(natural_key, type_, attrs, identity.get(type_), word_order=word_order))
-    return out
+    from src.repositories.graph_resolution_pg import source_claim_attrs
+
+    return [
+        key
+        for attrs in source_claim_attrs(conn, type_, natural_key)
+        for key in match_keys(natural_key, type_, attrs, identity.get(type_), word_order=word_order)
+    ]
 
 
 def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_order: bool) -> tuple[int, int]:
-    from src.repositories.graph_resolution_pg import copy_alias_sources, rebuild_keys
+    from src.repositories.graph_resolution_pg import (
+        copy_alias_sources,
+        count_keys,
+        rebuild_keys,
+        stored_key_names,
+    )
 
     engine = sa.create_engine(dsn)
     with engine.connect() as conn:
-        dropped_word_order = (
-            0
-            if word_order
-            else conn.execute(
-                sa.text("SELECT count(*) FROM node_match_keys WHERE key_kind = :kind"), {"kind": WORDS}
-            ).scalar_one()
-        )
-        stored = {
-            (type_, natural_key)
-            for type_, natural_key in conn.execute(
-                sa.text("SELECT DISTINCT type, natural_key FROM node_match_keys WHERE key_kind <> :merge"),
-                {"merge": MERGE},
-            )
-        }
+        dropped_word_order = 0 if word_order else count_keys(conn, WORDS)
+        stored = stored_key_names(conn)
     for type_, natural_key in sorted(stored - keys.keys()):
         with engine.begin() as conn:
             rebuild_keys(conn, type_, natural_key, [])
