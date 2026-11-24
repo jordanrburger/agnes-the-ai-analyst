@@ -162,6 +162,40 @@ final class MultiServerTests: XCTestCase {
     XCTAssertNil(push.target(registrationID: "dev-unknown", generation: 1))
   }
 
+  func testAnUnresolvedArtifactLinkIsHandedBackInsteadOfOpeningOutside() async {
+    let model = await makeHarness().model
+    let known = URL(string: "\(originA)/artifacts/art_1")!
+    let unknown = URL(string: "https://elsewhere.example.com/artifacts/art_1")!
+    for url in [known, unknown] {
+      let opener = ArtifactLinkOpener(resolve: { _, _ in throw APIError.transport("offline") })
+      let handedBack = expectation(description: url.absoluteString)
+      var received: URL?
+      opener.open(url, app: model, push: { _ in XCTFail("pushed") }) {
+        received = $0
+        handedBack.fulfill()
+      }
+      await fulfillment(of: [handedBack], timeout: 5)
+      XCTAssertEqual(received, url)
+      XCTAssertFalse(opener.resolving)
+    }
+  }
+
+  func testAResolvedOrCancelledArtifactLinkNeverLeavesTheApp() async {
+    let model = await makeHarness().model
+    let url = URL(string: "\(originA)/artifacts/art_1")!
+    let route = ArtifactRoute(id: "art_1", title: "Plan")
+    let pushed = expectation(description: "pushed")
+    let opener = ArtifactLinkOpener(resolve: { _, _ in route })
+    opener.open(url, app: model, push: { _ in pushed.fulfill() }) { _ in XCTFail("left the app") }
+    await fulfillment(of: [pushed], timeout: 5)
+
+    let cancelled = ArtifactLinkOpener(resolve: { _, _ in throw APIError.transport("offline") })
+    cancelled.open(url, app: model, push: { _ in XCTFail("pushed") }) { _ in XCTFail("left the app") }
+    cancelled.cancel()
+    for _ in 0..<50 { await Task.yield() }
+    XCTAssertFalse(cancelled.resolving)
+  }
+
   func testSwitchingServersDropsUnsentDraftsAndAnOldConversationCannotBringThemBack() async {
     let model = await makeHarness().model
     let old = ConversationModel(
