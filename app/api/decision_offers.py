@@ -40,7 +40,7 @@ class DecisionOfferOut(BaseModel):
 
 class SentTo(BaseModel):
     name: str
-    channel: Literal["chat", "email", "inbox"]
+    channel: Literal["chat", "conversation"]
 
 
 class DecisionOfferEnvelope(BaseModel):

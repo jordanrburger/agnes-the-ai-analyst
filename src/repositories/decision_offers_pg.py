@@ -83,6 +83,33 @@ class DecisionOffersPgRepository:
             row = conn.execute(stmt).first()
         return dict(row._mapping) if row is not None else None
 
+    def waiting_asks(self, user_id: str) -> list[dict[str, Any]]:
+        t = self._table
+        stmt = (
+            sa.select(t)
+            .where(t.c.user_id == user_id, t.c.surface == "link", t.c.asked_by.is_not(None), t.c.outcome.is_(None))
+            .order_by(t.c.offered_at)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def move_to_conversation(
+        self, offer_id: str, *, user_id: str, surface: str, chat_id: str, turn_id: str | None
+    ) -> dict[str, Any] | None:
+        if surface not in OFFER_SURFACES:
+            raise ValueError(f"unknown_offer_surface:{surface}")
+        t = self._table
+        taken = sa.exists().where(t.c.surface == surface, t.c.chat_id == chat_id)
+        stmt = (
+            sa.update(t)
+            .where(t.c.id == offer_id, t.c.user_id == user_id, t.c.surface == "link", t.c.outcome.is_(None), ~taken)
+            .values(surface=surface, chat_id=chat_id, turn_id=turn_id, match="asked")
+            .returning(*t.c)
+        )
+        with self._engine.begin() as conn:
+            row = conn.execute(stmt).first()
+        return dict(row._mapping) if row is not None else None
+
     def history(self, user_id: str) -> list[dict[str, Any]]:
         t = self._table
         stmt = sa.select(t.c.item_key, t.c.surface, t.c.offered_at, t.c.outcome).where(t.c.user_id == user_id)

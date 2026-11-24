@@ -113,3 +113,23 @@ def test_weekly_limit_and_not_me(lab):
     assert card and offers.items_for(_user("ben")) and not [k for k in keys if k.startswith("clash:mem_arr")]
     counts = repo.counts_since(datetime.now(UTC) - timedelta(days=1))
     assert counts["shown"] == 4 and counts["not_me"] == 1
+
+
+def test_an_ask_reaches_the_colleague_in_their_next_conversation(lab, monkeypatch):
+    from src.artifacts import share_notify
+    from src.company_decisions import offers
+    from src.repositories import decision_offers_repo
+
+    monkeypatch.setattr(share_notify, "send_user_chat", lambda user_id, text: "not_linked")
+    card = offers.offer_after_turn(_user("anna"), chat_id="c1", turn_id="t1", text="ARR for the board deck")
+    sent = offers.ask(card["offer_id"], user=_user("anna"), target_id="cara", note="Board deck needs one number")
+    assert sent["sent_to"] == {"name": "Cara", "channel": "conversation"}
+
+    for n in range(3):
+        decision_offers_repo().record(
+            item_key=f"k{n}", item_kind="not_confirmed", subject="s", user_id="cara", surface="web", chat_id=f"x{n}"
+        )
+    shown = offers.offer_after_turn(_user("cara"), chat_id="c7", turn_id="t1", text="What is on my plate today?")
+    assert shown["asked_by"] == "Anna" and shown["note"] == "Board deck needs one number"
+    assert offers.offer_after_turn(_user("cara"), chat_id="c8", turn_id="t1", text="And tomorrow?") is None
+    assert offers.answer(shown["offer_id"], user=_user("cara"), reading="B")["outcome"] == "settled"

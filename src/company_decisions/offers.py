@@ -34,6 +34,7 @@ NOT_SURE = "not_sure"
 ASKED = "asked"
 NOT_ME = "not_me"
 STOPPED = "stopped"
+CLOSED = "closed"
 
 
 @dataclass(frozen=True)
@@ -159,6 +160,9 @@ def offer_after_turn(
         return view(existing, user)
     if memory_question_asks_repo().for_chat(chat_id) is not None or not wants(user):
         return None
+    asked = _bring_ask(user, surface=WEB, chat_id=chat_id, turn_id=turn_id)
+    if asked is not None:
+        return asked
     candidates = eligible(user, now=now)
     found = match(text, candidates, embed=_embedder()) if candidates else None
     if found is None:
@@ -175,6 +179,18 @@ def offer_after_turn(
         match=how,
     )
     return view(row or repo.for_conversation(WEB, chat_id), user)
+
+
+def _bring_ask(user: Mapping[str, Any], *, surface: str, chat_id: str, turn_id: str | None) -> dict[str, Any] | None:
+    repo = decision_offers_repo()
+    user_id = str(user["id"])
+    for row in repo.waiting_asks(user_id):
+        if _item(user, str(row["item_key"])) is None:
+            repo.settle(row["id"], user_id=user_id, outcome=CLOSED)
+            continue
+        moved = repo.move_to_conversation(row["id"], user_id=user_id, surface=surface, chat_id=chat_id, turn_id=turn_id)
+        return view(moved, user) if moved is not None else None
+    return None
 
 
 def offer_for_chat(chat_id: str, user: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -506,18 +522,10 @@ def _title_of(user: Mapping[str, Any]) -> str | None:
     return (person or {}).get("title")
 
 
-def _send_outside(target: Mapping[str, Any], text: str, subject: str, url: str) -> str:
-    from src.artifacts.share_notify import send_user_chat, send_user_email
+def _send_outside(target: Mapping[str, Any], text: str) -> str:
+    from src.artifacts.share_notify import send_user_chat
 
-    status = send_user_chat(str(target["id"]), text)
-    if status == "sent":
-        return "chat"
-    html = f'<p>{_escape(text)}</p><p><a href="{_escape(url)}">Decide in Agnes</a></p>'
-    return "email" if send_user_email(dict(target), subject, f"{text}\n\n{url}", html) else "inbox"
-
-
-def _escape(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return "chat" if send_user_chat(str(target["id"]), text) == "sent" else "conversation"
 
 
 def _absolute(path: str) -> str:
@@ -571,9 +579,7 @@ def ask(offer_id: str, *, user: Mapping[str, Any], target_id: str, note: str | N
             "url": path,
         },
     )
-    channel = _send_outside(
-        target, f"{text} {_absolute(path)}", f"Please decide: {item.subject}"[:150], _absolute(path)
-    )
+    channel = _send_outside(target, f"{text} {_absolute(path)}")
     settled = _settle(offer_id, user_id, ASKED, result_ref=forwarded["id"])
     out = view(settled, user) or {}
     out["sent_to"] = {"name": str(target.get("name") or target.get("email")), "channel": channel}

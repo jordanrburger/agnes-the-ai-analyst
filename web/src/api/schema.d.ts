@@ -49160,7 +49160,7 @@ export interface components {
             unclassified: number;
         };
         SentTo: {
-            channel: "chat" | "email" | "inbox";
+            channel: "chat" | "conversation";
             name: string;
         };
         SentimentRow: {

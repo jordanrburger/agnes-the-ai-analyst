@@ -103,8 +103,9 @@ and **Not sure**, **Ask someone** and **Not me**.
   follows it for everyone from then on. If someone answers differently later,
   the curators of that area decide.
 - **Ask someone** suggests up to three colleagues and says why. Agnes sends
-  your question only when you pick one: in their Agnes inbox and in the chat
-  app they use with Agnes, or by email. You see their answer here.
+  your question only when you pick one. They see it under their next answer
+  in Agnes, before anything else Agnes would ask them, and in the chat app they
+  use with Agnes when they linked one. You see their answer here.
 - You get at most one card in a conversation and three a week. **Don't ask
   me about this** turns cards off for you.
 - In Claude Code, an Agnes workspace shows the same question after Claude's

@@ -1826,9 +1826,12 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   the people who taught the item, the area's curators, the person whose job
   description covers the term (`directory_route`) and their manager. Nothing
   is sent before the click. The colleague gets a card of their own
-  (`/settle/<offer_id>`) in the inbox (`decision_offer_asked`) and through
-  `share_notify.send_user_chat` (Telegram, Slack, Google Chat), or by email
-  when they linked none. Their answer tells the person who asked
+  (`/settle/<offer_id>`): it moves into their next web chat conversation, under
+  the first finished answer and ahead of any matched item, whatever the topic
+  and outside the weekly limit (`match = asked`); it also goes through
+  `share_notify.send_user_chat` (Telegram, Slack, Google Chat) when they linked
+  one, and the inbox keeps a record (`decision_offer_asked`). No email. An ask
+  whose item someone else settles first is closed when it would be shown. Their answer tells the person who asked
   (`decision_offer_answered`).
 - **Claude Code** (`memory_decision_offers_claude_code`, also off). In an
   Agnes workspace a Stop hook (`agnes hook open-items`) matches the person's

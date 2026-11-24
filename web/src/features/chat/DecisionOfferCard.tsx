@@ -40,7 +40,7 @@ export const DECISION_OFFER_COPY = {
   ask: 'Ask',
   asking: 'Sending…',
   sent: (sentTo: DecisionSentTo) =>
-    `Sent to ${sentTo.name} on ${CHANNEL_WORDS[sentTo.channel]}. Agnes tells you when they answer.`,
+    `Agnes asks ${sentTo.name} ${CHANNEL_WORDS[sentTo.channel]}. It tells you here when they answer.`,
   sentSomewhere: 'Sent. Agnes tells you when they answer.',
   settled: 'Thanks. That is now the company answer.',
   confirmed: 'Thanks. Agnes will use that.',
@@ -54,9 +54,8 @@ export const DECISION_OFFER_COPY = {
 } as const
 
 const CHANNEL_WORDS: Record<DecisionSentTo['channel'], string> = {
-  chat: 'their chat app',
-  email: 'email',
-  inbox: 'the Agnes inbox',
+  chat: 'in their chat app and in their next Agnes conversation',
+  conversation: 'in their next Agnes conversation',
 }
 
 const KIND_BADGE: Record<DecisionOfferKind, string> = {

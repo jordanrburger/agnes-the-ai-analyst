@@ -12342,8 +12342,9 @@ waiting proposal is approved or rejected); a later different answer is
 `disagreed` and goes to the area's curators. `/not-sure` and `/not-me` record
 the caller's answer. `GET /api/decision-offers/{offer_id}/people` suggests up to
 three colleagues with a reason; `POST /api/decision-offers/{offer_id}/ask` with
-`{"user_id", "note"?}` forwards the card: the colleague gets it in the inbox and
-in the chat app they linked, or by email. `GET /api/decision-offers/{offer_id}`
+`{"user_id", "note"?}` forwards the card: the colleague gets it under their next
+finished web chat answer and in the chat app they linked; `sent_to.channel` is
+`chat` or `conversation`. `GET /api/decision-offers/{offer_id}`
 reads one of the caller's cards; `POST /api/decision-offers/items/{item_id}`
 opens the card for an item from a link. `POST /api/decision-offers/stop` with
 `{"enabled": false|true}` turns cards off or on. Errors: `404 offer_not_found`,

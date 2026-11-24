@@ -142236,8 +142236,7 @@
           "channel": {
             "enum": [
               "chat",
-              "email",
-              "inbox"
+              "conversation"
             ],
             "title": "Channel",
             "type": "string"

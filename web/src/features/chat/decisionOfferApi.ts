@@ -35,7 +35,7 @@ export interface DecisionOffer {
 
 export interface DecisionSentTo {
   name: string
-  channel: 'chat' | 'email' | 'inbox'
+  channel: 'chat' | 'conversation'
 }
 
 export interface DecisionOfferEnvelope {
