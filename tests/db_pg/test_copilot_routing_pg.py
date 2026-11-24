@@ -3251,8 +3251,9 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(
         await manager._push_ticket_frame(live)
         original = frames[-1]
         elapsed = timedelta(minutes=59)
-        async with live._stdin_lock:
-            await manager._renew_routing_leases()
+        await manager._renew_routing_leases()
+        await asyncio.wait_for(renewal_writing.wait(), timeout=3)
+        try:
             other = repo.create_session(user_email=session.user_email, surface=Surface.WEB)
             now = datetime.now(UTC)
             other_live = LiveSession(other.id, other.user_email, SessionState.ACTIVE, None, now, now)
@@ -3262,8 +3263,6 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(
             other_expiry = chat_turns_repo().get_owner(other.id)["lease_expires_at"]
             await manager._renew_routing_leases()
             assert chat_turns_repo().get_owner(other.id)["lease_expires_at"] > other_expiry
-        await asyncio.wait_for(renewal_writing.wait(), timeout=3)
-        try:
             token = create_access_token("route-owner", session.user_email)
             with monkeypatch.context() as pin_state:
                 pin_state.setattr(app.state, "chat_repo", repo, raising=False)
