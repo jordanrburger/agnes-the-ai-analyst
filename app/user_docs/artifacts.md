@@ -1664,9 +1664,11 @@ query: when the query is changed and certified again, the report shows the new
 version at its next refresh, and nobody has to publish again. Until the new
 version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
-fit (the error names the parameter). You get one Inbox notification when a
-query your reports use is certified again: who certified it, what changed and
-which of your reports use it. You do not have to do anything. Its number is marked
+fit (the error names the parameter). While an admin has metric governance turned
+off, the report does not take over a new certification. You get one Inbox
+notification when a query your reports use is certified again: who certified it,
+what changed and which of your reports use it. You do not have to do anything. Its
+number is marked
 *verified* only while that certification stands and its daily check passes.
 When your admin has turned on MCP inputs for certified queries, a query that
 reads inputs from MCP tools works in a report that uses each reader's own

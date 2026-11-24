@@ -388,14 +388,18 @@ class CertifiedQueriesPgRepository:
 
     def get_certification(self, certification_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(f"SELECT {_CERT_COLUMNS} FROM certified_query_certifications WHERE id = :id"),
-                    {"id": certification_id},
-                )
-                .mappings()
-                .first()
+            return self.get_certification_in(conn, certification_id)
+
+    @staticmethod
+    def get_certification_in(conn: Connection, certification_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(f"SELECT {_CERT_COLUMNS} FROM certified_query_certifications WHERE id = :id"),
+                {"id": certification_id},
             )
+            .mappings()
+            .first()
+        )
         return dict(row) if row else None
 
     def newest_active_certifications(self, query_ids: list[str]) -> dict[str, dict[str, Any]]:
