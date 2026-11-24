@@ -43,6 +43,7 @@ import {
   DeactivateAccountDialog,
   MintTokenDialog,
   useBoundApps,
+  useDirectorySourceChoice,
   useSiteRegistrarChoice,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
@@ -124,6 +125,11 @@ function AdminUsersRoute() {
     accountsClient.siteRegistrarConnections,
     mintAccount?.id ?? null,
     siteRegistrationOn,
+  )
+  const directorySources = useDirectorySourceChoice(
+    accountsClient.directorySources,
+    mintAccount !== null,
+    accountsV2,
   )
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{
@@ -677,6 +683,7 @@ function AdminUsersRoute() {
         minted={minted ? { token: minted.token, kind: minted.kind } : null}
         accountsV2={accountsV2}
         siteRegistration={siteRegistration}
+        directorySources={directorySources}
         onCancel={closeMint}
         onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />
