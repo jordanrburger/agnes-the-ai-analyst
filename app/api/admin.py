@@ -22720,6 +22720,7 @@ class PolicyPreviewGroupsRequest(BaseModel):
     """
 
     sql: str | None = None
+    groups: list[str] | None = None
 
 
 @router.post("/registry/{table_id}/policy/preview-groups", response_model=PolicyPreviewGroupsResponse)
@@ -22805,6 +22806,9 @@ def preview_table_policy_all_groups(
         )
 
     group_rows = user_groups_repo().list_all()
+    if request.groups is not None:
+        wanted = set(request.groups)
+        group_rows = [g for g in group_rows if g["name"] in wanted]
     group_names = [g["name"] for g in group_rows]
     shown = {g["name"]: group_labels.group_label(g) for g in group_rows}
 

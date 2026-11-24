@@ -111918,6 +111918,17 @@
             "title": "Group Id",
             "type": "string"
           },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
           "group_name": {
             "title": "Group Name",
             "type": "string"
@@ -111952,6 +111963,17 @@
       },
       "OverviewTable": {
         "properties": {
+          "access_policy_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy Note"
+          },
           "age_minutes": {
             "anyOf": [
               {
@@ -111984,6 +112006,26 @@
               }
             ],
             "title": "Display Name"
+          },
+          "enforcement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement"
+          },
+          "has_access_policy": {
+            "default": false,
+            "title": "Has Access Policy",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -118597,6 +118639,20 @@
       "PolicyPreviewGroupsRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/preview-groups`` (review\nplan P1.4). ``sql`` is optional, same meaning as\n:class:`PolicyPreviewRequest` -- omitted previews the stored policy,\ngiven previews a candidate body first.",
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
           "sql": {
             "anyOf": [
               {
