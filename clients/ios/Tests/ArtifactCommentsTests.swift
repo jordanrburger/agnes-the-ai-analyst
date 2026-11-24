@@ -670,6 +670,25 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertNil(draft?.attempt)
   }
 
+  func testARetriedCommentStillMentionsItsRecipients() async {
+    let backend = FakeComments(Make.listing())
+    backend.postError = lost
+    let composer = composer(backend)
+    composer.edit("Hi @An")
+    composer.addMention(CommentPerson(id: "u1", name: "Ann", email: nil))
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(composer.phase, .unconfirmed(checked: true))
+    backend.postError = nil
+    let reopened = self.composer(backend)
+    reopened.restore()
+    await reopened.work?.value
+    reopened.tryAgain()
+    await reopened.work?.value
+    XCTAssertEqual(backend.posted.map(\.mentions), [["u1"], ["u1"]])
+    XCTAssertEqual(reopened.postedCount, 1)
+  }
+
   func testOnlyPeopleStillNamedInTheTextAreMentioned() async {
     let jan = CommentPerson(id: "jan", name: "Jan", email: nil)
     let novak = CommentPerson(id: "novak", name: "Jan Novak", email: nil)
