@@ -20,7 +20,7 @@
       snapshot: { bridge: null, ready: false, hint: null },
     };
     const leadWidth = () => {
-      if (!early.contents || matchMedia('(max-width: 767px)').matches) return 0;
+      if (!early.contents || window.innerWidth <= 767) return 0;
       let width = 280;
       try {
         if (sessionStorage.getItem('artifact-viewer:contents') === '0') return 0;
@@ -88,9 +88,19 @@
     iframe.referrerPolicy = 'no-referrer';
     iframe.addEventListener('load', () => { early.loaded = true; });
     iframe.src = early.src + early.hash;
-    const railWidth = window.innerWidth >= 1025 ? 248 : 0;
-    iframe.style.cssText = `position:fixed;top:56px;left:${railWidth}px;width:calc(100vw - ${railWidth}px);`
-      + 'height:calc(100dvh - 56px);border:0;visibility:hidden';
+    const wide = window.innerWidth >= 1025;
+    const topbar = {{ (nav_style == 'topbar') | tojson }};
+    const gap = wide && !topbar && document.documentElement.dataset.look === 'next' ? 8 : 0;
+    let rail = 0;
+    if (wide && !topbar) {
+      rail = 240;
+      try { if (localStorage.getItem('agnes.rail.collapsed') === '1') rail = 56; } catch (_) {}
+    }
+    const header = wide ? (topbar ? 56 : gap) : window.innerWidth <= 600 ? 75 : 89;
+    const top = header + (window.innerWidth <= 767 ? 49 : 48);
+    const left = rail + leadWidth();
+    iframe.style.cssText = `position:fixed;top:${top}px;left:${left}px;width:calc(100vw - ${left + gap}px);`
+      + `height:calc(100dvh - ${top}px);border:0;visibility:hidden`;
     const start = document.createElement('div');
     start.append(iframe);
     document.documentElement.append(start);

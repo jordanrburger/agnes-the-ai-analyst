@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -14,6 +15,7 @@ log = logging.getLogger(__name__)
 
 ROUTE: Final = "/artifacts/{artifact_id}"
 _LANG_RE: Final = re.compile(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}")
+_SPACE_CANDIDATES: Final = 20
 _RETURN_RE: Final = re.compile(r"/artifacts(?:[?#]|$)")
 _SPECULATIVE_HEADERS: Final = ("sec-purpose", "purpose", "x-purpose", "x-moz")
 
@@ -96,7 +98,11 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
     def head_for_reader(pub: dict, level: str) -> list[int]:
         levels.append(level)
         seen = as_seen_at(pub, level)
-        if not _opens_on_head(seen, artifact_id) or _opens_on_working_copy(user, pub, level):
+        if (
+            not _opens_on_head(seen, artifact_id)
+            or _opens_on_working_copy(user, pub, level)
+            or _opens_under_a_banner(user, seen, level)
+        ):
             raise _NotPrepared
         return [int(seen["head_version"])]
 
@@ -154,22 +160,78 @@ def _opens_with_contents(user: Any, pub: dict, level: str) -> bool:
 
 
 def _has_contents(user: Any, pub: dict, level: str) -> bool:
-    from app.artifacts.access import at_least
+    from app.artifacts.access import at_least, effective_levels
     from app.switches import switch_value
     from src.artifacts import spaces
-    from src.repositories import artifact_pages_repo, artifact_spaces_repo
+    from src.repositories import artifact_pages_repo, artifact_spaces_repo, artifacts_repo
 
     if not switch_value("artifact_knowledge_spaces"):
         return False
-    if artifact_pages_repo().list(pub["id"]):
+    if artifact_pages_repo().has_any(pub["id"]):
         return True
     if not spaces.reader_enabled():
         return False
     space = artifact_spaces_repo().get(pub["id"])
     if space is not None:
         return at_least(level, "manage") or bool(space["navigation_enabled"])
-    rows, _partial, _locked = spaces.service().list_spaces(user=user, artifact_id=pub["id"])
-    return bool(rows)
+    candidates = artifact_spaces_repo().list_spaces(pub["id"], limit=_SPACE_CANDIDATES)
+    found = artifacts_repo().get_many([row["space_artifact_id"] for row in candidates])
+    reachable = {key: row for key, row in found.items() if row.get("status") != "trashed"}
+    return any(level is not None for level in effective_levels(user, reachable).values())
+
+
+def _opens_under_a_banner(user: Any, pub: dict, level: str) -> bool:
+    from app.artifacts.access import at_least
+    from app.instance_config import artifacts_config
+
+    config = artifacts_config() or {}
+    manage = at_least(level, "manage")
+    if not manage and pub.get("status") == "draft" and config.get("status_bars_draft_mode") == "full":
+        return True
+    return _expiry_is_close(pub, config) or _offered_ownership(user, pub, level) or (manage and _unpublished(user, pub))
+
+
+def _expiry_is_close(pub: dict, config: dict) -> bool:
+    from app.switches import switch_value
+    from src.artifacts.service import service
+
+    expires = pub.get("expires_at")
+    if not expires:
+        return False
+    redesigned = bool(switch_value("artifact_settings_redesign"))
+    if not redesigned and pub.get("status") != "final":
+        return False
+    if not isinstance(expires, datetime):
+        expires = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=UTC)
+    warning = config.get("status_bars_expiry_warning_days")
+    days = service().effective_reminder_days(pub) if redesigned else 14 if warning is None else int(warning)
+    return expires - datetime.now(UTC) <= timedelta(days=days)
+
+
+def _offered_ownership(user: Any, pub: dict, level: str) -> bool:
+    from app.artifacts.access import at_least
+    from src.artifacts import ownership_offers
+    from src.repositories import RequiresPostgresBackend
+
+    if at_least(level, "owner"):
+        return False
+    try:
+        return ownership_offers.detail_for(pub, user) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _unpublished(user: Any, pub: dict) -> bool:
+    from app.artifacts.access import human_id
+    from app.switches import switch_value
+    from src.artifacts.markdown_agnes_edits import MarkdownAgnesEdits
+    from src.artifacts.service import service
+
+    if not switch_value("artifact_web_editor"):
+        return False
+    return MarkdownAgnesEdits(service()).pending({"id": human_id(user)}, pub["id"]) is not None
 
 
 def _opens_on_working_copy(user: Any, pub: dict, level: str) -> bool:

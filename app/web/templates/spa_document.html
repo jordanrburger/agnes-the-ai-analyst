@@ -8,8 +8,8 @@
     {% if spa_artifacts_first_page %}{% include "_artifacts_first_page.html" %}{% endif %}
     {% if spa_artifact_frame %}<link rel="preconnect" href="{{ spa_artifact_frame.origin }}">{% endif %}
     {% if spa_artifact_open %}{% include "_artifact_open.html" %}{% endif %}
-    {% if spa_artifact_frame %}{% include "_artifact_open_frame.html" %}{% endif %}
     {% include "_theme_resolve.html" %}
+    {% if spa_artifact_frame %}{% include "_artifact_open_frame.html" %}{% endif %}
     {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
     {{ s.html | safe }}
     {% endfor %}

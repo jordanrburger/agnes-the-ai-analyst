@@ -7,6 +7,7 @@ import { holdForFrame, settleFrame, useAfterFrame } from '../../afterFrame'
 import { createApiClient } from '../../api/client'
 import { dropGateAnswer, earlyFrame, leaveEarlyFrame, type EarlyFrame } from '../../artifactOpen'
 import { ArtifactFrame, type PreparedFrame } from '../../patterns/ArtifactFrame'
+import { ViewerPage } from '../../patterns/ViewerPage'
 import { ENTITY_CHECKS } from '../../routeGate'
 import { viewerApi } from './api'
 import { adoptEarlyFrame, matchEarlyFrame, spareEarlySrc, takeSnapshot } from './earlyFrame'
@@ -15,13 +16,15 @@ import { READING_FRAME_SANDBOX } from './frames'
 const SCRIPT = readFileSync(
   join(__dirname, '../../../../app/web/templates/_artifact_open_frame.html'),
   'utf8',
-).replace(/<\/?script>/g, '')
+)
+  .replace(/<\/?script>/g, '')
+  .replace(/\{\{.*?\}\}/g, 'false')
 
 const SRC = 'https://reader.example/p/s/v/3/embed?c=k&view=1'
 const HERE = { search: '', hash: '' }
 const proto = Element.prototype as { moveBefore?: unknown }
 
-function prepare(): EarlyFrame {
+function prepare(contents = false): EarlyFrame {
   const script = document.createElement('script')
   document.body.append(script)
   vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
@@ -38,7 +41,7 @@ function prepare(): EarlyFrame {
         lang: null,
         src: SRC,
         ticket: 't',
-        contents: false,
+        contents,
         title: 'Report, version 3',
       },
     },
@@ -185,6 +188,35 @@ describe('early artifact frame', () => {
     expect(document.querySelector('iframe')).toBeNull()
     expect(matchEarlyFrame('a1', HERE)).toBeNull()
   })
+
+  it.each([null, '50', '333', '9000'])(
+    'starts and lands beside Contents at the viewer’s own width (saved %s)',
+    (saved) => {
+      if (saved) window.localStorage.setItem('viewer-page:lead-width', saved)
+      const early = prepare(true)
+      const slot = document.querySelector<HTMLElement>('.artifact-open')!
+      const { container } = render(
+        <ViewerPage
+          query={{ data: {}, isPending: false, isError: false } as never}
+          bar={() => ({ title: 'Report' })}
+          canvas={() => null}
+          leading={() => ({ label: 'Contents', body: null })}
+          leadingOpen
+          onLeadingChange={() => undefined}
+          panel={null}
+          onPanelChange={() => undefined}
+          loading="Loading"
+          notFound={null}
+        />,
+      )
+      const lead = container
+        .querySelector<HTMLElement>('.viewer-page__lead')!
+        .style.getPropertyValue('--viewer-lead-width')
+      expect(slot.style.getPropertyValue('--artifact-open-lead')).toBe(lead)
+      early.dispose()
+      window.localStorage.removeItem('viewer-page:lead-width')
+    },
+  )
 
   it('matches only its own artifact, language and section', () => {
     prepare()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -28,6 +29,8 @@ def opened(shared_app, seeded_app, artifacts_on, reader_state, artifact, monkeyp
         "artifact_knowledge_spaces": False,
         "artifact_space_reader": False,
         "artifact_agnes_panel": False,
+        "artifact_web_editor": False,
+        "artifact_settings_redesign": False,
     }
     real_switch = app.switches.switch_value
     monkeypatch.setattr(
@@ -48,6 +51,7 @@ def opened(shared_app, seeded_app, artifacts_on, reader_state, artifact, monkeyp
         reader=reader,
         artifact=artifact,
         service=reader_state["service"],
+        config=artifacts_on,
         switches=switches,
         minted=minted,
         token=seeded_app["analyst_token"],
@@ -107,23 +111,35 @@ def test_a_return_link_to_the_list_is_plain_and_stays_out_of_the_frame(opened):
 
 
 @pytest.mark.parametrize(
-    ("space", "level", "visible", "contents"),
+    ("pages", "space", "level", "space_levels", "contents"),
     [
-        (None, "read", [{"id": "s"}], True),
-        (None, "read", [], False),
-        ({"home_mode": "authored", "navigation_enabled": False}, "read", [], False),
-        ({"home_mode": "authored", "navigation_enabled": False}, "manage", [], True),
-        ({"home_mode": "authored", "navigation_enabled": True}, "read", [], True),
+        (False, None, "read", {"s1": None, "s2": "read"}, True),
+        (False, None, "read", {"s1": None}, False),
+        (False, None, "read", {}, False),
+        (True, {"home_mode": "authored", "navigation_enabled": False}, "read", {}, True),
+        (False, {"home_mode": "authored", "navigation_enabled": False}, "read", {}, False),
+        (False, {"home_mode": "authored", "navigation_enabled": False}, "manage", {}, True),
+        (False, {"home_mode": "authored", "navigation_enabled": True}, "read", {}, True),
     ],
 )
-def test_contents_is_announced_by_what_the_reader_can_see(opened, space, level, visible, contents):
+def test_contents_is_announced_by_what_the_reader_can_see(
+    opened, reader_state, pages, space, level, space_levels, contents
+):
     opened.switches.update(artifact_knowledge_spaces=True, artifact_space_reader=True)
+    limits: list[int] = []
+
+    def listed(artifact_id, *, limit):
+        limits.append(limit)
+        return [{"space_artifact_id": key} for key in space_levels]
+
+    spaces = SimpleNamespace(get=lambda i: space, list_spaces=listed)
+    reader_state["repo"].get_many = lambda ids: {key: {"id": key, "status": "draft"} for key in ids}
     opened.patch.setattr("app.artifacts.access.effective_level", lambda user, pub: level)
-    opened.patch.setattr("src.repositories.artifact_spaces_repo", lambda: SimpleNamespace(get=lambda i: space))
-    opened.patch.setattr("src.repositories.artifact_pages_repo", lambda: SimpleNamespace(list=lambda i: []))
-    listed = SimpleNamespace(list_spaces=lambda **kwargs: (visible, False, 0))
-    opened.patch.setattr("src.artifacts.spaces.service", lambda: listed)
+    opened.patch.setattr("app.artifacts.access.effective_levels", lambda user, rows: {k: space_levels[k] for k in rows})
+    opened.patch.setattr("src.repositories.artifact_spaces_repo", lambda: spaces)
+    opened.patch.setattr("src.repositories.artifact_pages_repo", lambda: SimpleNamespace(has_any=lambda i: pages))
     assert _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"]["contents"] is contents
+    assert limits in ([], [20])
 
 
 def test_an_unchanged_working_copy_still_opens_on_the_published_page(opened):
@@ -237,6 +253,29 @@ def _html_working_copy(o):
     return PATH, NAVIGATION
 
 
+def _draft_bar(o):
+    o.config["status_bars_draft_mode"] = "full"
+    o.patch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    return PATH, NAVIGATION
+
+
+def _ends_soon(o):
+    o.artifact.update(status="final", expires_at=(datetime.now(UTC) + timedelta(days=3)).isoformat())
+    return PATH, NAVIGATION
+
+
+def _offered_to_the_reader(o):
+    o.patch.setattr("app.artifacts.access.effective_level", lambda user, pub: "manage")
+    o.patch.setattr("src.artifacts.ownership_offers.detail_for", lambda pub, user: {"status": "pending"})
+    return PATH, NAVIGATION
+
+
+def _unpublished_changes(o):
+    o.switches["artifact_web_editor"] = True
+    o.patch.setattr("src.artifacts.markdown_agnes_edits.MarkdownAgnesEdits.pending", lambda self, actor, i: {"id": "c"})
+    return PATH, NAVIGATION
+
+
 def _no_access(o):
     o.main.cookies.set("access_token", o.other_token)
     return PATH, NAVIGATION
@@ -268,6 +307,10 @@ def _broken_coordination(o):
         _viewer_off,
         _index_home,
         _html_working_copy,
+        _draft_bar,
+        _ends_soon,
+        _offered_to_the_reader,
+        _unpublished_changes,
         _no_access,
         _broken_coordination,
     ],
