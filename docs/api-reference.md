@@ -7962,9 +7962,9 @@ With readership on, public-link loads are also measured as visits, signed-in rea
 event `engagement` sends a visit's numbers when it closes, with `event_id` `evt_<visit>`.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
-artifact) fires on a subset of `read`/`version`/`comment`/`expiry`
+artifact) fires on a subset of `read`/`version`/`comment`/`expiry`/`certification`
 events — a version submitted or promoted, a comment or reply, a recorded
-read, or the scheduled expiry reminder (`kinds: ["expiry.expiring"|"expiry.expired"]`
+read, a certified query the artifact uses certified again (opt-in), or the scheduled expiry reminder (`kinds: ["expiry.expiring"|"expiry.expired"]`
 plus `expires_at` and `expiry_revision`). `POST` validates the URL through the same
 resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
@@ -8702,6 +8702,10 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   before or while the check ran; `422 reference_mismatch` carries a bounded `diff`;
   `422 reference_execution_failed` means the run itself failed; `422 result_too_large`
   means the result was truncated or over the caps.
+  Certifying a query again (it has an earlier certification, revoked ones included) queues one
+  `certified-query-recertified` job in the same transaction: it notifies the owner of each artifact
+  that uses the query and sends the artifacts' `certification` webhooks (`docs/artifacts.md` →
+  *Webhooks*). The answer says nothing about those artifacts.
 - `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
   a `reason` and revokes the non-revoked certifications.
 - `POST /api/certified-queries/{query_id}/run` takes `{params}` and runs the query as the
@@ -9167,6 +9171,13 @@ field ever being non-empty.
   `animated`), `413` over the byte or pixel ceiling, `422` when the image
   cannot be decoded, `503` when the thumbnail queue is full.
 - /api/chat/sessions/{chat_id}/files/save-artefact
+- /api/chat/sessions/{chat_id}/follow-up — `GET`. One short follow-up question
+  written from the last answer of the caller's own `data-app-ask`
+  conversation (the one under an app opened with Open in Agnes), as
+  `{suggestion}`; `{suggestion: null}` for any other conversation or while
+  `agent_data_app_access` is off. `404` for another user's conversation. A
+  light model writes it, with fixed sentences as the fallback. No CLI command
+  or MCP tool by design: it feeds the app viewer's Ask bar.
 - /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
   paging covers the WHOLE conversation (`agnes chat transcript` walks it and
@@ -10444,14 +10455,14 @@ Linked rows come from two places, and which one a row came from is the
    admin `description` override is the one field it will not clobber.
 
 - /api/data-apps — `GET [?kind=&q=&view=&label=&trashed=]`; `trashed=true` lists the apps in trash (the caller's own, an admin's all), each with `trashed_at`; `501 postgres_backend_required` on DuckDB app-state. Every app item and detail carries `trashed_at`. CLI `agnes app list --scope trash`, MCP `data_apps_list(trashed=true)`. A Service app (an app bound to a service account) is listed like any other app and carries `service_account` (`{id, name, active}`); every other app carries `null`. `agnes app list` shows it as `hosted (service app)`.
-- /api/data-apps/{slug}/alerts — `GET` where an app's alerts go, `PUT {events?, bell?, telegram?}` changes it. Owner or admin only (`403` for a collaborator or reader, `404` for a person who cannot see the app); `404 data_app_owner_alerts_disabled` while the `data_app_owner_alerts` switch is off; `409 alerts_not_supported` for a draft or a linked app; `501` on DuckDB. `telegram: true` is refused with `422 telegram_not_linked` when the owner has not linked Telegram. Returns `{slug, settings: {events, bell, telegram, telegram_status}, slack_channels, webhooks, webhook_limit}`; a webhook's signing secret is never returned. CLI `agnes app alerts`, MCP `data_app_alerts` and `data_app_alerts_set`.
+- /api/data-apps/{slug}/alerts — `GET` where an app's alerts go, `PUT {events?, bell?, telegram?}` changes it. Owner or admin only (`403` for a collaborator or reader, `404` for a person who cannot see the app); `409 alerts_not_supported` for a draft or a linked app; `501` on DuckDB. `telegram: true` is refused with `422 telegram_not_linked` when the owner has not linked Telegram. Returns `{slug, settings: {events, bell, telegram, telegram_status}, slack_channels, webhooks, webhook_limit}`; a webhook's signing secret is never returned. CLI `agnes app alerts`, MCP `data_app_alerts` and `data_app_alerts_set`.
 - /api/data-apps/{slug}/alerts/slack-channels — `POST {channel}` adds a Slack channel given as an ID or a link (`422 invalid_slack_channel` for a name); nothing is posted. Returns `{channel_id, created}`. CLI `agnes app alerts slack add`, MCP `data_app_alert_slack_channel_add`.
 - /api/data-apps/{slug}/alerts/slack-channels/{channel_id} — `DELETE` removes it (`404 slack_channel_not_found`). CLI `agnes app alerts slack remove`, MCP `data_app_alert_slack_channel_remove`.
 - /api/data-apps/{slug}/alerts/webhooks — `POST {url, events?}` adds a signed webhook (https only, every resolved address public; `422 webhook_url_not_allowed`, also for an address with a username or password or an invalid port; the address is stored sealed and shown as `https://host/…`; at most 5 per app, `409 webhook_limit_reached`) and returns it with its `secret`, once. A webhook is switched off after `agent_api.webhook_max_failures` failed deliveries in a row. CLI `agnes app alerts webhook add`, MCP `data_app_alert_webhook_add`.
 - /api/data-apps/{slug}/alerts/webhooks/{webhook_id} — `DELETE` removes it (`404 webhook_not_found`). CLI `agnes app alerts webhook remove`, MCP `data_app_alert_webhook_remove`.
 - /api/data-apps/{slug}/alerts/test — `POST` sends one test alert to every destination and returns `{slug, results: [{channel, target, status, error}]}`; `429 alerts_test_rate_limited` past `data_apps.alerts.tests_per_hour`. CLI `agnes app alerts test`, MCP `data_app_alerts_test`.
 - /api/data-apps/{slug}/alerts/deliveries — `GET` the delivery log, the last deliveries, `limit` 1 to 50 (default 50): `{slug, data: [{id, event, channel, target, status, error, attempts, created_at}], has_more, next_cursor}` (the server keeps the last 50 per app, so `has_more` is always false). CLI `agnes app alerts log`, MCP `data_app_alerts_deliveries`.
-- /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts (`404 data_app_labels_disabled` while the `data_app_labels` switch is off). CLI `agnes app labels`.
+- /api/data-apps/labels — `GET` the caller's own private labels on apps with app counts. CLI `agnes app labels`.
 - /api/data-apps/{slug}/labels — `PUT {labels?, add?, remove?}` sets the caller's private labels on an app they can view (`404 data_app_not_found` otherwise); labels are trimmed, lower-cased, 1-40 characters, at most 20 per app (`400 invalid_label`). Returns `{slug, labels}`. `GET /api/data-apps?label=` lists only apps carrying that label, and listed apps carry `my_labels`. CLI `agnes app label`, MCP `data_app_label`.
 - /api/admin/data-apps/usage — `GET` (admin; optional `days` 1–365 limits `opens_total`, `opens_unique` and `last_opened_at` to that many UTC days, default all time) → `{apps, total, days}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps (every app while the rollout switch `open_counts` is on), `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
 - /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. The credentials are revoked before the new owner is saved: `503 credential_revocation_failed` means the owner is unchanged and the app may already be stopped, and repeating the same request finishes the cleanup. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
@@ -10491,9 +10502,9 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/secrets/copy-from-live — `POST` (editor of a draft and of its live app): copies variables and secrets the live app has and the draft lacks, inside the vault. Body `{"variables": [..] | null, "secrets": [..] | null}` (`null` = every name the draft lacks); a name the draft already has is skipped and keeps its own value. Answers `{copied_variables, copied_secrets, skipped, redeploy_required}` - names only, never a value. `409 not_a_draft` on a live app, `422 unknown_name` for a name the live app lacks. CLI `agnes app secrets copy-from-live`; no MCP tool, because a vault write is never MCP-exposed.
 - /api/data-apps/{slug}/secrets/{name}
 - /api/data-apps/{slug}/stop
-- /api/data-apps/{slug}/trash — `POST` (owner or admin): moves an app to trash. A hosted app is stopped and its credentials revoked (a linked app is only hidden), its drafts are deleted, its source code and sharing stay, and its slug stays reserved (a create, link or draft with that slug answers `409 slug_in_trash` to the app's owner and admins, `409 slug_exists` to anyone else). Returns `{slug, trashed_at}`; repeating it is harmless. `404 data_app_trash_disabled` while the `data_app_trash` switch is off, `501 postgres_backend_required` on DuckDB app-state. While the app is in trash everyone but its owner and admins gets `404 data_app_not_found` and its owner and admins get `409 data_app_trashed` on every change. CLI `agnes app trash`, MCP `data_app_trash`.
-- /api/data-apps/{slug}/restore — `POST` (owner or admin): brings an app back from trash (a hosted app stays stopped until deployed; a linked app is simply listed again), with its code, settings, collaborators and sharing. Returns `{slug, trashed_at: null}`; `409 data_app_not_trashed` when it is not in trash. Works while the switch is off. CLI `agnes app restore`, MCP `data_app_restore`.
-- /api/data-apps/purge-trash — `POST` (admin, called daily by the scheduler): deletes permanently the apps that stayed in trash longer than `data_apps.trash_retention_days` (default 30, `0` = never) and frees their slugs; the data they collected is kept. Returns `{skipped, retention_days, deleted, failed}`; `skipped` is true while the switch is off or the retention is `0`.
+- /api/data-apps/{slug}/trash — `POST` (owner or admin): moves an app to trash. A hosted app is stopped and its credentials revoked (a linked app is only hidden), its drafts are deleted, its source code and sharing stay, and its slug stays reserved (a create, link or draft with that slug answers `409 slug_in_trash` to the app's owner and admins, `409 slug_exists` to anyone else). Returns `{slug, trashed_at}`; repeating it is harmless. `501 postgres_backend_required` on DuckDB app-state. While the app is in trash everyone but its owner and admins gets `404 data_app_not_found` and its owner and admins get `409 data_app_trashed` on every change. CLI `agnes app trash`, MCP `data_app_trash`.
+- /api/data-apps/{slug}/restore — `POST` (owner or admin): brings an app back from trash (a hosted app stays stopped until deployed; a linked app is simply listed again), with its code, settings, collaborators and sharing. Returns `{slug, trashed_at: null}`; `409 data_app_not_trashed` when it is not in trash. CLI `agnes app restore`, MCP `data_app_restore`.
+- /api/data-apps/purge-trash — `POST` (admin, called daily by the scheduler): deletes permanently the apps that stayed in trash longer than `data_apps.trash_retention_days` (default 30, `0` = never) and frees their slugs; the data they collected is kept. Returns `{skipped, retention_days, deleted, failed}`; `skipped` is true on a DuckDB-backed instance or when the retention is `0`.
 - /api/data-apps/{slug}/tables
 - /api/data-apps/{slug}/tables/{table}
 - /api/data-apps/{slug}/tables/{table}/rows
@@ -10505,8 +10516,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/agent-access — `GET`: `{app, enabled, status, problems: [{code, detail}], synced_at, about, metrics, charts, views, tabs, actions}`; `status` is `off`, `needs_description`, `needs_sync` or `ready`. Each tab has an optional `description`; each metric, chart and view has an optional `tab` (a tab `id`), so clients group them by tab. Readable by anyone who can open the app. `allowed_agents` is `null` while every agent may read the app, otherwise a list of `{id, slug, name}`; only the app's owner and admins who reach it receive the list, everyone else sees `null`. `PUT` `{"enabled": bool, "allowed_agents": [agent id, ...] | null}` (send either or both; `null` lets every agent read, a list limits reading to those agents, `422 agent_not_found` for an id that is unknown or an agent you cannot run): owner or Admin only (a person, never an agent), audited as `data_app.agent_access_set`. An agent outside the list is refused with `403 agent_not_allowed` on every read route. CLI `agnes app agent-access <slug> --agent <slug>... | --all-agents`. `404 agent_data_app_access_disabled` while the `agent_data_app_access` switch is off, `501 requires_postgres_backend` on DuckDB app-state.
 - /api/data-apps/{slug}/agent-access/sync — `POST`: reads `agnes-config/views.json` from the deployed version, validates it (`about`, `metrics`, `charts` as well as `views`) and stores the synced version; owner or Admin only, audited as `data_app.agent_access_synced`. Returns the same shape as the `GET`; `422 agent_access_manifest_invalid` with `problems` when the file is missing or invalid.
 
-**Query cost.** Behind the `data_app_query_cost` rollout switch (off by default; "Track
-query cost per data app" in Server settings), every query a hosted app sends through
+**Query cost.** Every query a hosted app sends through
 `POST /api/query` with its service token or viewer token carries `data_app_slug` in
 the `params` of its `query.remote` / `query.local` audit row, and its BigQuery jobs carry a
 `data_app` label. `GET /{slug}/query-cost?period=` (`today`, `yesterday`, `last_7_days`
@@ -10516,11 +10526,11 @@ until, data_identity, summary: {queries, failed, bytes_scanned,
 bytes_billed, duration_ms, people}, daily: [{day, queries, bytes_billed, duration_ms}],
 by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, duration_ms,
 share}]}`. `duration_ms` is the summed run time of the queries; only BigQuery reports
-`bytes_billed`; rows written before the switch was turned on carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
+`bytes_billed`; rows written before query cost tracking shipped carry no slug. An owner-identity app runs its queries as its owner, so `by_user` holds one
 person for new queries; rows from before the identity was switched keep the people who
 ran them. Counts cover `query.remote`, `query.local` and `query.internal` rows stamped
 with the app; a request the app query cache answers writes no row and is not counted.
-`404 query_cost_disabled` while the switch is off. CLI: `agnes app query-cost <slug>
+CLI: `agnes app query-cost <slug>
 [--period P] [--json]`. MCP: `data_app_query_cost(slug, period)`. Audit read action
 `data_app.query_cost_read`.
 
@@ -10592,8 +10602,7 @@ these routes are owner/Admin only - a view grantee does not see deploy logs. His
 is kept per app up to `data_apps.deployments_keep`
 (default 50, editable in `/admin/server-config`) and deleted with the app.
 `GET /{slug}` carries `last_deployment` `{id, sha, state, finished_at}` (viewers
-get no `id`). `GET /{slug}` also carries `can_author` for a caller who can edit a hosted app while the `data_app_discuss_chat`
-switch is on: whether they hold the Build apps permission, which the Discuss in Agnes chat needs. A DuckDB-backed instance answers `501 requires_postgres_backend`
+get no `id`). `GET /{slug}` also carries `can_author` for a caller who can edit a hosted app: whether they hold the Build apps permission, which the Discuss in Agnes chat needs. A DuckDB-backed instance answers `501 requires_postgres_backend`
 on these routes. CLI: `agnes app deployments ls|show|approve|unapprove|note|rollback`. MCP:
 `data_app_deployments_list`, `data_app_deployment_get`,
 `data_app_deployment_approve`, `data_app_deployment_unapprove`,
@@ -10878,7 +10887,7 @@ deleting the draft branch on the parent's repo; 400 `not_a_draft` if
 `draft_slug` isn't a draft of `slug`. Deleting a prod app with `DELETE
 /{slug}` cascades: any live drafts are torn down first, so a parent delete
 never leaves orphaned draft rows/branches/containers behind. `DELETE /{slug}`
-keeps the app's declared tables in the catalog unless `delete_tables=true` while the `data_app_trash` switch is on, and deletes them unless `delete_tables=false` while it is off; when they are deleted, the
+keeps the app's declared tables in the catalog unless `delete_tables=true` on a Postgres-backed instance, and deletes them unless `delete_tables=false` on a DuckDB-backed one; when they are deleted, the
 registry rows, parquet and declarations are removed so the slug can be created again and
 declare the same table, and a table that cannot be removed (for example one that is a data
 package member) stays and is listed in the audit row's `tables_left_in_catalog`, and a

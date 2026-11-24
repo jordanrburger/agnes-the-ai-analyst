@@ -26,8 +26,13 @@ struct ArtifactScreen: View {
   @State private var checking = false
   @State private var tapToken = 0
   @State private var comments: ArtifactCommentsModel?
-  @State private var showingComments = false
+  @State private var sheet: CommentsEntry?
   @State private var commentLink: URL?
+  @State private var linkedComment: CommentLink?
+  @State private var passages = PassageReader()
+  @State private var revealing: String?
+  @State private var capturing = false
+  @State private var passageNotice: String?
 
   init(route: ArtifactRoute, api: AgnesAPI) {
     self.route = route
@@ -35,6 +40,7 @@ struct ArtifactScreen: View {
     _pageID = State(initialValue: route.pageID)
     _fragment = State(initialValue: route.fragment)
     _pinnedVersion = State(initialValue: route.version)
+    _linkedComment = State(initialValue: route.comment)
     _homeIsIndex = State(initialValue: route.spaceIndex && route.pageID == nil && route.version == nil)
   }
 
@@ -64,7 +70,11 @@ struct ArtifactScreen: View {
             onRefused: refused,
             onPage: { showPage($0, fragment: $1, version: $2, link: $3, leave: $4) },
             onArtifact: { openArtifact($0, url: $1, leave: $2) },
-            routesInApp: { app.linkTarget(for: $0)?.link }
+            routesInApp: { app.linkTarget(for: $0)?.link },
+            passages: passages,
+            mayComment: comments?.mayComment == true,
+            onPassage: openThread,
+            onCommentSelection: commentOnSelection
           )
           .opacity(webLoaded ? 1 : 0)
         }
@@ -73,6 +83,21 @@ struct ArtifactScreen: View {
     }
     .overlay(alignment: .top) {
       if opener.resolving || checking { ResolvingBadge() }
+    }
+    .overlay(alignment: .bottom) {
+      VStack(spacing: 8) {
+        if let passageNotice { PassageNotice(text: passageNotice) }
+        if passages.hasSelection, webLoaded, comments?.mayComment == true {
+          PassageCommentButton(busy: capturing, action: commentOnSelection)
+        }
+      }
+      .padding(.bottom, 12)
+      .padding(.horizontal, 16)
+    }
+    .task(id: passageNotice) {
+      guard passageNotice != nil else { return }
+      try? await Task.sleep(for: .seconds(6))
+      if !Task.isCancelled { passageNotice = nil }
     }
     .onDisappear { stopPendingTaps() }
     .navigationTitle(info?.title ?? route.title)
@@ -100,20 +125,92 @@ struct ArtifactScreen: View {
       guard shown != key else { return }
       if await load() { shown = key }
     }
-    .task(id: comments?.id) { await comments?.reload() }
-    .sheet(isPresented: $showingComments, onDismiss: openCommentLink) {
+    .task(id: comments?.id) {
+      await comments?.reload()
+      if let comments { await openLinkedComment(comments) }
+    }
+    .task(id: markKey) {
+      if webLoaded, let listing = comments?.listing { await passages.mark(listing.passageMarks) }
+    }
+    .sheet(item: $sheet, onDismiss: sheetClosed) { entry in
       if let comments {
-        ArtifactCommentsSheet(model: comments) { url in
+        ArtifactCommentsSheet(
+          model: comments, passages: webLoaded ? passages : nil, start: entry.path, notice: entry.notice
+        ) { id in
+          revealing = id
+          sheet = nil
+        } onLink: { url in
           commentLink = url
-          showingComments = false
+          sheet = nil
         }
       }
     }
-    .onChange(of: app.loginRevision) { _, _ in showingComments = false }
+    .onChange(of: app.loginRevision) { _, _ in closeComments() }
   }
 
   private var loadKey: LoadKey {
     LoadKey(pageID: pageID, version: pinnedVersion, attempt: attempt)
+  }
+
+  private var markKey: PassageMarkKey {
+    PassageMarkKey(
+      loaded: webLoaded, generation: passages.generation, marks: comments?.listing?.passageMarks)
+  }
+
+  private func closeComments() {
+    sheet = nil
+    commentLink = nil
+    revealing = nil
+    passageNotice = nil
+  }
+
+  private func openThread(_ id: String) {
+    guard sheet == nil, !checking, !opener.resolving, let comments, comments.thread(id) != nil else { return }
+    sheet = CommentsEntry(path: [.thread(id)])
+  }
+
+  private func commentOnSelection() {
+    guard !capturing, sheet == nil, let model = comments, model.mayComment else { return }
+    capturing = true
+    Task { @MainActor in
+      let captured = await passages.capture()
+      capturing = false
+      guard comments === model, model.mayComment, sheet == nil else { return }
+      switch captured {
+      case .passage(let selection):
+        sheet = CommentsEntry(path: [.passage(selection)])
+      case .text(let quote):
+        if model.composer(threadID: nil).receive(quote: quote) == .merged {
+          sheet = CommentsEntry(path: [.compose])
+        } else {
+          passageNotice = CommentText.documentBusy
+        }
+      case nil:
+        passageNotice = CommentText.textUnreadable
+      }
+    }
+  }
+
+  private func openLinkedComment(_ model: ArtifactCommentsModel) async {
+    guard let link = linkedComment, comments === model, !Task.isCancelled, model.phase != .loading else { return }
+    let thread = link == .list || model.listing == nil ? nil : await model.thread(of: link)
+    guard comments === model, linkedComment == link, !Task.isCancelled else { return }
+    if let thread, model.thread(thread.id) == nil {
+      let home = thread.pageID == nil || thread.pageID == "home"
+      let page = pages.first { $0.id == thread.pageID || $0.id == thread.pageCanonicalID }?.id
+      if home || page != nil, page != pageID {
+        pinnedVersion = nil
+        pageID = page
+        return
+      }
+    }
+    linkedComment = nil
+    guard sheet == nil, model.phase != .unavailable else { return }
+    if let thread, model.thread(thread.id) != nil {
+      sheet = CommentsEntry(path: [.thread(thread.id)])
+    } else {
+      sheet = CommentsEntry(notice: link == .list || model.listing == nil ? nil : CommentText.linkUnresolved)
+    }
   }
 
   private func stopPendingTaps() {
@@ -140,16 +237,20 @@ struct ArtifactScreen: View {
     checking = true
     pageCheck = Task { @MainActor in
       let outcome: Result<[ArtifactPageInfo]?, Error>
+      var target = id
       do {
         var refreshed: [ArtifactPageInfo]?
         if let id, !known {
           let listed = try await api.artifactPages(id: artifactID)
-          guard listed.contains(where: { $0.id == id }) else { throw APIError.invalidResponse }
+          let page = try await LinkedPage.resolve(id, listed: listed.map(\.id)) {
+            try await api.linkedPage(artifactID: artifactID, ref: id)
+          }
+          target = try ArtifactLink(ref: .id(artifactID), pageID: id).landing(on: page).pageID
           refreshed = listed
         }
         if let version {
-          if let id {
-            let versions = try await api.artifactPageVersions(id: artifactID, pageID: id)
+          if let target {
+            let versions = try await api.artifactPageVersions(id: artifactID, pageID: target)
             guard versions.contains(version) else { throw APIError.invalidResponse }
           } else {
             try await api.requireArtifactVersion(id: artifactID, number: version)
@@ -165,7 +266,7 @@ struct ArtifactScreen: View {
       switch outcome {
       case .success(let refreshed):
         if let refreshed { pages = refreshed }
-        switchTo(id, fragment: fragment, version: version)
+        switchTo(target, fragment: fragment, version: version)
       case .failure(APIError.unauthorized):
         app.expire(rejecting: api)
       case .failure:
@@ -207,10 +308,25 @@ struct ArtifactScreen: View {
   private func commentsButton(_ comments: ArtifactCommentsModel) -> some View {
     let open = comments.listing?.openCount ?? 0
     return Button {
-      showingComments = true
+      sheet = CommentsEntry()
     } label: {
       Image(systemName: open > 0 ? "text.bubble.fill" : "text.bubble")
         .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
+    }
+  }
+
+  private func sheetClosed() {
+    openCommentLink()
+    guard let id = revealing, let model = comments else { return }
+    revealing = nil
+    Task { @MainActor in
+      let shown = await passages.reveal(id)
+      guard comments === model, !shown else { return }
+      switch passages.places[id] {
+      case .ambiguous: passageNotice = CommentText.severalInText
+      case .missing: passageNotice = CommentText.notInText
+      case .found, nil: passageNotice = CommentText.notVisible
+      }
     }
   }
 
@@ -225,11 +341,16 @@ struct ArtifactScreen: View {
   }
 
   private func offerComments(_ info: ArtifactInfo, page: ArtifactPageInfo?, version: Int) {
-    comments = ArtifactCommentsModel(
+    let model = ArtifactCommentsModel(
       target: CommentTarget(
         artifactID: info.id, artifactTitle: info.title, pageID: page?.id, pageTitle: page?.title ?? PhoneText.homePage,
         version: version),
       backend: api, drafts: app.commentDrafts(for: api), onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+    model.onPosted = { [weak model] anchor in
+      guard let model, comments === model else { return }
+      Task { await passages.deselect(anchor) }
+    }
+    comments = model
   }
 
   private var contentsMenu: some View {
@@ -269,7 +390,8 @@ struct ArtifactScreen: View {
     shown = nil
     comments?.flushDrafts()
     comments = nil
-    showingComments = false
+    closeComments()
+    passages.documentChanged()
     let fragment = self.fragment
     self.fragment = nil
     do {
@@ -283,7 +405,10 @@ struct ArtifactScreen: View {
         homeIsIndex = await index
       }
       guard let info else { return false }
-      if homeIsIndex, pageID == nil, pinnedVersion == nil { return true }
+      if homeIsIndex, pageID == nil, pinnedVersion == nil {
+        if linkedComment != nil, let version = info.headVersion { offerComments(info, page: nil, version: version) }
+        return true
+      }
       if let pageID, !pages.contains(where: { $0.id == pageID }) {
         let refreshed = try await api.artifactPages(id: route.id)
         guard !Task.isCancelled, self.pageID == pageID else { return false }
@@ -369,9 +494,14 @@ struct ReaderWebView: UIViewRepresentable {
   let onPage: (String?, String?, Int?, URL, @escaping LeaveReader) -> Void
   let onArtifact: (ArtifactLink, URL, @escaping LeaveReader) -> Void
   var routesInApp: (URL) -> ArtifactLink? = { _ in nil }
+  let passages: PassageReader
+  let mayComment: Bool
+  let onPassage: (String) -> Void
+  let onCommentSelection: () -> Void
 
   func makeCoordinator() -> Coordinator {
     Coordinator(
+      passages: passages, onPassage: onPassage,
       policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage,
       onArtifact: onArtifact, routesInApp: routesInApp)
   }
@@ -379,7 +509,16 @@ struct ReaderWebView: UIViewRepresentable {
   func makeUIView(context: Context) -> WKWebView {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
-    let view = WKWebView(frame: .zero, configuration: configuration)
+    let script = context.coordinator.script
+    script.install(in: configuration)
+    let view = ReaderPageView(frame: .zero, configuration: configuration)
+    script.attach(view)
+    script.onSelection = { [weak passages, weak script] in
+      guard let passages, let script else { return }
+      Task { await passages.selectionChanged(from: script) }
+    }
+    passages.attach(script)
+    view.offersComment = { [weak passages] in passages?.hasSelection == true }
     view.navigationDelegate = context.coordinator
     context.coordinator.view = view
     view.allowsLinkPreview = false
@@ -402,6 +541,8 @@ struct ReaderWebView: UIViewRepresentable {
     context.coordinator.onPage = onPage
     context.coordinator.onArtifact = onArtifact
     context.coordinator.routesInApp = routesInApp
+    context.coordinator.onPassage = onPassage
+    (view as? ReaderPageView)?.onComment = mayComment ? onCommentSelection : nil
     guard context.coordinator.loaded != url else { return }
     context.coordinator.loaded = url
     context.coordinator.refusing = false
@@ -412,6 +553,7 @@ struct ReaderWebView: UIViewRepresentable {
   static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
     view.stopLoading()
     view.navigationDelegate = nil
+    coordinator.script.remove(from: view)
   }
 
   @MainActor
@@ -427,12 +569,19 @@ struct ReaderWebView: UIViewRepresentable {
     var refusing = false
     var gate = ReaderLinkGate()
     weak var view: WKWebView?
+    let script = WebPassageScript()
+    private let passages: PassageReader
+    var onPassage: (String) -> Void
+    private var taps = 0
 
     init(
+      passages: PassageReader, onPassage: @escaping (String) -> Void,
       policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
       onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL, @escaping LeaveReader) -> Void,
       onArtifact: @escaping (ArtifactLink, URL, @escaping LeaveReader) -> Void, routesInApp: @escaping (URL) -> ArtifactLink?
     ) {
+      self.passages = passages
+      self.onPassage = onPassage
       self.policy = policy
       self.onFinish = onFinish
       self.onFail = onFail
@@ -488,11 +637,38 @@ struct ReaderWebView: UIViewRepresentable {
     }
 
     func touched(_ outcome: ReaderTouchTracker.Outcome, at point: CGPoint) {
+      taps += 1
       switch outcome {
-      case .tap: gate.tapped(at: point)
+      case .tap:
+        gate.tapped(at: point)
+        openPassage(at: point)
       case .hold: gate.held()
       case .none: break
       }
+    }
+
+    private func openPassage(at point: CGPoint) {
+      guard !passages.hasSelection else { return }
+      let tap = taps
+      let generation = passages.generation
+      let document = loaded
+      Task { [weak self] in
+        try? await Task.sleep(for: PassageTap.settle)
+        guard let self, self.isCurrent(tap, generation, document),
+          let id = await self.passages.thread(at: point), self.isCurrent(tap, generation, document)
+        else { return }
+        self.onPassage(id)
+      }
+    }
+
+    private func isCurrent(_ tap: Int, _ generation: Int, _ document: URL?) -> Bool {
+      tap == taps && generation == passages.generation && document == loaded && !gate.confirming
+        && view?.navigationDelegate === self
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+      taps += 1
+      passages.documentChanged()
     }
 
     private func perform(_ navigation: ReaderNavigation, url: URL) {

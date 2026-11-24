@@ -2324,6 +2324,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/follow-up": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.
     "GET /api/chat/landing": "exempt:ui_support",
@@ -3528,6 +3529,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-expiry-reminders": "job.run",
     "artifacts-access-ends": "job.run",
     "certified-queries-check": "job.run",
+    "certified-query-recertified": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",

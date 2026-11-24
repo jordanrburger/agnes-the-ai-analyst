@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0647_settings_change_withdrawn"
-down_revision = "0646_artifact_data_approvals"
+revision = "0648_settings_change_withdrawn"
+down_revision = "0647_cq_recertified_notices"
 branch_labels = None
 depends_on = None
 
