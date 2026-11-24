@@ -170,7 +170,7 @@ struct OfflineCapture {
         case .page, .missing: continue
         }
       } catch APIError.unauthorized {
-        throw OfflineFailure.unauthorized
+        throw OfflineFailure.unreadable
       } catch APIError.rateLimited(let seconds) {
         throw OfflineFailure.rateLimited(seconds)
       } catch APIError.transport {

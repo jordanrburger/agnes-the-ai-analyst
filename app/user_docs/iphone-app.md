@@ -334,7 +334,8 @@ only says **Update available**, and you choose **Save again** yourself. An answe
 server, such as the sign-in page of a Wi-Fi network, neither counts as a check nor removes anything. A
 Page that was removed is removed from the copy. A copy that could not be checked for
 7 days, or whose artifact has expired, is locked, and so are all copies of a server as soon as your
-sign-in to it has ended; after 30 days it is removed. Moving
+sign-in to it has ended; after 30 days it is removed, and when the app starts again after your
+sign-in has ended, the copies of that server are removed at once. Moving
 the phone's clock back by more than an hour from the latest time the app noted (while it runs, and
 when it goes to the background) locks the copies until the next check. This is a rule the app
 keeps, not a technical guarantee against someone who controls the phone.

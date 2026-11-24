@@ -59,9 +59,10 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage {
     switch ref {
-    case "pg_moved": .page("pg_1")
-    case "pg_home": .home
-    case "pg_elsewhere": .page("pg_9")
+    case "pg_moved": return .page("pg_1")
+    case "pg_home": return .home
+    case "pg_elsewhere": return .page("pg_9")
+    case "pg_gateway": throw APIError.unauthorized
     default: throw APIError.server(status: 404, code: "not_found", message: nil)
     }
   }
@@ -1464,6 +1465,19 @@ final class OfflineArtifactTests: XCTestCase {
     XCTAssertEqual(renamed.homeID, manifest.homeID)
   }
 
+  func testASignInPageAnsweringAPageLookupEndsNoSignInAndKeepsTheCopy() async throws {
+    var ended = 0
+    let library = await saved()
+    library.onUnauthorized = { _ in ended += 1 }
+    let copy = try XCTUnwrap(library.copy("art_1", origin: origin))
+    serveHome(extra: "<a href='/p/share1/pages/pg_gateway'>a</a>")
+    library.save("art_1", origin: origin)
+    await library.waitForCaptures()
+    XCTAssertEqual(ended, 0)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.manifest.copyID, copy.manifest.copyID)
+    XCTAssertEqual(OfflineFailure.of(APIError.unauthorized), .unreadable)
+  }
+
   func testPageReferencesAreDistinctAndLimitedWhileScanning() {
     let many = (0..<20_000).map { "/p/share1/pages/pg_\($0) /p/share1/pages/pg_\($0)" }.joined(separator: " ")
     let refs = OfflineBytes.pageRefs(Data(many.utf8), share: "share1", excluding: ["pg_0"], limit: 50)
@@ -1701,7 +1715,8 @@ final class OfflineArtifactTests: XCTestCase {
     let view = try XCTUnwrap(reader.webView)
     let seen = try await view.callAsyncJavaScript(
       """
-      while (!window.tried || !window.errors) await new Promise((next) => setTimeout(next, 20));
+      const end = Date.now() + 10000;
+      while ((!window.tried || !window.errors) && Date.now() < end) await new Promise((next) => setTimeout(next, 20));
       await new Promise((next) => setTimeout(next, 100));
       return String(window.errors);
       """, arguments: [:], in: nil, contentWorld: .page)

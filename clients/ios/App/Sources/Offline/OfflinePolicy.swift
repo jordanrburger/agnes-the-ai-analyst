@@ -40,10 +40,9 @@ enum OfflineFailure: Error, Equatable {
     switch error {
     case let failure as OfflineFailure: failure
     case let refusal as OfflineRefusal: .refused(refusal)
-    case APIError.unauthorized: .unauthorized
     case APIError.rateLimited(let seconds): .rateLimited(seconds)
     case APIError.server(let status, _, _): status >= 500 || status == 408 ? .unavailable : .unreadable
-    case APIError.invalidResponse: .unreadable
+    case APIError.invalidResponse, APIError.unauthorized: .unreadable
     case is CancellationError, URLError.cancelled: .closed
     case is APIError, is URLError: .unavailable
     default: .unavailable
