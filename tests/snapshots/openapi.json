@@ -70617,6 +70617,17 @@
             ],
             "title": "Agent Id"
           },
+          "agnes_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agnes Release"
+          },
           "assistant_responded_after_last_tool": {
             "default": true,
             "title": "Assistant Responded After Last Tool",
@@ -70933,6 +70944,17 @@
               }
             ],
             "title": "Prompt Version"
+          },
+          "reconcile_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconcile Version"
           },
           "run_end": {
             "anyOf": [
