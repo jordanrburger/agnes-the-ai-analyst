@@ -59,7 +59,11 @@ kept as arrays and each app process ranks them in memory, up to
    (`POST {model, input: [str]}` answers `data[].embedding`).
 4. Check what the server can reach: `agnes admin search-models check`. It calls the
    embedding model and the re-ranker once, and says `ok`, `slow`, `failed` with the
-   reason, or `off`. It exits 1 unless the models are ready.
+   reason, or `off`. It exits 1 unless the models are ready. A failed part carries
+   a hint with the step that fixes the cause (allowlist, key, route, unreachable
+   server, answer shape). A model that failed several times in a row is paused for
+   searches (`search.breaker_failures`, `search.breaker_pause_seconds`): the check
+   still calls it, shows the pause and its last error, and a good answer ends it.
 5. Estimate the work before you keep the model: `agnes admin search-models check
    --throughput` times eight full-size chunks through the model in use and prints
    how many collection chunks still need a vector, the chunks per second and the
@@ -68,9 +72,11 @@ kept as arrays and each app process ranks them in memory, up to
    `features: {better_search: true}` in the same file.
 7. Check: `agnes artifact list "a phrase from one artifact" --json --envelope` carries
    `"search_mode": "semantic"`. `degraded` means the models could not be reached and
-   the search fell back to words; the log line of the call names the reason.
+   the search fell back to words; `agnes admin search-models check` names the reason.
 
-Artifacts and collection chunks are embedded in the background. A text matches by
+With the switch on, the `index` part of the check also counts the artifacts the
+indexer still has to work on (`artifacts_to_index`, up to 1000), which follows the
+progress after an upgrade or a model change. Artifacts and collection chunks are embedded in the background. A text matches by
 words only until its vector exists. `agnes artifact nearby <id>` answers `pending`
 until the artifact's sections are indexed.
 

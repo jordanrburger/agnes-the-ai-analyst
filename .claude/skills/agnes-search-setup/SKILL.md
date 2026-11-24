@@ -57,14 +57,15 @@ person asks what leaves the instance.
    with the instance named. Then `agnes admin config apply search.yaml`.
 7. **Check.** `agnes admin search-models check`: embeddings `ok` and the
    re-ranker `ok` or `off`, exit 0. On `failed` or `slow`, read the detail: it
-   names the cause and the setting. Fix it before going on.
+   names the cause, the `hint` names the step, and `paused after N failures` means
+   searches skip that model for a while (a good check ends it). Fix it before going on.
 8. **Verify the effect.** Artifact search: `agnes artifact list "<a phrase from
    one artifact>" --json --envelope` carries `"search_mode": "semantic"`. Collections:
    `agnes collections search "<a phrase>"` answers with `retrieval: hybrid`. Right
    after a model change both stay on words until the background job has embedded
    the texts; `agnes admin search-models check` shows the chunks left.
-9. **Watch.** Come back to `check --throughput` until the chunks to embed reach
-   zero, and report the time it took and the chunks per second.
+9. **Watch.** Come back to `check --throughput` until the chunks to embed and
+   `artifacts_to_index` reach zero, and report the time it took and the chunks per second.
 10. **Roll back** when a search misbehaves: empty `search.embeddings.url` and
     `.model` to return to the built-in model, or set `builtin_model: bge-small`.
     Switching `better_search` off only stops artifact search from using vectors.
