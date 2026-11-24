@@ -31038,6 +31038,94 @@
         "title": "BpmnReportOut",
         "type": "object"
       },
+      "BrainUseKindRow": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "metric",
+              "glossary",
+              "memory"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "kind"
+        ],
+        "title": "BrainUseKindRow",
+        "type": "object"
+      },
+      "BrainUseSummary": {
+        "properties": {
+          "analysed": {
+            "description": "Conversations analysed while the brain_use_metric switch was on.",
+            "title": "Analysed",
+            "type": "integer"
+          },
+          "by_kind": {
+            "items": {
+              "$ref": "#/components/schemas/BrainUseKindRow"
+            },
+            "title": "By Kind",
+            "type": "array"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "analysed",
+          "by_kind"
+        ],
+        "title": "BrainUseSummary",
+        "type": "object"
+      },
       "BridgeReason": {
         "properties": {
           "href": {
@@ -141850,6 +141938,17 @@
           "behavioral_failures": {
             "title": "Behavioral Failures",
             "type": "integer"
+          },
+          "brain_use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainUseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain definitions used and accepted. Null while the brain_use_metric switch is off and no conversation was judged."
           },
           "by_agent": {
             "default": [],

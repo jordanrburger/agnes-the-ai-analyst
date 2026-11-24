@@ -95,6 +95,63 @@ export function headlineTiles(summary: Summary): KpiTile[] {
   ]
 }
 
+type BrainUse = NonNullable<Summary['brain_use']>
+
+const BRAIN_KIND_LABELS: Record<BrainUse['by_kind'][number]['kind'], string> = {
+  metric: 'metrics',
+  glossary: 'glossary entries',
+  memory: 'memory items',
+}
+
+function brainKindsFootnote(brainUse: BrainUse): string {
+  const parts = brainUse.by_kind.map(
+    (row) => `${BRAIN_KIND_LABELS[row.kind]} ${rateValue(row.used_and_accepted, row.with_definition)}`,
+  )
+  return parts.length ? parts.join(' · ') : 'no Brain definition reached a conversation yet'
+}
+
+export function BrainUseTiles({ brainUse }: { brainUse: BrainUse }) {
+  if (brainUse.analysed === 0)
+    return (
+      <StateView
+        state="empty"
+        message="No conversation in this window was analysed with Brain definitions on. Conversations analysed from now on are counted."
+      />
+    )
+  return (
+    <KpiTiles
+      label="Brain definitions"
+      columns={3}
+      tiles={[
+        {
+          label: 'Used and accepted',
+          value: rateValue(brainUse.used_and_accepted, brainUse.with_definition),
+          footnote: (
+            <>
+              {`${rateCounts(brainUse.used_and_accepted, brainUse.with_definition)} `}
+              <InfoTip label="What used and accepted means">
+                {
+                  'Of the conversations where a Brain definition applied (a metric or glossary entry the agent looked up, or an organisation memory item it found or was given), the share where the answer used one with no problem shown, the task succeeded and the user did not react negatively. The use is the analysis model\'s reading of the conversation: treat it as an estimate.'
+                }
+              </InfoTip>
+            </>
+          ),
+        },
+        {
+          label: 'With a definition',
+          value: fmtN(brainUse.with_definition),
+          footnote: `of ${pluralize(brainUse.analysed, 'analysed conversation', 'analysed conversations')} · ${brainKindsFootnote(brainUse)}`,
+        },
+        {
+          label: 'Definition had a problem',
+          value: fmtN(brainUse.with_problem),
+          footnote: `${rateValue(brainUse.used, brainUse.with_definition)} used one · a problem is a user correction, a wrong or an incomplete definition`,
+        },
+      ]}
+    />
+  )
+}
+
 export function TrendTiles({ summary }: { summary: Summary }) {
   if (summary.by_day.length === 0)
     return <StateView state="empty" message="No conversations in this window." />

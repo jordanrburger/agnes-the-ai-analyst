@@ -169,6 +169,25 @@ class AgentRow(BaseModel):
     succeeded: int
 
 
+class BrainUseCounts(BaseModel):
+    with_definition: int = Field(description="Conversations with at least one Brain definition that applied.")
+    used: int = Field(description="Of those, conversations whose answer used one.")
+    with_problem: int = Field(description="Of those, conversations that showed a problem with one.")
+    used_and_accepted: int = Field(
+        description="Of those, conversations where one was used without a problem, the task succeeded and the "
+        "user did not react negatively."
+    )
+
+
+class BrainUseKindRow(BrainUseCounts):
+    kind: Literal["metric", "glossary", "memory"]
+
+
+class BrainUseSummary(BrainUseCounts):
+    analysed: int = Field(description="Conversations analysed while the brain_use_metric switch was on.")
+    by_kind: list[BrainUseKindRow]
+
+
 class SessionAnalysisSummary(BaseModel):
     enabled: bool
     days: int
@@ -193,6 +212,11 @@ class SessionAnalysisSummary(BaseModel):
     by_started_by: list[StartedByRow] = []
     by_person: list[PersonRow] = []
     by_agent: list[AgentRow] = []
+    brain_use: BrainUseSummary | None = Field(
+        default=None,
+        description="Brain definitions used and accepted. Null while the brain_use_metric switch is off and no "
+        "conversation was judged.",
+    )
 
 
 FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
@@ -465,6 +489,7 @@ class RefitResult(BaseModel):
     status: Literal["enqueued", "skipped", "busy"]
     reason: str | None
 
+
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
 #:
@@ -673,7 +698,8 @@ def _taxonomy(repo: Any) -> dict:
     _cfg, reason = _clustering_availability(needs_embedder=False)
     return {
         "available": False,
-        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+        "reason": reason
+        or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
     }
 
 
@@ -712,6 +738,7 @@ def summary(
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source, **audience)
     breakdowns = repo.audience(since=since, source=source, **audience)
+    brain_use = repo.brain_use(since=since, source=source, **audience)
     return {
         "enabled": cfg is not None,
         "days": days,
@@ -719,6 +746,7 @@ def summary(
         "taxonomy": _taxonomy(repo),
         **data,
         **breakdowns,
+        "brain_use": brain_use if brain_use["analysed"] or brain_use_on() else None,
     }
 
 
@@ -1572,6 +1600,7 @@ def reextract(
         timeout_s=120.0,
         knowledge_signals=knowledge_signals,
         personal_signals=personal_signals,
+        brain_definitions=_brain_definitions(record),
     )
     if source == "analyst" and not _feeds_memory(thread_id):
         facets = replace(facets, knowledge_signals=())
@@ -1594,6 +1623,19 @@ def reextract(
         )
     fresh = _facet_row(source, thread_id, include_held=True)
     return {"row": _with_run_ends([fresh])[0] if fresh else None}
+
+
+def brain_use_on() -> bool:
+    from src.corporate_memory.brain_links import brain_use_on as switched_on
+
+    return switched_on()
+
+
+def _brain_definitions(record: Any) -> tuple | None:
+    from src.corporate_memory.brain_links import definitions_for
+
+    linked = definitions_for([record])
+    return None if linked is None else linked.get(record.thread_id, ())
 
 
 CAPTURE_SECONDS = 240.0

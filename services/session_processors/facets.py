@@ -190,6 +190,7 @@ def _tool_result(carrier: dict, tool_use_id: str, names: dict[str, str], inputs:
         tool_name=names.get(tool_use_id, "unknown"),
         output=_content_text(carrier.get("content")),
         input=inputs.get(tool_use_id, ""),
+        is_error=bool(carrier.get("is_error")),
     )
 
 
@@ -503,6 +504,7 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
+                brain_definitions=_brain_definitions(record),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)
@@ -548,13 +550,20 @@ class FacetsProcessor:
         return thread_id in session_classification_repo().held_back("analyst", [thread_id], fail_safe=True)
 
 
+def _brain_definitions(record: ConversationRecord) -> tuple | None:
+    from src.corporate_memory.brain_links import definitions_for
+
+    linked = definitions_for([record])
+    return None if linked is None else linked.get(record.thread_id, ())
+
+
 def _sensitivity_readiness(thread_id: str, owner_id: str | None) -> str:
     from app.auth.session_sensitivity import analysis_readiness
 
     return analysis_readiness(thread_id, owner_id)
 
 
-def facets_config_fingerprint() -> "tuple | None":
+def facets_config_fingerprint() -> tuple | None:
     """What :func:`build_facets_processor` bakes into the processor it builds,
     or ``None`` when it would refuse to build one (feature off, or the analyst
     corpus not enabled).

@@ -157,6 +157,7 @@ class ToolResult:
     output: str
     input: str = ""
     turn_id: str = ""
+    is_error: bool = False
 
 
 def tool_text(value: Any) -> str:

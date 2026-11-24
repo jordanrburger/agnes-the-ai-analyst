@@ -70,6 +70,7 @@ from src.corporate_memory.capture import (
     retry_capture,
     unreadable_capture,
 )
+from src.corporate_memory.brain_links import definitions_for
 from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import (
@@ -485,6 +486,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
                 output=tool_text(t.get("output")),
                 input=tool_text(t.get("input")),
                 turn_id=str(t.get("turn_id") or ""),
+                is_error=bool(t.get("is_error")),
             )
             for t in tool_calls
             if isinstance(t, dict)
@@ -747,6 +749,7 @@ def run_session_facets(payload: dict) -> dict:
     unrated = sum(1 for state in readiness.values() if state == "wait")
     held = sum(1 for state in readiness.values() if state == "never")
     candidates = [r for r in candidates if readiness.get(r.thread_id) == "ready"]
+    brain = definitions_for(candidates)
 
     processed = 0
     failed = 0
@@ -766,6 +769,7 @@ def run_session_facets(payload: dict) -> dict:
                 timeout_s=remaining,
                 knowledge_signals=knowledge_signals,
                 personal_signals=personal_signals,
+                brain_definitions=None if brain is None else brain.get(record.thread_id, ()),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, model)
