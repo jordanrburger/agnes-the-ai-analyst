@@ -522,6 +522,8 @@ arrays and each app process ranks them in memory, up to
 | Results re-ranked | `search.reranker.top_n` | `20` |
 | Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Failed calls in a row (1 to 100) to one model address before searches stop calling it and use words (the check `agnes admin search-models check` still calls it and shows the pause) | `search.breaker_failures` | `5` |
+| Seconds a paused model is skipped; then one call tries it again | `search.breaker_pause_seconds` | `30` |
 | Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
 | Lowest score, 0 to 1, a Nearby artifacts result needs to be shown (the share of the source it covers; a section's similarity at the section level); a value outside 0 to 1 is refused on save and ignored when read | `search.nearby_min_score` | `0.65` |
 | How similar two sections must be to count as copies of the same template text, 0.8 to 0.99 (section text starts with its document's title, so copies rarely reach 0.95); read on every indexing run | `search.nearby_template_similarity` | `0.90` |
@@ -532,8 +534,9 @@ To check the saved settings before the switch goes on, run `agnes admin search-m
 re-ranking model when set, once with a fixed sample text, using the stored key. Each part
 answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), `failed` with
 the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
-`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. The
-command exits 1 when the models are not ready.
+`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
+failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

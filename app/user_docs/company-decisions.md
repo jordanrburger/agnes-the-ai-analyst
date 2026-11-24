@@ -40,7 +40,7 @@ Memory-check sessions get no rules files, so they do not receive the decisions f
 
 To record, supersede, retire or reaffirm a decision you need **decision rights** on its memory domain: membership in a group that an admin has given decision rights on that domain on [Access](/admin/access). Admins have decision rights everywhere, and only admins record an organization-wide decision, one with no domain.
 
-Curating a domain's knowledge is not the same as deciding for it: a curator grant does not give decision rights.
+Curating a domain's knowledge is not the same as deciding for it: a curator grant does not give decision rights. If `agnes decision record` says you lack decision rights for a domain, ask an admin to grant them or ask someone who has them to record the decision. For an organization-wide decision, ask an admin to record it.
 
 Recording, confirming and every other change need your own sign-in or your own personal access token. A chat sandbox, an agent or a connector cannot do it for you.
 

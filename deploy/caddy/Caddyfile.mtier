@@ -51,20 +51,11 @@
 	@metrics path /metrics
 	respond @metrics 404
 
-	@api_streams path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp
-	reverse_proxy @api_streams api1:8000 api2:8000 {
-		health_uri /readyz
-		health_interval 5s
-		fail_duration 10s
-		lb_policy least_conn
-		flush_interval -1
-	}
-
 	reverse_proxy api1:8000 api2:8000 {
 		health_uri /readyz
 		health_interval 5s
 		fail_duration 10s
-		lb_policy random
+		lb_policy least_conn
 		# Immediate flush so SSE streams (the cloud-chat LLM proxy
 		# /api/broker/anthropic and /api/mcp) — Caddy's auto-flush only
 		# triggers on an exact "text/event-stream" Content-Type, but Starlette
@@ -141,7 +132,7 @@ http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 		health_uri /readyz
 		health_interval 5s
 		fail_duration 10s
-		lb_policy random
+		lb_policy least_conn
 		flush_interval -1
 	}
 

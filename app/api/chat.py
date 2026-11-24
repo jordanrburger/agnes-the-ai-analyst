@@ -154,6 +154,7 @@ from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
+    chat_session_repo,
     usage_repo,
     use_pg,
     user_journey_repo,
@@ -3019,8 +3020,9 @@ async def delete_session_permanently(
     if not torn_down:
         raise _teardown_failed(why, operation="deleted")
     if not repo.hard_delete_session(chat_id, require_archived=require_archived):
-        # The row was archived when we looked and is not any more: a restore
-        # landed during the teardown above. The delete refused itself.
+        remaining = await asyncio.to_thread(lambda: chat_session_repo().get_session(chat_id))
+        if remaining is None or remaining.user_email != user["email"]:
+            raise HTTPException(404)
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
     report = PurgeReport()
     try:

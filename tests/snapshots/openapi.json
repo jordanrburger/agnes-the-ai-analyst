@@ -104362,9 +104362,32 @@
       },
       "ModelVerdict": {
         "properties": {
+          "breaker": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breaker"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
           },
           "model": {
             "anyOf": [

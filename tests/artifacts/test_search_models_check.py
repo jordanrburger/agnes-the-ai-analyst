@@ -46,7 +46,7 @@ def test_a_model_that_cannot_be_called_is_reported_with_the_reason_and_blocks_re
 @pytest.mark.parametrize(("scores", "state"), [([0.9, 0.1], "ok"), ([0.1, 0.9], "failed")])
 def test_the_reranker_must_put_the_matching_text_first(monkeypatch, scores, state):
     monkeypatch.setattr(search_models, "reranker_config", lambda: _reranker())
-    monkeypatch.setattr(search_models, "rerank", lambda config, query, documents, deadline: scores)
+    monkeypatch.setattr(search_models, "rerank", lambda config, query, documents, deadline, probe=False: scores)
 
     assert search_models_check.check_reranker()["state"] == state
 
@@ -70,3 +70,25 @@ def test_a_slow_embedding_model_is_not_ready(monkeypatch):
     result = search_models_check.check()
 
     assert (result["embeddings"]["state"], result["ready"]) == ("slow", False)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "search model host is not allowlisted",
+        "search model answered 401",
+        "search model answered 403",
+        "search model answered 404",
+        "search model answered 503",
+        "search model call failed: ConnectError",
+        "search model answered with invalid JSON",
+        "embeddings answer is malformed",
+        "rerank answer is malformed",
+    ],
+)
+def test_a_failed_call_with_a_known_cause_carries_a_hint(error):
+    assert search_models_check._hint(error)
+
+
+def test_an_error_without_a_known_cause_has_no_hint():
+    assert search_models_check._hint("something else") is None

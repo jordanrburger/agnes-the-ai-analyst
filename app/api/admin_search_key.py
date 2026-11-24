@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -30,6 +32,8 @@ class ModelVerdict(BaseModel):
     ms: int | None = None
     source: str | None = None
     returned_dimensions: int | None = None
+    hint: str | None = None
+    breaker: dict[str, Any] | None = None
 
 
 class SearchModelCheck(BaseModel):
