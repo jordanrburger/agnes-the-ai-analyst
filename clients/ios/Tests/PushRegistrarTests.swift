@@ -55,8 +55,11 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
   private(set) var entered = false
   private var gate: CheckedContinuation<Void, Never>?
 
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration {
+  private(set) var levels: [AlertLevel] = []
+
+  func registerPushDevice(token: String, environment: String, alertLevel: AlertLevel) async throws -> PushRegistration {
     calls += 1
+    levels.append(alertLevel)
     entered = true
     if gated {
       await withCheckedContinuation { gate = $0 }
