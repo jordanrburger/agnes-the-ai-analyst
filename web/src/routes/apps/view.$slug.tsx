@@ -140,7 +140,13 @@ function DataAppViewRoute() {
   const viewer = bootstrap.user.email ?? ''
   const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug, viewer))
   const forget = useMutation({
-    mutationFn: (id: string) => chatsApi(api).setArchived(id, true),
+    mutationFn: async (id: string) => {
+      try {
+        await chatsApi(api).setArchived(id, true)
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error
+      }
+    },
     onSuccess: (_done, id) => {
       setChats((known) => forgetAskChat(slug, viewer, known, id))
       if (id === ask.chatId) ask.openChat(null)
