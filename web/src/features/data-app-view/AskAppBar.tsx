@@ -77,7 +77,12 @@ export function AskAppBar({
           }
           trailing={
             fullChatHref ? (
-              <IconButton asChild label={`Open in ${brand} chat`} variant="invisible" size="icon-sm">
+              <IconButton
+                asChild
+                label={`Open in ${brand} chat`}
+                variant="invisible"
+                size="icon-sm"
+              >
                 <AppLink href={fullChatHref}>
                   <ExternalLink aria-hidden size={16} />
                 </AppLink>

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { askFromFrame, currentScheme, frameOrigin, frameTarget, isReadyFromFrame, pinnableTabs, tabsOf } from './model'
+import {
+  askFromFrame,
+  currentScheme,
+  frameOrigin,
+  frameTarget,
+  isReadyFromFrame,
+  pinnableTabs,
+  tabsOf,
+} from './model'
 
 const pathApp = { url: '/apps/my-app/', slug: 'my-app', myRole: 'owner' }
 const subApp = { url: 'https://my-app.apps.example.test/', slug: 'my-app', myRole: 'viewer' }
@@ -58,7 +66,9 @@ describe('pinnableTabs', () => {
 
 describe('askFromFrame', () => {
   it('reads a question posted by the framed app', () => {
-    expect(askFromFrame({ type: 'agnes:ask', question: '  Why did margin drop?  ' })).toBe('Why did margin drop?')
+    expect(askFromFrame({ type: 'agnes:ask', question: '  Why did margin drop?  ' })).toBe(
+      'Why did margin drop?',
+    )
   })
 
   it('ignores anything else', () => {
@@ -75,7 +85,9 @@ describe('askFromFrame', () => {
 
 describe('frameOrigin', () => {
   it('uses the app origin when isolated and the page origin otherwise', () => {
-    expect(frameOrigin('https://app.example.com/x', 'https://agnes.example.com')).toBe('https://app.example.com')
+    expect(frameOrigin('https://app.example.com/x', 'https://agnes.example.com')).toBe(
+      'https://app.example.com',
+    )
     expect(frameOrigin('', 'https://agnes.example.com')).toBe('https://agnes.example.com')
   })
 })

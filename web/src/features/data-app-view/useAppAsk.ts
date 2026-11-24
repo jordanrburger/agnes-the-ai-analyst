@@ -36,7 +36,11 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
   const [value, setValue] = useState('')
   const [agentId, setAgentId] = useState<string | null>(null)
   const draft = useRef(value)
-  const current = useRef<{ tab: AskTab | null; appName: string; question: string }>({ tab, appName, question: '' })
+  const current = useRef<{ tab: AskTab | null; appName: string; question: string }>({
+    tab,
+    appName,
+    question: '',
+  })
 
   useEffect(() => {
     draft.current = value
@@ -83,7 +87,13 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
     [send, slug],
   )
 
-  return { session, chatId, value, setValue, started: session.state.items.length > 0, ask,
+  return {
+    session,
+    chatId,
+    value,
+    setValue,
+    started: session.state.items.length > 0,
+    ask,
     agentId,
     openChat: (id: string | null, agent?: string | null) => {
       setAgentId(id === null ? null : (agent ?? null))

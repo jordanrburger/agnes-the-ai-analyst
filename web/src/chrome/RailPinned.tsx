@@ -49,29 +49,35 @@ export function RailPinned({ pins, pathname, searchStr }: RailPinnedProps) {
         >
           Pinned
           <svg className="rail-chatsec-chev" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="m6 9 6 6 6-6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
         </button>
       </div>
       <div className="rail-chatsec-body" id="rail-pinned-body">
-      {pins.map((pin) => {
-        const on = pinIsActive(pin, pathname, searchStr)
-        const label = pinLabel(pin)
-        return (
-          <AppLink
-            key={pin.id}
-            href={pin.href}
-            className={on ? 'rail-i on' : 'rail-i'}
-            aria-current={on ? 'page' : undefined}
-            aria-label={label}
-            title={label}
-            data-nav-pin={pin.id}
-          >
-            <AgnesIcon name="app" active={on} />
-            <span className="rail-i-label">{label}</span>
-          </AppLink>
-        )
-      })}
+        {pins.map((pin) => {
+          const on = pinIsActive(pin, pathname, searchStr)
+          const label = pinLabel(pin)
+          return (
+            <AppLink
+              key={pin.id}
+              href={pin.href}
+              className={on ? 'rail-i on' : 'rail-i'}
+              aria-current={on ? 'page' : undefined}
+              aria-label={label}
+              title={label}
+              data-nav-pin={pin.id}
+            >
+              <AgnesIcon name="app" active={on} />
+              <span className="rail-i-label">{label}</span>
+            </AppLink>
+          )
+        })}
       </div>
     </div>
   )

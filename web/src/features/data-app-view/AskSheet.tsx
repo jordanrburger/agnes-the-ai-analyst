@@ -17,7 +17,17 @@ export interface AskSheetProps {
   footer: ReactNode
 }
 
-export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, onClose, share, footer }: AskSheetProps) {
+export function AskSheet({
+  brand,
+  session,
+  chatId,
+  chats,
+  onSelect,
+  onForget,
+  onClose,
+  share,
+  footer,
+}: AskSheetProps) {
   const [near, setNear] = useState<string | null>(null)
   return (
     <section
@@ -51,36 +61,37 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
               onFocus={() => setNear(chat.id)}
               onBlur={() => setNear((current) => (current === chat.id ? null : current))}
             >
-              <button
-                type="button"
+              <IconButton
                 role="tab"
                 aria-selected={chat.id === chatId}
-                aria-label={chat.title}
-                title={chat.title}
+                label={chat.title}
+                variant={chat.id === chatId ? 'secondary' : 'invisible'}
+                size="icon-sm"
                 onClick={() => onSelect(chat.id, chat.agentId)}
-                className={`tw:inline-flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:border-0 ${
-                  chat.id === chatId
-                    ? 'tw:bg-primary/10 tw:text-primary'
-                    : 'tw:bg-transparent tw:text-muted-foreground tw:hover:bg-muted'
-                }`}
               >
                 <MessageSquare aria-hidden size={14} />
-              </button>
+              </IconButton>
               {near === chat.id && (
-                <button
-                  type="button"
-                  aria-label={`Delete ${chat.title}`}
-                  title="Delete conversation"
+                <IconButton
+                  label={`Delete ${chat.title}`}
+                  tooltip="Delete conversation"
+                  variant="invisible"
+                  size="icon-sm"
+                  className="tw:text-destructive"
                   onClick={() => onForget(chat.id)}
-                  className="tw:inline-flex tw:size-6 tw:items-center tw:justify-center tw:rounded-md tw:border-0 tw:bg-transparent tw:p-0 tw:text-destructive tw:hover:bg-muted"
                 >
                   <Trash2 aria-hidden size={14} />
-                </button>
+                </IconButton>
               )}
             </span>
           ))}
         </div>
-        <IconButton label="New conversation" variant="invisible" size="icon-sm" onClick={() => onSelect(null)}>
+        <IconButton
+          label="New conversation"
+          variant="invisible"
+          size="icon-sm"
+          onClick={() => onSelect(null)}
+        >
           <Plus aria-hidden size={16} />
         </IconButton>
         <IconButton label={`Close ${brand}`} variant="invisible" size="icon-sm" onClick={onClose}>

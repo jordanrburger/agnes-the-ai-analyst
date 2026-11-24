@@ -12,9 +12,15 @@ import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-ap
 import { appState } from '../../features/data-app-detail/present'
 import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
+import { ShowConversationButton } from '../../features/data-app-view/ShowConversationButton'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
-import { forgetAskChat, readAskChats, rememberAskChat, type AskChat } from '../../features/data-app-view/askHistory'
+import {
+  forgetAskChat,
+  readAskChats,
+  rememberAskChat,
+  type AskChat,
+} from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
 import { askAvailability, followUpSuggestion } from '../../features/data-app-view/askModel'
 import {
@@ -136,7 +142,10 @@ function DataAppViewRoute() {
   const splitArea = useRef<HTMLDivElement | null>(null)
   const askChatId = ask.chatId
   useEffect(() => {
-    if (askChatId) setChats((known) => rememberAskChat(slug, known, askChatId, lastQuestion.current, ask.agentId))
+    if (askChatId)
+      setChats((known) =>
+        rememberAskChat(slug, known, askChatId, lastQuestion.current, ask.agentId),
+      )
   }, [askChatId, slug, ask.agentId])
   const submit = (text: string) => {
     lastQuestion.current = text
@@ -159,7 +168,8 @@ function DataAppViewRoute() {
       target?.postMessage({ type: FRAME_THEME_TYPE, scheme }, origin)
     }
     const frameWindow = () =>
-      document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ?? null
+      document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ??
+      null
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== origin) return
       if (isReadyFromFrame(event.data)) {
@@ -240,7 +250,11 @@ function DataAppViewRoute() {
             onChange={ask.setValue}
             busy={ask.session.state.turnInFlight}
             onStop={ask.session.stop}
-            suggestion={panel === ASK_PANEL && askIdle ? (modelFollowUp ?? followUpSuggestion(answered)) : null}
+            suggestion={
+              panel === ASK_PANEL && askIdle
+                ? (modelFollowUp ?? followUpSuggestion(answered))
+                : null
+            }
             responder={panel === ASK_PANEL && ask.started ? responderName : null}
             fullChatHref={ask.chatId ? `/chat?session=${encodeURIComponent(ask.chatId)}` : null}
             onSubmit={(text) => {
@@ -258,13 +272,7 @@ function DataAppViewRoute() {
               >
                 {content}
                 {panel !== ASK_PANEL && ask.started && (
-                  <button
-                    type="button"
-                    onClick={() => setPanel(ASK_PANEL)}
-                    className="tw:absolute tw:bottom-2 tw:left-1/2 tw:z-10 tw:-translate-x-1/2 tw:rounded-full tw:border-0 tw:bg-muted tw:px-3 tw:py-1 tw:text-sm tw:shadow-md"
-                  >
-                    Show conversation
-                  </button>
+                  <ShowConversationButton onClick={() => setPanel(ASK_PANEL)} />
                 )}
               </div>
               {panel === ASK_PANEL ? (

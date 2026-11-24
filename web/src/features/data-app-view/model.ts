@@ -49,7 +49,11 @@ export function currentScheme(root: HTMLElement, prefersDark: boolean): FrameSch
 }
 
 export function isReadyFromFrame(data: unknown): boolean {
-  return typeof data === 'object' && data !== null && (data as { type?: unknown }).type === FRAME_READY_TYPE
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { type?: unknown }).type === FRAME_READY_TYPE
+  )
 }
 
 export function frameOrigin(url: string, pageOrigin: string): string {
