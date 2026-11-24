@@ -114,3 +114,25 @@ def test_prompt_hash_changes_when_a_definition_arrives():
     before = rendered_prompt_hash(record, brain_definitions=(), **common)
     assert before == rendered_prompt_hash(record, **common)
     assert before != rendered_prompt_hash(record, brain_definitions=select(looked_up(record)), **common)
+
+
+def test_semantic_context_lookup_inside_the_mcp_envelope_the_engine_forwards():
+    from services.kai_engine_stub.api import _mcp_envelope
+    from src.session_analysis.record import tool_text
+
+    payload = {
+        "results": [
+            {"semantic_type": "metric", "mode": "full", "objects": [{"name": "revenue/arr", "model": "finance"}]}
+        ],
+        "unknown_types": [],
+    }
+    record = _record(
+        tool_results=(
+            ToolResult(
+                tool_name="mcp__agnes__get_semantic_context",
+                input=json.dumps({"semantic_type": "metric", "ids": ["revenue/arr", "revenue/gone"]}),
+                output=tool_text(_mcp_envelope(payload)),
+            ),
+        )
+    )
+    assert [(d.kind, d.ref) for d in looked_up(record)] == [("metric", "revenue/arr")]

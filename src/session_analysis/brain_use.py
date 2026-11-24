@@ -27,6 +27,7 @@ REF_CHARS = 200
 MIN_TERM_CHARS = 4
 MAX_QUERIES = 3
 QUERY_CHARS = 400
+MAX_PARSE_DEPTH = 32
 
 NO_PROBLEM = "none"
 PROBLEMS = (NO_PROBLEM, "user_corrected", "wrong", "incomplete")
@@ -139,7 +140,7 @@ def _returned(ref: str, output: str) -> bool:
 
 
 def _names_in(value: Any, depth: int = 0) -> set[str]:
-    if depth > 8:
+    if depth > MAX_PARSE_DEPTH:
         return set()
     if isinstance(value, str):
         stripped = value.strip()
