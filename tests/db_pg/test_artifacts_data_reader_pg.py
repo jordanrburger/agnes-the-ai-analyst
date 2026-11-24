@@ -63,6 +63,9 @@ class FakeCache:
     def kv_get(self, key: str) -> str | None:
         return self.values.get(key)
 
+    def kv_delete(self, key: str) -> str | None:
+        return self.values.pop(key, None)
+
 
 class FakeCatalog:
     def __init__(self) -> None:
@@ -886,3 +889,67 @@ def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credenti
         assert stack["live"]._policy_revision("agnes_sessions", {"id": READER}) == wide
     finally:
         view_as.reset_for_request(token)
+
+
+def test_a_view_as_page_and_its_data_token_read_usage_tables_under_one_scope(stack):
+    from starlette.requests import Request
+
+    from app.artifacts import reader_auth
+    from src.artifacts.secrets import mint_viewer_cookie
+    from src.repositories import artifacts_repo
+
+    pub = artifacts_repo().get(stack["artifact"]["id"])
+    version = artifacts_repo().get_version(pub["id"], int(pub["head_version"]))
+
+    def request(name: str, value: str) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "scheme": "https",
+                "path": f"/p/{pub['share_id']}",
+                "query_string": b"",
+                "server": (HOST, 443),
+                "headers": [(b"host", HOST.encode()), (name.encode(), value.encode())],
+            }
+        )
+
+    cookie = mint_viewer_cookie(READER, HOST, view_as=True, viewer_user_id=OWNER)
+    page = reader_auth.resolve_reader_context(
+        request("cookie", f"__Host-{reader_auth.VIEWER_COOKIE}={cookie}"), pub["share_id"]
+    )
+    token = reader_auth.mint_data_token(
+        pub,
+        user_id=READER,
+        queries_hash=version["queries_hash"],
+        read_only=page.read_only,
+        binding=page.binding,
+    )
+    data = reader_auth.verify_data_token(request("authorization", f"Bearer {token}"), pub["share_id"])
+    revision = stack["live"]._policy_revision
+    assert "view_as" in revision("agnes_sessions", page.user)
+    assert revision("agnes_sessions", page.user) == revision("agnes_sessions", data.user)
+
+
+def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(stack, monkeypatch):
+    import json
+
+    from src.artifacts.filtered_runs import FilteredRuns, _entry_key
+
+    _viewer_with_approved_v1(stack, monkeypatch)
+    pub = stack["repo"].get(stack["artifact"]["id"])
+    live = stack["live"]
+    entry = {
+        "status": "ready",
+        "kind": "params",
+        "query": "revenue",
+        "manifest_hash": live.manifest(pub).hash,
+        "data_generation": int(pub.get("data_generation") or 0),
+        "tables": ["orders"],
+        "policies": {"orders": "another-scope"},
+        "rows": [[1]],
+    }
+    live.cache.kv_set(_entry_key("run-1"), json.dumps(entry))
+    refused = FilteredRuns(live)._body(pub, "run-1", entry, {"id": READER}, {"id": READER})
+    assert refused["status"] == "failed" and "rows" not in refused
+    assert live.cache.kv_get(_entry_key("run-1")) is not None

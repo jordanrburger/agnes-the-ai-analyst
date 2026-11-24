@@ -485,25 +485,6 @@ def test_a_view_as_request_leaves_a_shared_usage_result_for_everyone(svc, repos,
     assert (status, body["status"], len(jobs.enqueued)) == (200, "ready", 1)
 
 
-def test_a_narrower_credential_neither_reads_nor_removes_a_wider_ones_filtered_result(svc, repos, runs, monkeypatch):
-    pub = _param_artifact(svc, repos, mode="viewer")
-    monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: True)
-    narrow = {**VIEWER, "credential_surface": "stack"}
-    ask = {"requested_by": "u2", "raw_params": RANGE}
-    _status, body, plan = runs.admit(pub, "orders_in_range", None, None, viewer=VIEWER, **ask)
-    assert body["status"] == "ready"
-    key = plan.run_key
-    with pytest.raises(ArtifactError) as other_scope:
-        runs.result(pub, "orders_in_range", key, viewer=narrow)
-    assert other_scope.value.code == "run_not_found"
-    _status, own, narrow_plan = runs.admit(pub, "orders_in_range", None, None, viewer=narrow, **ask)
-    assert own["status"] == "ready" and narrow_plan.run_key != key
-    with monkeypatch.context() as denied:
-        denied.setattr(runs.live, "_table_access", lambda user, table_id: False)
-        assert runs.result(pub, "orders_in_range", key, viewer=VIEWER)["status"] == "failed"
-    assert runs.result(pub, "orders_in_range", key, viewer=VIEWER)["status"] == "ready"
-
-
 def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
     svc, repos, runs, jobs, monkeypatch
 ):

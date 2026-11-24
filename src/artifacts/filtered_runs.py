@@ -58,15 +58,6 @@ def require_governance() -> None:
         raise ArtifactError("feature_disabled", 404, "verified numbers are turned off on this instance")
 
 
-def _reach_scope(viewer: dict) -> str:
-    from app.auth.access import is_user_admin
-    from src.rbac import _credential_surface
-    from src.source_access.principal import is_view_as
-
-    narrowed = _credential_surface(viewer) != "all" and is_user_admin(str(viewer["id"]))
-    return (":stack" if narrowed else "") + (":view_as" if is_view_as(viewer) else "")
-
-
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -140,7 +131,7 @@ class FilteredRuns:
                 "this action needs a person's own credential, not an agent or shared-session one",
             )
         generation = int(artifact.get("share_generation") or 0)
-        return f"viewer:{viewer['id']}:g{generation}{_reach_scope(viewer)}", str(viewer["id"])
+        return f"viewer:{viewer['id']}:g{generation}", str(viewer["id"])
 
     def _gate(self, artifact: dict, viewer: dict | None, http_request: Any = None) -> None:
         live = self.live

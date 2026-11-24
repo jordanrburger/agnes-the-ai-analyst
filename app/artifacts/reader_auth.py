@@ -900,6 +900,8 @@ def _credentials(request: Request, artifact: dict) -> _Credentials:
     read_only = False
     if user is not None:
         read_only = bool(session and session.view_as)
+        if read_only:
+            user = _marked_view_as(user)
         if session is not None:
             binding = {
                 "sb": "cookie",
@@ -1412,6 +1414,12 @@ def _head_queries_hash(artifact: dict) -> str:
     return str((version or {}).get("queries_hash") or "")
 
 
+def _marked_view_as(user: dict) -> dict:
+    from src.source_access.principal import with_read_actor
+
+    return with_read_actor(user, actor_user_id=None, via="reader_host_view_as")
+
+
 def _require_password_epoch(artifact: dict, level: str | None, claims: dict) -> None:
     from app.artifacts.access import at_least
     from src.artifacts.errors import ArtifactError
@@ -1526,9 +1534,7 @@ def verify_data_token(request: Request, share_id: str, *, renewal: bool = False)
     require_audience(artifact, status_code=403)
     reader = dict(user)
     if claims.get("vas"):
-        from src.source_access.principal import with_read_actor
-
-        reader = with_read_actor(reader, actor_user_id=None, via="reader_host_view_as")
+        reader = _marked_view_as(reader)
     return DataContext(artifact=artifact, user=reader, level=str(level), claims=claims, current_version=current_version)
 
 
