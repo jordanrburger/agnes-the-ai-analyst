@@ -610,6 +610,7 @@ services:
       - DOMAIN=${DOMAIN:-localhost}
       - AGNES_GATEWAY_UPSTREAM=${AGNES_GATEWAY_UPSTREAM:-app:8000}
       - AGNES_API_UPSTREAM=${AGNES_API_UPSTREAM:-app:8000}
+      - AGNES_API_STREAM_UPSTREAM=${AGNES_API_STREAM_UPSTREAM:-${AGNES_API_UPSTREAM:-app:8000}}
       - AGNES_API_FAIL_DURATION=${AGNES_API_FAIL_DURATION:-0s}
       # Passes through whatever the operator set in .env. Caddyfile uses
       # {$CADDY_TLS:tls /certs/fullchain.pem /certs/privkey.pem} so:

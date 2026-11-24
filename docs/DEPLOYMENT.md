@@ -1516,6 +1516,18 @@ to spare. Separate replicas let Caddy choose a process per request.
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
   (off), and with the default single upstream `least_conn` has nothing to
   choose from, so a deployment without replicas behaves as before.
+- **Give the MCP streams their own upstream list.** Caddy counts the requests
+  in flight per upstream address across every proxy, so a long MCP stream
+  (`GET /api/mcp/http`) holds a count for as long as the client stays
+  connected. With the streams in the same count, a replica that has just
+  restarted has none and draws every short request until its clients
+  reconnect, which can be tens of minutes. Give every replica a second network
+  alias, `api<N>-stream`, and set
+  `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
+  on the `caddy` service. The streams then go to the replica with the fewest
+  open streams, and every other request to the replica with the fewest short
+  requests in flight. Unset, `AGNES_API_STREAM_UPSTREAM` takes the value of
+  `AGNES_API_UPSTREAM`, and both share one count as before.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
