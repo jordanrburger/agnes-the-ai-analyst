@@ -102,7 +102,9 @@ class RepositoryReader:
 
     def require_index_read(self) -> str:
         if self.kind not in (OWNER, SESSION, SHARED) or not self.user_id:
-            raise ValueError("this index read serves its owner, their private session, or a person a note is shared with")
+            raise ValueError(
+                "this index read serves its owner, their private session, or a person a note is shared with"
+            )
         return self.user_id
 
     def require_shared_directory(self) -> str:

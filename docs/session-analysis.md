@@ -2893,10 +2893,10 @@ Both gates are `_clustering_availability`, called with and without
   decide explicitly whether naming follows a refit automatically or waits
   for an operator to trigger it — this is recorded here so that call gets
   made deliberately rather than inherited by default.
-- **Only the default model's weights are in the image.** The image
-  downloads `BAAI/bge-small-en-v1.5` at build time into `HF_HOME`, so the
-  default model loads with no network. An instance that sets
-  `AGNES_EMBED_MODEL` to another model, or a bare-metal install with an
+- **Only the built-in models' weights are in the image.** The image
+  downloads `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5` at build time into
+  `HF_HOME`, so both load with no network. `search.embeddings.builtin_model`
+  picks one of them; a bare-metal install with an
   empty cache, downloads weights from the Hugging Face Hub on first use. On
   an egress-restricted host that download fails, and `embed_texts` degrades
   exactly like a real encode failure would: the cached model latches to

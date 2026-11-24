@@ -128,6 +128,7 @@ App/
       SessionFiles.swift            authenticated download of a file the agent made, for the share sheet
     Library/
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
+      ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
@@ -245,7 +246,8 @@ it.
    Keychain, calls `unregisterForRemoteNotifications` so APNs stops delivering
    to the old device token even when the server delete fails offline (the
    next sign-in registers again), and says so when the server did not confirm
-   the revocation. Sign-out removes only the selected server; the app then
+   the revocation and keeps the retry record described under Push
+   notifications, with or without a push registration. Sign-out removes only the selected server; the app then
    shows another signed-in server, or the first sign-in after the last one.
    A `401` from any call expires only the account whose token got it.
 
@@ -275,15 +277,19 @@ count, then, independently, `DELETE /api/v1/me/push-devices/{id}` and revoke
 the token (a failed delete never blocks the revocation), then remove only the
 delivered notifications issued under that binding (or, when a new sign-in to the
 same server got the same registration and generation back, only the older
-ones). When neither the delete nor the revocation reaches the server, the
-binding and the old token are kept, best effort, in a Keychain record per
-origin, registration and token, written before the account is removed; if it
-cannot be written, sign-out does not proceed and the app says so. The app
+ones). The old token, and the binding if there is one, are kept in a Keychain
+record per origin, registration and token, written before the account is removed; if it
+cannot be written, sign-out does not proceed and the app says so. Replacing a
+sign-in by signing in again writes the same record for the old token, best
+effort. Once the device is removed the retries only revoke the token. The app
 retries only on launch, foreground and device-token change (there is no timer
 while it stays open), no earlier than the
 record's next attempt time (`Retry-After`, otherwise exponential backoff from
-30 seconds up to an hour), until the server confirms or answers 401 or 404, and
-then clears that binding's delivered notifications. Only one retry run is in
+30 seconds up to an hour), until the server confirms the revocation, answers it
+with 401 or with 404 `Token not found` (the token has no row for this person, so
+it is unusable; any other 404 retries), the token expires, or 90 days pass since the
+first failed attempt. That binding's delivered notifications are cleared
+as soon as the device is removed or the token revoked. Only one retry run is in
 flight at a time, it reloads each record before attempting it, and it only
 removes its own record. Only the last sign-out calls
 `unregisterForRemoteNotifications` and clears every delivered notification and
@@ -450,8 +456,8 @@ REST (bearer personal access token, JSON):
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
 | `GET /api/artifacts?view=all\|mine\|shared&include_trashed=false&limit=50&offset=…&sort=updated` or `&q=…&sort=relevance` | the Artifacts tab (`data[]`: `id`, `title`, `owner_name`, `effective_updated_at`/`updated_at`, `cover_url`, `is_space`, `search_snippet`, `best_section`; `total`), paged by `offset` |
 | `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages` | `head_version` and the reader `url`; the Pages (`kind != home`, their `head_version` and `reader_url`); a failing Pages call means no Pages |
-| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other link opens in Safari. Try again mints a new code |
-| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari, `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
+| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other `https`, `mailto` or `tel` link opens outside (an `http` link does nothing). WebKit reports a script's `a.click()` as `.linkActivated`, so `ReaderLinkGate` also requires a still, single-finger touch that ended in the web view within the last two seconds; one touch authorises one navigation, in any frame, and in-document fragments need none. An activation without a touch opens nothing, except that while VoiceOver, Switch Control or a hardware keyboard is in use, or once after a long press (its **Open** action), the app asks in a native alert naming the destination host; after Cancel it does not ask again until a real tap or long press or a new document load. A tap anywhere in the artifact authorises one Page or artifact link within those two seconds. Before a touched link leaves the app, `TouchedLink` reads, in the isolated `.defaultClient` content world, the `href` of the link under the touch (open shadow roots included); only the same absolute URL opens directly. Anything else (a button, a link in a frame, a moved element, a failed lookup or one over 300 ms) asks in the same alert, at most once per tap. A Page, version or artifact link tapped inside the reader that cannot be opened in the app also asks in that alert before it opens in Safari. Voice Control has no public state to read, so a link it activates without a touch opens nothing. Try again mints a new code |
+| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari (from inside the reader only after the **Open** alert), `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and asks before it opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
 | `GET {cover_url}` | covers, requested only when the image is on the instance's own host (with the bearer token); a cover on another host, such as an app subdomain, shows the kind tile |
 | `GET /api/artifacts/{id}/space-index?limit=50&offset=…&include_locked=true` | the native Space index shown instead of the web view when the home is `index`: `title`, `groups[{label, items[{id, title, summary, cover_url, updated_at, locked, request_access_url}]}]`, `next_offset`. A section per group label (no header for a `null` label), rows look like Artifacts rows; the item's `cover_url` is on the reader host, so an unlocked item with a cover loads `GET /api/artifacts/{id}/cover?w=480` from the instance through the same cover loader instead, and a locked item has none; paging asks for `next_offset` when the last row appears, a later page continues its group and never repeats an item, and a refresh drops a page still in flight. An unlocked item pushes the reader for its `id` onto the same tab, so Back returns to the index; a locked item shows a lock and opens its `https` `request_access_url` in Safari, never the reader. `401` signs out through the same token check as every screen |
 | embed response status | a main-frame answer outside 2xx is cancelled and shown natively: `401` without `WWW-Authenticate` is the password gate ("Open in Safari"), `401` with it means the code was not accepted (Try again), anything else is the failure state |
@@ -551,7 +557,7 @@ runs for a pull request.
    choose.
 2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
    make sure `com.keboola.agnes.ios` is an explicit App ID and has the
-   **Push Notifications** capability enabled. Without it the archive cannot
+   **Push Notifications** capability enabled. Without it the export cannot
    be signed with `aps-environment`. Only that capability is needed; leave
    **Broadcast Capability** off (it is for Live Activities broadcast
    channels, which the app does not use). Enabling the capability
@@ -564,10 +570,14 @@ runs for a pull request.
    that group on both App IDs. Cloud signing can create a missing App ID and
    switch the capability on, but it is not reliable at creating a new group
    container and assigning it, so do this by hand once before the first
-   archive with the extension. The workflow checks that the archive embeds
-   `AgnesNotificationService.appex` and that the app and the extension are
-   both signed with the group, and stops otherwise. The export uses automatic
-   signing, which provisions every embedded bundle.
+   archive with the extension. The workflow archives without a certificate and
+   signs the archive ad hoc with the entitlements files, so a run does not add
+   an Apple Development certificate to the account (the account allows only
+   a limited number). The export signs both bundles with the cloud-managed
+   distribution certificate. The workflow stops before the upload when the app
+   or the extension lacks the group, or the app lacks the production
+   `aps-environment`. An embedded framework or another extension needs its own
+   signing line in that step.
 4. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.

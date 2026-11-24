@@ -59,6 +59,12 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events", "/openapi.json")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/data-requests": (
+        "cant_answer_reports_repo() is Postgres-only (0425_cant_answer_reports, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
+    "GET /api/cant-answer-reports": (
+        "cant_answer_reports_repo() is Postgres-only (0425_cant_answer_reports, A3 ratchet); the route is refused with the typed 501 on DuckDB"
+    ),
     "GET /api/admin/unit-groups": (
         "unit_groups_repo() is Postgres-only (0624_unit_groups, A3 ratchet); the route is refused with the typed 501 on DuckDB"
     ),
@@ -75,6 +81,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/knowledge-repositories": (
         "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
         "src/repositories/knowledge_repositories_pg.py"
+    ),
+    "GET /api/admin/cards/report": (
+        "chat_card_facts_repo() is PG-only (0641_chat_card_facts, A3 ratchet); see "
+        "src/repositories/chat_card_facts_pg.py"
     ),
     "GET /api/v1/me/push-devices": (
         "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see src/repositories/push_devices_pg.py"

@@ -689,9 +689,8 @@ class ChatSessionPgRepository:
         """Permanently delete ONE session; returns whether a row existed.
 
         Mirrors ``ChatRepository.hard_delete_session``. Postgres has
-        ``ON DELETE CASCADE`` on both child tables (``chat_messages`` in
-        migration 0015, ``chat_session_participants`` in 0017), so the deletes
-        the DuckDB sibling has to spell out happen here for free — the
+        ``ON DELETE CASCADE`` on ``chat_messages`` (migration 0015), so the
+        deletes the DuckDB sibling has to spell out happen here for free — the
         observable contract is identical.
 
         The two tables migration 0117 added carry no such cascade and are

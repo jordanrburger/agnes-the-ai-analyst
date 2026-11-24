@@ -103,6 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.client_surface import CLIENT_HEADER, client_surface
 from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -1121,6 +1122,7 @@ async def answer_session_approval(
             by_person=is_person_credential(request, principal.user),
             by_agent=is_agent_credential(request, principal.user),
             idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor
@@ -1146,6 +1148,7 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
+    request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
     idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
@@ -1194,6 +1197,7 @@ async def answer_session_question(
             dismissed=wants_dismiss,
             sender_email=principal.user["email"],
             idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — see the matching comment in answer_session_approval.

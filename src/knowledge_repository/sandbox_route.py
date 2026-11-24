@@ -97,8 +97,10 @@ def _held_ref(owner: SandboxOwner) -> str | None:
 
 def hold(owner: SandboxOwner) -> bool:
     primary, label, held = _own_holder(owner)
-    if held is not None and held != primary and lease.move_server_hold(
-        owner.user_id, from_ref=held, to_ref=primary, holder_label=label
+    if (
+        held is not None
+        and held != primary
+        and lease.move_server_hold(owner.user_id, from_ref=held, to_ref=primary, holder_label=label)
     ):
         held = primary
     state = lease.hold_for_server(owner.user_id, holder_ref=held or primary, holder_label=label)

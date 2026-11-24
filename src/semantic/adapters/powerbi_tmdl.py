@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Any
 
+from src.semantic.adapters import PowerBiImportDisabled
 from src.semantic.powerbi_tmdl import tmdl_models
 from src.semantic.powerbi_tmsl import PowerBiModelError, convert_tmsl
 
@@ -34,9 +35,7 @@ class PowerBiTmdlAdapter:
         from src.semantic.document_validation import ossie_0_3_enabled
 
         if not ossie_0_3_enabled():
-            raise ValueError(
-                "Power BI import is switched off: it is part of Ossie 0.3.0 support (semantic_layer.ossie_0_3_enabled)"
-            )
+            raise PowerBiImportDisabled()
         try:
             models = tmdl_models(_files(config))
         except PowerBiModelError as exc:

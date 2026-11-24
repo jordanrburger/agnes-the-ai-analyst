@@ -928,3 +928,30 @@ def test_a_duckdb_cutover_moves_notebook_notes_into_memory_items(tmp_path, pg_wi
     again = run_all(duck_conn, pg_with_schema, only=["agents", "agent_memories"])
     assert next(r for r in again if r["table"] == "agent_memories")["notes_moved"] == 0
     duck_conn.close()
+
+
+def test_migrate_chat_sessions_skips_the_retired_co_session_column(tmp_path, pg_with_schema):
+    from scripts.migrate_duckdb_to_pg import TASKS, run_task, validate_task
+    from src.db import _ensure_schema
+
+    duck_conn = duckdb.connect(str(tmp_path / "src.duckdb"))
+    _ensure_schema(duck_conn)
+    duck_conn.execute("INSERT INTO users (id, email, name) VALUES ('u1', 'alice@example.com', 'Alice')")
+    duck_conn.execute(
+        "INSERT INTO chat_sessions (id, user_email, surface, is_co_session) VALUES "
+        "('chat_solo', 'alice@example.com', 'web', FALSE), ('chat_codrive', 'alice@example.com', 'web', TRUE)"
+    )
+    duck_conn.execute(
+        "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) "
+        "VALUES ('p1', 'chat_codrive', 'alice@example.com', 'u1', 'owner')"
+    )
+
+    for table in ("users", "chat_sessions"):
+        task = next(t for t in TASKS if t.target_table == table)
+        run_task(task, duck_conn, pg_with_schema)
+        report = validate_task(task, duck_conn, pg_with_schema)
+        assert report["missing_count"] == 0, (table, report)
+    with pg_with_schema.connect() as conn:
+        ids = sorted(r[0] for r in conn.exec_driver_sql("SELECT id FROM chat_sessions"))
+    assert ids == ["chat_codrive", "chat_solo"]
+    duck_conn.close()

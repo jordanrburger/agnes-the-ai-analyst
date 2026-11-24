@@ -63,6 +63,7 @@ import httpx
 
 from app import support_config
 from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
+from app.version import build_tag
 from src.issue_privacy import withheld_from_sinks
 from src.issue_triage import held_from_tracker, key_released
 from src.models.issue_reports import (
@@ -103,6 +104,7 @@ CONTRACT_VERSION = 1
 _TIMEOUT_SECONDS = 30.0
 
 _ERROR_CODE_RE = re.compile(r"[a-z0-9_]{1,64}")
+_BUILD_TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 #: How long a report that expects a screenshot is held back from the queue.
 #: The upload is a separate request the client makes right after its 201, so
@@ -382,6 +384,14 @@ def _refuse_cleartext(url: str, *, op: str) -> bool:
     return False
 
 
+def _headers(secret: str) -> dict[str, str]:
+    headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
+    tag = build_tag()
+    if tag != "unknown" and _BUILD_TAG_RE.fullmatch(tag):
+        headers["X-Agnes-Build"] = tag
+    return headers
+
+
 def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
     """POST one operation: the response body, or the failure to report.
 
@@ -417,7 +427,7 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         resp = _client().post(
             url,
             json=payload,
-            headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+            headers=_headers(secret),
         )
     except Exception:  # noqa: BLE001 - every transport failure is retryable
         logger.warning("support %s could not reach the tracker (host %s); will retry", op, _redact(url))

@@ -463,6 +463,7 @@ class UserMsgFrame(_Frame):
     selection: dict[str, JsonValue] | None = None
     about: dict[str, JsonValue] | None = None
     working_copy: WorkingCopy | None = None
+    timezone: str | None = Field(default=None, max_length=64)
     admission_protocol: Literal[1] | SkipJsonSchema[None] = None
 
     @field_validator("admission_protocol", mode="before")

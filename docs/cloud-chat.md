@@ -311,7 +311,13 @@ sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
 conversation that has finished its turn, or is waiting on a question card, does
 not hold a slot (TEAG-214 / #2833) — it need not wait for
 `chat.idle_ttl_seconds` or a tab disconnect to stop counting, only a card
-waiting on a write-tool approval still does. Reaching the cap refuses the NEXT
+waiting on a write-tool approval still does. A queued (`pending`) durable turn
+holds its slot from admission until a gateway claims it or it is settled. A
+claimed turn holds its slot only
+while a gateway holds its conversation's owner lease at the turn's generation:
+a turn left `delivered` by a restart or a replaced sandbox stops counting once
+that lease expires, even though it is only settled when the conversation is
+next resumed. Reaching the cap refuses the NEXT
 new conversation with `429 concurrency_cap` and never cuts a running one short. A
 value below 1 is ignored with a warning and refused by the panel — turning chat
 off is `chat.enabled: false`. Raising it also raises how many of one person's
