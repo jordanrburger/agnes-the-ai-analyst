@@ -1455,7 +1455,7 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
-def _run_artifact_webhook_deliver(payload: dict) -> None:
+def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
     Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
@@ -1489,6 +1489,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    if "certification" in ((payload.get("body") or {}).get("kinds") or []):
+        from app.worker.kinds_certified_query_notices import delivery_held
+
+        if held := delivery_held():
+            return held
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")

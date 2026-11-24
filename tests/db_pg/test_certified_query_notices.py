@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC
 
 import pytest
 import sqlalchemy as sa
@@ -280,6 +281,38 @@ def test_notices_held_while_governance_is_off_go_out_with_the_next_one(env, monk
     newest = env.certify()
     assert env.run(newest)["owners"] == 2
     assert {n["event_key"].split(":")[1] for n in env.inbox("admin1")} == {held["id"], newest["id"]}
+
+
+def test_a_held_event_keeps_its_time_and_skips_later_webhooks(env):
+    first = env.certify()
+    env.artifact("p1", "admin1", "Revenue", first)
+    early = env.webhook("p1", ["certification"])
+    held = env.certify()
+    env.webhook("p1", ["certification"])
+    env.run(held)
+    (delivery,) = env.deliveries()
+    assert delivery["webhook_id"] == early["id"]
+    assert delivery["body"]["ts"] == env.repo.get_certification(held["id"])["certified_at"].astimezone(UTC).isoformat()
+
+
+def test_a_queued_delivery_waits_while_governance_is_off(env, monkeypatch):
+    from app.worker.kinds import _run_artifact_webhook_deliver
+    from app.worker.registry import Deferred
+
+    first = env.certify()
+    env.artifact("p1", "admin1", "Revenue", first)
+    hook = env.webhook("p1", ["certification"])
+    env.run(env.certify())
+    (delivery,) = env.deliveries()
+    posts = []
+    monkeypatch.setattr("app.chat.webhook_delivery.validate_and_resolve", lambda url: "203.0.113.9")
+    monkeypatch.setattr("app.chat.webhook_delivery._post_to_pinned_ip", lambda *args: posts.append(args) or True)
+    with monkeypatch.context() as off:
+        off.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+        assert isinstance(_run_artifact_webhook_deliver(delivery), Deferred)
+    assert posts == [] and env.webhooks.get(hook["id"])["failures"] == 0
+    assert _run_artifact_webhook_deliver(delivery) is None
+    assert posts[0][3]["kinds"] == ["certification"]
 
 
 def test_a_failed_certify_leaves_no_notice(env, monkeypatch):

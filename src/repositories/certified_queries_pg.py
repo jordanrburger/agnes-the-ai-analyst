@@ -292,7 +292,7 @@ class CertifiedQueriesPgRepository:
                     sa.text(
                         """
                         SELECT c.id, c.certified_query_id, c.definition_hash, c.reference_owner_user_id,
-                               c.certified_by, c.part_hashes, q.slug,
+                               c.certified_by, c.certified_at, c.part_hashes, q.slug,
                                p.definition_hash AS previous_definition_hash,
                                p.reference_owner_user_id AS previous_owner_user_id,
                                p.part_hashes AS previous_part_hashes
