@@ -474,25 +474,33 @@ class NotificationsInboxPgRepository:
 
     def push_view(self, user_id: str, notification_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
+            return self.push_view_on(conn, user_id, notification_id)
+
+    def push_view_on(self, conn: Connection, user_id: str, notification_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {_COLUMNS}, push_generation, ({_OFF_INBOX}) AS shown FROM notifications "
+                    "WHERE id = :id AND user_id = :uid"
+                ),
+                {"id": notification_id, "uid": user_id},
+            )
+            .mappings()
+            .first()
+        )
+        return None if row is None else dict(row)
+
+    def by_event_key(self, user_id: str, event_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text(
-                        f"SELECT {_COLUMNS}, push_generation, ({_OFF_INBOX}) AS shown FROM notifications "
-                        "WHERE id = :id AND user_id = :uid"
-                    ),
-                    {"id": notification_id, "uid": user_id},
+                    sa.text("SELECT id, expires_at FROM notifications WHERE user_id = :uid AND event_key = :ek"),
+                    {"uid": user_id, "ek": event_key},
                 )
                 .mappings()
                 .first()
             )
         return None if row is None else dict(row)
-
-    def expiry_of(self, user_id: str, event_key: str) -> datetime | None:
-        with self._engine.connect() as conn:
-            return conn.execute(
-                sa.text("SELECT expires_at FROM notifications WHERE user_id = :uid AND event_key = :ek"),
-                {"uid": user_id, "ek": event_key},
-            ).scalar()
 
     def claim_pending_push_on(self, conn: Connection, *, limit: int, max_age_minutes: int) -> list[dict[str, Any]]:
         rows = (

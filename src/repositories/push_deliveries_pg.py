@@ -10,7 +10,9 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.push.statuses import (
+    ALERT_NEEDS_YOU,
     BURST_WINDOW_S,
+    CAPABILITY_STRUCTURED,
     CLAIM_STALE_S,
     CLAIMED,
     COALESCED,
@@ -32,6 +34,17 @@ _COLUMNS = (
     "arm_generation, claim_token, notification_id, generation"
 )
 _DEVICE_COLUMNS = "id, user_id, token_jti, topic, environment, device_token, binding_generation, disabled_at, capabilities, alert_level"
+
+
+_OPEN_BURST = (
+    "JOIN push_devices p ON p.id = d.device_id AND p.user_id = d.user_id "
+    "AND p.binding_generation = d.binding_generation AND p.disabled_at IS NULL "
+    f"AND '{CAPABILITY_STRUCTURED}' = ANY(p.capabilities) "
+    "JOIN notifications n ON n.id = d.notification_id AND n.user_id = d.user_id AND n.push_generation = d.generation "
+    "WHERE d.summarized = false AND d.expires_at > :now AND n.read_at IS NULL AND n.resolved_at IS NULL "
+    "AND (n.expires_at IS NULL OR n.expires_at > :now) "
+    f"AND (p.alert_level <> '{ALERT_NEEDS_YOU}' OR n.kind = ANY(CAST(:nyk AS text[])))"
+)
 
 
 class PushDeliveriesPgRepository:
@@ -91,8 +104,8 @@ class PushDeliveriesPgRepository:
             sa.text(
                 "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, "
                 "session_id, target_id, expires_at, status, attempts, created_at, updated_at, arm_generation, "
-                "notification_id, generation) "
-                "VALUES (:id, :ek, :kind, :u, :d, :g, :s, :t, :exp, :st, 0, :now, :now, 0, :nid, :gen) "
+                "notification_id, generation, summarized) "
+                "VALUES (:id, :ek, :kind, :u, :d, :g, :s, :t, :exp, :st, 0, :now, :now, 0, :nid, :gen, :summarized) "
                 "ON CONFLICT (event_key, device_id) DO UPDATE SET status = 'queued', attempts = 0, "
                 "binding_generation = EXCLUDED.binding_generation, expires_at = EXCLUDED.expires_at, "
                 "last_reason = NULL, claimed_at = NULL, updated_at = EXCLUDED.updated_at, "
@@ -116,6 +129,7 @@ class PushDeliveriesPgRepository:
                 "nid": notification_id,
                 "gen": generation,
                 "st": status,
+                "summarized": False if status == SUPPRESSED_BURST else None,
             },
         ).first()
         return None if row is None else {"id": str(row.id), "arm_generation": int(row.arm_generation)}
@@ -181,66 +195,20 @@ class PushDeliveriesPgRepository:
         ).fetchall()
         return {str(r.device_id): int(r.n) for r in rows}
 
-    def arm_summary(
-        self, *, user_id: str, device_id: str, binding_generation: int, delay_s: int, ttl_s: int
-    ) -> dict[str, Any] | None:
-        with self._engine.begin() as conn:
-            return self.arm_summary_on(
-                conn,
-                user_id=user_id,
-                device_id=device_id,
-                binding_generation=binding_generation,
-                delay_s=delay_s,
-                ttl_s=ttl_s,
-            )
-
-    def arm_summary_on(
-        self, conn: sa.Connection, *, user_id: str, device_id: str, binding_generation: int, delay_s: int, ttl_s: int
-    ) -> dict[str, Any] | None:
-        conn.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"push-summary:{device_id}"}
-        )
-        state = conn.execute(
-            sa.text(
-                "SELECT count(*) FILTER (WHERE status IN ('queued', 'retry', 'sending')) AS waiting, "
-                "max(sent_at) AS last_sent FROM push_deliveries "
-                "WHERE device_id = :d AND session_id IS NULL AND kind = 'inbox_summary' AND binding_generation = :g"
-            ),
-            {"d": device_id, "g": binding_generation},
-        ).one()
-        if state.waiting:
-            return None
-        now = datetime.now(UTC)
-        run_after = now + timedelta(seconds=delay_s)
-        if state.last_sent is not None:
-            run_after = max(run_after, state.last_sent + timedelta(seconds=BURST_WINDOW_S))
-        armed = self.enqueue_on(
-            conn,
-            event_key=f"inbox_summary:{device_id}:{uuid.uuid4()}",
-            kind="inbox_summary",
-            user_id=user_id,
-            device_id=device_id,
-            binding_generation=binding_generation,
-            session_id=None,
-            target_id=None,
-            expires_at=now + timedelta(seconds=ttl_s),
-        )
-        return None if armed is None else {**armed, "run_after": run_after}
-
-    def burst_waiting(self, device_id: str, *, since: datetime, needs_you_kinds: Sequence[str]) -> dict[str, int]:
+    def summary_due(self, *, limit: int, needs_you_kinds: Sequence[str]) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 sa.text(
-                    "SELECT count(*) FILTER (WHERE n.kind = ANY(CAST(:nyk AS text[]))) AS asks, "
-                    "count(*) FILTER (WHERE NOT (n.kind = ANY(CAST(:nyk AS text[])))) AS updates "
-                    "FROM push_deliveries d JOIN notifications n ON n.id = d.notification_id "
-                    "AND n.user_id = d.user_id AND n.push_generation = d.generation "
-                    "WHERE d.device_id = :d AND d.session_id IS NULL AND d.kind = 'inbox' AND d.status = :st "
-                    "AND d.updated_at > :since AND n.read_at IS NULL AND n.resolved_at IS NULL"
+                    "SELECT DISTINCT d.user_id, d.device_id, d.binding_generation FROM push_deliveries d "
+                    f"{_OPEN_BURST} "
+                    "AND NOT EXISTS (SELECT 1 FROM push_deliveries s WHERE s.device_id = d.device_id "
+                    "AND s.session_id IS NULL AND s.kind = 'inbox_summary' "
+                    "AND s.binding_generation = d.binding_generation AND s.status IN ('queued', 'retry', 'sending')) "
+                    "ORDER BY d.device_id LIMIT :limit"
                 ),
-                {"d": device_id, "st": SUPPRESSED_BURST, "since": since, "nyk": list(needs_you_kinds)},
-            ).one()
-        return {"asks": int(row.asks), "updates": int(row.updates)}
+                {"now": datetime.now(UTC), "nyk": list(needs_you_kinds), "limit": limit},
+            ).fetchall()
+        return [dict(r._mapping) for r in rows]
 
     def claim_closures_on(self, conn: sa.Connection, *, limit: int) -> list[int]:
         return [
@@ -260,8 +228,7 @@ class PushDeliveriesPgRepository:
                 "SELECT c.id AS closure_id, c.notification_id, d.user_id, d.device_id, d.binding_generation, "
                 "d.generation, d.status "
                 "FROM push_inbox_closures c "
-                "CROSS JOIN LATERAL generate_series(GREATEST(1, c.generation - 20), c.generation) AS g "
-                "JOIN push_deliveries d ON d.event_key = 'inbox:' || c.notification_id || ':' || g "
+                "JOIN push_deliveries d ON d.notification_id = c.notification_id AND d.kind = 'inbox' "
                 "JOIN push_devices p ON p.id = d.device_id AND p.user_id = d.user_id "
                 "AND p.binding_generation = d.binding_generation AND p.disabled_at IS NULL "
                 "LEFT JOIN notifications n ON n.id = c.notification_id AND n.user_id = c.user_id "
@@ -363,6 +330,26 @@ class SendScope:
             apns_id=apns_id,
         )
 
+    @property
+    def connection(self) -> sa.Connection:
+        return self._conn
+
+    def open_burst(self, needs_you_kinds: Sequence[str]) -> tuple[list[str], int]:
+        rows = self._conn.execute(
+            sa.text(
+                "SELECT d.id, n.kind = ANY(CAST(:nyk AS text[])) AS asks FROM push_deliveries d "
+                f"{_OPEN_BURST} AND d.device_id = :d"
+            ),
+            {"now": datetime.now(UTC), "nyk": list(needs_you_kinds), "d": self.row["device_id"]},
+        ).fetchall()
+        return [str(r.id) for r in rows], sum(1 for r in rows if r.asks)
+
+    def mark_summarized(self, delivery_ids: Sequence[str]) -> None:
+        self._conn.execute(
+            sa.text("UPDATE push_deliveries SET summarized = true WHERE id = ANY(CAST(:ids AS text[]))"),
+            {"ids": list(delivery_ids)},
+        )
+
     def recent_inbox_sends(self) -> int:
         return int(
             self._conn.execute(
@@ -413,7 +400,8 @@ def _settle(
         sa.text(
             "UPDATE push_deliveries SET status = :st, last_status = :ls, last_reason = :lr, "
             "apns_id = COALESCE(:apns, apns_id), updated_at = :now, "
-            "sent_at = COALESCE(:sent_at, sent_at) WHERE id = :id AND status <> 'sent' "
+            "sent_at = COALESCE(:sent_at, sent_at), "
+            "summarized = COALESCE(CAST(:summarized AS boolean), summarized) WHERE id = :id AND status <> 'sent' "
             "AND (CAST(:gen AS integer) IS NULL OR arm_generation = CAST(:gen AS integer)) "
             "AND (CAST(:tok AS text) IS NULL OR claim_token = CAST(:tok AS text))"
         ),
@@ -424,6 +412,7 @@ def _settle(
             "apns": apns_id,
             "now": now,
             "sent_at": now if status == SENT else None,
+            "summarized": False if status == SUPPRESSED_BURST else None,
             "id": delivery_id,
             "gen": arm_generation,
             "tok": claim_token,

@@ -13,26 +13,30 @@ depends_on: str | Sequence[str] | None = None
 
 logger = logging.getLogger(__name__)
 
-INDEX_NAME = "ix_notifications_push_pending"
-_PREDICATE = "push_state = 'pending'"
 _LARGE_TABLE_ROW_THRESHOLD = 200_000
-_CONCURRENT_BUILD_SQL = (
-    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX_NAME} ON notifications (created_at, id) WHERE {_PREDICATE};"
+_INDEXES = (
+    ("ix_notifications_push_pending", "notifications", ("created_at", "id"), "push_state = 'pending'"),
+    (
+        "ix_push_deliveries_notification",
+        "push_deliveries",
+        ("notification_id", "device_id"),
+        "notification_id IS NOT NULL",
+    ),
+    ("ix_push_deliveries_unsummarized", "push_deliveries", ("expires_at", "device_id"), "summarized = false"),
 )
-_INVALID_DROP_SQL = f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX_NAME};"
+
+
+def concurrent_build_sql(name: str, table: str, columns: Sequence[str], predicate: str) -> str:
+    return f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {table} ({', '.join(columns)}) WHERE {predicate};"
+
 
 _CLOSURE_FUNCTION = """
 CREATE OR REPLACE FUNCTION push_inbox_note_closure() RETURNS trigger AS $$
 BEGIN
     IF EXISTS (
-        SELECT 1 FROM push_deliveries d
-        WHERE d.event_key IN (
-            SELECT 'inbox:' || OLD.id || ':' || g
-            FROM generate_series(GREATEST(1, OLD.push_generation - 20), OLD.push_generation) AS g
-        )
+        SELECT 1 FROM push_deliveries d WHERE d.notification_id = OLD.id
     ) THEN
-        INSERT INTO push_inbox_closures (notification_id, user_id, generation)
-        VALUES (OLD.id, OLD.user_id, OLD.push_generation);
+        INSERT INTO push_inbox_closures (notification_id, user_id) VALUES (OLD.id, OLD.user_id);
     END IF;
     RETURN NULL;
 END;
@@ -41,42 +45,39 @@ $$ LANGUAGE plpgsql
 _OPEN_BEFORE = "OLD.push_generation > 0 AND OLD.read_at IS NULL AND OLD.resolved_at IS NULL"
 
 
-def _is_large() -> bool:
+def _is_large(table: str) -> bool:
     return bool(
         op.get_bind()
-        .execute(sa.text("SELECT EXISTS (SELECT 1 FROM notifications OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD})
+        .execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM {table} OFFSET :n)"), {"n": _LARGE_TABLE_ROW_THRESHOLD})
         .scalar()
     )
 
 
-def build_pending_index(large: bool) -> None:
-    if not large:
-        op.create_index(
-            INDEX_NAME,
-            "notifications",
-            ["created_at", "id"],
-            postgresql_where=sa.text(_PREDICATE),
-            if_not_exists=True,
+def build_indexes(large: dict[str, bool]) -> None:
+    for name, table, columns, predicate in _INDEXES:
+        if not large[table]:
+            op.create_index(name, table, list(columns), postgresql_where=sa.text(predicate), if_not_exists=True)
+            continue
+        logger.warning(
+            "%s has over %d rows; skipping the index %s during the startup migration. Inbox push notifications "
+            "still work without it, through a sequential scan of %s. Run this once, off-peak: %s If a cancelled "
+            "attempt left the index INVALID, run DROP INDEX CONCURRENTLY IF EXISTS %s; first.",
+            table,
+            _LARGE_TABLE_ROW_THRESHOLD,
+            name,
+            table,
+            concurrent_build_sql(name, table, columns, predicate),
+            name,
         )
-        return
-    logger.warning(
-        "notifications has over %d rows; skipping the pending-push index during the startup migration. "
-        "Inbox push notifications still work without it, through a sequential scan of notifications per drain. "
-        "Run this once, off-peak: %s If a cancelled attempt left the index INVALID, run %s first.",
-        _LARGE_TABLE_ROW_THRESHOLD,
-        _CONCURRENT_BUILD_SQL,
-        _INVALID_DROP_SQL,
-    )
 
 
 def upgrade() -> None:
-    large = _is_large()
+    large = {table: _is_large(table) for table in ("notifications", "push_deliveries")}
     op.create_table(
         "push_inbox_closures",
         sa.Column("id", sa.BigInteger(), sa.Identity(), primary_key=True),
         sa.Column("notification_id", sa.String(), nullable=False),
         sa.Column("user_id", sa.String(), nullable=False),
-        sa.Column("generation", sa.Integer(), nullable=False),
         sa.Column(
             "not_before", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")
         ),
@@ -93,7 +94,8 @@ def upgrade() -> None:
     op.alter_column("push_deliveries", "session_id", existing_type=sa.String(), nullable=True)
     op.add_column("push_deliveries", sa.Column("notification_id", sa.String(), nullable=True))
     op.add_column("push_deliveries", sa.Column("generation", sa.Integer(), nullable=True))
-    op.execute(sa.text(_CLOSURE_FUNCTION.replace(":", "\\:")))
+    op.add_column("push_deliveries", sa.Column("summarized", sa.Boolean(), nullable=True))
+    op.execute(_CLOSURE_FUNCTION)
     op.add_column("notifications", sa.Column("push_state", sa.String(), nullable=True))
     op.add_column(
         "notifications", sa.Column("push_generation", sa.Integer(), nullable=False, server_default=sa.text("0"))
@@ -107,7 +109,7 @@ def upgrade() -> None:
         "CREATE TRIGGER push_inbox_deleted AFTER DELETE ON notifications FOR EACH ROW "
         f"WHEN ({_OPEN_BEFORE}) EXECUTE FUNCTION push_inbox_note_closure()"
     )
-    build_pending_index(large)
+    build_indexes(large)
 
 
 def downgrade() -> None:
@@ -115,12 +117,14 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS push_inbox_closed ON notifications")
     op.execute("DROP FUNCTION IF EXISTS push_inbox_note_closure()")
     op.drop_table("push_inbox_closures")
+    for name, table, _columns, _predicate in _INDEXES:
+        op.drop_index(name, table_name=table, if_exists=True)
+    op.drop_column("push_deliveries", "summarized")
     op.drop_column("push_deliveries", "generation")
     op.drop_column("push_deliveries", "notification_id")
     op.execute("DELETE FROM push_deliveries WHERE session_id IS NULL")
     op.alter_column("push_deliveries", "session_id", existing_type=sa.String(), nullable=False)
     op.drop_column("push_devices", "alert_level")
     op.drop_column("push_devices", "capabilities")
-    op.drop_index(INDEX_NAME, table_name="notifications", if_exists=True)
     op.drop_column("notifications", "push_generation")
     op.drop_column("notifications", "push_state")

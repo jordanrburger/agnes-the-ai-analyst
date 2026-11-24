@@ -1013,16 +1013,21 @@ answering cards and the first-answer rule work with the switch off.
    With the switch off the minute job only marks at most 1,000 pending rows done in
    one `UPDATE`. A bulk write (`upsert_rolling_many_on`) marks only the rows of
    people who have a phone with the capability. Beyond `push.inbox_burst_limit`
-   deliveries per phone and minute a row is kept as `suppressed_burst` and the
-   phone gets one `inbox_summary` alert (a count, no notification id, one collapse
-   id per phone, at most one a minute). Needs-you deliveries expire after 24 hours
+   deliveries per phone and minute a row is kept as `suppressed_burst` with
+   `summarized = false`. The minute job arms one `inbox_summary` alert (a count, no
+   notification id, one collapse id per phone) for a phone with such rows that are
+   still open and unexpired; sending it marks the rows it counted in the same
+   transaction. Needs-you deliveries expire after 24 hours
    and updates after 4, never later than the row's own deadline.
    Only phones that registered the `structured_v1` capability get these, and `alert_level` `needs_you` leaves out
    updates and finished answers.
    The send re-checks everything in step 2 except the session, and that the row
    is still the person's, of the same generation, unread, unhandled and shown.
-   Every delivery repeats its checks and is rendered after the send took the
-   device lock, right before the call; no notification row is locked meanwhile.
+   A delivery is checked and rendered before it takes the device lock. Under the
+   lock, on the same connection, the row and the phone's settings are checked
+   again; a render older than a second by then is thrown away and made again (three
+   times, then the job is deferred), so a send never takes a second connection. No
+   notification row is locked during the call.
    The alert is rendered then, from an allowlist (`src/push/inbox_projection.py`,
    `src/push/inbox_phrases.py`): title the agent (when the person may run it) or
    the area, subtitle a fixed phrase per kind, body the current title of an

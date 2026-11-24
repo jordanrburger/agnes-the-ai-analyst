@@ -1411,6 +1411,8 @@ def test_a_capable_phone_gets_the_chat_alert_in_three_lines_with_the_cards_fixed
     }
     assert body["aps"]["category"] == "AGNES_NEEDS_YOU" and body["aps"]["relevance-score"] == 1.0
     assert body["deadline"] == int(deadline.timestamp())
+    key = card_event_key(session, "approval", "appr-1")
+    assert body["notification_id"] == _notification(key)["id"]
     assert body["session_id"] == body["chat_id"] == session and body["request_id"] == "appr-1"
     assert body["aps"]["thread-id"] == f"{session}:appr-1" and body["aps"]["sound"] == "default"
 
@@ -1539,39 +1541,112 @@ def _change_while_waiting_for_the_phone(monkeypatch, *statements: tuple[str, dic
     monkeypatch.setattr(PushDeliveriesPgRepository, "send_scope", delayed)
 
 
-@pytest.mark.parametrize("change", ["access", "reopened", "read", "expired"])
-def test_everything_is_checked_again_once_the_phone_is_locked(pg_only, store_key, apns_calls, monkeypatch, change):
+@pytest.mark.parametrize("change", ["reopened", "read", "expired"])
+def test_the_item_is_checked_again_once_the_phone_is_locked(pg_only, store_key, apns_calls, monkeypatch, change):
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     _register_structured(pg_only["client"], pat)
-    artifact_id = _artifact()
-    notification_id = _inbox_item("share", kind="artifact_share", target_type="artifact", target_id=artifact_id)
+    notification_id = _inbox_item()
     _drain()
-    [delivery] = _inbox_deliveries()
     statement, expected = {
-        "access": ("UPDATE artifacts SET owner_user_id = 'admin1' WHERE id = :artifact", "no_target_access"),
         "reopened": ("UPDATE notifications SET push_generation = 2 WHERE id = :item", "superseded"),
         "read": ("UPDATE notifications SET read_at = now() WHERE id = :item", "not_waiting"),
         "expired": ("UPDATE notifications SET expires_at = now() WHERE id = :item", "not_waiting"),
     }[change]
-    params = {"artifact": artifact_id} if ":artifact" in statement else {"item": notification_id}
-    _change_while_waiting_for_the_phone(monkeypatch, (statement, params))
-    assert _run(delivery)["reason"] == expected
+    _change_while_waiting_for_the_phone(monkeypatch, (statement, {"item": notification_id}))
+    assert _run(_inbox_deliveries()[0])["reason"] == expected
     assert apns_calls.calls == []
 
 
-def test_a_revoked_token_found_while_the_phone_is_locked_disables_it_without_waiting(
-    pg_only, store_key, apns_calls, monkeypatch
+@pytest.mark.parametrize("change", ["access", "token"])
+def test_a_render_that_waited_for_the_phone_is_thrown_away_and_access_checked_again(
+    pg_only, store_key, apns_calls, monkeypatch, change
 ):
+    from src.push import delivery as sender
+
     pat, jti = _mint_pat("analyst1", "analyst@test.com")
     device_id = _register_structured(pg_only["client"], pat).json()["id"]
+    artifact_id = _artifact()
+    _inbox_item("share", kind="artifact_share", target_type="artifact", target_id=artifact_id)
+    _drain()
+    statement, params, expected = {
+        "access": (
+            "UPDATE artifacts SET owner_user_id = 'admin1' WHERE id = :id",
+            {"id": artifact_id},
+            "no_target_access",
+        ),
+        "token": ("UPDATE personal_access_tokens SET revoked_at = now() WHERE id = :id", {"id": jti}, "token_invalid"),
+    }[change]
+    monkeypatch.setattr(sender, "RENDER_FRESH_S", 0.0)
+    _change_while_waiting_for_the_phone(monkeypatch, (statement, params))
+    [waiting] = _inbox_deliveries()
+    assert _run(waiting) == {"status": "stale", "reason": expected}
+    assert apns_calls.calls == []
+    assert (_device(device_id)["disabled_at"] is not None) is (change == "token")
+
+
+def test_a_phone_that_stays_busy_defers_the_push_without_spending_an_attempt(
+    pg_only, store_key, apns_calls, monkeypatch
+):
+    from app.worker.registry import Deferred
+    from src.push import delivery as sender
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
     _inbox_item()
     _drain()
-    _change_while_waiting_for_the_phone(
-        monkeypatch, ("UPDATE personal_access_tokens SET revoked_at = now() WHERE id = :id", {"id": jti})
-    )
-    assert _run(_inbox_deliveries()[0]) == {"status": "stale", "reason": "token_invalid"}
-    assert _device(device_id)["disabled_reason"] == "token_invalid"
-    assert apns_calls.calls == []
+    monkeypatch.setattr(sender, "RENDER_FRESH_S", -1.0)
+    assert isinstance(_run(_inbox_deliveries()[0]), Deferred)
+    [delivery] = _inbox_deliveries()
+    assert delivery["status"] == "queued" and delivery["attempts"] == 0 and apns_calls.calls == []
+
+
+def test_no_second_connection_is_taken_while_a_send_holds_one(pg_only, store_key, apns_calls, monkeypatch):
+    import threading
+    from contextlib import contextmanager
+
+    from src.db_pg import get_engine
+    from src.repositories.push_deliveries_pg import PushDeliveriesPgRepository
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(client, pat)
+    _inbox_overlay(inbox_burst_limit=1)
+    item = _inbox_item("share", kind="artifact_share", target_type="artifact", target_id=_artifact())
+    _inbox_item("second", kind="artifact_mention")
+    enqueue("analyst1", PushIntent(KIND_APPROVAL, _session_for("analyst@test.com"), "appr-1", 300))
+    _drain()
+    real = PushDeliveriesPgRepository.send_scope
+    holding = {"on": False, "extra": 0, "scopes": 0}
+
+    @contextmanager
+    def held(self, delivery_id, **kwargs):
+        with real(self, delivery_id, **kwargs) as scope:
+            holding["on"] = True
+            holding["scopes"] += 1
+            try:
+                yield scope
+            finally:
+                holding["on"] = False
+
+    def checked_out(*_args):
+        if holding["on"] and threading.get_ident() == caller:
+            holding["extra"] += 1
+
+    monkeypatch.setattr(PushDeliveriesPgRepository, "send_scope", held)
+    engine = get_engine()
+    caller = threading.get_ident()
+    sa.event.listen(engine, "checkout", checked_out)
+    try:
+        for delivery in [d for d in _deliveries() if d["status"] == "queued"]:
+            assert _run(delivery)["status"] == "sent"
+        client.post(f"/api/notifications/{item}/read", headers=_bearer(pat))
+        _drain()
+        [retract] = _inbox_deliveries("retract")
+        assert _run(retract)["status"] == "sent"
+        assert len(_inbox_deliveries("inbox_summary")) == 1
+    finally:
+        sa.event.remove(engine, "checkout", checked_out)
+    assert holding["scopes"] >= 4 and holding["extra"] == 0
 
 
 def test_a_retract_never_goes_out_for_an_item_reopened_while_it_waited(pg_only, store_key, apns_calls, monkeypatch):
@@ -1647,7 +1722,8 @@ def test_a_burst_sends_five_and_one_summary(pg_only, store_key, apns_calls):
     for number in range(6):
         _inbox_item(f"update:{number}", kind="artifact_mention")
     _inbox_item("todo")
-    _drain()
+    assert _drain()["summaries"] == 1
+    assert _drain()["summaries"] == 0
     rows = _inbox_deliveries()
     assert sorted(d["status"] for d in rows) == ["queued"] * 5 + ["suppressed_burst"] * 2
     todo = _notification("todo")["id"]
@@ -1668,6 +1744,8 @@ def test_a_burst_sends_five_and_one_summary(pg_only, store_key, apns_calls):
     assert body["aps"]["category"] == "AGNES_UPDATE" and body["registration_id"] == registered["id"]
     assert len(apns_calls.calls) == 6
     assert apns_calls.calls[-1].headers["apns-collapse-id"] == apns.collapse_id_for("summary", registered["id"])
+    assert {d["summarized"] for d in _inbox_deliveries() if d["status"] == "suppressed_burst"} == {True}
+    assert _drain()["summaries"] == 0
 
     _sql("UPDATE push_deliveries SET sent_at = now() - interval '2 minutes' WHERE kind = 'inbox'")
     _inbox_item("after")
@@ -1676,7 +1754,7 @@ def test_a_burst_sends_five_and_one_summary(pg_only, store_key, apns_calls):
     assert after["status"] == "queued"
 
 
-def test_a_burst_found_only_at_send_time_is_summed_up_too(pg_only, store_key, apns_calls):
+def test_a_burst_found_only_at_send_time_is_summed_up_by_the_sweep(pg_only, store_key, apns_calls):
     _inbox_overlay(inbox_burst_limit=1)
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     _register_structured(pg_only["client"], pat)
@@ -1688,10 +1766,63 @@ def test_a_burst_found_only_at_send_time_is_summed_up_too(pg_only, store_key, ap
     first, second = sorted(_inbox_deliveries(), key=lambda d: d["created_at"])
     assert _run(first)["status"] == "sent"
     assert _run(second) == {"status": "suppressed_burst", "reason": "burst"}
+    assert _drain()["summaries"] == 1
     [summary] = _inbox_deliveries("inbox_summary")
     assert _run(summary)["status"] == "sent"
     assert json.loads(apns_calls.calls[1].content)["aps"]["alert"]["body"] == "1 new notification"
     assert json.loads(apns_calls.calls[1].content)["aps"]["interruption-level"] == "passive"
+
+
+def test_a_suppressed_item_outlives_a_late_or_concurrent_summary_until_one_counts_it(
+    pg_only, store_key, apns_calls, monkeypatch
+):
+    from src.repositories.push_deliveries_pg import SendScope
+
+    _inbox_overlay(inbox_burst_limit=1)
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    _inbox_item("first", kind="artifact_mention")
+    _inbox_item("second", kind="artifact_mention")
+    assert _drain()["summaries"] == 1
+    _sql("UPDATE push_deliveries SET created_at = now() - interval '2 hours', updated_at = now() - interval '2 hours'")
+    real = SendScope.open_burst
+
+    def count_then_a_drain_commits(self, kinds):
+        counted = real(self, kinds)
+        _sql(
+            "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, status, "
+            "notification_id, generation, expires_at, summarized) "
+            "SELECT 'concurrent', 'inbox:concurrent', 'inbox', user_id, device_id, binding_generation, "
+            "'suppressed_burst', notification_id, generation, expires_at, false FROM push_deliveries "
+            "WHERE status = 'suppressed_burst' LIMIT 1"
+        )
+        return counted
+
+    [summary] = _inbox_deliveries("inbox_summary")
+    with monkeypatch.context() as patched:
+        patched.setattr(SendScope, "open_burst", count_then_a_drain_commits)
+        assert _run(summary)["status"] == "sent"
+    assert json.loads(apns_calls.calls[0].content)["aps"]["alert"]["body"] == "1 new notification"
+    assert _drain()["summaries"] == 1
+    newer = next(d for d in _inbox_deliveries("inbox_summary") if d["status"] == "queued")
+    _sql("UPDATE notifications SET read_at = now() WHERE event_key IN ('first', 'second')")
+    assert _run(newer) == {"status": "suppressed_resolved", "reason": "nothing_waiting"}
+    assert _drain()["summaries"] == 0
+
+
+def test_an_alert_many_reopenings_ago_is_still_retracted(pg_only, store_key):
+    from app.notifications import resolve_notifications
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    notification_id = _inbox_item()
+    _drain()
+    _sql("UPDATE push_deliveries SET status = 'sent', sent_at = now()")
+    _sql("UPDATE notifications SET push_generation = 60 WHERE id = :id", id=notification_id)
+    resolve_notifications("inbox:1", "Done")
+    assert _drain()["retracted"] == 1
+    [retract] = _inbox_deliveries("retract")
+    assert retract["generation"] == 1
 
 
 def test_inbox_jobs_run_after_chat_jobs_and_updates_expire_sooner(pg_only, store_key):
@@ -1742,13 +1873,13 @@ def test_a_bulk_write_marks_only_people_with_a_phone_that_can_show_it(pg_only, s
 
 
 @pytest.mark.parametrize("large", [False, True])
-def test_the_pending_index_is_built_at_startup_only_on_a_small_table(monkeypatch, caplog, large):
+def test_the_indexes_are_built_at_startup_only_on_small_tables(monkeypatch, caplog, large):
     import importlib
 
     migration = importlib.import_module("migrations.versions.0641_inbox_push")
     built: list[str] = []
     monkeypatch.setattr(migration, "op", SimpleNamespace(create_index=lambda name, *_a, **_k: built.append(name)))
     with caplog.at_level("WARNING"):
-        migration.build_pending_index(large)
-    assert built == ([] if large else [migration.INDEX_NAME])
-    assert (migration._CONCURRENT_BUILD_SQL in caplog.text) is large
+        migration.build_indexes({"notifications": large, "push_deliveries": large})
+    assert built == ([] if large else [index[0] for index in migration._INDEXES])
+    assert all((migration.concurrent_build_sql(*index) in caplog.text) is large for index in migration._INDEXES)

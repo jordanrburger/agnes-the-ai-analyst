@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections import defaultdict
-from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -20,8 +20,8 @@ from src.push.service import (
     INBOX_TTL_S,
     INBOX_UPDATE_TTL_S,
     KIND_INBOX,
+    KIND_INBOX_SUMMARY,
     KIND_RETRACT,
-    SUMMARY_DELAY_S,
     queue_job,
     reconcile_stranded,
 )
@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 DRAIN_BATCH = 100
 MAX_DRAIN_BATCHES = 10
 CLOSURE_BATCH = 200
+SUMMARY_BATCH = 200
 OFF_BATCH = 1000
 
 
@@ -60,6 +61,7 @@ def run_inbox_drain(payload: dict) -> dict:
     if only != PENDING:
         result["retracted"] = _drain_closures()
     if only is None:
+        result["summaries"] = _arm_summaries()
         reconcile_stranded()
     return result
 
@@ -90,7 +92,7 @@ def _queue(armed: list[dict[str, Any]]) -> int:
             jobs,
             delivery["id"],
             delivery["arm_generation"],
-            delivery.get("run_after") or now,
+            now,
             priority=INBOX_JOB_PRIORITY,
         )
     return len(armed)
@@ -123,7 +125,6 @@ def _drain_batch(ready: set[str]) -> tuple[int, list[dict[str, Any]]]:
                     by_user[str(device["user_id"])].append(device)
         phones = [device for owned in by_user.values() for device in owned]
         counts = deliveries.recent_inbox_counts_on(conn, [device["id"] for device in phones])
-        burst: dict[str, dict[str, Any]] = {}
         now = datetime.now(UTC)
         for row in due:
             asks = row["kind"] in NEEDS_YOU_KINDS
@@ -145,47 +146,34 @@ def _drain_batch(ready: set[str]) -> tuple[int, list[dict[str, Any]]]:
                     generation=row["push_generation"],
                     status=SUPPRESSED_BURST if over else QUEUED,
                 )
-                if over:
-                    burst[device["id"]] = device
-                elif delivery is not None:
+                if delivery is not None and not over:
                     counts[device["id"]] = counts.get(device["id"], 0) + 1
                     armed.append(delivery)
-        armed += _arm_summaries(conn, deliveries, (burst[key] for key in sorted(burst)))
         inbox.mark_push_done_on(conn, [row["id"] for row in rows])
     return len(rows), armed
 
 
-def _arm_summaries(conn: Any, deliveries: Any, phones: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    armed = []
-    for device in phones:
-        summary = deliveries.arm_summary_on(
-            conn,
-            user_id=device["user_id"],
-            device_id=device["id"],
-            binding_generation=device["binding_generation"],
-            delay_s=SUMMARY_DELAY_S,
-            ttl_s=INBOX_UPDATE_TTL_S,
-        )
-        if summary is not None:
-            armed.append(summary)
-    return armed
-
-
-def arm_summary(row: dict[str, Any]) -> None:
+def _arm_summaries() -> int:
+    from app.notifications import NEEDS_YOU_KINDS
     from src.repositories import push_deliveries_repo
 
-    try:
-        summary = push_deliveries_repo().arm_summary(
+    deliveries = push_deliveries_repo()
+    armed: list[dict[str, Any]] = []
+    expires_at = datetime.now(UTC) + timedelta(seconds=INBOX_UPDATE_TTL_S)
+    for row in deliveries.summary_due(limit=SUMMARY_BATCH, needs_you_kinds=sorted(NEEDS_YOU_KINDS)):
+        delivery = deliveries.enqueue(
+            event_key=f"{KIND_INBOX_SUMMARY}:{row['device_id']}:{uuid.uuid4()}",
+            kind=KIND_INBOX_SUMMARY,
             user_id=row["user_id"],
             device_id=row["device_id"],
             binding_generation=row["binding_generation"],
-            delay_s=SUMMARY_DELAY_S,
-            ttl_s=INBOX_UPDATE_TTL_S,
+            session_id=None,
+            target_id=None,
+            expires_at=expires_at,
         )
-        if summary is not None:
-            _queue([summary])
-    except Exception:
-        logger.warning("inbox push summary could not be queued for device %s", row["device_id"], exc_info=True)
+        if delivery is not None:
+            armed.append(delivery)
+    return _queue(armed)
 
 
 def _drain_closures() -> int:

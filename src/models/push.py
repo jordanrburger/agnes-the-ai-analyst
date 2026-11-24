@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import ARRAY, BigInteger, DateTime, ForeignKey, Identity, Index, Integer, String, text
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, ForeignKey, Identity, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -76,6 +76,7 @@ class PushDelivery(Base):
     arm_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     notification_id: Mapped[str | None] = mapped_column(String, nullable=True)
     generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summarized: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     __table_args__ = (
         Index(
@@ -87,6 +88,18 @@ class PushDelivery(Base):
         Index("uq_push_deliveries_event_device", "event_key", "device_id", unique=True),
         Index("ix_push_deliveries_device_session_sent", "device_id", "session_id", "kind", "sent_at"),
         Index("ix_push_deliveries_created", "created_at"),
+        Index(
+            "ix_push_deliveries_notification",
+            "notification_id",
+            "device_id",
+            postgresql_where=text("notification_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_push_deliveries_unsummarized",
+            "expires_at",
+            "device_id",
+            postgresql_where=text("summarized = false"),
+        ),
     )
 
 
@@ -96,7 +109,6 @@ class PushInboxClosure(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     notification_id: Mapped[str] = mapped_column(String, nullable=False)
     user_id: Mapped[str] = mapped_column(String, nullable=False)
-    generation: Mapped[int] = mapped_column(Integer, nullable=False)
     not_before: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )

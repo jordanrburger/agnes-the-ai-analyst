@@ -80,6 +80,7 @@ def build_payload(
     interruption_level: str | None = None,
     relevance_score: float | None = None,
     deadline: int | None = None,
+    notification_id: str | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     payload: dict[str, Any] = {
@@ -112,6 +113,8 @@ def build_payload(
         payload["aps"]["relevance-score"] = relevance_score
     if deadline is not None:
         payload["deadline"] = deadline
+    if notification_id is not None:
+        payload["notification_id"] = notification_id
     return payload
 
 
