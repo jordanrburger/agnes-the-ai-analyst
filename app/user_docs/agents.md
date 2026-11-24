@@ -401,7 +401,7 @@ turned on for any of your groups — ask an admin.
 
 A failed run or one that waits on you offers a one-click fix (Retry, Allow tool, Sign in again) on its card inside the conversation, and the same fix in your [Inbox](/inbox), so a run that needed a tool or lost a sign-in can be fixed where you read about it.
 
-A link to a run of {{ brand }} itself opens the conversation it ran in when {{ brand }} has no row of its own on the Agents page; such a run with no conversation you can open shows its details in a panel on the Agents page: how it ended, when, what it cost and what it did.
+When {{ brand }} has no row of its own on the Agents page, a link to one of its runs shows that run's details in a panel on the Agents page: how it ended, when, what it cost and what it did.
 
 ## How an agent looks
 
