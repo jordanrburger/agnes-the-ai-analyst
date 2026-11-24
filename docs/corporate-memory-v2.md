@@ -391,15 +391,39 @@ descriptions that say what each team owns sharpen the choice. Domains
 shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
-The agent cannot choose a group, so every proposal it writes has `scope:
-all` and carries the signal's `audience_hint` in its payload (`org-wide`,
-`team` or `personal`; signals captured before 2026-10 may also carry
-`engagement`, which is treated like `team` except that it is never
-auto-applied). A lesson whose hint is not `org-wide` waits for a reviewer,
-unless the admin has added `team` to `auto_audience_hints` and the hint is
-`team`; a `personal` hint always waits. The reviewer narrows its scope to the
-right `group:<id>` when approving it, or rejects it; a team-hinted lesson
-applied automatically keeps `scope: all`.
+Every proposal carries the signal's `audience_hint` in its payload
+(`org-wide`, `team` or `personal`; signals captured before 2026-10 may also
+carry `engagement`, which is treated like `team` except that it is never
+auto-applied). Without the `memory_team_hint_scope` switch and without
+`knowledge_groups`, every proposal the agent writes has `scope: all`. A lesson
+whose hint is not `org-wide` waits for a reviewer, unless the admin has added
+`team` to `auto_audience_hints` and the hint is `team`; a `personal` hint
+always waits. The reviewer narrows its scope to the right `group:<id>` when
+approving it, or rejects it.
+
+**Team hints (`memory_team_hint_scope`).** With the switch on and no
+`knowledge_groups` listed, a `team`-hinted memory proposal is scoped to its
+author's groups, leaving out system groups and any group every active person
+belongs to (`knowledge_scope.team_scope`). One group: `scope: group:<id>` and
+`team_hint_group`. None: `scope: all`. Several: the agent writes it held
+(`scope_held`, `team_hint_choices`), and `team_pick.pick_team` then picks a
+group when the choice is safe: the proposal has one domain, exactly one of the
+choices holds a group grant on that domain (an everyone grant does not count),
+the group still exists, and every person whose live evidence backs the
+proposal is an active member of it. It sets `scope: group:<id>`, writes
+`team_hint_group` with `rule: domain_group`, the domain and a `reason`
+(returned by `/api/memory/proposals` as `team_hint_group.reason` and shown in
+Review), replaces the held sentence in the payload `reason`, and clears
+`scope_held`, all under the proposal's row lock. Delivery still requires the
+domain grant, so the picked group's members reach it only through that grant:
+the pick never reaches anyone the domain did not already admit, and never
+anyone outside a group the author is in. When no single group fits, a person
+chooses. The pick runs when the agent writes or attaches to a proposal, and
+on every `review.sweep_verified()` pass for the verified proposals the sweep
+looks at, so proposals that were already waiting are picked on the next check
+tick (the sweep runs only under `approval_policy: auto` or
+`trust_upstream_approval`). The approval policy still decides: a picked
+proposal applies automatically only when `auto_audience_hints` allows `team`.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in

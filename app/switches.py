@@ -2006,8 +2006,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
-            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
-            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "exactly one group that not everyone belongs to; in several, it reaches the one of them granted its memory "
+            "domain when exactly one is and everyone behind it is in that group, and otherwise waits for a person while "
+            "Review offers each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "

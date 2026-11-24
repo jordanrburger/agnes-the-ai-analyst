@@ -73,6 +73,7 @@ from src.corporate_memory.proposal_combine import (
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed, combine_into
+from src.corporate_memory.team_pick import pick_team
 from src.corporate_memory.evidence_attach import attach_evidence
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
@@ -284,6 +285,7 @@ class _Run:
             "matched_rejected": 0,
             "reopened_rejected": 0,
             "auto_applied": 0,
+            "teams_picked": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
             "stopped_early": False,
@@ -307,6 +309,8 @@ class _Run:
             self.touched.append(proposal_id)
 
     def _after_write(self, proposal_id: str) -> None:
+        if pick_team(proposal_id):
+            self.stats["teams_picked"] += 1
         if auto_apply_if_allowed(proposal_id) is not None:
             self.stats["auto_applied"] += 1
             return
