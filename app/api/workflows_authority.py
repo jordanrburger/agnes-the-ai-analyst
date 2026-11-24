@@ -293,6 +293,8 @@ class WorkflowHandoverOut(BaseModel):
 
 _STATUS: dict[type[Exception], int] = {
     E.NotEligible: 403,
+    E.OwnerFixed: 409,
+    E.OwnerNotPerson: 409,
     E.EpochMismatch: 409,
     E.ActivationConflict: 409,
     E.PayloadConflict: 409,
@@ -581,7 +583,7 @@ def _actor_role(owner_user_id: str | None, actor_user_id: str) -> str:
 
 
 def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
-    if isinstance(exc, E.NotEligible) or exc.message == "no such workflow":
+    if isinstance(exc, (E.NotEligible, E.OwnerFixed)) or exc.message == "no such workflow":
         from src.repositories import artifacts_repo
         from src.workflows.engine.runs import deputy_of
 

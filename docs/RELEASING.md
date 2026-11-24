@@ -1131,7 +1131,7 @@ Notes:
   mark_only=true` (a `stable-YYYY.MM.N` tag works too). It writes only
   `:deprecated-vX.Y.Z` (or `:deprecated-YYYY.MM.N`), by digest, into GHCR and
   the mirror, re-points nothing and opens no issue. Use the workflow rather
-  than a local `docker` push: only these workflows can write to the mirror.
+  than a local `docker` push: only these workflows write the app's tags to the mirror.
 
 ### `promote-daily.yml` — the daily delivery channel
 

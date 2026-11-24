@@ -308,6 +308,7 @@ SWEEP: dict[str, SweptFlag] = {
     "quick_search": SweptFlag(("features", "quick_search")),
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
     "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
+    "package_quality_report": SweptFlag(("features", "package_quality_report")),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -686,6 +687,7 @@ SWEEP: dict[str, SweptFlag] = {
         ),
     ),
     "session_sensitivity": SweptFlag(("session_analysis", "sensitivity", "enabled")),
+    "brain_use_metric": SweptFlag(("session_analysis", "brain_use", "enabled")),
     "session_analysis_snapshots": SweptFlag(
         ("session_analysis", "snapshots", "enabled"),
         (

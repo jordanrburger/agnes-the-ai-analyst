@@ -27,7 +27,7 @@ import {
   formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
-import { qualityFact, qualitySections, tableQuality } from './quality'
+import { qualityFact, tableQuality, tableQualityMark } from './quality'
 import { StateView } from '../../patterns/StateView'
 import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
@@ -135,7 +135,11 @@ function PackageTables({
   tables: DataPackageDetailTable[]
   canChat: boolean
   term: string
-  quality: { label: string; of: (tableId: string) => string | null } | null
+  quality: {
+    label: string
+    of: (tableId: string) => string | null
+    mark: (tableId: string) => ReactNode
+  } | null
 }) {
   const narrow = useNarrow(CARDS_QUERY)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -163,7 +167,7 @@ function PackageTables({
             id: 'quality',
             header: quality.label,
             cell: (t: DataPackageDetailTable) => (
-              <span className="tw:whitespace-nowrap">{quality.of(t.id) ?? '—'}</span>
+              <span className="tw:whitespace-nowrap">{quality.mark(t.id) ?? '—'}</span>
             ),
           },
         ]
@@ -334,8 +338,6 @@ export function mainSections(
     })
   }
 
-  sections.push(...qualitySections(pkg))
-
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
@@ -356,7 +358,11 @@ export function mainSections(
         term={search.term}
         quality={
           pkg.quality_report && (pkg.quality_report.tables ?? []).length > 0
-            ? { label: pkg.quality_report.source.name, of: (id) => tableQuality(pkg, id) }
+            ? {
+                label: pkg.quality_report.source.name,
+                of: (id) => tableQuality(pkg, id),
+                mark: (id) => tableQualityMark(pkg, id),
+              }
             : null
         }
       />
@@ -436,7 +442,7 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
   const quality = qualityFact(pkg)
-  return [
+  const facts: PageHeaderFact[] = [
     ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
     ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
     ...(lastUpdated
@@ -455,4 +461,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
     ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
     ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
   ]
+  if (quality && facts.length === 1) {
+    return [{ label: 'Tables', value: formatNumber(pkg.tables.length) }, ...facts]
+  }
+  return facts
 }

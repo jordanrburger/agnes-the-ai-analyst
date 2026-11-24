@@ -3,11 +3,18 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable, Hashable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, TypeVar
+from functools import wraps
+from typing import Any, ParamSpec, TypeVar
 
 from fastapi import Request
 
 T = TypeVar("T")
+P = ParamSpec("P")
+
+
+class _ReadStore(dict[Hashable, Any]):
+    open = True
+
 
 _memo: ContextVar[dict[Hashable, Any] | None] = ContextVar("request_memo", default=None)
 
@@ -48,6 +55,37 @@ def memoized(key: Hashable, compute: Callable[[], T]) -> T:
     return store[key]
 
 
+def memoized_read(key: Hashable, compute: Callable[[], T]) -> T:
+    store = _memo.get()
+    if not isinstance(store, _ReadStore) or not store.open:
+        return compute()
+    if key in store:
+        found: T = store[key]
+        return found
+    value = compute()
+    if store.open:
+        store[key] = value
+    return value
+
+
+def end_memoized_reads() -> None:
+    store = _memo.get()
+    if isinstance(store, _ReadStore):
+        store.open = False
+        store.clear()
+
+
+def ends_memoized_reads(write: Callable[P, T]) -> Callable[P, T]:
+    @wraps(write)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return write(*args, **kwargs)
+        finally:
+            end_memoized_reads()
+
+    return wrapped
+
+
 def clear() -> None:
     store = _memo.get()
     if store is not None:
@@ -72,4 +110,17 @@ async def request_memo_scope(request: Request) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        _memo.set(None)
+
+
+async def read_memo_scope(request: Request) -> AsyncIterator[None]:
+    if request.method not in ("GET", "HEAD"):
+        yield
+        return
+    store = _ReadStore()
+    _memo.set(store)
+    try:
+        yield
+    finally:
+        store.open = False
         _memo.set(None)

@@ -28813,6 +28813,7 @@ export interface components {
             hand_request?: components["schemas"]["HandRequestOut"] | null;
             held: boolean;
             held_at?: string | null;
+            held_screen?: components["schemas"]["ScreenOut"] | null;
             id: string;
             is_default: boolean;
             kind: string;
@@ -29078,6 +29079,7 @@ export interface components {
             agent_id: string;
             effective: "ask" | "except_critical" | "everything";
             level?: ("ask" | "except_critical" | "everything") | null;
+            limit: "ask" | "except_critical" | "everything";
         };
         AgentApprovalLevelUpdate: {
             level?: ("ask" | "except_critical" | "everything") | null;
@@ -29979,6 +29981,11 @@ export interface components {
         };
         ApprovalLevel: {
             level: "ask" | "except_critical" | "everything";
+        };
+        ApprovalLevelOut: {
+            effective: "ask" | "except_critical" | "everything";
+            level: "ask" | "except_critical" | "everything";
+            limit: "ask" | "except_critical" | "everything";
         };
         ApprovalList: {
             data: components["schemas"]["ApprovalItem"][];
@@ -32414,6 +32421,21 @@ export interface components {
                 [key: string]: number;
             };
         };
+        BrainUseKindRow: {
+            kind: "metric" | "glossary" | "memory";
+            used: number;
+            used_and_accepted: number;
+            with_definition: number;
+            with_problem: number;
+        };
+        BrainUseSummary: {
+            analysed: number;
+            by_kind: components["schemas"]["BrainUseKindRow"][];
+            used: number;
+            used_and_accepted: number;
+            with_definition: number;
+            with_problem: number;
+        };
         BridgeReason: {
             href: string;
             kind: "bridge";
@@ -34317,6 +34339,7 @@ export interface components {
             hand_request?: components["schemas"]["HandRequestOut"] | null;
             held: boolean;
             held_at?: string | null;
+            held_screen?: components["schemas"]["ScreenOut"] | null;
             id: string;
             is_default: boolean;
             kind: string;
@@ -36170,6 +36193,7 @@ export interface components {
             owner_team?: string | null;
             publisher_kind?: string | null;
             quality_report?: components["schemas"]["QualityReport"] | null;
+            quality_reports_shown: boolean;
             slug: string;
             tables: components["schemas"]["DataPackageDetailTable"][];
             tags: string[];
@@ -36201,7 +36225,9 @@ export interface components {
         };
         DataRequest: {
             added_table_ids?: string[];
+            asked: number;
             created_at: string;
+            found: number;
             id: string;
             in_progress_at?: string | null;
             in_progress_by?: string | null;
@@ -36217,8 +36243,10 @@ export interface components {
         };
         DataRequestDetail: {
             added_table_ids?: string[];
+            asked: number;
             can_mark_in_progress: boolean;
             created_at: string;
+            found: number;
             id: string;
             in_progress_at?: string | null;
             in_progress_by?: string | null;
@@ -36241,15 +36269,17 @@ export interface components {
         DataRequestReport: {
             agent_id?: string | null;
             connector?: string | null;
+            conversation_url?: string | null;
             created_at: string;
             detail: string;
+            found_by_session_analysis: boolean;
             id: string;
             question: string;
             reporter?: string | null;
             source_hint?: components["schemas"]["SourceHint"] | null;
             surface: string;
             table_ids: string[];
-            user_id: string;
+            user_id?: string | null;
             what: string;
         };
         DataRequestResolutionBody: {
@@ -36617,6 +36647,7 @@ export interface components {
             slug: string;
         };
         DelegateRequest: {
+            agent?: string | null;
             message: string;
         };
         DeletedCount: {
@@ -39698,6 +39729,7 @@ export interface components {
             hand_request?: components["schemas"]["HandRequestOut"] | null;
             held: boolean;
             held_at?: string | null;
+            held_profile?: string | null;
         };
         HomeAgent: {
             capability: "commands" | "connector";
@@ -45718,6 +45750,7 @@ export interface components {
         ProfileResponse: {
             account: components["schemas"]["ProfileAccount"];
             approval_level?: ("ask" | "except_critical" | "everything") | null;
+            approval_level_limit?: ("ask" | "except_critical" | "everything") | null;
             artifact_comment_emails?: ("all" | "mentions" | "none") | null;
             debug_auth_enabled: boolean;
             elevation_paused: boolean;
@@ -45759,6 +45792,7 @@ export interface components {
             } | null;
         };
         PromptDisclosure: {
+            brain_use_section?: string | null;
             failure_types: string[];
             outcome_types: string[];
             prompt_version: number;
@@ -46386,13 +46420,21 @@ export interface components {
         RecentArtifact: {
             accessible: boolean;
             artifact_id: string;
+            changed_since_opened?: boolean | null;
+            content_kind?: string | null;
+            cover_source?: string | null;
+            cover_url?: string | null;
+            data_mode?: string | null;
             last_opened_at: string;
             owner_name?: string | null;
+            owner_user_id?: string | null;
+            presentation?: string | null;
             reader_url?: string | null;
             status?: string | null;
             title?: string | null;
             title_seen?: string | null;
             updated_at?: string | null;
+            verifiable_numbers?: number | null;
             web_url?: string | null;
         };
         RecentArtifactRemove: {
@@ -49247,6 +49289,7 @@ export interface components {
         };
         SessionAnalysisSummary: {
             behavioral_failures: number;
+            brain_use?: components["schemas"]["BrainUseSummary"] | null;
             by_agent: components["schemas"]["AgentRow"][];
             by_category: components["schemas"]["CategoryRow"][];
             by_day: components["schemas"]["DailyTrendRow"][];
@@ -112923,7 +112966,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovalLevel"];
+                    "application/json": components["schemas"]["ApprovalLevelOut"];
                 };
             };
             401: {
@@ -112968,7 +113011,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovalLevel"];
+                    "application/json": components["schemas"]["ApprovalLevelOut"];
                 };
             };
             401: {

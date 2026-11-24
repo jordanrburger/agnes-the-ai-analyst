@@ -165,12 +165,20 @@ class ApprovalLevel(BaseModel):
     level: ApprovalLevelValue
 
 
+class ApprovalLevelOut(ApprovalLevel):
+    """Your default approval level. `limit` is the highest level the instance admin allows; `effective` is what applies, your level held to that limit."""
+
+    limit: ApprovalLevelValue
+    effective: ApprovalLevelValue
+
+
 class AgentApprovalLevel(BaseModel):
-    """Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies."""
+    """Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows."""
 
     agent_id: str
     level: ApprovalLevelValue | None = None
     effective: ApprovalLevelValue
+    limit: ApprovalLevelValue
 
 
 class AgentApprovalLevelUpdate(BaseModel):
@@ -196,6 +204,27 @@ def _usable_agent(agent_id: str, user: dict, conn: duckdb.DuckDBPyConnection) ->
     return _load_agent(agent_id, user, conn, require_owner=False)
 
 
+def _require_within_limit(level: str | None) -> None:
+    from app.chat.approval_level import instance_limit, within_limit
+
+    if level is not None and not within_limit(level):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "approval_level_above_instance_limit",
+                "message": f"your admin allows at most {instance_limit()} on this instance",
+                "limit": instance_limit(),
+            },
+        )
+
+
+def _default_level(user_id: str) -> ApprovalLevelOut:
+    from app.chat.approval_level import capped, instance_limit
+
+    level = user_preferences_repo().get_approval_level(user_id)
+    return ApprovalLevelOut(level=level, limit=instance_limit(), effective=capped(level))
+
+
 def _require_session_to_raise(request: Request, user: dict, before: str, after: str) -> None:
     from app.chat.approval_level import raises
 
@@ -204,28 +233,32 @@ def _require_session_to_raise(request: Request, user: dict, before: str, after: 
 
 
 def _agent_level(user_id: str, agent_id: str) -> AgentApprovalLevel:
+    from app.chat.approval_level import capped, instance_limit
+
     repo = user_preferences_repo()
     return AgentApprovalLevel(
         agent_id=agent_id,
         level=repo.get_agent_approval_level(user_id, agent_id),
-        effective=repo.effective_approval_level(user_id, agent_id),
+        effective=capped(repo.effective_approval_level(user_id, agent_id)),
+        limit=instance_limit(),
     )
 
 
-@router.get("/approval-level", response_model=ApprovalLevel)
-def get_approval_level(user: dict = Depends(require_person_credential_to_read_own)) -> ApprovalLevel:
-    """Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run."""
+@router.get("/approval-level", response_model=ApprovalLevelOut)
+def get_approval_level(user: dict = Depends(require_person_credential_to_read_own)) -> ApprovalLevelOut:
+    """Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run."""
     _require_approval_levels()
-    return ApprovalLevel(level=user_preferences_repo().get_approval_level(str(user["id"])))
+    return _default_level(str(user["id"]))
 
 
-@router.put("/approval-level", response_model=ApprovalLevel)
+@router.put("/approval-level", response_model=ApprovalLevelOut)
 def set_approval_level(
     body: ApprovalLevel, request: Request, user: dict = Depends(require_human_credential_to_raise)
-) -> ApprovalLevel:
-    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
+) -> ApprovalLevelOut:
+    """Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
+    _require_within_limit(body.level)
     _require_session_to_raise(request, user, user_preferences_repo().get_approval_level(str(user["id"])), body.level)
     level = user_preferences_repo().set_approval_level(str(user["id"]), body.level)
     log_safe(
@@ -234,7 +267,7 @@ def set_approval_level(
         resource=f"user:{user['id']}",
         params={"level": level},
     )
-    return ApprovalLevel(level=level)
+    return _default_level(str(user["id"]))
 
 
 @router.get("/approval-level/agents/{agent_id}", response_model=AgentApprovalLevel)
@@ -257,10 +290,11 @@ def set_agent_approval_level(
     user: dict = Depends(require_human_credential_to_raise),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentApprovalLevel:
-    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
+    """Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run."""
     _require_approval_levels()
     deny_non_human(user, request, what="Your approval level")
     _usable_agent(agent_id, user, conn)
+    _require_within_limit(body.level)
     repo = user_preferences_repo()
     after = body.level if body.level is not None else repo.get_approval_level(str(user["id"]))
     _require_session_to_raise(request, user, repo.effective_approval_level(str(user["id"]), agent_id), after)

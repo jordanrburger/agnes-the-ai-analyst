@@ -21,7 +21,8 @@ when you are away from your computer. It does a few things well:
 - shows approval and question cards in the conversation, so you can answer
   them with a tap;
 - stops an answer that is still running;
-- lists the artifacts you can open and shows them in the app, read only;
+- lists the artifacts you can open, shows them in the app and lets you read
+  and write comments on them;
 - lists the apps you can open and opens them in Safari.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
@@ -64,8 +65,8 @@ sign-in screen and asks you to sign in again.
 The app can stay signed in to more than one {{ brand }} server at once, for
 example your company's server and a test server. Open the account menu
 (your profile icon) on the Needs you, agents, artifacts or apps list: under
-**Servers** it lists every server you are signed in to, with your account
-and the number of new items waiting on you there. Choose one to switch to it;
+**Servers** it lists every server you are signed in to, with the number of new
+items waiting on you there, for example *agnes.example.com (3)*. Choose one to switch to it;
 the app then shows that server only, from its **Needs you** tab. **Add
 server** asks for the address of another server and signs you in the same
 way as the first time; signing in again to a server you already use
@@ -145,7 +146,13 @@ you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
 number on the tab and on the app icon counts only the items that arrived or
 came back since you last opened the tab, like the bell on the web, so it
-clears when you open **Needs you** while the items stay listed.
+clears when you open **Needs you** while the items stay listed. A dot marks the
+new items until you go to another tab or server, from the second time you open
+**Needs you** on this phone.
+
+When another server you are signed in to has new items, a row at the top says so,
+for example **3 new on agnes.example.com**. Tap it to switch to that server; only
+opening **Needs you** there clears its part of the number on the icon.
 
 - An item that only points to an artifact to read opens the artifact in the app.
 - An approval or a question waiting in a chat opens that agent's conversation
@@ -243,8 +250,8 @@ passage that matched, with the matched words in bold.
 
 Choose an artifact to read it in the app. The menu with the list icon switches
 between its **Home Page** and its other Pages, the share button shares its
-reader link, and the Safari button opens it in Safari. Reading in the app is
-read only: comments, Ask Agnes, editing and sharing settings stay on the web.
+reader link, and the Safari button opens it in Safari. Ask Agnes,
+editing and sharing settings stay on the web; comments are described below.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
 to; tap **Back** to return to where you were. A link to an artifact on
@@ -270,6 +277,36 @@ the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
+
+### Comments on an artifact
+
+While you read an artifact, the speech bubble at the top opens the comments of
+the Page you are reading; it is filled when some of them are open, and **Open**
+in the panel says how many.
+Comments on a passage and comments on the whole document are listed separately,
+newest first, and you can switch between **Open**, **Addressed** and
+**Dismissed**. When the app says **You see only your comments**, the author
+does not show everyone's comments, so there can be others. **This passage has
+changed** marks a comment whose quote can no longer be found in the current version.
+To comment on a passage, use the web.
+
+Choose a comment to read its replies and to reply. **Comment on the whole
+document** writes a new one; the line above the box says which artifact, Page
+and version it is about. Type `@` and the first letters of a name to mention
+someone who can read the comment; the people you mention show as labels you can
+remove. Nothing is sent until you press **Post**. Pictures in comments are not
+shown in the app, and a link asks before it opens.
+
+An Editor can choose **Mark addressed** (in the current version, with an
+optional note), **Dismiss** or **Reopen**; you can **Withdraw** your own open
+comment. Deleting a comment and adding pictures stay on the web.
+
+A comment you have not posted is kept on this iPhone until you post it or sign
+out of that server, or for 30 days after you last changed it. If the connection
+drops while a comment is being posted, the app checks whether it arrived
+instead of sending it again, and says what it found; **Try again** checks once
+more first. If you may not comment, the app shows the comments you can see
+without a box to write in.
 
 ## Opening apps
 

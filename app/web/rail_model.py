@@ -26,6 +26,7 @@ from app.web.chrome_state import (
     admin_nav_visible_sections,
     admin_setup_rail,
     journey_rail,
+    with_waiting_decisions,
 )
 from app.web.look import look_next
 from app.web.nav_availability import onboarding_enabled
@@ -93,12 +94,13 @@ def _section(section: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
+    waiting = with_waiting_decisions(ctx) if attention else ctx
     return {
         "home": {"label": ADMIN_NAV_HOME["label"], "href": ADMIN_NAV_HOME["href"]},
         "sections": [_section(s) for s in admin_nav_visible_sections(ctx)],
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
-        "attention": admin_nav_attention(ctx) if attention else {},
-        "hints": admin_nav_attention_hints(ctx) if attention else {},
+        "attention": admin_nav_attention(waiting) if attention else {},
+        "hints": admin_nav_attention_hints(waiting) if attention else {},
     }
 
 
