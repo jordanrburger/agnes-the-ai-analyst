@@ -290,6 +290,7 @@ __all__ = [
     "chat_channel_contributions_repo",
     "collaborative_sessions_repo",
     "web_journeys_repo",
+    "chat_cap_refusals_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
@@ -1069,6 +1070,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # this key on a DuckDB-backed instance.
     "web_journeys": {
         PG: ("src.repositories.web_journeys_pg", "WebJourneysPgRepository"),
+    },
+    "chat_cap_refusals": {
+        PG: ("src.repositories.chat_cap_refusals_pg", "ChatCapRefusalsPgRepository"),
     },
     # Admin-triggered restarts of Agnes's own processes (spec 2026-09-29) —
     # POSTGRES-ONLY. The admin routes (app/api/admin_processes.py) let the
@@ -2496,6 +2500,10 @@ def chat_channel_repo() -> Any:
 # posture as llm_calls_repo above.
 def web_journeys_repo() -> Any:
     return _build("web_journeys")
+
+
+def chat_cap_refusals_repo() -> Any:
+    return _build("chat_cap_refusals")
 
 
 # Admin-triggered process restarts (spec 2026-09-29) — POSTGRES-ONLY.
