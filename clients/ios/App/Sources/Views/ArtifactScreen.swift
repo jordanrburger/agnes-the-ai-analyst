@@ -205,17 +205,12 @@ struct ArtifactScreen: View {
   }
 
   private func commentsButton(_ comments: ArtifactCommentsModel) -> some View {
-    Button {
+    let open = comments.listing?.openCount ?? 0
+    return Button {
       showingComments = true
     } label: {
-      HStack(spacing: 3) {
-        Image(systemName: "text.bubble")
-        if let open = comments.listing?.openCount, open > 0 {
-          Text(open, format: .number).font(.footnote.weight(.semibold))
-        }
-      }
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
+      Image(systemName: open > 0 ? "text.bubble.fill" : "text.bubble")
+        .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
     }
   }
 

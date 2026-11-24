@@ -281,7 +281,8 @@ note with **Open in Safari**, where they unlock it with the password.
 ### Comments on an artifact
 
 While you read an artifact, the speech bubble at the top opens the comments of
-the Page you are reading; the number next to it is how many of them are open.
+the Page you are reading; it is filled when some of them are open, and **Open**
+in the panel says how many.
 Comments on a passage and comments on the whole document are listed separately,
 newest first, and you can switch between **Open**, **Addressed** and
 **Dismissed**. When the app says **You see only your comments**, the author

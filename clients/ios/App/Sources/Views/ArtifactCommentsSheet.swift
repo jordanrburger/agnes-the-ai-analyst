@@ -66,12 +66,17 @@ private struct CommentListView: View {
   let model: ArtifactCommentsModel
   @Binding var status: CommentStatus
 
+  private func title(of status: CommentStatus) -> String {
+    let open = model.listing?.openCount ?? 0
+    return status == .open && open > 0 ? "\(status.title) (\(open))" : status.title
+  }
+
   var body: some View {
     List {
       Section {
         Picker(CommentText.filter, selection: $status) {
           ForEach(CommentStatus.allCases) { status in
-            Text(status.title).tag(status)
+            Text(title(of: status)).tag(status)
           }
         }
         .pickerStyle(.segmented)
