@@ -17,7 +17,7 @@ def env(tmp_path, monkeypatch, pg_engine):
     from app.worker import kinds_session_data_requests as job
 
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    monkeypatch.setattr(job, "_enabled", lambda: True)
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "true")
     from src.repositories import users_repo
 
     users_repo().create(id="analyst2", email="analyst2@test.com", name="Second Analyst")
@@ -81,10 +81,13 @@ def _waiting() -> set[str]:
     return admin_queue_items_repo().waiting_ids("data_requests")
 
 
-def test_data_gaps_join_or_open_requests_once_and_reach_the_inbox_at_the_bar(env):
+def test_data_gaps_join_or_open_requests_once_and_reach_the_inbox_at_the_bar(env, monkeypatch):
     _client, _admin, job = env
     from src.repositories import cant_answer_reports_repo
 
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "false")
+    assert job.run(now=NOW) == {"status": "skipped", "reason": "disabled"}
+    monkeypatch.setenv("AGNES_SESSION_ANALYSIS_ENABLED", "true")
     asked = _assistant_report("analyst2", "daily refunds by country", "person-chat")
     _gap("found-join", "analyst1", "Daily refunds by country")
     _gap("found-new", "analyst1", "headcount by cost center")
