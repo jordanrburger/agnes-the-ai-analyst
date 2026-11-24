@@ -295,18 +295,17 @@ and the reader cannot tell them apart.
 {% if graph.enabled %}
 ## Knowledge graph — entity and relationship questions
 
-This instance extracts typed nodes (people, clients, organizations, and the
+This instance extracts typed nodes (the entity types of its ontology, and the
 relationships between them) from Collections documents into a queryable
 graph. For a question about **who, what, which entity, or how things
-relate** — "who worked on what", "which clients per industry", "who owns
-X", "how do these two people connect" — reach for the graph tools FIRST,
+relate** — "who owns X", "how are these two connected", "which <type> belong
+to which <other type>" — reach for the graph tools FIRST,
 before writing SQL or searching documents by keyword: `graph_search` →
 `graph_neighbors` / `graph_edges` → `graph_claims` (the same calls as `agnes
 graph search|neighbors|edges|claims` on the CLI; both mirror `POST
 /api/graph/search`, `POST /api/graph/neighbors`, `POST /api/graph/edges`,
 `GET /api/graph/{id}/claims`). To list one relationship type across entities
-("which organizations own which companies", "which industries are our clients
-in"), read the relationship names from `graph_type_map` and call `graph_edges`
+("which <type> relate to which <other type>"), read the relationship names from `graph_type_map` and call `graph_edges`
 ONCE with `include_claims=1` — not `graph_neighbors` once per entity.
 
 ```
@@ -333,8 +332,7 @@ several ids, so report it as a count over the part of the graph you can read, no
 
 `graph_search`'s optional `q` (the CLI's `[query]`) matches a subject's alias
 NAME only — never claim text — so use it when the question names a specific
-person or organization (e.g. "Parts Authority"); an exact or prefix match on
-the name ranks first.
+entity by name; an exact or prefix match on the name ranks first.
 
 Cite every claim you use: `graph_claims` / `agnes graph claims` gives you the
 exact quote and its source document — name both in your answer, the same

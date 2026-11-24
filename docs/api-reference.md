@@ -9992,8 +9992,11 @@ producer export (`GET /api/graph/corrections` — every `wrong` subject's
 natural keys, spec §7.4) round out the write surface.
 
 `GET /api/graph/facets` answers "what can I filter documents by" —
-`{"facets": {type: [{"subject_id", "label", "document_count"}]}}`, defaulting
-to `client`, `industry`, `service_offering` and `doc_type`. The vocabulary
+`{"facets": {type: [{"subject_id", "label", "document_count"}]}}`. Without
+`types` it lists the types named by `graph.facet_types`, or else the first four
+non-person node types of the instance's ontology, and leaves out a type with
+nothing the caller can see; an instance with neither a configured list
+nor an ontology answers `{"facets": {}}`. The vocabulary
 comes from the extraction pass rather than hand-entered tags, so it is
 maintained by ingestion. Same gate as `search()`; `document_count` tallies
 only documents in collections the caller can READ, and deliberately does not

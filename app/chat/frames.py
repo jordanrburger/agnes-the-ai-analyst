@@ -26,7 +26,7 @@ class _TurnStamped(_Stamped):
 
 
 ApprovalDecision = Literal["allow", "allow_session", "deny"]
-ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended", "superseded"]
 QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
 ToolPartState = Literal["input-available", "output-available", "output-error"]
 
@@ -310,7 +310,9 @@ class ApprovalRequestFrame(_TurnStamped):
     command: str
     command_cut: bool | None = None
     reason: str
-    timeout_seconds: int
+    timeout_seconds: int | None = None
+    durable: bool | None = None
+    parked: bool | None = None
     plan: str | None = None
     tool_use_id: str | None = None
     attended: bool | None = None
@@ -357,6 +359,12 @@ class QuestionResolvedFrame(_TurnStamped):
 
 class QuestionAnswerRefusedFrame(_Frame):
     type: Literal["question_answer_refused"]
+    request_id: str
+    reason: str
+
+
+class ApprovalDecisionRefusedFrame(_Frame):
+    type: Literal["approval_decision_refused"]
     request_id: str
     reason: str
 
@@ -431,6 +439,7 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
+    | ApprovalDecisionRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
@@ -514,6 +523,7 @@ class SessionStatusFrame(_Frame):
     state: Literal["idle", "running", "awaiting_approval", "awaiting_answer"]
     outcome: Literal["completed", "error", "budget", "cancelled"] | None = None
     turn_id: str | None = None
+    parked: bool | None = None
     at: str
 
 

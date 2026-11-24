@@ -4,7 +4,8 @@
     "0647_cq_recertified_notices",
     "0648_ops_llm_account_id",
     "0649_ops_llm_user_daily_filter",
-    "0650_artifact_certified_locks"
+    "0650_artifact_certified_locks",
+    "0651_chat_card_parked_frame"
   ],
-  "stamp": "0651_fast_path_decisions"
+  "stamp": "0652_fast_path_decisions"
 }

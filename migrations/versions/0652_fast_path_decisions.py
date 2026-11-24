@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0651_fast_path_decisions"
-down_revision = "0650_artifact_certified_locks"
+revision = "0652_fast_path_decisions"
+down_revision = "0651_chat_card_parked_frame"
 branch_labels = None
 depends_on = None
 
