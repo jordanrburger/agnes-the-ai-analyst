@@ -954,6 +954,7 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0641_settings_change_withdrawn": "0640_drop_co_sessions",
     "0642_settings_change_withdrawn": "0641_chat_card_facts",
     "0643_settings_change_withdrawn": "0642_inbox_push",
+    "0644_settings_change_withdrawn": "0643_pkg_quality_reports",
 }
 
 

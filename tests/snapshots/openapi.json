@@ -5146,6 +5146,17 @@
             ],
             "title": "Held At"
           },
+          "held_screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -44173,6 +44184,17 @@
             ],
             "title": "Held At"
           },
+          "held_screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -80626,6 +80648,18 @@
               }
             ],
             "title": "Held At"
+          },
+          "held_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the `computer_screens` switch on and the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+            "title": "Held Profile"
           }
         },
         "required": [
@@ -167007,6 +167041,11 @@
           "needs_you": {
             "default": 0,
             "title": "Needs You",
+            "type": "integer"
+          },
+          "needs_you_badge": {
+            "default": 0,
+            "title": "Needs You Badge",
             "type": "integer"
           },
           "needs_you_new": {
@@ -285508,7 +285547,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new``, so a client can drop an older count.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
