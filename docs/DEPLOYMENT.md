@@ -1532,7 +1532,8 @@ to spare. Separate replicas let Caddy choose a process per request.
 
 Each long-lived request (MCP stream, server-sent events) counts as one request
 in flight on its replica, so `least_conn` sends new requests to the available
-replica with the lowest total, which after a restart is the restarted one. The MCP
+replica with the lowest total; after a restart, while the other replicas still hold
+their streams, that is the restarted one. The MCP
 connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
