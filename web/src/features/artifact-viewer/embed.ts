@@ -61,5 +61,5 @@ export function pageFrameKey(
 
 export function accessRequestHref(url: string | null | undefined): string | null {
   const share = url?.match(/\/p\/([^/?#]+)/)?.[1]
-  return share ? `/artifacts-access?share=${encodeURIComponent(decodeURIComponent(share))}` : null
+  return share ? `/artifacts-access?share=${share}` : null
 }

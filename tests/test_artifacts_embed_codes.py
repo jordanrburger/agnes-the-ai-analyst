@@ -250,7 +250,7 @@ def test_code_rechecks_the_users_current_access(hosts, instance_artifact):
     code = _code(hosts["main"])
     instance_artifact["owner_user_id"] = "somebody-else"
     refused = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML)
-    assert _is_gate(refused)
+    assert refused.status_code == 403
     assert 'data-reason="no_access"' in refused.text
 
 

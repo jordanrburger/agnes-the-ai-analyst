@@ -13,7 +13,7 @@ type GateReason = 'sign_in' | 'password' | 'no_access'
 const GATE_TEXT: Record<GateReason, string> = {
   sign_in: 'Open it once to sign in on the reader, then the preview shows here.',
   password: 'It’s password-protected. Enter its password to read it.',
-  no_access: 'It isn’t shared with you. Admin rights alone don’t open its content.',
+  no_access: 'It isn’t shared with you. Only people it’s shared with can read it.',
 }
 
 export interface ArtifactFrameProps {
