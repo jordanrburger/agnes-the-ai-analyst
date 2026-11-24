@@ -306,7 +306,7 @@ class TestRedaction:
         long_entry = "".join(f"  frame {i} {'x' * 280}\n" for i in range(40))
         (tmp_env / "config" / "last-error.log").write_text(
             "".join(f"=== 2026-11-24T17:00:0{n}Z GET /api/old{n} ===\n{long_entry}" for n in range(4))
-            + f"=== 2026-11-24T17:00:09Z GET /api/pull ===\nAuthorization: Bearer {SENTINEL_TOKEN}\n{long_entry}"
+            + f"=== 2026-11-24T17:00:09Z GET /api/pull ===\n{long_entry}Authorization: Bearer {SENTINEL_TOKEN}\n"
         )
         with patch("cli.commands.doctor.api_get", side_effect=_route()):
             section = _doctor_client_section()
