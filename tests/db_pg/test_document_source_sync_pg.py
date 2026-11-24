@@ -286,8 +286,10 @@ def test_a_stale_revision_does_not_clear_the_failure_of_the_same_document(repos,
     assert list(result.failed) == ["p1"] and result.cursor is None
 
 
-def test_a_document_adopts_a_hand_uploaded_row_on_its_path_but_keeps_its_own_source_id(repos, indexed):
+@pytest.mark.parametrize("adopt", [False, True])
+def test_a_hand_uploaded_row_is_adopted_only_when_the_sink_is_told_to(repos, indexed, adopt):
     from app.api.collections import _upsert_corpus_file
+    from src.ingest.source_sync import CollectionSink
 
     manual_id, _, _ = _upsert_corpus_file(
         CORPUS_ID,
@@ -303,7 +305,13 @@ def test_a_document_adopts_a_hand_uploaded_row_on_its_path_but_keeps_its_own_sou
         sources_repo=None,
     )
 
-    result = sync_documents(Sequence([_doc("p9", "# Synced\n\nText.")]), CORPUS_ID)
+    result = sync_documents(
+        Sequence([_doc("p9", "# Synced\n\nText.")]), CORPUS_ID, sink=CollectionSink(adopt_unmapped_paths=adopt)
+    )
 
-    assert result.failed == {}
-    assert repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p9") == manual_id
+    mapped = repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p9")
+    if adopt:
+        assert result.failed == {} and mapped == manual_id
+    else:
+        assert result.failed["p9"].startswith("PathTaken") and mapped != manual_id
+        assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"

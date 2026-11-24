@@ -46,12 +46,12 @@ path a wizard upload takes (`app.api.collections._upsert_corpus_file`), then chu
 with `ingest_file`. A deleted document is purged like a hand delete (row, blobs, chunks, derived
 rows, orphaned graph subjects).
 
-- Idempotent: a document is matched by `(collection, stable_id)` first and by `(collection, path)`
-  second, keeps its row id, and an unchanged indexed document is left alone, so a rerun is safe.
+- Idempotent: a document is matched by `(collection, stable_id)`, keeps its row id, and an unchanged
+  indexed document is left alone, so a rerun is safe.
 - A document counts as synced only when the index finishes it (`indexed`). A `rejected` or
   `needs_review` document, and one with no text, is a failure of that document.
 - A revision older than the stored one is skipped before anything else, a blank one included, and it never clears an earlier failure of that document.
-- A path belongs to one document, except that a row with no source mapping (a hand upload) on the same path is adopted by the first document that arrives there. When another document holds the path a document now has, the
+- A path belongs to one document. A hand upload on the same path is held like any other row; `CollectionSink(adopt_unmapped_paths=True)` lets a connector that owns the whole collection adopt such a row instead, which replaces its content and removes it when the source deletes the document. When another document holds the path a document now has, the
   document is stored under `<path>~<stable_id>` and reported as `PathTaken`, so no row is taken
   over and nothing is lost; the next run moves it to its real path once the holder has moved. Two
   documents that swap paths converge in two runs.

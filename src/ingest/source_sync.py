@@ -95,10 +95,11 @@ class SyncResult:
 
 
 class CollectionSink:
-    def __init__(self) -> None:
+    def __init__(self, *, adopt_unmapped_paths: bool = False) -> None:
         from src.repositories import corpus_file_sources_repo
 
         self._sources = corpus_file_sources_repo()
+        self._adopt_unmapped_paths = adopt_unmapped_paths
 
     @staticmethod
     def _require_collection(collection_id: str) -> None:
@@ -167,7 +168,9 @@ class CollectionSink:
 
         files = corpus_files_repo()
         holder = files.get_by_path(collection_id, document.path)
-        if holder is None or holder["id"] == current_id or self._sources.get(holder["id"]) is None:
+        if holder is None or holder["id"] == current_id:
+            return document.path, False
+        if self._adopt_unmapped_paths and self._sources.get(holder["id"]) is None:
             return document.path, False
         aside = f"{document.path}~{document.stable_id}"
         aside_holder = files.get_by_path(collection_id, aside)
