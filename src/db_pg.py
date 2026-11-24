@@ -1161,6 +1161,15 @@ def _names_in_upgrade_code(source: str) -> set[str]:
     return names
 
 
+def _indexes_deferred_by_revisions(conn: sa.Connection, revisions: list[Any]) -> set[str]:
+    deferred: set[str] = set()
+    for rev in revisions:
+        rule = getattr(rev.module, "deferred_indexes", None)
+        if rule is not None:
+            deferred |= set(rule(conn))
+    return deferred
+
+
 def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str]) -> list[str]:
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext
@@ -1168,16 +1177,20 @@ def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str])
 
     importlib.import_module("src.models")
     script = ScriptDirectory.from_config(_alembic_config())
-    named_by_revision = [
-        _names_in_upgrade_code(Path(script.get_revision(rev_id).path).read_text(encoding="utf-8"))
+    replayed = [
+        script.get_revision(rev_id)
         for stranded in repaired
         if stranded in RENUMBERED_REVISION_REPAIRS
         for rev_id in RENUMBERED_REVISION_REPAIRS[stranded]["apply"]
     ]
+    named_by_revision = [_names_in_upgrade_code(Path(rev.path).read_text(encoding="utf-8")) for rev in replayed]
+    deferred = _indexes_deferred_by_revisions(conn, replayed)
     migration_ctx = MigrationContext.configure(conn, opts={"compare_type": True, "compare_server_default": True})
     gaps = []
     for diff in compare_metadata(migration_ctx, Base.metadata):
         if (diff[0][0] if isinstance(diff, list) else diff[0]).startswith("remove_"):
+            continue
+        if diff[0] == "add_index" and diff[1].name in deferred:
             continue
         description, names = _schema_gap_names(diff)
         if any(named.issuperset(names) for named in named_by_revision):

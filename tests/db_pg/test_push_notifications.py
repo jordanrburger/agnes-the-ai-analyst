@@ -1954,6 +1954,6 @@ def test_the_indexes_are_built_at_startup_only_on_small_tables(monkeypatch, capl
     built: list[str] = []
     monkeypatch.setattr(migration, "op", SimpleNamespace(create_index=lambda name, *_a, **_k: built.append(name)))
     with caplog.at_level("WARNING"):
-        migration.build_indexes({"notifications": large, "push_deliveries": large})
+        migration.build_indexes({index[0] for index in migration._INDEXES} if large else set())
     assert built == ([] if large else [index[0] for index in migration._INDEXES])
     assert all((migration.concurrent_build_sql(*index) in caplog.text) is large for index in migration._INDEXES)

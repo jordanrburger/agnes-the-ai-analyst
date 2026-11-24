@@ -953,20 +953,17 @@ SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP = {
     "0640_settings_change_withdrawn": "0639_artifact_wc_md_edits",
     "0641_settings_change_withdrawn": "0640_drop_co_sessions",
     "0642_settings_change_withdrawn": "0641_chat_card_facts",
+    "0643_settings_change_withdrawn": "0642_inbox_push",
 }
 
 
-def test_every_published_settings_change_withdrawn_stamp_keeps_its_repair_map():
-    published = set(SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP)
+def _settings_change_withdrawn_old_stamps() -> list[str]:
     on_disk = {path.stem for path in (REPO_ROOT / "migrations" / "renumbered").glob("*_settings_change_withdrawn.json")}
-    assert sorted(published - on_disk) == []
-    assert sorted(on_disk - published) == []
+    return sorted(on_disk | set(SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP))
 
 
-@pytest.mark.parametrize(("old_stamp", "base_revision"), sorted(SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP.items()))
-def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(
-    pg_under_app, old_stamp, base_revision
-):
+@pytest.mark.parametrize("old_stamp", _settings_change_withdrawn_old_stamps())
+def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(pg_under_app, old_stamp):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
@@ -975,6 +972,9 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
 
     from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
 
+    assert old_stamp in RENUMBERED_REVISION_REPAIRS, f"{old_stamp} was published; keep its repair map"
+    assert old_stamp in SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP, f"pin the revision {old_stamp} was built on"
+    base_revision = SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP[old_stamp]
     stamp = RENUMBERED_REVISION_REPAIRS[old_stamp]["stamp"]
     cfg = _alembic_config(str(pg_under_app.url))
     script = ScriptDirectory.from_config(cfg)
@@ -983,7 +983,6 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
         with Operations.context(MigrationContext.configure(conn)):
             script.get_revision(stamp).module.upgrade()
         conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
-    assert "notification_id" not in {c["name"] for c in sa.inspect(pg_under_app).get_columns("push_deliveries")}
     withdrawal_objects_before = _settings_change_withdrawal_object_ids(pg_under_app)
 
     ensure_pg_at_head()
@@ -1002,6 +1001,7 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     assert not inspector.has_table("chat_session_participants")
     assert "is_co_session" not in {c["name"] for c in inspector.get_columns("chat_sessions")}
     assert inspector.has_table("chat_card_facts")
+    assert inspector.has_table("data_package_quality_reports")
     assert {"first_opened_at", "notification_id"} <= {c["name"] for c in inspector.get_columns("push_deliveries")}
     assert {"name": "ix_agent_settings_changes_session", "column_names": ["session_id", "created_at"]} in [
         {"name": i["name"], "column_names": i["column_names"]} for i in inspector.get_indexes("agent_settings_changes")
@@ -1015,6 +1015,54 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
     head = script.get_current_head()
     assert stamp in {r.revision for r in script.iterate_revisions(head, base_revision)}
     assert _current_revision(pg_under_app) == head
+
+
+def test_ensure_accepts_an_index_a_replayed_revision_defers_on_a_large_table(pg_under_app, monkeypatch):
+    import alembic.util.pyfiles
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+
+    load_module_py = alembic.util.pyfiles.load_module_py
+
+    def load_with_a_low_inbox_push_threshold(module_id, path):
+        module = load_module_py(module_id, path)
+        if getattr(module, "revision", None) == "0642_inbox_push":
+            module._LARGE_TABLE_ROW_THRESHOLD = 0
+        return module
+
+    monkeypatch.setattr(alembic.util.pyfiles, "load_module_py", load_with_a_low_inbox_push_threshold)
+    old_stamp = "0642_settings_change_withdrawn"
+    cfg = _alembic_config(str(pg_under_app.url))
+    script = ScriptDirectory.from_config(cfg)
+    command.upgrade(cfg, SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP[old_stamp])
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision(RENUMBERED_REVISION_REPAIRS[old_stamp]["stamp"]).module.upgrade()
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('inbox-user', 'inbox@example.com')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO notifications (id, user_id, kind, title, event_key) "
+                "VALUES ('inbox-note', 'inbox-user', 'mention', 'Hello', 'inbox-event')"
+            )
+        )
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :old"), {"old": old_stamp})
+
+    ensure_pg_at_head()
+
+    with pg_under_app.connect() as conn:
+        marker = conn.execute(sa.text("SELECT obj_description(to_regclass('alembic_version'), 'pg_class')")).scalar()
+    assert marker is None
+    inspector = sa.inspect(pg_under_app)
+    assert "ix_notifications_push_pending" not in {i["name"] for i in inspector.get_indexes("notifications")}
+    assert {"ix_push_deliveries_notification", "ix_push_deliveries_unsummarized"} <= {
+        i["name"] for i in inspector.get_indexes("push_deliveries")
+    }
+    assert _current_revision(pg_under_app) == script.get_current_head()
 
 
 def _settings_change_withdrawal_object_ids(engine):
