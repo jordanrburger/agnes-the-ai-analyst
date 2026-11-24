@@ -707,8 +707,8 @@ def test_the_search_check_counts_the_artifacts_waiting_for_the_index(
     config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
     monkeypatch.setattr(links, "semantic_indexing", lambda: config)
 
-    waiting = search_models_check.check_index()
-    assert waiting["more"] is False and waiting["pending_artifacts"] >= 1
+    waiting = search_models_check._artifact_backlog()
+    assert waiting["artifacts_more"] is False and waiting["artifacts_to_index"] >= 1
 
     with pg_engine.begin() as conn:
         conn.execute(
@@ -720,7 +720,7 @@ def test_the_search_check_counts_the_artifacts_waiting_for_the_index(
             {"id": pub["id"], "fp": config.fingerprint, "stamp": index_stamp([])},
         )
 
-    assert search_models_check.check_index()["pending_artifacts"] == waiting["pending_artifacts"] - 1
+    assert search_models_check._artifact_backlog()["artifacts_to_index"] == waiting["artifacts_to_index"] - 1
 
 
 def test_live_pages_are_split_into_sections_under_the_artifact_and_page_title(

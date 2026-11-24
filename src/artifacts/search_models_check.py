@@ -15,6 +15,8 @@ PROBE_TIMEOUT_S = 15.0
 PENDING_CAP = 1000
 QUERY = "How do I reset my password?"
 DOCUMENTS = ["Steps to reset a forgotten password from the sign-in page.", "Quarterly revenue by region."]
+THROUGHPUT_CHUNKS = 8
+THROUGHPUT_CHUNK_CHARS = 3200
 
 
 def _verdict(state: str, detail: str, **extra: Any) -> dict[str, Any]:
@@ -138,30 +140,69 @@ def check_reranker() -> dict[str, Any]:
     )
 
 
-def index_progress(pending: int) -> dict[str, Any]:
-    return {"pending_artifacts": min(pending, PENDING_CAP), "more": pending > PENDING_CAP}
+def _throughput() -> float | None:
+    from src.ingest.embeddings import embed_texts
 
-
-def check_index() -> dict[str, Any] | None:
-    from src.artifacts import links
-    from src.repositories import use_pg
-
-    if not use_pg():
+    base = "Quarterly revenue grew in all regions while support costs fell. "
+    texts = [f"{i} {base * 60}"[:THROUGHPUT_CHUNK_CHARS] for i in range(THROUGHPUT_CHUNKS)]
+    started = time.monotonic()
+    vectors = embed_texts(texts)
+    elapsed = time.monotonic() - started
+    if vectors is None or len(vectors) != len(texts):
         return None
+    return len(texts) / elapsed if elapsed > 0 else None
+
+
+def artifact_progress(pending: int) -> dict[str, Any]:
+    return {"artifacts_to_index": min(pending, PENDING_CAP), "artifacts_more": pending > PENDING_CAP}
+
+
+def _artifact_backlog() -> dict[str, Any]:
+    from src.artifacts import links
+
     config = links.semantic_indexing()
     if config is None:
-        return None
+        return {}
     try:
-        pending = links.pending_index_ids(config, PENDING_CAP + 1)
+        return artifact_progress(len(links.pending_index_ids(config, PENDING_CAP + 1)))
     except sa.exc.SQLAlchemyError:
         log.exception("artifacts: counting the artifacts waiting for the search index failed")
-        return None
-    return index_progress(len(pending))
+        return {}
 
 
-def check() -> dict[str, Any]:
+def check_index(*, throughput: bool) -> dict[str, Any]:
+    from src.repositories import ops_export_repo, use_pg
+
+    out = _verdict("off", "The collection index needs a Postgres-backed instance.")
+    if use_pg():
+        stats = ops_export_repo().search_index_stats()
+        total, current = stats["chunks_total_estimate"], stats["chunks_embedded_estimate"]
+        out = _verdict(
+            "ok",
+            "Collection chunks without a vector of the active model are embedded again in the background.",
+            chunks_total=total,
+            chunks_current_model=current,
+            chunks_to_embed=max(total - current, 0),
+            **_artifact_backlog(),
+        )
+    if not throughput:
+        return out
+    rate = _throughput()
+    if rate is None:
+        return {**out, "state": "failed", "detail": "Embedding a sample of full-size chunks failed."}
+    out["chunks_per_second"] = round(rate, 2)
+    if "chunks_to_embed" in out:
+        out["estimated_hours"] = round(out["chunks_to_embed"] / rate / 3600, 1)
+    return out
+
+
+def check(*, throughput: bool = False) -> dict[str, Any]:
     embeddings = check_embeddings()
     reranker = check_reranker()
     ready = embeddings["state"] == "ok" and reranker["state"] in ("ok", "off")
-    index = check_index()
-    return {"ready": ready, "embeddings": embeddings, "reranker": reranker, **({"index": index} if index else {})}
+    return {
+        "ready": ready,
+        "embeddings": embeddings,
+        "reranker": reranker,
+        "index": check_index(throughput=throughput),
+    }

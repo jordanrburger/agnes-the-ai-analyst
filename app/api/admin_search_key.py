@@ -36,22 +36,33 @@ class ModelVerdict(BaseModel):
     breaker: dict[str, Any] | None = None
 
 
-class IndexProgress(BaseModel):
-    pending_artifacts: int
-    more: bool
+class IndexVerdict(BaseModel):
+    state: str
+    detail: str
+    chunks_total: int | None = None
+    chunks_current_model: int | None = None
+    chunks_to_embed: int | None = None
+    artifacts_to_index: int | None = None
+    artifacts_more: bool | None = None
+    chunks_per_second: float | None = None
+    estimated_hours: float | None = None
 
 
 class SearchModelCheck(BaseModel):
     ready: bool
     embeddings: ModelVerdict
     reranker: ModelVerdict
-    index: IndexProgress | None = None
+    index: IndexVerdict
 
 
 @router.get("/check", response_model=SearchModelCheck, response_model_exclude_none=True)
-def check_search_models(_admin: dict = Depends(require_admin)) -> SearchModelCheck:
-    """Call the saved embedding and re-ranking models once with a fixed sample text and report what answered."""
-    return SearchModelCheck(**check())
+def check_search_models(throughput: bool = False, _admin: dict = Depends(require_admin)) -> SearchModelCheck:
+    """Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.
+
+    With ``throughput=true`` it also embeds eight full-size chunks and reports chunks per second and the hours
+    the collection chunks still to embed would take.
+    """
+    return SearchModelCheck(**check(throughput=throughput))
 
 
 @router.get("/api-key", response_model=SearchKeyStatus)

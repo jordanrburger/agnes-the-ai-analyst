@@ -100,8 +100,15 @@ The rules that matter most:
 - A loop goes over a list (`in`) or repeats while a condition holds (`while`),
   never both.
 - `checks` belong on agent, human and nested workflow steps, where a failed
-  check fails the step; a `call` step cannot carry them. An empty approval list
+  check fails the step; a `call` step cannot carry them. A check may test the
+  step's own answer, such as `$ask.output.count > 0`. An empty approval list
   is refused: write `approval: none` to send without approval.
+- A reference to a field of a step's answer must name a field the step declares
+  in its `output_schema`: `$sum.output.markdwn` is refused when the step returns
+  `markdown`, and the message lists the fields it has.
+- An agent approval always names the agent that decides, as in
+  `approval: agent($bindings.reviewer)`; a bare `agent` is refused. When an
+  approval is denied, the run says why.
 - A repeating schedule runs at most once every 366 days at the longest
   (`every 8784h`).
 - `budget.usd` is between 0.000001 and 99999999.999999; a value outside that
@@ -639,7 +646,7 @@ still waiting from the round before, stops its agents and refuses anything they 
 
 An approver agent can also answer "not sure, ask a person" when the step says
 `approval: agent($bindings.reviewer) or person($bindings.owner)`. If it allows, nobody is asked; if it denies, the
-block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent` step followed by a `person` step can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
+block is reworked; if it is not sure, the person gets the approval. Inside a rework block a plain `agent($bindings.reviewer)` stage followed by a `person` stage can also answer "not sure"; with no person after it the run ends as rejected. If the approver agent is edited after the workflow was activated, its approvals wait until the workflow is activated again.
 
 You cannot start a test run from a step inside a rework block; start from the block or before it, so the run page
 offers **Run from this step** only outside such a block. Steps can read the round as `$rework.iteration`, numbered as

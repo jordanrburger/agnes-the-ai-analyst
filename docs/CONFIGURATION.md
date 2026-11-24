@@ -479,7 +479,7 @@ lexical+vector ranking this bounds.
 |------|----------------------|---------|----------|
 | Max chunks ranked per `GET /api/collections/search` (or the `/api/knowledge/search` chunk leg) request | `collections.search_max_chunks` | `25000` | `get_collections_search_max_chunks()` |
 | Minimum content-word score for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_lexical` | `0.3` | `_float_setting("min_lexical")` in `src/ingest/retrieval.py` |
-| Minimum cosine for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_cosine` | `0.58` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
+| Minimum cosine for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_cosine` | `0.5` for `bge-m3`, `0.58` for `bge-small` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
 
 Above the cap, the search runs over a SQL-side lexical prefilter + `LIMIT`
 instead of every chunk in the caller's accessible collections, and the
@@ -497,8 +497,11 @@ instance's own network. All keys live in the `search:` section, are editable in
 `/admin/server-config` (Integrations → Artifact search) and are read on every
 call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
 `.model` both empty, search ranks by meaning with the model built into the image
-(`bge-small-en-v1.5`, 384 dimensions, English only, on the CPU; re-ranking only when
+(`search.embeddings.builtin_model`: `bge-m3`, the default, 1024 dimensions and many languages, or the older English `bge-small`, 384 dimensions; on the CPU; re-ranking only when
 `search.reranker.*` is set); with only one of the two set, search stays word matching.
+The same source (the endpoint when `url` and `model` are set, else the built-in model) embeds Collections and artifacts, so one instance runs one model for them. Collections follow the endpoint with no switch; only artifact search waits for `better_search`. Personal and derived text (notes in the knowledge repository, corporate memory, session analysis) is always embedded by the built-in model in the process, so it never leaves the instance; with an endpoint of another vector length those vectors are not comparable with Collections vectors, which is intended. Changing
+`builtin_model` re-embeds stored texts in the background; a text whose vector has another length matches by words only until then.
+The frozen DuckDB backend always uses `bge-small`.
 `search.embeddings.model_revision` also applies to the built-in model: change it after an
 image update that ships new weights under the same name, and artifacts are indexed again. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
@@ -509,6 +512,7 @@ arrays and each app process ranks them in memory, up to
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
+| Built-in model of the image (`bge-m3` or `bge-small`) | `search.embeddings.builtin_model` | `bge-m3` |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
@@ -536,10 +540,7 @@ answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), 
 the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
 `search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
 failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
-route, unreachable server, wrong answer shape). With the switch on, it also prints how many artifacts
-the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a
-reindex after an upgrade or a model change. It needs the Postgres app state; on DuckDB the line is left out.
-The command exits 1 when the models are not ready.
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model and, with the switch on, how many artifacts the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a reindex after an upgrade or a model change; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

@@ -5357,19 +5357,19 @@ params always empty. Deliberately not MCP-exposed. Works with the
 
 Admin-only, read-only. `GET` calls the saved embedding model, and the
 re-ranking model when `search.reranker.*` is set, once with a fixed sample
-text, using the stored key, and answers `{ready, embeddings, reranker}`. Each
+text, using the stored key, and answers `{ready, embeddings, reranker, index}`. `index` is the collection chunk count (`chunks_total`, `chunks_current_model` with a vector of the active model's length, `chunks_to_embed`, estimated from the table statistics). `?throughput=true` also embeds eight full-size chunks through the active source and adds `chunks_per_second` and `estimated_hours` for the chunks still to embed. Each
 part is `{state, detail, model, ms}`; `state` is `ok`, `slow` (slower than its
 `timeout_ms`, so a search would skip it; not `ready`), `failed` (`detail` names the reason:
 host not allowlisted, no answer, a malformed answer, a vector length other than
 `search.embeddings.dimensions`, a re-ranker that scores an unrelated text above
 a matching one) or `off`. A `failed` part from a call that went wrong also carries `hint`, the setting or step that
 fixes the named cause (allowlist, key, wrong route, unreachable server, wrong answer shape). `embeddings` also carries `source` (`builtin` or
-`endpoint`) and `returned_dimensions`. With the `better_search` switch on, the answer also carries
-`index: {pending_artifacts, more}`, the artifacts the indexer still has to work on for the saved model, new or changed ones
-to embed and trashed ones to clear from the index (counted up to 1000, `more` true above it), so a reindex after an upgrade
-or a model change can be followed. Left out on a DuckDB app-state backend. Works with the `better_search` switch
+`endpoint`) and `returned_dimensions`. With the `better_search` switch on, `index` also carries
+`artifacts_to_index` and `artifacts_more`, the artifacts the indexer still has to work on for the saved model, new or changed ones
+to embed and trashed ones to clear from the index (counted up to 1000, `artifacts_more` true above it), so a reindex after an
+upgrade or a model change can be followed. Works with the `better_search` switch
 off, so a setup is checked before it is switched on. CLI:
-`agnes admin search-models check [--json]`, exit 1 when not `ready` (embeddings `ok` and the re-ranker `ok` or `off`). The probes run one after the other, as a search does (embeddings, then the re-ranker), at most 15 s each for an endpoint; the CLI waits up to 45 s. The built-in model has no probe limit: the first call loads it. Deliberately
+`agnes admin search-models check [--json] [--throughput]` (the CLI then waits up to 300 s), exit 1 when not `ready` (embeddings `ok` and the re-ranker `ok` or `off`). The probes run one after the other, as a search does (embeddings, then the re-ranker), at most 15 s each for an endpoint; the CLI waits up to 45 s. The built-in model has no probe limit: the first call loads it. Deliberately
 not MCP-exposed. Audit posture `exempt:health`.
 
 - /api/admin/search/check

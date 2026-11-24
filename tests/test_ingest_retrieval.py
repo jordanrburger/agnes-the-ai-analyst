@@ -809,6 +809,18 @@ def test_rank_chunks_exact_token_beats_narrow_cosine_band():
     assert top[0][1]["id"] == "target"
 
 
+@pytest.mark.parametrize(("model", "kept"), [("bge-m3", True), ("bge-small", False)])
+def test_the_default_cosine_floor_follows_the_embedding_model(monkeypatch, model, kept):
+    from src.ingest import retrieval
+
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: model)
+    chunks = [{"id": "c", "file_id": "f", "text": "unrelated words only", "embedding": [0.54, 0.8417]}]
+
+    top, _ = retrieval.rank_chunks(chunks, "sourdough starter", q_vec=[1.0, 0.0], relevance_floor=True)
+
+    assert bool(top) is kept
+
+
 def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatch):
     from src.ingest import retrieval
 
@@ -827,3 +839,22 @@ def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatc
     monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
     assert [ch["id"] for _s, ch in on] == ["match"]
+
+
+def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(embedding_endpoint):
+    from src.ingest import retrieval
+
+    served, _ = embedding_endpoint
+    chunks = [
+        {"id": "a", "file_id": "f1", "text": "alpha network signal", "embedding": [0.0, 1.0] + [0.0] * 6},
+        {"id": "b", "file_id": "f2", "text": "alpha network signal", "embedding": [1.0] + [0.0] * 7},
+    ]
+
+    served["vector"] = [1.0] + [0.0] * 7
+    served["mode"] = "error"
+    words, _ = retrieval.rank_chunks(chunks, "network signal")
+    assert [chunk["id"] for _, chunk in words] == ["a", "b"]
+
+    served["mode"] = "ok"
+    meaning, _ = retrieval.rank_chunks(chunks, "network signal")
+    assert [chunk["id"] for _, chunk in meaning] == ["b", "a"]

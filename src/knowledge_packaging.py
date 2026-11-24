@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 from src.duckdb_conn import _open_duckdb
+from src.ingest.embeddings import embedding_dimension, embedding_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -231,7 +232,11 @@ def _save_state(state: Dict[str, Any]) -> None:
 
 
 def corpus_fingerprint(
-    corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, exclude_sharepoint: bool = False
+    corpus_id: str,
+    *,
+    batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE,
+    exclude_sharepoint: bool = False,
+    current_vectors_only: bool = True,
 ) -> str:
     """Content fingerprint: flips on any chunk add/remove/edit/embedding change.
 
@@ -243,12 +248,14 @@ def corpus_fingerprint(
     they stream in is equivalent to the old explicit sort-then-hash.
     """
     h = hashlib.md5()
+    dim = embedding_dimension()
     for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):
         for ch in batch:
+            embedding = ch.get("embedding")
             h.update(
                 f"{ch.get('id')}|{ch.get('ordinal')}|"
                 f"{hashlib.md5((ch.get('text') or '').encode()).hexdigest()}|"
-                f"{1 if ch.get('embedding') else 0}|".encode()
+                f"{1 if embedding and (len(embedding) == dim or not current_vectors_only) else 0}|".encode()
             )
     return h.hexdigest()
 
@@ -293,13 +300,14 @@ def build_artifact(
     built_at = datetime.now(timezone.utc).isoformat()
 
     chunk_count = 0
+    dim = embedding_dimension()
     con = _open_duckdb(str(tmp))
     try:
         con.execute(
             "CREATE TABLE chunks ("
             " id VARCHAR PRIMARY KEY, corpus_id VARCHAR, file_id VARCHAR,"
             " filename VARCHAR, ordinal INTEGER, text VARCHAR,"
-            " embedding FLOAT[384], section_path VARCHAR, page INTEGER,"
+            f" embedding FLOAT[{dim}], section_path VARCHAR, page INTEGER,"
             " bbox VARCHAR, metadata VARCHAR)"
         )
         con.execute("CREATE TABLE artifact_meta (key VARCHAR PRIMARY KEY, value VARCHAR)")
@@ -315,7 +323,7 @@ def build_artifact(
                         names.get(ch.get("file_id")),
                         ch.get("ordinal"),
                         ch.get("text"),
-                        list(emb) if emb else None,
+                        list(emb) if emb and len(emb) == dim else None,
                         ch.get("section_path"),
                         ch.get("page"),
                         ch.get("bbox"),
@@ -330,7 +338,8 @@ def build_artifact(
             "corpus_name": (corpus or {}).get("name") or "",
             "built_at": built_at,
             "chunk_count": str(chunk_count),
-            "embed_dim": "384",
+            "embed_dim": str(dim),
+            "embed_model": embedding_model_name(),
         }
         if exclude_sharepoint:
             meta[SHAREPOINT_EXCLUDED_KEY] = "true"

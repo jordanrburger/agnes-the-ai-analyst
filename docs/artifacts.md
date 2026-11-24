@@ -2402,7 +2402,7 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, 384 dimensions, fingerprint address `builtin`),
+**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`, fingerprint address `builtin`),
 the `artifacts-index` job also splits
 the head version into search windows and stores their embeddings in
 `artifact_search_sections` (one row per window, primary key `artifact_id, page_id,

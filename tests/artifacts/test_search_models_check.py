@@ -94,9 +94,75 @@ def test_an_error_without_a_known_cause_has_no_hint():
     assert search_models_check._hint("something else") is None
 
 
+def test_the_index_check_times_full_size_chunks_when_asked(monkeypatch):
+    import src.ingest.embeddings as local
+
+    class _Model:
+        def encode(self, texts, **kwargs):
+            assert all(len(t) == search_models_check.THROUGHPUT_CHUNK_CHARS for t in texts)
+            return [[0.5] * 4 for _ in texts]
+
+    monkeypatch.setattr(local, "_model", _Model())
+
+    quiet = search_models_check.check_index(throughput=False)
+    timed = search_models_check.check_index(throughput=True)
+
+    assert "chunks_per_second" not in quiet
+    assert timed["chunks_per_second"] > 0
+
+
+class _IndexStats:
+    def __init__(self, total: int, current: int) -> None:
+        self._stats = {"chunks_total_estimate": total, "chunks_embedded_estimate": current}
+
+    def search_index_stats(self):
+        return self._stats
+
+
+@pytest.mark.parametrize(("total", "current", "to_embed"), [(10, 4, 6), (3, 5, 0)])
+def test_the_index_check_counts_chunks_without_a_vector_of_the_active_model(monkeypatch, total, current, to_embed):
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories.ops_export_repo", lambda: _IndexStats(total, current))
+
+    row = search_models_check.check_index(throughput=False)
+
+    assert (row["state"], row["chunks_total"], row["chunks_current_model"], row["chunks_to_embed"]) == (
+        "ok",
+        total,
+        current,
+        to_embed,
+    )
+
+
+def test_the_index_check_turns_the_speed_into_hours_and_reports_a_failed_sample(monkeypatch):
+    import src.ingest.embeddings as local
+
+    class _Model:
+        def encode(self, texts, **kwargs):
+            return [[0.5] * 4 for _ in texts]
+
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("src.repositories.ops_export_repo", lambda: _IndexStats(7200, 0))
+    monkeypatch.setattr(local, "_model", _Model())
+
+    timed = search_models_check.check_index(throughput=True)
+    assert timed["state"] == "ok" and timed["estimated_hours"] >= 0
+
+    monkeypatch.setattr(local, "_model", False)
+    assert search_models_check.check_index(throughput=True)["state"] == "failed"
+
+
+def test_the_index_check_is_off_without_postgres(monkeypatch):
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+
+    row = search_models_check.check_index(throughput=False)
+
+    assert row["state"] == "off" and "chunks_total" not in row
+
+
 @pytest.mark.parametrize(
     ("pending", "shown", "more"),
     [(0, 0, False), (1000, 1000, False), (1001, 1000, True)],
 )
-def test_the_index_progress_counts_up_to_the_cap_and_then_says_there_is_more(pending, shown, more):
-    assert search_models_check.index_progress(pending) == {"pending_artifacts": shown, "more": more}
+def test_the_artifact_progress_counts_up_to_the_cap_and_then_says_there_is_more(pending, shown, more):
+    assert search_models_check.artifact_progress(pending) == {"artifacts_to_index": shown, "artifacts_more": more}
