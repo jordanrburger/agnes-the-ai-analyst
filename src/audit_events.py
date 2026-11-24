@@ -2900,6 +2900,32 @@ CATALOG: dict[str, AuditEvent] = {
     "data_package.quality_report.delete": AuditEvent(
         "data_package.quality_report.delete", "mutation", "A data package's stored quality report was removed."
     ),
+    "package_access_request.create": AuditEvent(
+        "package_access_request.create",
+        "mutation",
+        "A reader asked for access to restricted tables of a data package through the operator's configured destination.",
+    ),
+    "package_access_request.deliver": AuditEvent(
+        "package_access_request.deliver",
+        "mutation",
+        "One delivery attempt of a data package access request to the operator's webhook, with its outcome.",
+    ),
+    "package_access_request.decide": AuditEvent(
+        "package_access_request.decide",
+        "mutation",
+        "The operator's approval process reported a decision on a data package access request; the request was "
+        "closed and no access was granted.",
+    ),
+    "access_requests.webhook_secret.update": AuditEvent(
+        "access_requests.webhook_secret.update",
+        "mutation",
+        "The signing secret of the access request webhook was set or removed.",
+    ),
+    "access_requests.webhook_secret.read": AuditEvent(
+        "access_requests.webhook_secret.read",
+        "read",
+        "Whether the access request webhook has a signing secret was read.",
+    ),
     "prompt.delete": AuditEvent(
         "prompt.delete", "mutation", "An admin-authored system prompt override was reset to its default."
     ),

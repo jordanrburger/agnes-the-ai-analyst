@@ -2354,12 +2354,23 @@ def _validate_access_requests_section(sections: dict[str, dict[str, Any]]) -> No
     if not isinstance(section, dict):
         return
     text = section.get("decided_by_text")
-    if text is None:
-        return
-    if not isinstance(text, str) or len(text) > 200:
+    if text is not None and (not isinstance(text, str) or len(text) > 200):
         raise HTTPException(
             status_code=422, detail="access_requests.decided_by_text must be text of at most 200 characters"
         )
+    mode = section.get("destination")
+    if mode is not None and mode not in ("off", "url", "webhook"):
+        raise HTTPException(status_code=422, detail="access_requests.destination must be off, url or webhook")
+    from app.services.package_access_requests import template_problem
+
+    template = section.get("url_template")
+    if isinstance(template, str) and template.strip():
+        problem = template_problem(template.strip())
+        if problem:
+            raise HTTPException(status_code=422, detail=f"access_requests.url_template: {problem}")
+    webhook = section.get("webhook_url")
+    if isinstance(webhook, str) and webhook.strip() and not webhook.strip().startswith("https://"):
+        raise HTTPException(status_code=422, detail="access_requests.webhook_url must be an https address")
 
 
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -8466,6 +8477,34 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "access_requests": {
+        "destination": {
+            "kind": "string",
+            "default": "off",
+            "hint": (
+                "Where a reader's request for access to a restricted table goes: off (no Request access button; "
+                "the Not shared with you yet page keeps Copy request), url (opens the URL template below) or "
+                "webhook (delivers the request signed to the webhook URL below). Needs the "
+                "package_access_requests switch. Read on every request, no restart."
+            ),
+        },
+        "url_template": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "An https address opened in a new tab for destination url. It may use {package}, {package_id}, "
+                "{table}, {user_email} and {reason}, each URL-encoded; the host cannot contain one. Read on "
+                "every request, no restart."
+            ),
+        },
+        "webhook_url": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "An https address that receives the request for destination webhook: a JSON POST of "
+                "package_id, tables, user, reason and requested_at, signed in the x-agnes-signature header with "
+                "the secret set under /api/admin/access-requests/webhook-secret. Read on every request, no restart."
+            ),
+        },
         "decided_by_text": {
             "kind": "string",
             "default": "",

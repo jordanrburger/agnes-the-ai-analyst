@@ -1213,6 +1213,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "monitoring_snooze": "Update Finding Snooze",
     "monitoring_delivered": "Update Finding Delivery Receipts",
     "connection_offer": "Show A Connection Card In Chat",
+    "package_access_offer": "Show A Package Access Card In Chat",
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
