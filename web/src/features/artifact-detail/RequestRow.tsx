@@ -22,9 +22,7 @@ export function RequestRow({
         <>
           {request.requester.name && request.requester.email ? `${request.requester.email} · ` : ''}
           <Timestamp value={request.created_at} />
-          {request.message && (
-            <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{request.message}</span>
-          )}
+          {request.message && <span className="tw:block tw:wrap-anywhere">{request.message}</span>}
         </>
       }
       note={warning ? <OutcomeText line={{ text: warning, attention: true }} /> : undefined}

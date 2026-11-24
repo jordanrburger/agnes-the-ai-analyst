@@ -8,8 +8,6 @@ import {
 } from './outcome'
 import type { ShareCheck } from './useShareCheck'
 
-const FULL = { display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' } as const
-
 export function LeftOutNote({
   people,
   onDismiss,
@@ -91,8 +89,7 @@ export function AfterSaving({ text }: { text: string }) {
 export function OutcomeText({ line }: { line: OutcomeLine }) {
   return (
     <span
-      className={`tw:text-xs ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
-      style={{ ...FULL, ...(line.attention ? { color: 'var(--ds-accent-warn-ink)' } : {}) }}
+      className={`tw:block tw:text-xs tw:wrap-anywhere tw:whitespace-normal ${line.attention ? 'tw:font-semibold tw:text-warning' : 'tw:text-muted-foreground'}`}
     >
       {line.text}
     </span>
