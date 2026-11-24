@@ -9,7 +9,7 @@ python docs/adr/0015-hybrid-search-fusion-eval/eval_fusion.py \
     --halvorsen ~/dev/keboola/agnes-sharepoint-corpus --skip-bulk --queries halvorsen-queries-cs.json
 ```
 
-Drop `--skip-bulk` to run the bulk corpus as well. `--queries` selects the Halvorsen query set and needs `--halvorsen`.
+Drop `--skip-bulk` to run the bulk corpus as well. `--queries` selects the Halvorsen query set, a bundled file name or the path of a file of the same shape (for example the `held-out.json` of a split of these queries), and needs `--halvorsen`.
 
 ## Query sets
 
@@ -30,3 +30,27 @@ The `cand` column is candidate recall: the share of queries whose document is am
 at least one token with the query. Every variant scores only those passages, so a query that misses here is a
 filtering miss, not a weak embedding match. For a question in another language this column is the ceiling of
 every variant.
+
+## Run table
+
+`--csv runs.csv --label "<what this run is>"` appends one row per query kind and variant to `runs.csv` (it
+writes the header on the first run), so the morning and the evening run of the same set sit in one file:
+
+| Column | Meaning |
+|---|---|
+| `date`, `time` | UTC date and `HH:MM` of the run |
+| `label` | what the run is: model path, host, time of day |
+| `set` | the title of the section (corpus and number of queries) |
+| `kind`, `mode` | the query kind and the fusion variant |
+| `n`, `hit1`, `hit10`, `mrr`, `candidates` | queries, hits at 1 and at 10, mean reciprocal rank of the document, queries whose document was a candidate |
+
+## Held-out split
+
+`python scripts/search_eval_split.py split <questions.json> --out <dir>` writes `tuned.json`, `held-out.json` and
+`manifest.json`. A document is held out by a hash of its name, so a question stays on its side whatever the
+order of the file and whether questions are added later; no document is on both sides. `python scripts/search_eval_split.py verify --out <dir>`
+fails when a file differs from its manifest hash or a document sits on both sides. Run it before every report
+that quotes the held-out numbers.
+
+The questions of the artifact sets (generated and real) are scored by the rtx kit (`rndmeasure/run.py`), not by this
+harness; give it the `tuned.json` and `held-out.json` of the split and report both side by side.
