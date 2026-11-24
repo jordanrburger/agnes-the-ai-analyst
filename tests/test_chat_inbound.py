@@ -752,6 +752,43 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_a_message_forwarded_to_a_paused_computer_session_is_refused_once_computers_are_off(
+        self, two_gateways, monkeypatch
+    ):
+        from unittest.mock import AsyncMock
+
+        from app.chat.manager import SessionState
+
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, handle_a = await _spawn_owned_session(mgr_a)
+            live = mgr_a._live[chat_id]
+            sent: list[dict] = []
+
+            async def broadcast(target, frame):
+                sent.append(frame)
+
+            resume = AsyncMock()
+            monkeypatch.setattr(mgr_a, "_broadcast", broadcast)
+            monkeypatch.setattr(mgr_a, "_resume_live", resume)
+            monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+            live.provider_kind = "computer"
+            live.state = SessionState.PAUSED
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "after the switch")
+            _as_gateway(monkeypatch, "gw-a")
+            assert await _wait_until(lambda: bool(sent))
+            assert (sent[0]["type"], sent[0]["kind"], sent[0]["persisted"]) == ("error", "computers_disabled", True)
+            resume.assert_not_awaited()
+            assert _stdin_texts(handle_a) == []
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_forwarded_reply_origin_seats_one_teams_sink_on_owner(self, two_gateways, monkeypatch):
         from services.teams_bot.sink import TeamsSinkBridge
 

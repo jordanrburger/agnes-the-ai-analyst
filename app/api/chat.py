@@ -5603,7 +5603,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     computer_stop = asyncio.Event()
     computer_heartbeat = (
         asyncio.create_task(_computer_start_heartbeat(ws, mgr, chat_id_v, computer_stop))
-        if computers_config.enabled()
+        if await asyncio.to_thread(computers_config.enabled)
         else None
     )
     try:

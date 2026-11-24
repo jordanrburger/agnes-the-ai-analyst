@@ -9,7 +9,7 @@ import { semanticWarnings } from './toolText'
 import { textingStyleOn } from './textingStyle'
 
 const notedParts = (parts: readonly ToolPart[]): readonly ToolPart[] =>
-  parts.at(-1)?.state === 'output-error'
+  parts.filter((part) => !isHandRequestTool(part.tool)).at(-1)?.state === 'output-error'
     ? parts
     : parts.filter((part) => semanticWarnings(part.result))
 
