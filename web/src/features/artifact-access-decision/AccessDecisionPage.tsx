@@ -9,12 +9,15 @@ import {
   Note,
   StateView,
   Timestamp,
+  byUrgency,
   type DetailPageProps,
   type DetailSection,
+  type NoteItem,
 } from '../../patterns'
 import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import { artifactDetailApi, KEYS, type AccessRequestDetail } from '../artifact-detail/api'
+import { approveRefusal, requestWarning } from '../artifact-detail/requestOutcome'
 import { REQUEST_ROLES, requestRoleLabel, SHARING_ROLES } from '../artifact-detail/shareTargets'
 import type { SharingRole } from '../artifact-detail/sharing'
 
@@ -81,12 +84,13 @@ export function useAccessDecisionPage({
   })
   const settingsHref = (request: AccessRequestDetail) =>
     `/artifacts/${request.artifact_id}#pd-access`
+  const refusal = query.data ? approveRefusal(query.data) : undefined
   const share = (
     <Button
       key="share"
       variant={intent === 'share' ? 'primary' : 'secondary'}
       disabled={decide.isPending}
-      disabledReason={decide.isPending ? 'Wait until the answer is saved.' : undefined}
+      disabledReason={decide.isPending ? 'Wait until the answer is saved.' : refusal}
       onClick={() => decide.mutate('approve')}
     >
       Approve
@@ -125,12 +129,25 @@ export function useAccessDecisionPage({
       ),
       back: { href: `/artifacts/${request.artifact_id}`, label: 'Back to the artifact' },
     }),
-    notes: (request) =>
-      request.status === 'pending' && decide.error ? (
-        <Note tone="danger" role="alert">
-          Could not save the answer: {humanError(decide.error)}
-        </Note>
-      ) : null,
+    notes: (request) => {
+      if (request.status !== 'pending') return null
+      const warning = requestWarning(request)
+      const items: NoteItem[] = [
+        ...(decide.error
+          ? [
+              {
+                id: 'failed',
+                tone: 'danger' as const,
+                title: `Could not save the answer: ${humanError(decide.error)}`,
+              },
+            ]
+          : []),
+        ...(warning ? [{ id: 'live-data', tone: 'warn' as const, title: warning }] : []),
+      ]
+      return items.length > 0 ? (
+        <Note role={decide.error ? 'alert' : 'status'} items={byUrgency(items)} />
+      ) : null
+    },
     sections: (request): DetailSection[] => [
       {
         id: 'request',

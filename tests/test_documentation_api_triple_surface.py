@@ -579,6 +579,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `share` command rather than a bespoke one.
     "/api/sharing/groups": ("groups list", "data_app_share_get"),
     "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
+    "/api/sharing/artifact/{artifact_id}/outcome": ("artifact share", "artifact_share_check"),
     # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
     # reporting-step1-design.md) — "report a problem" from any surface.
     # REST (app/api/issues.py) + CLI (`agnes issue ...` / `agnes admin issue

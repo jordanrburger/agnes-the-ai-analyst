@@ -761,7 +761,16 @@ sharing it leaves in place is already uncovered (the account's audience
 narrowed after it was written); a request that adds a group is checked
 against the full resulting audience; one that only adds or raises people
 is checked for those people alone. A group's role does not change who
-reaches the artifact, so raising it is not a widening. `group_ids` without
+reaches the artifact, so raising it is not a widening. With
+`skip_uncovered` the uncovered people are left out instead
+(`src/artifacts/share_plan.py` plans it, `POST
+/api/sharing/artifact/{id}/outcome` previews the same plan): a widening is an
+added person, a raised role, or an end that is extended, removed or
+reactivated, and the person keeps the stored role and end. The save plans
+again under the reach lock and writes only the effective part, so events,
+follows and notifications see no one who was left out; a save that leaves out
+everyone is audited as `artifact.share.left_out`, not as a change. An uncovered person is
+never granted access. `group_ids` without
 `levels` is the desired end state for groups too: a group it leaves out
 also loses its Commenter/Editor role, and a kept group keeps its role. Groups, group levels, direct
 grants and the data-token invalidation commit together in one transaction.
@@ -6718,7 +6727,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary`, `artifact_set_cover` / `artifact_clear_cover` (the cover image shown in link previews and tiles) |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
-| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
+| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`), `artifact_share_check` (who would get the live data; `artifact_share(skip_uncovered=True)` saves the rest) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
@@ -9385,7 +9394,7 @@ signed-in reader first and the password second.
 **Who sees what.** The detail page opens with one card, computed server-side
 (`app/artifacts/reach_summary.py`): *who can open it* (anyone with the link /
 everyone signed in / only people in the named groups / only the owner, plus
-who owns and who manages it), *live data* (none / the technical account the
+who owns and who manages it), *live data* (none / the service account the
 numbers are fetched as, and the groups it may serve / each reader's own
 access), and a *check* that is red when the sharing reaches a group the
 account may not serve — computed with `src.artifacts.audience.uncovered_groups`,

@@ -438,7 +438,16 @@ artifact_share(id, group_id="Sales leadership", level="commenter")
 artifact_share(id, users=["colleague@example.com"], level="reader")
 artifact_unshare(id, users=["colleague@example.com"])
 artifact_share_get(id)                     # who has access, in which role
+artifact_share_check(id, users=["colleague@example.com"])  # who would get the live data
 ```
+
+When live data runs under a service account, check first and tell the person
+who needs data approval. `artifact_share(..., skip_uncovered=True)` saves
+everyone it can; name the people in `not_added` and in skipped `outcomes`.
+Omit `level` to keep the role someone already holds. Before approving an
+access request read its `data_outcome`: `approvable: false` means the approval
+would be refused.
+
 
 The MCP tool takes a group id or name. CLI: `agnes artifact share ID
 --group GROUP_ID --level commenter`, `--user EMAIL` (repeatable),
