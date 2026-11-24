@@ -8,7 +8,10 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by"
+from src.push.inbox_signal import request_drain
+from src.push.statuses import INBOX_EXCLUDED_KINDS, INBOX_PUSH_DONE, INBOX_PUSH_PENDING
+
+_COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by, expires_at"
 
 _ACTIVITY_AT = "COALESCE(resolved_at, created_at)"
 _SHOWN = (
@@ -21,6 +24,34 @@ _OFF_INBOX = (
     "AND EXISTS (SELECT 1 FROM artifacts hidden WHERE hidden.id = notifications.target_id "
     f"AND hidden.import_state IS NOT NULL)) AND {_SHOWN}"
 )
+_PUSHED = "NOT (CAST(:kind AS text) = ANY(CAST(:xk AS text[])))"
+_PUSH_ON_INSERT = f"CASE WHEN {_PUSHED} THEN '{INBOX_PUSH_PENDING}' END, CASE WHEN {_PUSHED} THEN 1 ELSE 0 END"
+_PUSH_PARAMS = {"xk": sorted(INBOX_EXCLUDED_KINDS)}
+
+
+def _push_on_change(alertable: str) -> str:
+    occurred = f"({_PUSHED} AND ({alertable}))"
+    return (
+        f"push_state = CASE WHEN {occurred} THEN '{INBOX_PUSH_PENDING}' ELSE notifications.push_state END, "
+        f"push_generation = notifications.push_generation + CASE WHEN {occurred} THEN 1 ELSE 0 END"
+    )
+
+
+def push_on_reopen() -> str:
+    excluded = ", ".join(f"'{kind}'" for kind in sorted(INBOX_EXCLUDED_KINDS))
+    pushed = f"notifications.kind NOT IN ({excluded})"
+    return (
+        f"push_state = CASE WHEN {pushed} THEN '{INBOX_PUSH_PENDING}' ELSE notifications.push_state END, "
+        f"push_generation = notifications.push_generation + CASE WHEN {pushed} THEN 1 ELSE 0 END"
+    )
+
+
+def _signalled(changed: int) -> int:
+    if changed:
+        request_drain()
+    return changed
+
+
 _SECTIONS = {"needs_you": _NEEDS_YOU, "updates": f"NOT {_NEEDS_YOU}"}
 
 
@@ -85,10 +116,11 @@ class NotificationsInboxPgRepository:
         result = conn.execute(
             sa.text(
                 "INSERT INTO notifications "
-                "(id, user_id, kind, title, body, url, target_type, target_id, event_key, visible_after, expires_at) "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key, visible_after, expires_at, "
+                "push_state, push_generation) "
                 "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
                 "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text), "
-                "CAST(:va AS timestamptz), CAST(:xa AS timestamptz) "
+                f"CAST(:va AS timestamptz), CAST(:xa AS timestamptz), {_PUSH_ON_INSERT} "
                 "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
                 "ON CONFLICT (user_id, event_key) DO NOTHING"
             ),
@@ -104,9 +136,10 @@ class NotificationsInboxPgRepository:
                 "ek": event_key,
                 "va": visible_after,
                 "xa": expires_at,
+                **_PUSH_PARAMS,
             },
         )
-        return bool(result.rowcount)
+        return bool(_signalled(int(result.rowcount or 0)))
 
     def upsert_rolling(
         self,
@@ -130,16 +163,22 @@ class NotificationsInboxPgRepository:
             row = conn.execute(
                 sa.text(
                     "INSERT INTO notifications "
-                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key, push_state, push_generation) "
                     "SELECT CAST(:id AS text), CAST(:uid AS text), CAST(:kind AS text), CAST(:title AS text), "
-                    "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text) "
+                    "CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), CAST(:tid AS text), CAST(:ek AS text), "
+                    f"{_PUSH_ON_INSERT} "
                     "WHERE EXISTS (SELECT 1 FROM users WHERE id = :uid) "
                     "ON CONFLICT (user_id, event_key) DO UPDATE SET "
                     "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                     "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
                     "read_at = CASE WHEN :rearm THEN NULL ELSE notifications.read_at END, "
                     "resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
-                    "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END "
+                    "created_at = CASE WHEN :rearm THEN now() ELSE notifications.created_at END, "
+                    + _push_on_change(
+                        "notifications.resolved_at IS NOT NULL "
+                        "OR (CAST(:rearm AS boolean) AND notifications.read_at IS NOT NULL)"
+                    )
+                    + " "
                     "RETURNING (xmax = 0) AS inserted"
                 ),
                 {
@@ -153,8 +192,10 @@ class NotificationsInboxPgRepository:
                     "tid": target_id,
                     "ek": event_key,
                     "rearm": announce,
+                    **_PUSH_PARAMS,
                 },
             ).first()
+        _signalled(1 if row is not None else 0)
         return row is not None and (bool(row[0]) or announce)
 
     def upsert_rolling_many(
@@ -198,15 +239,16 @@ class NotificationsInboxPgRepository:
         rows = conn.execute(
             sa.text(
                 "INSERT INTO notifications "
-                "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                "(id, user_id, kind, title, body, url, target_type, target_id, event_key, push_state, push_generation) "
                 "SELECT replace(gen_random_uuid()::text, '-', ''), u.id, CAST(:kind AS text), "
                 "CAST(:title AS text), CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), "
-                "CAST(:tid AS text), CAST(:ek AS text) FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
+                f"CAST(:tid AS text), CAST(:ek AS text), {_PUSH_ON_INSERT} FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
                 "ON CONFLICT (user_id, event_key) DO UPDATE SET "
                 "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                 "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
-                "read_at = NULL, resolved_at = NULL, resolution = NULL, resolved_by = NULL, created_at = now() "
-                "RETURNING user_id"
+                "read_at = NULL, resolved_at = NULL, resolution = NULL, resolved_by = NULL, created_at = now(), "
+                + _push_on_change("notifications.resolved_at IS NOT NULL OR notifications.read_at IS NOT NULL")
+                + " RETURNING user_id"
             ),
             {
                 "uids": list(user_ids),
@@ -217,8 +259,10 @@ class NotificationsInboxPgRepository:
                 "tt": target_type,
                 "tid": target_id,
                 "ek": event_key,
+                **_PUSH_PARAMS,
             },
         ).all()
+        _signalled(len(rows))
         return [str(r[0]) for r in rows]
 
     def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
@@ -230,7 +274,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"ek": event_key, "keep": list(keep_user_ids), "res": resolution},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def open_target_pairs(self, kind: str, target_type: str, *, target_id: str | None = None) -> list[tuple[str, str]]:
         with self._engine.connect() as conn:
@@ -363,7 +407,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"kind": kind, "tt": target_type, "keep": list(keep_user_ids), "res": resolution},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def list_for_user(
         self,
@@ -390,6 +434,69 @@ class NotificationsInboxPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
+
+    def get_for_user(self, user_id: str, notification_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM notifications WHERE id = :id AND user_id = :uid AND {_OFF_INBOX}"),
+                    {"id": notification_id, "uid": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return None if row is None else dict(row)
+
+    def push_view(self, user_id: str, notification_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS}, push_generation, ({_OFF_INBOX}) AS shown FROM notifications "
+                        "WHERE id = :id AND user_id = :uid"
+                    ),
+                    {"id": notification_id, "uid": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return None if row is None else dict(row)
+
+    def expiry_of(self, user_id: str, event_key: str) -> datetime | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT expires_at FROM notifications WHERE user_id = :uid AND event_key = :ek"),
+                {"uid": user_id, "ek": event_key},
+            ).scalar()
+
+    def claim_pending_push_on(self, conn: Connection, *, limit: int, max_age_minutes: int) -> list[dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT id, user_id, kind, push_generation, expires_at, "
+                    f"(read_at IS NULL AND resolved_at IS NULL AND ({_OFF_INBOX}) "
+                    "AND GREATEST(created_at, COALESCE(visible_after, created_at)) "
+                    "> now() - make_interval(mins => :age)) AS due "
+                    f"FROM notifications WHERE push_state = '{INBOX_PUSH_PENDING}' "
+                    "AND (visible_after IS NULL OR visible_after <= now()) "
+                    "ORDER BY created_at, id LIMIT :limit FOR UPDATE OF notifications SKIP LOCKED"
+                ),
+                {"limit": limit, "age": max_age_minutes},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in rows]
+
+    def mark_push_done_on(self, conn: Connection, notification_ids: Sequence[str]) -> int:
+        result = conn.execute(
+            sa.text(
+                f"UPDATE notifications SET push_state = '{INBOX_PUSH_DONE}' "
+                f"WHERE id = ANY(CAST(:ids AS text[])) AND push_state = '{INBOX_PUSH_PENDING}'"
+            ),
+            {"ids": list(notification_ids)},
+        )
+        return int(result.rowcount or 0)
 
     def unread_count(self, user_id: str) -> int:
         with self._engine.connect() as conn:
@@ -452,7 +559,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"id": notification_id, "uid": user_id},
             ).first()
-            return row is not None
+            return bool(_signalled(1 if row is not None else 0))
 
     def mark_unread(self, user_id: str, notification_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -471,6 +578,7 @@ class NotificationsInboxPgRepository:
                 {"id": notification_id, "uid": user_id, "nyk": list(needs_you_kinds)},
             ).first()
             if row is not None:
+                request_drain()
                 return "deleted"
             exists = conn.execute(
                 sa.text("SELECT 1 FROM notifications WHERE id = :id AND user_id = :uid"),
@@ -486,7 +594,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
         where = f"user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
@@ -497,7 +605,7 @@ class NotificationsInboxPgRepository:
                 sa.text(f"UPDATE notifications SET read_at = now() WHERE {where}"),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def resolve(self, event_key: str, resolution: str | None = None, by_user_id: str | None = None) -> int:
         with self._engine.begin() as conn:
@@ -509,7 +617,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"ek": event_key, "res": resolution, "by": by_user_id},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def resolve_for_user(
         self, user_id: str, event_key: str, resolution: str | None = None, by_user_id: str | None = None
@@ -523,19 +631,19 @@ class NotificationsInboxPgRepository:
                 ),
                 {"uid": user_id, "ek": event_key, "res": resolution, "by": by_user_id},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def reopen(self, event_key: str, resolution: str) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
                     "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
-                    "read_at = NULL, created_at = now() "
+                    f"read_at = NULL, created_at = now(), {push_on_reopen()} "
                     "WHERE event_key = :ek AND resolved_at IS NOT NULL AND resolution = :res"
                 ),
                 {"ek": event_key, "res": resolution},
             )
-            return int(result.rowcount or 0)
+            return _signalled(int(result.rowcount or 0))
 
     def mark_seen(self, user_id: str) -> None:
         with self._engine.begin() as conn:
@@ -560,7 +668,7 @@ class NotificationsInboxPgRepository:
             ),
             {"kind": kind, "tt": target_type, "tids": list(target_ids), "res": resolution},
         )
-        return int(result.rowcount or 0)
+        return _signalled(int(result.rowcount or 0))
 
     def resolve_target(
         self,
@@ -627,7 +735,7 @@ class NotificationsInboxPgRepository:
                 "at": resolved_at,
             },
         )
-        return int(result.rowcount or 0)
+        return _signalled(int(result.rowcount or 0))
 
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:

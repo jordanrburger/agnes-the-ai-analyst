@@ -5,22 +5,23 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import regex
-
 from app.worker.registry import Deferred
 from src.push import apns, presence
 from src.push import statuses as ledger
 from src.push.config import ApnsConfig, apns_config, signing_key
+from src.push.inbox_projection import InboxProjection, project
 from src.push.service import (
     CARD_KINDS,
     COALESCE_S,
     KIND_ANSWER,
+    KIND_INBOX,
     KIND_RETRACT,
     MAX_ATTEMPTS,
     RATE_LIMIT_RETRY_S,
     SERVER_RETRY_S,
     enqueue_retract,
 )
+from src.push.text import clip
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +37,43 @@ DEFAULT_TITLE = "Agnes"
 CONVERSATION_TITLE_MAX = 80
 BODY_SEPARATOR = " \u00b7 "
 UNTITLED = frozenset({"untitled chat", "new chat"})
+CATEGORY_NEEDS_YOU = "AGNES_NEEDS_YOU"
+CATEGORY_UPDATE = "AGNES_UPDATE"
+RELEVANCE_DEADLINE = 1.0
+RELEVANCE_NEEDS_YOU = 0.75
+RELEVANCE_UPDATE = 0.25
+STRUCTURED_BODIES = {
+    "answer": "Open the conversation to read it.",
+    "approval": "Open the conversation to decide.",
+    "question": "Open the conversation to answer.",
+    "hand": "Open the conversation to continue.",
+}
 
 
 @dataclass(frozen=True)
 class Verdict:
     status: str
     reason: str
+
+
+@dataclass(frozen=True)
+class Alert:
+    title: str
+    body: str
+    subtitle: str | None = None
+    category: str | None = None
+    interruption_level: str | None = None
+    relevance_score: float | None = None
+    deadline: int | None = None
+    area: str = ""
+    needs_you: bool = True
+
+
+EMPTY_ALERT = Alert("", "")
+
+
+def _structured(device: dict[str, Any]) -> bool:
+    return ledger.CAPABILITY_STRUCTURED in (device.get("capabilities") or [])
 
 
 def _aware(value: datetime | None) -> datetime | None:
@@ -78,6 +110,8 @@ def _preflight(
     ):
         push_devices_repo().disable_binding(device["id"], device["binding_generation"], "token_invalid")
         return Verdict(ledger.STALE, "token_invalid"), device, user
+    if row["notification_id"] is not None:
+        return _inbox_preflight(row, device, now), device, user
     email = user.get("email") or ""
     if row["session_id"] not in chat_session_repo().openable_session_ids([row["session_id"]], email):
         return Verdict(ledger.STALE, "no_session_access"), device, user
@@ -88,55 +122,132 @@ def _preflight(
         return None, device, user
     if row["kind"] in CARD_KINDS and not presence.is_card_pending(row["session_id"], row["target_id"] or ""):
         return Verdict(ledger.SUPPRESSED_RESOLVED, "not_pending"), device, user
+    if row["kind"] == KIND_ANSWER and device["alert_level"] == ledger.ALERT_NEEDS_YOU:
+        return Verdict(ledger.SUPPRESSED_PREFERENCE, "needs_you_only"), device, user
     if presence.is_present(row["session_id"], email):
         return Verdict(ledger.SUPPRESSED_PRESENT, "present"), device, user
     return None, device, user
 
 
-def _clip(text: str, limit: int) -> str:
-    collapsed = " ".join(text.split())
-    if len(collapsed) <= limit:
-        return collapsed
-    cut = collapsed[: limit - 1]
-    if " " in cut and collapsed[limit - 1] != " ":
-        cut = cut.rsplit(" ", 1)[0]
+def _inbox_preflight(row: dict[str, Any], device: dict[str, Any], now: datetime) -> Verdict | None:
+    from app.notifications import NEEDS_YOU_KINDS
+    from src.repositories import notifications_inbox_repo
+
+    expires_at = _aware(row.get("expires_at"))
+    if expires_at is not None and now >= expires_at:
+        return Verdict(ledger.EXPIRED, "expired")
+    item = notifications_inbox_repo().push_view(row["user_id"], row["notification_id"])
+    live = item is not None and item["read_at"] is None and item["resolved_at"] is None
+    if row["kind"] == KIND_RETRACT:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "open_again") if live else None
+    if not _structured(device):
+        return Verdict(ledger.SUPPRESSED_PREFERENCE, "no_capability")
+    if item is None:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "notification_gone")
+    if not live or not item["shown"]:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "not_waiting")
+    if item["push_generation"] != row["generation"]:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "superseded")
+    if item["kind"] in ledger.INBOX_EXCLUDED_KINDS:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "excluded_kind")
+    if device["alert_level"] == ledger.ALERT_NEEDS_YOU and item["kind"] not in NEEDS_YOU_KINDS:
+        return Verdict(ledger.SUPPRESSED_PREFERENCE, "needs_you_only")
+    return None
+
+
+def _inbox_alert(row: dict[str, Any], user: dict[str, Any]) -> Alert | Verdict:
+    from src.repositories import notifications_inbox_repo
+
+    item = notifications_inbox_repo().push_view(row["user_id"], row["notification_id"])
+    if item is None:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "notification_gone")
+    shown: InboxProjection | None = project(item, user)
+    if shown is None:
+        return Verdict(ledger.STALE, "no_target_access")
+    deadline = _epoch(item.get("expires_at"))
+    if not shown.needs_you:
+        relevance = RELEVANCE_UPDATE
     else:
-        cut = collapsed[: _grapheme_end(collapsed, limit - 1)]
-    cut = cut.rstrip()
-    return cut + "\u2026" if cut else ""
+        relevance = RELEVANCE_NEEDS_YOU if deadline is None else RELEVANCE_DEADLINE
+    return Alert(
+        title=shown.title,
+        subtitle=shown.subtitle,
+        body=shown.body,
+        category=CATEGORY_NEEDS_YOU if shown.needs_you else CATEGORY_UPDATE,
+        interruption_level="active" if shown.needs_you else "passive",
+        relevance_score=relevance,
+        deadline=deadline,
+        area=shown.title,
+        needs_you=shown.needs_you,
+    )
 
 
-def _grapheme_end(text: str, end: int) -> int:
-    kept = 0
-    for cluster in regex.finditer(r"\X", text):
-        if cluster.end() > end:
-            break
-        kept = cluster.end()
-    return kept
+def _epoch(value: datetime | None) -> int | None:
+    moment = _aware(value)
+    return None if moment is None else int(moment.timestamp())
+
+
+def _card_deadline(row: dict[str, Any]) -> int | None:
+    if row["kind"] not in CARD_KINDS:
+        return None
+    from app.chat.card_inbox import card_event_key
+    from src.repositories import notifications_inbox_repo
+
+    try:
+        key = card_event_key(row["session_id"], row["kind"], row["target_id"] or "")
+        return _epoch(notifications_inbox_repo().expiry_of(row["user_id"], key))
+    except Exception:
+        logger.warning("push card deadline lookup failed for session %s", row["session_id"], exc_info=True)
+        return None
+
+
+def _chat_alert(row: dict[str, Any], user: dict[str, Any], structured: bool) -> Alert:
+    kind = row["kind"]
+    title, conversation = _alert_parts(user, row["session_id"])
+    if not structured:
+        return Alert(title, f"{BODIES[kind]}{BODY_SEPARATOR}{conversation}" if conversation else BODIES[kind])
+    body = conversation or STRUCTURED_BODIES[kind]
+    if kind == KIND_ANSWER:
+        return Alert(
+            title,
+            body,
+            subtitle=BODIES[kind],
+            category=CATEGORY_UPDATE,
+            relevance_score=RELEVANCE_UPDATE,
+            needs_you=False,
+        )
+    deadline = _card_deadline(row)
+    return Alert(
+        title,
+        body,
+        subtitle=BODIES[kind],
+        category=CATEGORY_NEEDS_YOU,
+        interruption_level="active",
+        relevance_score=RELEVANCE_NEEDS_YOU if deadline is None else RELEVANCE_DEADLINE,
+        deadline=deadline,
+    )
 
 
 def _conversation_title(session: Any) -> str:
     if getattr(session, "knowledge_repository_touched_at", None) is not None:
         return ""
-    title = _clip(str(getattr(session, "title", None) or ""), CONVERSATION_TITLE_MAX)
+    title = clip(str(getattr(session, "title", None) or ""), CONVERSATION_TITLE_MAX)
     if not title or title.casefold() in UNTITLED:
         return ""
     return title
 
 
-def _alert_text(user: dict[str, Any], session_id: str, kind: str) -> tuple[str, str]:
+def _alert_parts(user: dict[str, Any], session_id: str) -> tuple[str, str]:
     from app.chat.agent_display import resolve_agent_display
     from src.repositories import chat_session_repo
 
-    title, body = DEFAULT_TITLE, BODIES[kind]
+    title = DEFAULT_TITLE
     try:
         session = chat_session_repo().get_session(session_id)
     except Exception:
         logger.warning("push session lookup failed for session %s", session_id, exc_info=True)
-        return title, body
+        return title, ""
     conversation = _conversation_title(session)
-    if conversation:
-        body = f"{body}{BODY_SEPARATOR}{conversation}"
     try:
         agent_id = getattr(session, "agent_id", None)
         if agent_id:
@@ -145,7 +256,7 @@ def _alert_text(user: dict[str, Any], session_id: str, kind: str) -> tuple[str, 
                 title = display.name
     except Exception:
         logger.warning("push title lookup failed for session %s", session_id, exc_info=True)
-    return title, body
+    return title, conversation
 
 
 def _badge(user_id: str) -> tuple[int, int] | None:
@@ -240,18 +351,26 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     if not ledger.is_claimable(row["status"], row["claimed_at"], now):
         return {"status": "skipped", "reason": "not_pending"}
     config = apns_config()
-    verdict, _device, user = _preflight(row, config, now)
+    verdict, device, user = _preflight(row, config, now)
+    alert = EMPTY_ALERT
+    if verdict is None and row["kind"] == KIND_INBOX:
+        rendered = _inbox_alert(row, user or {})
+        if isinstance(rendered, Verdict):
+            verdict = rendered
+        else:
+            alert = rendered
     if verdict is not None:
         deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    title, body = ("", "") if row["kind"] == KIND_RETRACT else _alert_text(user or {}, row["session_id"], row["kind"])
+    if row["kind"] not in (KIND_RETRACT, KIND_INBOX):
+        alert = _chat_alert(row, user or {}, _structured(device or {}))
     badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
         try:
-            result = _send_claimed(scope, config, title, body, badge)
+            result = _send_claimed(scope, config, alert, badge)
         except Exception:
             logger.exception(
                 "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
@@ -268,28 +387,63 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     return result
 
 
-def _send_claimed(
-    scope: Any, config: ApnsConfig, title: str, body: str, badge: tuple[int, int] | None
-) -> Deferred | dict:
+def _retract_payload(claimed: dict[str, Any], device: dict[str, Any]) -> dict[str, Any]:
+    if claimed["notification_id"] is not None:
+        return apns.build_inbox_retract_payload(
+            notification_id=claimed["notification_id"],
+            registration_id=device["id"],
+            registration_generation=device["binding_generation"],
+        )
+    return apns.build_retract_payload(
+        thread_id=apns.card_thread_id(claimed["session_id"], claimed["target_id"] or ""),
+        session_id=claimed["session_id"],
+        request_id=claimed["target_id"] or "",
+        registration_id=device["id"],
+        registration_generation=device["binding_generation"],
+    )
+
+
+def _send_claimed(scope: Any, config: ApnsConfig, alert: Alert, badge: tuple[int, int] | None) -> Deferred | dict:
     claimed, device = scope.row, scope.device
     count, as_of = badge if badge is not None else (None, None)
     kind = claimed["kind"]
-    expiration = int(_aware(claimed["expires_at"]).timestamp()) if claimed.get("expires_at") else 0
+    expiration = _epoch(claimed.get("expires_at")) or 0
     if kind == KIND_RETRACT:
         request = apns.ApnsRequest(
             device_token=device["device_token"],
             topic=device["topic"],
-            payload=apns.build_retract_payload(
-                thread_id=apns.card_thread_id(claimed["session_id"], claimed["target_id"] or ""),
-                session_id=claimed["session_id"],
-                request_id=claimed["target_id"] or "",
-                registration_id=device["id"],
-                registration_generation=device["binding_generation"],
-            ),
+            payload=_retract_payload(claimed, device),
             collapse_id="",
             expiration=expiration,
             push_type="background",
             priority=5,
+        )
+        response = apns.gateway().send(_credentials(config, device["environment"]), request)
+        _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
+        return _handle_response(scope, response, datetime.now(UTC))
+    if kind == KIND_INBOX:
+        request = apns.ApnsRequest(
+            device_token=device["device_token"],
+            topic=device["topic"],
+            payload=apns.build_inbox_payload(
+                title=alert.title,
+                subtitle=alert.subtitle or "",
+                body=alert.body,
+                thread_id=apns.inbox_thread_id(device["id"], device["binding_generation"], alert.area),
+                needs_you=alert.needs_you,
+                category=alert.category or CATEGORY_UPDATE,
+                interruption_level=alert.interruption_level or "passive",
+                relevance_score=alert.relevance_score or 0.0,
+                delivery_id=claimed["id"],
+                notification_id=claimed["notification_id"],
+                registration_id=device["id"],
+                registration_generation=device["binding_generation"],
+                badge=count,
+                badge_as_of=as_of,
+                deadline=alert.deadline,
+            ),
+            collapse_id=apns.collapse_id_for("inbox", claimed["notification_id"]),
+            expiration=expiration,
         )
         response = apns.gateway().send(_credentials(config, device["environment"]), request)
         _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
@@ -302,8 +456,8 @@ def _send_claimed(
         device_token=device["device_token"],
         topic=device["topic"],
         payload=apns.build_payload(
-            title=title,
-            body=body or BODIES[kind],
+            title=alert.title,
+            body=alert.body or BODIES[kind],
             thread_id=thread_id,
             session_id=claimed["session_id"],
             kind=kind,
@@ -312,6 +466,11 @@ def _send_claimed(
             request_id=claimed["target_id"] if card else None,
             badge=count,
             badge_as_of=as_of,
+            subtitle=alert.subtitle,
+            category=alert.category,
+            interruption_level=alert.interruption_level,
+            relevance_score=alert.relevance_score,
+            deadline=alert.deadline,
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card

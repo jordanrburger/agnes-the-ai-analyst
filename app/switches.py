@@ -3338,8 +3338,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
-            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready, an approval "
+            "or question is waiting or something arrives in the person's Inbox (a phone can ask for only what needs "
+            "its owner). Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
             "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
         ),
     ),

@@ -11,6 +11,17 @@ COALESCED = "coalesced"
 UNAVAILABLE = "unavailable"
 SUPPRESSED_PRESENT = "suppressed_present"
 SUPPRESSED_RESOLVED = "suppressed_resolved"
+SUPPRESSED_PREFERENCE = "suppressed_preference"
+
+INBOX_PUSH_PENDING = "pending"
+INBOX_PUSH_DONE = "done"
+INBOX_EXCLUDED_KINDS = frozenset(
+    {"chat_approval", "chat_question", "computer_hand_request", "agent_schedule_attention"}
+)
+CAPABILITY_STRUCTURED = "structured_v1"
+KNOWN_CAPABILITIES = frozenset({CAPABILITY_STRUCTURED})
+ALERT_EVERYTHING = "everything"
+ALERT_NEEDS_YOU = "needs_you"
 
 CLAIMED = "claimed"
 MISSING = "missing"

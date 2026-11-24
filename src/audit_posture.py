@@ -2136,6 +2136,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
+    "GET /api/notifications/{notification_id}": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -3556,6 +3557,7 @@ JOB_POSTURE: dict[str, str] = {
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
+    "push-inbox-drain": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
     "directory-sweep": "directory.sweep",

@@ -26,9 +26,9 @@ from src.push.statuses import (
 _COLUMNS = (
     "id, event_key, kind, user_id, device_id, binding_generation, session_id, target_id, expires_at, "
     "status, attempts, apns_id, last_status, last_reason, created_at, updated_at, sent_at, claimed_at, "
-    "arm_generation, claim_token"
+    "arm_generation, claim_token, notification_id, generation"
 )
-_DEVICE_COLUMNS = "id, user_id, token_jti, topic, environment, device_token, binding_generation, disabled_at"
+_DEVICE_COLUMNS = "id, user_id, token_jti, topic, environment, device_token, binding_generation, disabled_at, capabilities, alert_level"
 
 
 class PushDeliveriesPgRepository:
@@ -43,37 +43,70 @@ class PushDeliveriesPgRepository:
         user_id: str,
         device_id: str,
         binding_generation: int,
-        session_id: str,
+        session_id: str | None,
         target_id: str | None,
         expires_at: datetime | None,
+        notification_id: str | None = None,
+        generation: int | None = None,
     ) -> dict[str, Any] | None:
-        now = datetime.now(UTC)
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text(
-                    "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, "
-                    "session_id, target_id, expires_at, status, attempts, created_at, updated_at, arm_generation) "
-                    "VALUES (:id, :ek, :kind, :u, :d, :g, :s, :t, :exp, 'queued', 0, :now, :now, 0) "
-                    "ON CONFLICT (event_key, device_id) DO UPDATE SET status = 'queued', attempts = 0, "
-                    "binding_generation = EXCLUDED.binding_generation, expires_at = EXCLUDED.expires_at, "
-                    "last_reason = NULL, claimed_at = NULL, updated_at = EXCLUDED.updated_at, "
-                    "arm_generation = push_deliveries.arm_generation + 1 "
-                    "WHERE push_deliveries.status = 'suppressed_present' "
-                    "RETURNING id, arm_generation"
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "ek": event_key,
-                    "kind": kind,
-                    "u": user_id,
-                    "d": device_id,
-                    "g": binding_generation,
-                    "s": session_id,
-                    "t": target_id,
-                    "exp": expires_at,
-                    "now": now,
-                },
-            ).first()
+            return self.enqueue_on(
+                conn,
+                event_key=event_key,
+                kind=kind,
+                user_id=user_id,
+                device_id=device_id,
+                binding_generation=binding_generation,
+                session_id=session_id,
+                target_id=target_id,
+                expires_at=expires_at,
+                notification_id=notification_id,
+                generation=generation,
+            )
+
+    def enqueue_on(
+        self,
+        conn: sa.Connection,
+        *,
+        event_key: str,
+        kind: str,
+        user_id: str,
+        device_id: str,
+        binding_generation: int,
+        session_id: str | None,
+        target_id: str | None,
+        expires_at: datetime | None,
+        notification_id: str | None = None,
+        generation: int | None = None,
+    ) -> dict[str, Any] | None:
+        row = conn.execute(
+            sa.text(
+                "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, "
+                "session_id, target_id, expires_at, status, attempts, created_at, updated_at, arm_generation, "
+                "notification_id, generation) "
+                "VALUES (:id, :ek, :kind, :u, :d, :g, :s, :t, :exp, 'queued', 0, :now, :now, 0, :nid, :gen) "
+                "ON CONFLICT (event_key, device_id) DO UPDATE SET status = 'queued', attempts = 0, "
+                "binding_generation = EXCLUDED.binding_generation, expires_at = EXCLUDED.expires_at, "
+                "last_reason = NULL, claimed_at = NULL, updated_at = EXCLUDED.updated_at, "
+                "arm_generation = push_deliveries.arm_generation + 1 "
+                "WHERE push_deliveries.status = 'suppressed_present' "
+                "RETURNING id, arm_generation"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "ek": event_key,
+                "kind": kind,
+                "u": user_id,
+                "d": device_id,
+                "g": binding_generation,
+                "s": session_id,
+                "t": target_id,
+                "exp": expires_at,
+                "now": datetime.now(UTC),
+                "nid": notification_id,
+                "gen": generation,
+            },
+        ).first()
         return None if row is None else {"id": str(row.id), "arm_generation": int(row.arm_generation)}
 
     def get(self, delivery_id: str) -> dict[str, Any] | None:
@@ -120,6 +153,28 @@ class PushDeliveriesPgRepository:
                     "AND status = :sent"
                 ),
                 {"ek": f"card:{target_id}", "s": session_id, "sent": SENT},
+            ).fetchall()
+        return [dict(r._mapping) for r in rows]
+
+    def inbox_to_retract(self, *, limit: int, sent_within: timedelta) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT d.user_id, d.device_id, d.binding_generation, d.notification_id, d.generation "
+                    "FROM push_deliveries d "
+                    "JOIN push_devices p ON p.id = d.device_id AND p.user_id = d.user_id "
+                    "AND p.binding_generation = d.binding_generation AND p.disabled_at IS NULL "
+                    "LEFT JOIN notifications n ON n.id = d.notification_id AND n.user_id = d.user_id "
+                    "WHERE d.kind = 'inbox' AND d.status = 'sent' AND d.sent_at > :since "
+                    "AND (n.id IS NULL OR n.read_at IS NOT NULL OR n.resolved_at IS NOT NULL) "
+                    "AND NOT EXISTS (SELECT 1 FROM push_deliveries r WHERE r.device_id = d.device_id "
+                    "AND r.event_key = 'retract:inbox:' || d.notification_id || ':' || d.generation) "
+                    "AND NOT EXISTS (SELECT 1 FROM push_deliveries later WHERE later.notification_id = d.notification_id "
+                    "AND later.device_id = d.device_id AND later.kind = 'inbox' AND later.status = 'sent' "
+                    "AND later.generation > d.generation) "
+                    "ORDER BY d.sent_at, d.id LIMIT :n"
+                ),
+                {"since": datetime.now(UTC) - sent_within, "n": limit},
             ).fetchall()
         return [dict(r._mapping) for r in rows]
 

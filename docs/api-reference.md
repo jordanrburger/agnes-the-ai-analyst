@@ -12075,17 +12075,20 @@ surface in this release; the page is `/settings/profile`.
 ### `/api/v1/me/push-devices` - iPhone push registrations
 
 The iPhones that receive a person's push notifications (an answer is ready, an approval or a
-question is waiting). Postgres-only (`501 requires_postgres_backend` on
+question is waiting, an Inbox notification arrived). Postgres-only (`501 requires_postgres_backend` on
 DuckDB); errors are `{"error": ...}`.
 
 `PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
-characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id, registration_generation}`,
+characters, an even number>", "environment": "sandbox" | "production", "capabilities": ["structured_v1"],
+"alert_level": "everything" | "needs_you"}` → `200 {id, registration_generation, capabilities, alert_level}`,
 the generation read in the same transaction that registered the token. Needs the
 signed-in person's own personal access token: a browser session, an agent PAT,
 the scheduler token and a chat-session credential answer `403 user_pat_required`.
 The caller and the registering token are taken from the credential, the bundle ID
 (topic) from the `push.apns.topic` setting. Registering the same token again
-returns the same `id`; a token already bound to another account is rebound to the
+returns the same `id`. `capabilities` (optional, names the server does not know are ignored) is replaced by every
+registration, so leaving it out clears it; `alert_level` (optional) keeps its stored value when left out, and starts
+at `everything` for a new or rebound phone. A token already bound to another account is rebound to the
 caller and the earlier account stops receiving its alerts. `409
 push_device_limit` (`push.max_devices_per_user`, default 10 active per person),
 `429 push_registration_rate_limited` (`push.registrations_per_hour`, default 30),
@@ -12094,7 +12097,7 @@ signing key for the requested environment). Revoking the registering
 token, by its owner or an admin, disables its devices at once.
 
 `GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
-registration_generation, created_at, last_seen_at}]}`, the caller's active devices; never a device token.
+registration_generation, created_at, last_seen_at, capabilities, alert_level}]}`, the caller's active devices; never a device token.
 
 `DELETE /api/v1/me/push-devices/{device_id}` → `204`. The personal access token
 that registered the device removes it; any other credential of the owner must
@@ -12104,7 +12107,11 @@ another person's device, answers `404 push_device_not_found`.
 
 An alert carries the agent's name and one of "Answered", "Needs your approval",
 "Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
-never message content. Audit actions `push.device.register` (environment, whether
+never message content. A phone with `structured_v1` gets the line as the subtitle and the conversation title as the
+body, plus `category`, `relevance-score` and, for a card, `deadline` (epoch seconds), and also an alert per Inbox
+notification: `kind` `inbox`, `notification_id`, `delivery_id`, the registration fields, the badge fields and
+`deadline` when the item has one. When that item is read, handled or deleted it gets a background push with `kind`
+`retract` and `notification_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
 list|remove`. Deliberately not MCP-exposed.
 
@@ -13182,7 +13189,7 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
   `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
   — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you}], next_cursor}`,
+  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you, deadline}], next_cursor}`,
   most recent activity first (`coalesce(resolved_at, created_at) desc, id
   desc`, so a handled item sorts by when it was handled). `needs_you` is
   true while the item asks the caller to do something not done yet;
@@ -13198,6 +13205,13 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   name the record the item is about (e.g. `artifact_access_request`) so an
   agent can act through that domain's own tools. Reading an item resolves
   nothing; `unread=true` leaves handled items out.
+
+  `GET /api/notifications/{notification_id}` — `200` with one item in the
+  list's shape; `404 notification_not_found` for an id that is not the caller's
+  or that the inbox does not show. `deadline` (also in the list) is when the
+  request stops accepting an answer, `null` when it has none. A monitoring item
+  whose finding the caller can no longer read shows a fixed title and no body.
+  CLI: `agnes notifications show <id>`; no MCP tool.
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
   needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
@@ -13238,6 +13252,7 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
   [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
+  `agnes notifications show <id> [--json]`,
   `agnes notifications read <id>|--all [--needs-you|--updates]`,
   `agnes notifications unread <id>`,
   `agnes notifications delete <id>|--read --updates`,

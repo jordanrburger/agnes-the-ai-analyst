@@ -988,11 +988,57 @@ answering cards and the first-answer rule work with the switch off.
    it sooner. A background push cannot change the app's badge, so a retract
    leaves the badge as it was until the app refreshes.
 
+7. *Every other Inbox notification.* A row of `notifications` carries
+   `push_state` (`NULL`, `pending`, `done`) and `push_generation`. The repository
+   writers (`add_on`, `upsert_rolling`, `upsert_rolling_many_on`, `reopen`, and the
+   reopen in `workflow_approvals_pg.sync_notices`) set `pending` and raise the
+   generation in the same statement when the row is new, was handled, or was read
+   and is made unread again, judged on the row before the update; updating an
+   unread row does not alert again. Chat cards, `computer_hand_request` (their own
+   paths above) and `agent_schedule_attention` (never in the Inbox) never become
+   pending, rows from before migration `0641_inbox_push` stay `NULL`, and
+   `issue_triage_pg.reopen_items_closed_while_off` reopens rows without an alert,
+   because it brings back a whole backlog at once. While the switch is on, a
+   change asks for a `push-inbox-drain` job two seconds later
+   (`src/push/inbox_signal.py`, at most one request waiting per process), and the
+   scheduler enqueues one every minute whether the switch is on or off. The drain (`src/push/inbox.py`)
+   takes at most 1,000 rows per job in batches of 100 with `FOR UPDATE SKIP LOCKED`, writes
+   the ledger rows (kind `inbox`, event key `inbox:{id}:{generation}`, no session)
+   and marks the rows done in one transaction, and queues the `push-deliver` jobs
+   after the commit; a delivery left without a job is picked up by the
+   stranded-delivery check. No notification row is locked during a send. With the
+   switch off, or for a row that is read, handled, expired, hidden or older than
+   `push.inbox_max_age_minutes`, the row is marked done without a delivery; one
+   whose `visible_after` lies ahead stays pending. Only phones that registered the
+   `structured_v1` capability get these, and `alert_level` `needs_you` leaves out
+   updates and finished answers.
+   The send re-checks everything in step 2 except the session, and that the row
+   is still the person's, of the same generation, unread, unhandled and shown.
+   The alert is rendered then, from an allowlist (`src/push/inbox_projection.py`,
+   `src/push/inbox_phrases.py`): title the agent (when the person may run it) or
+   the area, subtitle a fixed phrase per kind, body the current title of an
+   artifact or workflow the person can open now, else a fixed sentence. The row's
+   own title and body, step names, findings and questions are never read into it;
+   a kind without a phrase gets `New notification`. When access to the target is
+   refused, a kind that only means something with access is dropped and any other
+   gets the fixed sentence. Needs-you alerts are `active` with a sound and
+   category `AGNES_NEEDS_YOU`, updates `passive` without one and `AGNES_UPDATE`;
+   the collapse id is per notification, the thread per phone registration and
+   agent or area. When a pushed row is read, handled or deleted, the next drain
+   sends the phones that got it a background push with `kind: "retract"` and
+   `notification_id`, unless the row is open again. Apple may deliver a push twice
+   when a worker dies after Apple accepted it.
+   A phone with `structured_v1` also gets chat alerts in this layout (subtitle the
+   fixed line, body the conversation title or a fixed sentence, and the card's
+   fixed `deadline`, the Inbox row's `expires_at`, in epoch seconds); other phones
+   get the chat payload as before.
+
 **Where state lives.**
 
 | State | Where | Lifetime |
 |---|---|---|
-| Device bindings, the delivery ledger (`push_devices`, `push_deliveries`) | Postgres | ledger rows pruned after 30 days by `push-maintenance` |
+| Device bindings with `capabilities` and `alert_level`, the delivery ledger (`push_devices`, `push_deliveries`) | Postgres | ledger rows pruned after 30 days by `push-maintenance` |
+| Whether an Inbox notification still has to be pushed (`notifications.push_state`, `push_generation`) | Postgres | the row's |
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
 | Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
 | First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |

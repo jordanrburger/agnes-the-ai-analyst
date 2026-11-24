@@ -400,3 +400,51 @@ def test_upsert_rolling_many_writes_every_user_at_once_and_rearms_a_handled_row(
     assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2"], **kw)) == ["u1", "u2"]
     [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
     assert row["resolved_at"] is None and row["read_at"] is None
+
+
+def _push(repo, key="k1"):
+    with repo.engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT push_state, push_generation FROM notifications WHERE event_key = :k"), {"k": key}
+        ).one()
+    return tuple(row)
+
+
+def _settle_push(repo):
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE notifications SET push_state = 'done' WHERE push_state = 'pending'"))
+
+
+def test_every_writer_raises_a_push_only_for_a_new_or_returning_item(repo):
+    item = {"kind": "admin_queue", "title": "T", "event_key": "k1"}
+    _add(repo)
+    assert _push(repo) == ("pending", 1)
+    _settle_push(repo)
+    _add(repo)
+    assert _push(repo) == ("done", 1)
+
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    repo.upsert_rolling(user_id="u1", rearm=True, **item)
+    assert _push(repo) == ("done", 1)
+
+    [row] = repo.list_for_user("u1")
+    repo.mark_read("u1", row["id"])
+    repo.upsert_rolling(user_id="u1", rearm=False, **item)
+    assert _push(repo) == ("done", 1)
+    repo.upsert_rolling(user_id="u1", rearm=True, **item)
+    assert _push(repo) == ("pending", 2)
+    _settle_push(repo)
+
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling(user_id="u1", rearm=False, **item)
+    assert _push(repo) == ("pending", 3)
+    _settle_push(repo)
+
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    assert _push(repo) == ("pending", 4)
+    _settle_push(repo)
+
+    repo.resolve("k1", "Away")
+    assert repo.reopen("k1", "Away") == 1
+    assert _push(repo) == ("pending", 5)

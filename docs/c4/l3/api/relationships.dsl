@@ -542,6 +542,7 @@ apiPushDevices -> apiConfig "push.apns settings and the push_notifications switc
 apiPushDevices -> coordination "Pending-card markers and the registration rate limit" "in-process or Redis"
 apiPushDevices -> wkPush "Queues a push-deliver job per device" "job queue"
 apiNotify -> apiPushDevices "enqueue_push entry point for push notifications" "in-process"
+apiNotify -> wkPush "Requests a push-inbox-drain job after an Inbox change" "job queue"
 apiNotify -> coordination "Publishes notify:{user}" "in-process or Redis"
 apiNotify -> webhookReceivers "Sync-failure and issue-report posts to operator webhooks" "HTTPS"
 apiNotify -> supportTracker "Files reports and comments with a shared secret" "HTTPS"

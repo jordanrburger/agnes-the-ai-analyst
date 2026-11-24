@@ -2194,8 +2194,9 @@ _EXEMPT: dict[str, str] = {
         "`agnes notifications seen` for a client that shows the Inbox; an agent has no bell, so there is no MCP tool"
     ),
     "/api/notifications/{notification_id}": (
-        "deleting one of your own notifications is a person's inbox housekeeping, reached by "
-        "`agnes notifications delete`; an agent marks an item read instead, so there is no MCP tool"
+        "reading one notification by id serves a client that opens a push notification, reached by "
+        "`agnes notifications show`, and an agent reads the same item from `notifications_list`; deleting one is a "
+        "person's inbox housekeeping, reached by `agnes notifications delete`; so there is no MCP tool"
     ),
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "

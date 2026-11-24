@@ -75,6 +75,11 @@ def build_payload(
     request_id: str | None = None,
     badge: int | None = None,
     badge_as_of: int | None = None,
+    subtitle: str | None = None,
+    category: str | None = None,
+    interruption_level: str | None = None,
+    relevance_score: float | None = None,
+    deadline: int | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     payload: dict[str, Any] = {
@@ -97,7 +102,79 @@ def build_payload(
     if request_id:
         payload["request_id"] = request_id
         payload["chat_id"] = session_id
+    if subtitle is not None:
+        payload["aps"]["alert"] = {"title": clipped, "subtitle": subtitle, "body": body}
+    if category is not None:
+        payload["aps"]["category"] = category
+    if interruption_level is not None:
+        payload["aps"]["interruption-level"] = interruption_level
+    if relevance_score is not None:
+        payload["aps"]["relevance-score"] = relevance_score
+    if deadline is not None:
+        payload["deadline"] = deadline
     return payload
+
+
+def build_inbox_payload(
+    *,
+    title: str,
+    subtitle: str,
+    body: str,
+    thread_id: str,
+    needs_you: bool,
+    category: str,
+    interruption_level: str,
+    relevance_score: float,
+    delivery_id: str,
+    notification_id: str,
+    registration_id: str,
+    registration_generation: int,
+    badge: int | None = None,
+    badge_as_of: int | None = None,
+    deadline: int | None = None,
+) -> dict:
+    aps: dict[str, Any] = {
+        "alert": {"title": " ".join(title.split())[:TITLE_MAX] or "Agnes", "subtitle": subtitle, "body": body},
+        "thread-id": thread_id,
+        "mutable-content": 1,
+        "category": category,
+        "interruption-level": interruption_level,
+        "relevance-score": relevance_score,
+    }
+    if needs_you:
+        aps["sound"] = "default"
+    payload: dict[str, Any] = {
+        "aps": aps,
+        "delivery_id": delivery_id,
+        "notification_id": notification_id,
+        "kind": "inbox",
+        "registration_id": registration_id,
+        "registration_generation": registration_generation,
+    }
+    if badge is not None:
+        aps["badge"] = badge
+        if badge_as_of is not None:
+            payload["agnes_badge"] = badge
+            payload["agnes_badge_as_of"] = badge_as_of
+    if deadline is not None:
+        payload["deadline"] = deadline
+    return payload
+
+
+def build_inbox_retract_payload(*, notification_id: str, registration_id: str, registration_generation: int) -> dict:
+    return {
+        "aps": {"content-available": 1},
+        "agnes_kind": "retract",
+        "kind": "retract",
+        "notification_id": notification_id,
+        "registration_id": registration_id,
+        "registration_generation": registration_generation,
+    }
+
+
+def inbox_thread_id(registration_id: str, registration_generation: int, area: str) -> str:
+    digest = hashlib.sha256(area.encode()).hexdigest()[:16]
+    return f"{registration_id}:{registration_generation}:{digest}"
 
 
 def card_thread_id(session_id: str, request_id: str) -> str:

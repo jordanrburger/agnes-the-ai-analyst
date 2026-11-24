@@ -180,6 +180,7 @@ class WorkflowApprovalsPgRepository:
         self, approval_id: str, recipients: list[str], notice: dict[str, Any], now: datetime, departed_resolution: str
     ) -> list[str] | None:
         from src.repositories import notifications_inbox_repo
+        from src.repositories.notifications_inbox_pg import push_on_reopen
 
         inbox = notifications_inbox_repo()
         with self._engine.begin() as conn:
@@ -203,7 +204,7 @@ class WorkflowApprovalsPgRepository:
             reopened = conn.execute(
                 sa.text(
                     "UPDATE notifications SET resolved_at = NULL, resolution = NULL, resolved_by = NULL, "
-                    "read_at = NULL, created_at = now() "
+                    f"read_at = NULL, created_at = now(), {push_on_reopen()} "
                     "WHERE user_id = ANY(CAST(:keep AS text[])) AND event_key = :ek AND resolved_at IS NOT NULL "
                     "AND resolution = CAST(:res AS text) RETURNING user_id"
                 ),

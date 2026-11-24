@@ -45,7 +45,10 @@ def push_env(seeded_app_both, monkeypatch):
     from app.instance_config import reset_cache
     from app.secrets import _state_dir
     from app.secrets_vault import _reset_ephemeral_key_for_tests
+    from src.push import inbox_signal
 
+    monkeypatch.setattr(inbox_signal, "_waiting", False)
+    monkeypatch.setattr(inbox_signal, "_start_timer", lambda: None)
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     _reset_ephemeral_key_for_tests()
     overlay = {
@@ -989,3 +992,508 @@ def test_the_presence_loop_keeps_refreshing_after_one_failed_refresh(monkeypatch
 
     assert asyncio.run(refreshed_after_a_failure())
     assert presence.is_present("chat_presence", "analyst@test.com")
+
+
+ROW_TEXT = "private-row-text"
+
+
+def _register_structured(client, pat: str, token: str = TOKEN_A, **extra):
+    return client.put(
+        "/api/v1/me/push-devices",
+        json={"device_token": token, "environment": "sandbox", "capabilities": ["structured_v1", "later_v9"], **extra},
+        headers=_bearer(pat),
+    )
+
+
+def _inbox_item(
+    key: str = "inbox:1", kind: str = "agent_question", user_id: str = "analyst1", reopen: bool = False, **target
+) -> str:
+    from app.notifications import record_in_inbox
+
+    record_in_inbox(
+        user_id,
+        {"kind": kind, "title": f"{ROW_TEXT} title", "body": f"{ROW_TEXT} body", "event_key": key, **target},
+        reopen=reopen,
+    )
+    return _notification(key)["id"]
+
+
+def _notification(key: str) -> dict:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        row = conn.execute(sa.text("SELECT * FROM notifications WHERE event_key = :k"), {"k": key}).one()
+    return dict(row._mapping)
+
+
+def _drain() -> dict:
+    from src.push.inbox import run_inbox_drain
+
+    return run_inbox_drain({})
+
+
+def _inbox_deliveries(kind: str = "inbox") -> list[dict]:
+    return [d for d in _deliveries() if d["kind"] == kind]
+
+
+def _inbox_overlay(**push) -> None:
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    path = _state_dir() / "instance.yaml"
+    overlay = yaml.safe_load(path.read_text())
+    for key, value in push.items():
+        if key == "enabled":
+            overlay["push"]["apns"]["enabled"] = value
+        else:
+            overlay["push"][key] = value
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+
+
+def test_an_inbox_item_is_pushed_once_with_fixed_text_only(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    registered = _register_structured(client, pat).json()
+    assert registered["capabilities"] == ["structured_v1"] and registered["alert_level"] == "everything"
+    notification_id = _inbox_item()
+    _inbox_item("inbox:other", user_id="admin1")
+
+    assert _drain()["queued"] == 1
+    assert _drain()["claimed"] == 0
+    [delivery] = _inbox_deliveries()
+    assert delivery["session_id"] is None and delivery["event_key"] == f"inbox:{notification_id}:1"
+    assert _run(delivery)["status"] == "sent"
+    request = apns_calls.calls[0]
+    assert request.headers["apns-push-type"] == "alert"
+    assert request.headers["apns-collapse-id"] == apns.collapse_id_for("inbox", notification_id)
+    assert ROW_TEXT not in request.content.decode()
+    body = json.loads(request.content)
+    aps = body["aps"]
+    assert aps["alert"] == {
+        "title": "Agents",
+        "subtitle": "Needs your answer",
+        "body": "Open Agnes to see what is waiting for you.",
+    }
+    assert aps["category"] == "AGNES_NEEDS_YOU" and aps["interruption-level"] == "active"
+    assert aps["sound"] == "default" and aps["mutable-content"] == 1 and aps["badge"] == 1
+    assert aps["thread-id"].startswith(f"{registered['id']}:1:")
+    assert body["kind"] == "inbox" and body["notification_id"] == notification_id
+    assert body["delivery_id"] == delivery["id"] and body["registration_id"] == registered["id"]
+    assert body["registration_generation"] == 1 and "session_id" not in body and "deadline" not in body
+
+    _inbox_item("inbox:update", kind="artifact_mention")
+    _drain()
+    update = next(d for d in _inbox_deliveries() if d["status"] == "queued")
+    assert _run(update)["status"] == "sent"
+    aps = json.loads(apns_calls.calls[1].content)["aps"]
+    assert aps["category"] == "AGNES_UPDATE" and aps["interruption-level"] == "passive" and "sound" not in aps
+
+
+def test_a_rolled_back_notification_is_never_pushed(pg_only, store_key):
+    from src.db_pg import get_engine
+    from src.repositories import notifications_inbox_repo
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    with pytest.raises(RuntimeError):
+        with get_engine().begin() as conn:
+            notifications_inbox_repo().add_on(
+                conn, user_id="analyst1", kind="agent_question", title="T", event_key="rolled-back"
+            )
+            raise RuntimeError("the work failed")
+    assert _drain()["claimed"] == 0
+    assert _deliveries() == []
+
+
+def test_concurrent_drains_make_one_delivery_per_phone(pg_only, store_key):
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    for number in range(5):
+        _inbox_item(f"many:{number}")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: _drain(), range(4)))
+    assert sum(r["queued"] for r in results) == 5
+    assert len(_inbox_deliveries()) == 5
+
+
+def test_a_crash_after_the_drain_committed_is_recovered_by_the_stranded_check(pg_only, store_key, monkeypatch):
+    from src.push import inbox
+    from src.push.service import reconcile_stranded
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    _inbox_item()
+
+    def crash(_armed):
+        raise RuntimeError("worker died")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(inbox, "_queue", crash)
+        with pytest.raises(RuntimeError):
+            _drain()
+    assert _notification("inbox:1")["push_state"] == "done" and len(_inbox_deliveries()) == 1
+    _sql("UPDATE push_deliveries SET updated_at = now() - interval '5 minutes'")
+    assert reconcile_stranded() == 1
+
+
+def test_a_drain_that_fails_before_its_commit_keeps_the_notification_pending(pg_only, store_key, monkeypatch):
+    from src.repositories.push_deliveries_pg import PushDeliveriesPgRepository
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    _inbox_item()
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("ledger unavailable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(PushDeliveriesPgRepository, "enqueue_on", fail)
+        with pytest.raises(RuntimeError):
+            _drain()
+    assert _notification("inbox:1")["push_state"] == "pending"
+    assert _drain()["queued"] == 1
+
+
+def test_a_reopened_item_alerts_again_and_an_update_of_an_unread_one_does_not(pg_only, store_key, apns_calls):
+    from app.notifications import resolve_notifications
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    notification_id = _inbox_item(reopen=True)
+    _drain()
+    [first] = _inbox_deliveries()
+
+    _inbox_item(reopen=True)
+    assert _drain()["claimed"] == 0
+
+    resolve_notifications("inbox:1", "Done")
+    _inbox_item(reopen=True)
+    assert _drain()["queued"] == 1
+    second = next(d for d in _inbox_deliveries() if d["id"] != first["id"])
+    assert second["event_key"] == f"inbox:{notification_id}:2"
+    assert _run(first) == {"status": "suppressed_resolved", "reason": "superseded"}
+    assert _run(second)["status"] == "sent"
+    assert len(apns_calls.calls) == 1
+
+
+def test_switching_push_on_does_not_flood_and_a_stale_backlog_is_not_pushed(pg_only, store_key):
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    _inbox_overlay(enabled=False)
+    for number in range(3):
+        _inbox_item(f"off:{number}")
+    assert _drain() == {"status": "ok", "claimed": 3, "queued": 0, "retracted": 0}
+    _inbox_overlay(enabled=True, inbox_max_age_minutes=10)
+    assert _drain()["claimed"] == 0
+
+    _inbox_item("old")
+    _sql("UPDATE notifications SET created_at = now() - interval '11 minutes' WHERE event_key = 'old'")
+    assert _drain()["queued"] == 0
+    assert _notification("old")["push_state"] == "done" and _deliveries() == []
+
+
+def test_an_item_that_is_not_shown_yet_waits_and_a_handled_one_is_dropped(pg_only, store_key):
+    from app.notifications import resolve_notifications
+    from src.repositories import notifications_inbox_repo
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    notifications_inbox_repo().add(
+        user_id="analyst1",
+        kind="agent_question",
+        title="T",
+        event_key="later",
+        visible_after=datetime.now(UTC) + timedelta(hours=1),
+    )
+    _inbox_item("handled")
+    resolve_notifications("handled", "Done")
+    assert _drain()["queued"] == 0
+    assert _notification("later")["push_state"] == "pending"
+    assert _notification("handled")["push_state"] == "done"
+
+
+@pytest.mark.parametrize(
+    "kind", ["chat_approval", "chat_question", "computer_hand_request", "agent_schedule_attention"]
+)
+def test_kinds_with_their_own_push_or_no_inbox_row_are_never_drained(pg_only, kind):
+    _inbox_item(kind=kind)
+    row = _notification("inbox:1")
+    assert row["push_state"] is None and row["push_generation"] == 0
+
+
+def test_the_drain_takes_bounded_batches_and_asks_for_the_rest(pg_only, store_key, monkeypatch):
+    from src.push import inbox
+
+    asked: list[bool] = []
+    monkeypatch.setattr(inbox, "DRAIN_BATCH", 2)
+    monkeypatch.setattr(inbox, "MAX_DRAIN_BATCHES", 2)
+    monkeypatch.setattr(inbox, "enqueue_drain", lambda: asked.append(True))
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    for number in range(5):
+        _inbox_item(f"burst:{number}")
+    assert _drain()["claimed"] == 4 and asked == [True]
+    assert _drain()["claimed"] == 1 and asked == [True]
+
+
+def test_each_phone_gets_only_what_it_asked_for_and_can_show(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    everything = _register_structured(client, pat, "11" * 32).json()
+    quiet = _register_structured(client, pat, "22" * 32, alert_level="needs_you").json()
+    _register(client, pat, "33" * 32)
+    listed = {d["id"]: d for d in client.get("/api/v1/me/push-devices", headers=_bearer(pat)).json()["devices"]}
+    assert listed[quiet["id"]]["alert_level"] == "needs_you"
+    assert _register_structured(client, pat, "22" * 32).json()["alert_level"] == "needs_you"
+
+    _inbox_item("update", kind="artifact_mention")
+    _drain()
+    assert [d["device_id"] for d in _inbox_deliveries()] == [everything["id"]]
+    _inbox_item("todo")
+    _drain()
+    todo = [d for d in _inbox_deliveries() if d["notification_id"] == _notification("todo")["id"]]
+    assert {d["device_id"] for d in todo} == {everything["id"], quiet["id"]}
+
+    assert _register_structured(client, pat, "11" * 32, alert_level="needs_you").status_code == 200
+    update = next(d for d in _inbox_deliveries() if d["notification_id"] == _notification("update")["id"])
+    assert _run(update) == {"status": "suppressed_preference", "reason": "needs_you_only"}
+    assert _register(client, pat, "22" * 32).json()["capabilities"] == []
+    to_quiet = next(d for d in todo if d["device_id"] == quiet["id"])
+    assert _run(to_quiet) == {"status": "suppressed_preference", "reason": "no_capability"}
+
+    session = _session_for("analyst@test.com")
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
+    answer = next(d for d in _deliveries() if d["kind"] == "answer" and d["device_id"] == everything["id"])
+    assert _run(answer) == {"status": "suppressed_preference", "reason": "needs_you_only"}
+    assert apns_calls.calls == []
+
+
+def _artifact(owner: str = "analyst1", title: str = "Q3 plan") -> str:
+    from src.repositories import artifacts_repo
+
+    return artifacts_repo().create(
+        owner_user_id=owner, title=title, visibility="private", instance_audience="shared", reader_menu=False
+    )["id"]
+
+
+def test_an_artifact_title_is_shown_only_while_the_person_can_open_it(pg_only, store_key, apns_calls):
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    artifact_id = _artifact()
+    _inbox_item("share", kind="artifact_share", target_type="artifact", target_id=artifact_id)
+    _drain()
+    [delivery] = _inbox_deliveries()
+    assert _run(delivery)["status"] == "sent"
+    assert json.loads(apns_calls.calls[0].content)["aps"]["alert"] == {
+        "title": "Artifacts",
+        "subtitle": "Shared with you",
+        "body": "Q3 plan",
+    }
+
+    _inbox_item("share:2", kind="artifact_share", target_type="artifact", target_id=artifact_id)
+    _inbox_item("consent", kind="workflow_consent", target_type="artifact", target_id=artifact_id)
+    _drain()
+    waiting = {d["notification_id"]: d for d in _inbox_deliveries() if d["status"] == "queued"}
+    _sql("UPDATE artifacts SET owner_user_id = 'admin1' WHERE id = :id", id=artifact_id)
+    refused = waiting[_notification("share:2")["id"]]
+    assert _run(refused) == {"status": "stale", "reason": "no_target_access"}
+    assert _run(waiting[_notification("consent")["id"]])["status"] == "sent"
+    last = apns_calls.calls[-1].content.decode()
+    assert "Q3 plan" not in last and ROW_TEXT not in last
+    assert json.loads(last)["aps"]["alert"]["body"] == "Open Agnes to read it."
+
+
+@pytest.mark.parametrize("gone", ["deleted", "read", "resolved", "expired"])
+def test_an_item_that_went_away_after_the_drain_is_not_sent(pg_only, store_key, apns_calls, gone):
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    notification_id = _inbox_item()
+    _drain()
+    statement = {
+        "deleted": "DELETE FROM notifications WHERE id = :id",
+        "read": "UPDATE notifications SET read_at = now() WHERE id = :id",
+        "resolved": "UPDATE notifications SET resolved_at = now() WHERE id = :id",
+        "expired": "UPDATE notifications SET expires_at = now() - interval '1 second' WHERE id = :id",
+    }[gone]
+    _sql(statement, id=notification_id)
+    assert _run(_inbox_deliveries()[0])["status"] == "suppressed_resolved"
+    assert apns_calls.calls == []
+
+
+def test_only_a_sent_inbox_alert_is_retracted_and_only_while_the_item_is_closed(pg_only, store_key, apns_calls):
+    from app.notifications import resolve_notifications
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    registered = _register_structured(client, pat).json()
+    sent_id = _inbox_item("sent", reopen=True)
+    unsent_id = _inbox_item("unsent")
+    _drain()
+    by_item = {d["notification_id"]: d for d in _inbox_deliveries()}
+    assert _run(by_item[sent_id])["status"] == "sent"
+    assert client.post(f"/api/notifications/{sent_id}/read", headers=_bearer(pat)).status_code == 200
+    assert client.post(f"/api/notifications/{unsent_id}/read", headers=_bearer(pat)).status_code == 200
+    assert _drain()["retracted"] == 1
+    assert _drain()["retracted"] == 0
+    [retract] = _inbox_deliveries("retract")
+    assert _run(retract)["status"] == "sent"
+    request = apns_calls.calls[-1]
+    assert request.headers["apns-push-type"] == "background" and request.headers["apns-priority"] == "5"
+    assert json.loads(request.content) == {
+        "aps": {"content-available": 1},
+        "agnes_kind": "retract",
+        "kind": "retract",
+        "notification_id": sent_id,
+        "registration_id": registered["id"],
+        "registration_generation": 1,
+    }
+
+    resolve_notifications("sent", "Done")
+    _inbox_item("sent", reopen=True)
+    _drain()
+    again = next(d for d in _inbox_deliveries() if d["event_key"] == f"inbox:{sent_id}:2")
+    assert _run(again)["status"] == "sent"
+    resolve_notifications("sent", "Done")
+    assert _drain()["retracted"] == 1
+    second = next(d for d in _inbox_deliveries("retract") if d["generation"] == 2)
+    _inbox_item("sent", reopen=True)
+    assert _run(second) == {"status": "suppressed_resolved", "reason": "open_again"}
+
+
+def test_a_notification_row_is_not_locked_while_apns_is_called(pg_only, store_key, monkeypatch):
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    notification_id = _inbox_item()
+    _drain()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa.text("SELECT 1 FROM notifications WHERE id = :id FOR UPDATE NOWAIT"), {"id": notification_id}
+            )
+        return httpx.Response(200, headers={"apns-id": str(uuid.uuid4())})
+
+    monkeypatch.setattr(apns, "_gateway", apns.ApnsGateway(transport=httpx.MockTransport(handler)))
+    assert _run(_inbox_deliveries()[0])["status"] == "sent"
+
+
+def test_a_capable_phone_gets_the_chat_alert_in_three_lines_with_the_cards_fixed_deadline(
+    pg_only, store_key, apns_calls
+):
+    from app.chat.card_inbox import card_event_key
+    from src.repositories import chat_session_repo, notifications_inbox_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(client, pat)
+    session = _session_for("analyst@test.com")
+    chat_session_repo().set_title(session, "Q3 revenue report")
+    deadline = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=10)
+    notifications_inbox_repo().add(
+        user_id="analyst1",
+        kind="chat_approval",
+        title="T",
+        event_key=card_event_key(session, "approval", "appr-1"),
+        expires_at=deadline,
+    )
+    enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 120))
+    assert _run(_one_delivery())["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    assert body["aps"]["alert"] == {
+        "title": "Agnes",
+        "subtitle": "Needs your approval",
+        "body": "Q3 revenue report",
+    }
+    assert body["aps"]["category"] == "AGNES_NEEDS_YOU" and body["aps"]["relevance-score"] == 1.0
+    assert body["deadline"] == int(deadline.timestamp())
+    assert body["session_id"] == body["chat_id"] == session and body["request_id"] == "appr-1"
+    assert body["aps"]["thread-id"] == f"{session}:appr-1" and body["aps"]["sound"] == "default"
+
+    chat_session_repo().mark_repository_touched([session])
+    enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1"))
+    answer = next(d for d in _deliveries() if d["kind"] == "answer")
+    assert _run(answer)["status"] == "sent"
+    content = apns_calls.calls[1].content.decode()
+    assert "Q3 revenue report" not in content
+    assert json.loads(content)["aps"]["alert"] == {
+        "title": "Agnes",
+        "subtitle": "Answered",
+        "body": "Open the conversation to read it.",
+    }
+
+
+def test_the_chat_payload_of_an_older_app_is_unchanged_to_the_byte():
+    payload = apns.build_payload(
+        title="Agnes",
+        body="Needs your approval \u00b7 Q3",
+        thread_id="chat_1:appr-1",
+        session_id="chat_1",
+        kind="approval",
+        registration_id="dev-1",
+        registration_generation=2,
+        request_id="appr-1",
+        badge=3,
+        badge_as_of=1700000000000,
+    )
+    assert json.dumps(payload, separators=(",", ":")) == (
+        '{"aps":{"alert":{"title":"Agnes","body":"Needs your approval \\u00b7 Q3"},"sound":"default",'
+        '"thread-id":"chat_1:appr-1","mutable-content":1,"badge":3},"session_id":"chat_1","kind":"approval",'
+        '"registration_id":"dev-1","registration_generation":2,"agnes_badge":3,"agnes_badge_as_of":1700000000000,'
+        '"request_id":"appr-1","chat_id":"chat_1"}'
+    )
+
+
+def _every_kind() -> list[str]:
+    from app.notifications import _REASONS, NEEDS_YOU_KINDS
+    from src.push.inbox_phrases import PHRASES
+
+    return sorted({*_REASONS, *NEEDS_YOU_KINDS, *PHRASES, "wallet.low_balance", "a_kind_added_later"})
+
+
+def test_every_known_kind_has_its_own_lock_screen_phrase():
+    from app.notifications import _REASONS, NEEDS_YOU_KINDS
+    from src.push.inbox_phrases import GENERIC, PHRASES, phrase_for
+
+    assert set(_REASONS) | set(NEEDS_YOU_KINDS) <= set(PHRASES)
+    assert phrase_for("a_kind_added_later") is GENERIC
+
+
+@pytest.mark.parametrize("kind", _every_kind())
+def test_no_kind_puts_the_rows_own_text_on_the_lock_screen(kind):
+    from src.push.inbox_projection import project
+
+    row = {
+        "id": "n1",
+        "kind": kind,
+        "title": ROW_TEXT,
+        "body": ROW_TEXT,
+        "url": f"/x/{ROW_TEXT}",
+        "target_type": ROW_TEXT,
+        "target_id": ROW_TEXT,
+        "event_key": ROW_TEXT,
+    }
+    shown = project(row, {"id": "u1", "name": ROW_TEXT, "email": ROW_TEXT})
+    assert shown is not None
+    assert ROW_TEXT not in json.dumps([shown.title, shown.subtitle, shown.body, shown.area])
+    assert shown.title and shown.subtitle and shown.body
+
+
+def test_inbox_changes_ask_for_one_drain_and_only_while_push_is_on(pg_only, monkeypatch):
+    from src.push import inbox_signal
+
+    started: list[bool] = []
+    monkeypatch.setattr(inbox_signal, "_start_timer", lambda: started.append(True))
+    _inbox_item("one")
+    _inbox_item("two")
+    assert started == [True]
+    inbox_signal._fire()
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind = 'push-inbox-drain'")).scalar() == 1
+    _inbox_overlay(enabled=False)
+    _inbox_item("three")
+    assert started == [True]

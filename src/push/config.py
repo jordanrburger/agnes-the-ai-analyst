@@ -15,6 +15,7 @@ SIGNING_KEY_VAULT_KEYS: dict[str, str] = {env: f"push/apns/{env}/signing_key" fo
 DEFAULT_TOPIC = "com.keboola.agnes.ios"
 DEFAULT_MAX_DEVICES_PER_USER = 10
 DEFAULT_REGISTRATIONS_PER_HOUR = 30
+DEFAULT_INBOX_MAX_AGE_MINUTES = 30
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,10 @@ def max_devices_per_user() -> int:
 
 def registrations_per_hour() -> int:
     return _positive_int("push", "registrations_per_hour", default=DEFAULT_REGISTRATIONS_PER_HOUR)
+
+
+def inbox_max_age_minutes() -> int:
+    return _positive_int("push", "inbox_max_age_minutes", default=DEFAULT_INBOX_MAX_AGE_MINUTES)
 
 
 def signing_key(environment: str) -> str | None:

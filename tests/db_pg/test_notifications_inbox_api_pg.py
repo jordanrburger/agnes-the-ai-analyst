@@ -560,3 +560,52 @@ def test_bulk_delete_needs_the_updates_section_and_read(env, params):
 def test_bulk_delete_refuses_read_false(env):
     resp = env["c"].delete(_BASE, params={"section": "updates", "read": "false"}, headers=env["analyst_h"])
     assert resp.status_code == 400
+
+
+def _expired_id(env, key: str) -> str:
+    import sqlalchemy as sa
+
+    with env["repo"].engine.connect() as conn:
+        return conn.execute(sa.text("SELECT id FROM notifications WHERE event_key = :k"), {"k": key}).scalar_one()
+
+
+@pytest.mark.pg_only
+def test_one_item_is_read_by_id_by_its_owner_only(env):
+    from datetime import UTC, datetime, timedelta
+
+    deadline = datetime.now(UTC) + timedelta(minutes=10)
+    env["repo"].add(
+        user_id=env["analyst"]["id"], kind="agent_question", title="Mine", event_key="one", expires_at=deadline
+    )
+    [listed] = env["c"].get(_BASE, headers=env["analyst_h"]).json()["items"]
+    got = env["c"].get(f"{_BASE}/{listed['id']}", headers=env["analyst_h"])
+    assert got.status_code == 200 and got.json() == listed
+    assert datetime.fromisoformat(got.json()["deadline"]) == deadline
+    assert env["c"].get(f"{_BASE}/{listed['id']}", headers=env["admin_h"]).status_code == 404
+    assert env["c"].get(f"{_BASE}/missing", headers=env["analyst_h"]).status_code == 404
+    env["repo"].add(
+        user_id=env["analyst"]["id"],
+        kind="agent_question",
+        title="Expired",
+        event_key="two",
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
+    )
+    expired = _expired_id(env, "two")
+    assert env["c"].get(f"{_BASE}/{expired}", headers=env["analyst_h"]).status_code == 404
+
+
+@pytest.mark.pg_only
+def test_a_monitoring_item_the_caller_can_no_longer_read_shows_no_stored_text(env):
+    env["repo"].add(
+        user_id=env["analyst"]["id"],
+        kind="monitoring_finding",
+        title="Secret revenue needs attention",
+        body="Secret finding",
+        event_key="finding",
+        target_type="monitoring_finding",
+        target_id="no-such-finding",
+    )
+    [listed] = env["repo"].list_for_user(env["analyst"]["id"])
+    got = env["c"].get(f"{_BASE}/{listed['id']}", headers=env["analyst_h"])
+    assert got.status_code == 200 and "Secret" not in got.text
+    assert got.json()["title"] == "A number needs attention" and got.json()["body"] is None
