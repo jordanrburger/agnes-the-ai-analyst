@@ -105,6 +105,59 @@ def _change(key: Key, old: datetime | None, new: datetime | None) -> dict[str, A
     return {"target_kind": key[0], "target_id": key[1], "old": old, "new": new}
 
 
+@dataclass
+class EndsPlan:
+    changes: list[dict[str, Any]] = field(default_factory=list)
+    widened: set[Key] = field(default_factory=set)
+    inactive: set[Key] = field(default_factory=set)
+
+
+def end_widens(row: dict[str, Any] | None, new: datetime | None) -> bool:
+    if row is None:
+        return False
+    if new is None:
+        return True
+    return bool(row["ends_at"] != new and (row.get("ended") or new > row["ends_at"]))
+
+
+def plan_ends(
+    stored: dict[Key, dict[str, Any]],
+    instructions: dict[Key, datetime | None],
+    presence: Presence,
+    now: datetime,
+) -> EndsPlan:
+    rows = dict(stored)
+    plan = EndsPlan()
+    for key, new in instructions.items():
+        row = rows.get(key)
+        old = row["ends_at"] if row else None
+        if new is None:
+            if row is not None:
+                rows.pop(key)
+                plan.changes.append(_change(key, old, None))
+                if presence.has(*key) is not False:
+                    plan.widened.add(key)
+            continue
+        if row is not None and row["ends_at"] == new:
+            continue
+        if new <= now:
+            raise end_in_past()
+        if presence.has(*key) is False:
+            raise end_without_access(*key)
+        if end_widens(row, new):
+            plan.widened.add(key)
+        rows[key] = {**(row or {}), "target_kind": key[0], "target_id": key[1], "ends_at": new, "ended": False}
+        plan.changes.append(_change(key, old, new))
+
+    for key, row in list(rows.items()):
+        if presence.has(*key) is False:
+            rows.pop(key)
+            plan.changes.append(_change(key, row["ends_at"], None))
+
+    plan.inactive = {key for key, row in rows.items() if row["ends_at"] <= now}
+    return plan
+
+
 def apply_ends(
     conn: Any,
     artifact_id: str,
@@ -125,45 +178,16 @@ def apply_ends(
     rows: dict[Key, dict[str, Any]] = {
         (r["target_kind"], r["target_id"]): r for r in repo.list_for(artifact_id, conn=conn)
     }
-    outcome = EndsOutcome()
-
-    for key, new in instructions.items():
-        row = rows.get(key)
-        old = row["ends_at"] if row else None
-        if new is None:
-            if row is not None:
-                repo.record_ended_in(conn, artifact_id, key[0], key[1])
-                repo.delete_in(conn, artifact_id, key[0], key[1])
-                rows.pop(key)
-                outcome.changes.append(_change(key, old, None))
-                if presence.has(*key) is not False:
-                    outcome.widened.add(key)
-            continue
-        if row is not None and row["ends_at"] == new:
-            continue
-        if new <= now:
-            raise end_in_past()
-        if presence.has(*key) is False:
-            raise end_without_access(*key)
-        if row is not None:
-            repo.record_ended_in(conn, artifact_id, key[0], key[1])
-            if row["ended"] or new > row["ends_at"]:
-                outcome.widened.add(key)
-        repo.set_in(conn, artifact_id, key[0], key[1], new, set_by=actor_id)
-        rows[key] = {**(row or {}), "target_kind": key[0], "target_id": key[1], "ends_at": new, "ended": False}
-        outcome.changes.append(_change(key, old, new))
-
-    for key, row in list(rows.items()):
-        if presence.has(*key) is False:
-            repo.record_ended_in(conn, artifact_id, key[0], key[1])
-            repo.delete_in(conn, artifact_id, key[0], key[1])
-            rows.pop(key)
-            outcome.changes.append(_change(key, row["ends_at"], None))
-
-    for key, row in rows.items():
-        if row["ends_at"] <= now:
-            outcome.inactive.add(key)
-    return outcome
+    plan = plan_ends(rows, instructions, presence, now)
+    for change in plan.changes:
+        kind, target_id = change["target_kind"], change["target_id"]
+        if change["old"] is not None:
+            repo.record_ended_in(conn, artifact_id, kind, target_id)
+        if change["new"] is None:
+            repo.delete_in(conn, artifact_id, kind, target_id)
+        else:
+            repo.set_in(conn, artifact_id, kind, target_id, change["new"], set_by=actor_id)
+    return EndsOutcome(changes=plan.changes, widened=plan.widened, inactive=plan.inactive)
 
 
 def everyone_grant_present(artifact_id: str) -> bool:

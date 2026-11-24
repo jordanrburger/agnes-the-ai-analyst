@@ -11,7 +11,7 @@ Your [Inbox](/inbox) holds your notifications in two tabs:
 - **Needs you** is work waiting on you: someone asked for access to an artifact you own, an artifact you own is about to expire, live data on your artifact is held for review, a company decision was recorded in your name and waits for you to confirm it, something waits on a metric you own, an issue report was assigned to a team you are in, an issue report you filed or were added to waits for your reply (until you reply or it stops waiting), and, if you are an admin, the admin queues and a semantic source sync that kept its stored models because one of its documents failed validation (the item resolves itself after the next sync without problems). An item stays here until the work is done, even after you have read it. Your agents that failed or ask you something are listed here too, grouped under **Agents** at the head of the tab, with a count of what they did today.
 - **Updates** is everything that asks nothing of you: mentions, shares, news about issue reports you filed or were added to (a reply from support or from the team that answers it, or the report resolved or closed to replies), a SharePoint folder reindex you started that finished or failed, a report action you ran that ended (it opens the run page), store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
-Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
+Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first. Where push notifications are set up, new items also reach the {{ brand }} iPhone app; see [Push notifications on your iPhone](/documentation/push-notifications).
 
 The Inbox fills the page and never scrolls as a whole: the list and the open item scroll on their own. The header has two rows: the title with an actions menu (**···**) next to it and the **Filter** and **Display** buttons, and under it the two tabs. A small dot beside **Updates** means there are unread updates.
 
@@ -95,7 +95,7 @@ Many rows in **Needs you** can be settled without opening anything:
 - A **failed agent task** has **Retry**.
 - An **agent that needs you** offers its one fix (**Retry**, **Allow tool**, or **Sign in again**, which opens a sign-in window) and **Done** to dismiss it.
 
-The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing.
+The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing. For artifact access requests, the Inbox confirms the outcome when the server answers. If the request closes while you are answering it, the Inbox refreshes and removes it from **Needs you**.
 
 **J** and **K** move through the list like the arrow keys, and **Enter** acts only on the row that has focus.
 
@@ -166,6 +166,7 @@ To link Telegram, send `/start` to your instance's bot in a private chat (in a g
 ## From the command line or your agent
 
 - `agnes notifications list` lists your notifications, most recent first. Items that still need you are marked `!`. Add `--needs-you` for only those, `--updates` for the rest, `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
+- `agnes notifications show <id>` shows one.
 - `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them, or add `--needs-you` or `--updates` to mark only that part. `agnes notifications unread <id>` marks one as unread again.
 - `agnes notifications delete <id>` deletes one update, and `agnes notifications delete --read --updates` deletes every read update. Work that still needs you is refused until it is handled.
 - `agnes notifications count` shows what the bell counts: the work that still needs you and how much of it is new, the unread updates and the unread total. `agnes notifications seen` records that you have looked at your Inbox, which only resets the "new" count: nothing is marked read and nothing is handled. Both take `--json`.

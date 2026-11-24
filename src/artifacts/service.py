@@ -132,7 +132,7 @@ from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
 from src.artifacts.revision_links import record as record_links
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
-from src.artifacts.section_edit import prepare_outline, record_outline
+from src.artifacts.section_edit import prepare_outline, record_outline, resolve_kind
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
@@ -379,6 +379,23 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 def _split_ref(ref: str) -> tuple[str, int]:
     ident, _, number = ref.rpartition("@")
     return ident, int(number)
+
+
+class _AlreadyTrashed(Exception):
+    pass
+
+
+class TrashRefused(Exception):
+    def __init__(self, *, readable: bool) -> None:
+        super().__init__("the caller may no longer move this artifact to the trash")
+        self.readable = readable
+
+
+@dataclass(frozen=True)
+class TrashResult:
+    moved: bool
+    artifact: dict | None
+    failure: Exception | None = None
 
 
 @dataclass(frozen=True)
@@ -983,6 +1000,7 @@ class ArtifactsService:
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
         look: tuple[str, str] | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -1056,10 +1074,12 @@ class ArtifactsService:
             source_bytes,
             document.source_type,
             section_hint,
+            kind_hint=section_source_kind,
             base_version=base_version,
             page_id=home_page_id(artifact_id),
             version_row=lambda number: self.repo.get_version(artifact_id, number),
             store=self.store,
+            kind_of=lambda row: resolve_kind(self, artifact_id, True, row),
         )
         self._check_retention(artifact_id, state)
 
@@ -1652,6 +1672,7 @@ class ArtifactsService:
         data_settings: dict[str, Any] | None = None,
         content_kind: str = "document",
         artifact_id: str | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
@@ -1739,6 +1760,7 @@ class ArtifactsService:
                 properties=checked_properties,
                 data_patch=data_patch,
                 content_kind=content_kind,
+                section_source_kind=section_source_kind,
             )
         except Exception:
             if cover_key is not None:
@@ -1794,6 +1816,7 @@ class ArtifactsService:
         properties: dict[str, Any] | None = None,
         data_patch: dict[str, Any] | None = None,
         content_kind: str = "document",
+        section_source_kind: str | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1848,6 +1871,7 @@ class ArtifactsService:
             snapshot_cover=snapshot_cover,
             in_version_txn=in_version_txn,
             properties=properties,
+            section_source_kind=section_source_kind,
         )
         return artifact
 
@@ -1876,6 +1900,7 @@ class ArtifactsService:
         properties: Any = None,
         inherit_design: bool = False,
         look: tuple[str, str] | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -2018,6 +2043,7 @@ class ArtifactsService:
             section_hint=section_hint,
             properties=checked["properties"],
             look=look,
+            section_source_kind=section_source_kind,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -2485,9 +2511,11 @@ class ArtifactsService:
         the owner and Admins only; an Editor gets a count.
         """
         from src.artifacts.audience import (
+            artifact_part,
             audience_covers,
             audience_exceeded,
             audience_gap,
+            data_approvals_enabled,
             live_reach,
             reaches_everyone,
         )
@@ -2498,6 +2526,8 @@ class ArtifactsService:
         reach = live_reach(
             artifact, groups, users, visibility=visibility, instance_audience=instance_audience, inactive=inactive
         )
+        if data_approvals_enabled():
+            reach = artifact_part(reach)
         if audience_covers(artifact, **reach):
             return
         before = live_reach(artifact, groups, users)
@@ -2538,6 +2568,8 @@ class ArtifactsService:
         bump: bool,
         actor: Any = None,
         in_txn: Callable[[Connection], None] | None = None,
+        guard: Callable[[dict, Connection], None] | None = None,
+        on_commit: Callable[[], None] | None = None,
     ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
@@ -2571,6 +2603,8 @@ class ArtifactsService:
             closed_offers: list[str] = []
             with self.repo.engine.begin() as conn:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+                if guard is not None:
+                    guard(current, conn)
                 resulting_status = patch.get("status", current.get("status"))
                 became_final = (
                     patch.get("status") == "final"
@@ -2629,6 +2663,8 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            if on_commit is not None:
+                on_commit()
             if became_final:
                 try:
                     self.notify_changed(artifact_id, "final", version_number=current.get("head_version"))
@@ -3246,23 +3282,50 @@ class ArtifactsService:
             )
         return self._decorated(written), bool(notified and notified[0])
 
-    def trash(self, *, actor: Any, artifact_id: str) -> dict:
+    def trash(
+        self, *, actor: Any, artifact_id: str, authorize: Callable[[dict, Connection], None] | None = None
+    ) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
-        artifact = self._require(artifact_id)
+        result = self.trash_result(actor=actor, artifact_id=artifact_id, authorize=authorize)
+        if result.failure is not None:
+            raise result.failure
+        return result.artifact or {}
+
+    def trash_result(
+        self, *, actor: Any, artifact_id: str, authorize: Callable[[dict, Connection], None] | None = None
+    ) -> TrashResult:
         from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
 
-        if artifact["status"] == "trashed":
+        committed: list[bool] = []
+
+        def guard(current: dict, conn: Connection) -> None:
+            if not current:
+                raise NotFound("no such artifact")
+            if authorize is not None:
+                authorize(current, conn)
+            if current.get("status") == "trashed":
+                raise _AlreadyTrashed
+
+        try:
+            trashed = self._write_settings(
+                artifact_id,
+                {"status": "trashed", "trashed_at": datetime.now(UTC)},
+                bump=True,
+                actor=actor,
+                in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
+                guard=guard,
+                on_commit=lambda: committed.append(True),
+            )
+            enqueue_page_index(artifact_id)
+            decorated = self._decorated(trashed)
+        except _AlreadyTrashed:
             pause_on_trash(artifact_id)
-            return self._decorated(artifact)
-        trashed = self._write_settings(
-            artifact_id,
-            {"status": "trashed", "trashed_at": datetime.now(UTC)},
-            bump=True,
-            actor=actor,
-            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
-        )
-        enqueue_page_index(artifact_id)
-        return self._decorated(trashed)
+            return TrashResult(moved=False, artifact=self._decorated(self._require(artifact_id)))
+        except Exception as exc:
+            if not committed:
+                raise
+            return TrashResult(moved=True, artifact=None, failure=exc)
+        return TrashResult(moved=True, artifact=decorated)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
         """Bring it back out of the bin — as a ``draft``.
@@ -5067,7 +5130,7 @@ class ArtifactsService:
 
     @staticmethod
     def _restricted(actor: Any) -> bool:
-        """An agent / co-session / data-app viewer principal, as opposed to a
+        """An agent / data-app viewer principal, as opposed to a
         person — see ``app.api.artifacts._actor``."""
         from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -5081,7 +5144,7 @@ class ArtifactsService:
 
         ``None`` for a restricted principal (review round 2, R1): a comment
         row records only the person (``author_user_id``), so matching on it
-        would hand an agent or a co-session the person's hidden threads.
+        would hand an agent the person's hidden threads.
         Such a caller sees and moves comments by its level alone."""
         if self._restricted(actor):
             return None

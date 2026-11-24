@@ -49,7 +49,7 @@ def _answer_elsewhere(url: str, readable: bool) -> str:
     host = urlsplit(url).netloc
     if host:
         site = f"{site} ({host})"
-    where = "Needs you in your Inbox"
+    where = "“Needs you” in your Inbox"
     if readable:
         where += " or the banner on the artifact page"
     return f"You can also answer in {site}: open {where}."
@@ -78,7 +78,7 @@ def _offer_email(name: str, title: str, message: str, url: str, readable: bool) 
     note = (
         f"As owner you decide who can see and edit it. {name} stays on as an Editor. Nothing changes until you accept."
     )
-    blocks: list = [Quote(name, message[:EXCERPT_MAX])] if message else []
+    blocks: list = [Quote(name, message[:EXCERPT_MAX], detail="Current owner")]
     elsewhere = _answer_elsewhere(url, readable)
     blocks.extend([Text(note, html.escape(note)), Text(elsewhere, html.escape(elsewhere))])
     return compose_email(

@@ -56,7 +56,8 @@ final class AppModel {
   private(set) var needsYou = NeedsYouModel()
   private(set) var needsYouListShowing = false
   var sceneActive = false
-  var path = NavigationPath()
+  var path: [ScreenRoute] = []
+  @ObservationIgnored private(set) var drafts = DraftStore()
   var tab: MainTab = .needsYou
   var typedInstance: String
   var addingServer = false
@@ -267,9 +268,15 @@ final class AppModel {
     push.begin(account)
     show(account)
     if let replaced, replaced.session.tokenID != account.session.tokenID {
-      let teardown = teardown
-      Task { [weak self] in
-        _ = await teardown(replaced.session, replacedBinding)
+      let pending = PendingUnregister(session: replaced.session, binding: replacedBinding)
+      let saved = pendingStore.save(pending)
+      if saved { unregistering.insert(pending.key) }
+      Task { [weak self, teardown] in
+        if saved {
+          _ = await self?.attempt(pending)
+        } else {
+          _ = await teardown(replaced.session, replacedBinding)
+        }
         if let replacedBinding { await self?.retireCards(of: replacedBinding) }
       }
     }
@@ -287,7 +294,8 @@ final class AppModel {
     noticeKind = nil
     visibleSessionID = nil
     needsYouListShowing = false
-    path = NavigationPath()
+    path = []
+    drafts = DraftStore()
     tab = .needsYou
     needsYou = NeedsYouModel()
   }
@@ -321,12 +329,12 @@ final class AppModel {
 
   func signOut() async {
     guard let account = selectedAccount else { return }
-    let pending = push.bindings[account.origin].map { PendingUnregister(session: account.session, binding: $0) }
-    if let pending, !pendingStore.save(pending) {
+    let pending = PendingUnregister(session: account.session, binding: push.bindings[account.origin])
+    guard pendingStore.save(pending) else {
       say(PhoneText.signOutFailed(account.session.displayHost), kind: .signOutFailed(origin: account.origin))
       return
     }
-    if let pending { unregistering.insert(pending.key) }
+    unregistering.insert(pending.key)
     let binding = removeLocally(account)
     let others = !accounts.isEmpty
     if let next = accounts.first {
@@ -337,12 +345,7 @@ final class AppModel {
     let revision = loginRevision
     teardownTask = Task { [weak self] in
       guard let self else { return }
-      let result: TeardownResult
-      if let pending {
-        result = await self.attempt(pending)
-      } else {
-        result = await self.teardown(account.session, nil)
-      }
+      let result = await self.attempt(pending)
       if others, let binding { await self.retireCards(of: binding) }
       guard !result.revoked, self.loginRevision == revision else { return }
       if case .signedOut = self.phase {
@@ -393,18 +396,23 @@ final class AppModel {
     guard sweeps[pending.key] == nil, pendingStore.loadAll().contains(where: { $0.key == pending.key }) else {
       return TeardownResult(confirmed: true)
     }
-    let result = await teardown(pending.session, pending.binding)
-    if result.stopsPushes {
-      sweeps[pending.key] = Task { [weak self] in
-        guard let self else { return }
-        await self.retireCards(of: pending.binding)
-        self.pendingStore.remove(pending)
-        self.sweeps[pending.key] = nil
-      }
-    } else {
+    let result = await teardown(pending.session, pending.liveBinding)
+    if !result.revoked {
       _ = pendingStore.save(pending.retried(after: result, at: now()))
     }
+    if result.stopsPushes {
+      sweep(pending, finished: result.revoked)
+    }
     return result
+  }
+
+  private func sweep(_ pending: PendingUnregister, finished: Bool) {
+    sweeps[pending.key] = Task { [weak self] in
+      guard let self else { return }
+      if let binding = pending.binding { await self.retireCards(of: binding) }
+      if finished { self.pendingStore.remove(pending) }
+      self.sweeps[pending.key] = nil
+    }
   }
 
   func retryPendingUnregisters() async {
@@ -423,11 +431,16 @@ final class AppModel {
       guard let pending = pendingStore.loadAll().first(where: { $0.key == listed.key }), pending.due(at: now()),
         !unregistering.contains(pending.key), sweeps[pending.key] == nil
       else { continue }
-      _ = await attempt(pending)
+      if Self.isExpired(pending.session, now: now()) || pending.abandoned(at: now()) {
+        sweep(pending, finished: true)
+      } else {
+        _ = await attempt(pending)
+      }
     }
     for pending in pendingStore.loadAll() where sweeps[pending.key] == nil && cardSweeps[pending.key] == nil {
+      guard let binding = pending.binding else { continue }
       cardSweeps[pending.key] = Task { [weak self] in
-        await self?.retireCards(of: pending.binding)
+        await self?.retireCards(of: binding)
         self?.cardSweeps[pending.key] = nil
       }
     }
@@ -511,17 +524,13 @@ final class AppModel {
   func showArtifact(_ route: ArtifactRoute, in account: Account) {
     guard isCurrent(account) else { return }
     if session?.origin != account.origin { show(account) }
-    var next = NavigationPath()
-    next.append(route)
-    path = next
+    path = [.artifact(route)]
     tab = .agents
   }
 
   func open(_ route: AgentRoute) {
     guard session != nil else { return }
-    var next = NavigationPath()
-    next.append(route)
-    path = next
+    path = [.agent(route)]
     tab = .agents
   }
 
@@ -726,6 +735,11 @@ final class AppModel {
         return false
       }
     }
+  }
+
+  func drafts(for api: AgnesAPI) -> DraftStore? {
+    guard let current = self.api, current.credentialIdentity == api.credentialIdentity else { return nil }
+    return drafts
   }
 
   func visibilityReporter() -> (String, Bool) -> Void {

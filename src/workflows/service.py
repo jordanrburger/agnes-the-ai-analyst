@@ -265,15 +265,22 @@ def render_markdown(normalized: dict[str, Any], digest: str) -> str:
     )
 
 
-def dsl_description(*, instance: bool = False) -> dict[str, Any]:
-    schema = workflow_json_schema()
+_BRIEF_KEYS = ("name", "title", "effect", "description")
+
+
+def dsl_description(*, instance: bool = False, names: list[str] | None = None, brief: bool = False) -> dict[str, Any]:
     contracts = contract_registry.list_contracts()
-    return {
+    wanted = set(names or ())
+    shown = [c.public() for c in contracts if not wanted or c.name in wanted]
+    out: dict[str, Any] = {
         "dsl_version": DSL_VERSION,
-        "json_schema": schema,
-        "contracts": [c.public() for c in contracts],
-        "editor": editor_catalogue(contracts, _unavailable_actions(instance=instance)),
+        "contracts": [{key: c[key] for key in _BRIEF_KEYS} for c in shown] if brief and not wanted else shown,
     }
+    if not wanted:
+        out["json_schema"] = workflow_json_schema()
+    if not wanted and not brief:
+        out["editor"] = editor_catalogue(contracts, _unavailable_actions(instance=instance))
+    return out
 
 
 def _unavailable_actions(*, instance: bool) -> list[tuple[contract_registry.ActionContract, str]]:
@@ -286,7 +293,7 @@ def _app_job_unavailable(job: contract_registry.ActionContract, *, instance: boo
     if not contract_registry.switch_on(job):
         return "App jobs aren't turned on here. An admin turns them on in Settings first."
     if not instance:
-        return "Only a service workflow runs a job of an app. An admin creates one with New workflow → Run an app job."
+        return "Only a service workflow runs a job of an app. An admin creates one on the Service workflows tab."
     if not _service_app_ready():
         return (
             "No app runs as a service account yet. Bind an app to a service account under Data identity on its "

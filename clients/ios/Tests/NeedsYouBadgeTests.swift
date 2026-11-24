@@ -53,6 +53,10 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
     newCount = 0
   }
 
+  func handle(_ id: String) {
+    firstPage.removeAll { $0 == id }
+  }
+
   func arrive(_ id: String) {
     firstPage.insert(id, at: 0)
     newCount += 1
@@ -276,6 +280,21 @@ final class NeedsYouBadgeTests: XCTestCase {
     XCTAssertEqual(calls, ["list", "count", "seen", "count", "more", "count"])
     XCTAssertEqual(model.needsYou.items.map(\.id), ["n1", "n2"])
     XCTAssertEqual(tray.badge, 1)
+  }
+
+  func testARefreshKeepsTheOlderPagesAndDropsOnlyTheHandledItem() async {
+    let backend = FakeNeedsYouBackend(newCount: 0)
+    let model = NeedsYouModel()
+    await backend.arrive("n0")
+    _ = await model.reload(api: backend, onUnauthorized: {})
+    await model.loadMore(api: backend, onUnauthorized: {})
+    XCTAssertEqual(model.items.map(\.id), ["n0", "n1", "n2"])
+
+    await backend.handle("n0")
+    _ = await model.reload(api: backend, onUnauthorized: {})
+
+    XCTAssertEqual(model.items.map(\.id), ["n1", "n2"])
+    XCTAssertFalse(model.hasMore)
   }
 
   func testClosingTheNotificationSheetDoesAFullLoadThatMarksSeen() async {

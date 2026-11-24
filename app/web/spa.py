@@ -159,10 +159,9 @@ def _corporate_memory_available() -> bool:
 
 
 def _cant_answer_reports_available() -> bool:
-    from app.api.cant_answer import enabled
     from src.repositories import use_pg
 
-    return bool(use_pg()) and enabled()
+    return bool(use_pg())
 
 
 def _topic_findings_available() -> bool:
@@ -2265,6 +2264,7 @@ def build_bootstrap(
         "person_initials_avatars": bool(switch_value("person_initials_avatars")),
         "artifact_embeds": bool(switch_value("artifact_embeds")),
         "artifact_recently_opened": bool(switch_value("artifact_recently_opened")),
+        "artifact_agnes_panel": bool(switch_value("artifact_agnes_panel")),
         "artifact_space_reader": uid is not None and reader_enabled(),
         "data_app_service_identity": bool(switch_value("data_app_service_identity")),
         "claude_enterprise_analytics": bool(switch_value("claude_enterprise_analytics")),

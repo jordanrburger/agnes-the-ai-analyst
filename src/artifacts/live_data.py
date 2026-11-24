@@ -63,6 +63,7 @@ from uuid import uuid4
 
 from src.access_policy_time import bound_crossed
 from src.artifacts import certified_entries, provenance, reader_params, result_records, verified_metrics
+from src.artifacts.audience import COMPUTE
 from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
@@ -654,7 +655,7 @@ class LiveDataService:
         """Run every query under the artifact's data identity and store it.
 
         ``by_principal``: the refresh was requested by a restricted principal
-        (agent / co-session / data-app viewer), not by the person behind it —
+        (agent / data-app viewer), not by the person behind it —
         the usage event then carries no personal identity."""
         run_started = time.perf_counter()
         self._require_mode(artifact, "shared")
@@ -667,7 +668,7 @@ class LiveDataService:
         # The audience rule is re-checked here, not only by the routes that
         # enqueue a refresh: the job runs later, after the sharing, the
         # owner's memberships or the account's audience may have moved.
-        self._require_audience(artifact)
+        self._require_audience(artifact, reader=COMPUTE)
         manifest = self.manifest(artifact)
         queries = list(manifest.queries)
         if only is not None:
@@ -1558,7 +1559,7 @@ class LiveDataService:
         if all(query.name in current for query in manifest.queries):
             return None
         try:
-            self._require_audience(artifact)
+            self._require_audience(artifact, reader=COMPUTE)
         except ArtifactError:
             return None
         return self.enqueue_refresh(str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head)
@@ -1574,6 +1575,11 @@ class LiveDataService:
         return verified_metrics.resolve_for_run(query, clock)
 
     def tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
+        from app.auth.elevation import run_unnarrowed
+
+        return run_unnarrowed(lambda: self._tables_unreadable_by(identity_user_id, manifest))
+
+    def _tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
         identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
         missing: list[str] = []
         for query in manifest.queries if manifest is not None else ():
@@ -1820,14 +1826,15 @@ class LiveDataService:
             )
         return dict(user)
 
-    def _require_audience(self, artifact: dict) -> None:
+    def _require_audience(self, artifact: dict, *, reader: Any) -> None:
         """Refuse a ``shared`` run the audience rule no longer allows — the
         same ``audience_exceeded`` the data routes answer."""
         check = self._audience_check
         if check is None:
-            from src.artifacts.audience import live_audience_covers
+            from src.artifacts.audience import require_audience
 
-            check = live_audience_covers
+            require_audience(artifact, reader=reader)
+            return
         if not check(artifact):
             raise ArtifactError(
                 "audience_exceeded",
@@ -1869,6 +1876,12 @@ class LiveDataService:
         """
         if self._policy_fingerprint is not None:
             return self._policy_fingerprint(table_id, viewer)
+        from connectors.internal.access import is_internal_table
+
+        if is_internal_table(table_id):
+            from app.api.query import internal_scope_revision
+
+            return internal_scope_revision(viewer, table_id, None)
         row = next((r for r in self.catalog.list_all() if str(r.get("id") or "") == table_id), None)
         if row is None or not row.get("access_policy_sql"):
             # No policy on the table (an internal table is not a registry row

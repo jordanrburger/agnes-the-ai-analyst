@@ -202,11 +202,11 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
         w._exec("UPDATE session_facets SET agent_id = :a WHERE thread_id = :t", a=agent, t=thread)
         if session == "deleted":
             return
-        flags = {"private_since": None, "memory_off": False, "is_co_session": False, "channel_thread_id": None}
+        flags = {"private_since": None, "memory_off": False, "channel_thread_id": None}
         flags.update(session or {})
         w._exec(
-            "INSERT INTO chat_sessions (id, user_email, surface, private_since, memory_off, is_co_session, "
-            "channel_thread_id) VALUES (:t, :e, 'web', :private_since, :memory_off, :is_co_session, :channel_thread_id)",
+            "INSERT INTO chat_sessions (id, user_email, surface, private_since, memory_off, "
+            "channel_thread_id) VALUES (:t, :e, 'web', :private_since, :memory_off, :channel_thread_id)",
             t=thread,
             e=f"{user}@example.com",
             **flags,
@@ -221,7 +221,6 @@ def agent_world(seeded_app_both, monkeypatch, tmp_path):
     hidden = {
         "h_private": {"private_since": NOW},
         "h_memory_off": {"memory_off": True},
-        "h_co_session": {"is_co_session": True},
         "h_channel": {"channel_thread_id": "C1:1"},
         "h_session_gone": "deleted",
     }
@@ -361,7 +360,7 @@ def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory
 
     import app.api.admin_session_analysis as api
 
-    for gate in ("clustering_available", "embedding_capability"):
+    for gate in ("clustering_available", "builtin_capability"):
         monkeypatch.setattr(api, gate, lambda: True)
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)

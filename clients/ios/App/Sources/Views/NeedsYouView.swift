@@ -6,17 +6,21 @@ struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
   var revision: Int? = nil
-  @State private var path: [ArtifactRoute] = []
+  @State private var path: [ScreenRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
   @State private var signingOut = false
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     let model = app.needsYou
-    NavigationStack(path: $path) {
+    ListDetailView(
+      path: $path, firstRow: model.items.first?.id, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
+    ) {
       List {
         content(model)
       }
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.needsYouTitle)
@@ -25,22 +29,24 @@ struct NeedsYouView: View {
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
       .overlay(alignment: .top) {
         if opener.resolving { ResolvingBadge() }
       }
-      .navigationDestination(for: ArtifactRoute.self) { route in
-        if let api = app.api {
-          ArtifactScreen(route: route, api: api)
-        }
+    } detail: { route in
+      if let api = app.api, case .artifact(let artifact) = route {
+        ArtifactScreen(route: artifact, api: api)
       }
     }
-    .environment(\.pushArtifact) { route in path.append(route) }
+    .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
-    .onAppear { app.setNeedsYouListShowing(path.isEmpty, revision: revision) }
-    .onChange(of: path.isEmpty) { _, empty in
-      app.setNeedsYouListShowing(empty, revision: revision)
-      if empty { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+    .onAppear { app.setNeedsYouListShowing(listShowing, revision: revision) }
+    .onChange(of: listShowing) { _, showing in
+      app.setNeedsYouListShowing(showing, revision: revision)
+      if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: path.first) { _, _ in
+      if sizeClass == .regular { Task { await app.needsYouListShownAgain(afterSheet: false) } }
     }
     .onChange(of: app.push.explainerVisible) { _, visible in
       if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
@@ -49,6 +55,10 @@ struct NeedsYouView: View {
       app.setNeedsYouListShowing(false, revision: revision)
       opener.cancel()
     }
+  }
+
+  private var listShowing: Bool {
+    sizeClass == .regular || path.isEmpty
   }
 
   @ViewBuilder
@@ -73,7 +83,7 @@ struct NeedsYouView: View {
           Button {
             act(on: item)
           } label: {
-            NeedsYouRowView(item: item, external: opensInSafari(item))
+            NeedsYouRowView(item: item, external: opensInSafari(item)).keepsListPlace(item.id)
           }
           .listRowBackground(Paper.surface)
           .onAppear {
@@ -97,7 +107,7 @@ struct NeedsYouView: View {
     guard let api = app.api else { return }
     switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
     case .artifact(_, let url):
-      opener.open(url, app: app) { route in path.append(route) }
+      opener.open(url, app: app) { route in path = [.artifact(route)] }
     case .web(let url):
       UIApplication.shared.open(url)
     case .conversation(let sessionID):

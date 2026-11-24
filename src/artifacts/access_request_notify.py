@@ -60,11 +60,9 @@ def _decision_url(request_id: str, query: str = "") -> str:
 def _owner_email(
     name: str, email: str, title: str, message: str, request_id: str, review: str, *, quick_share: bool
 ) -> tuple[str, str]:
-    from app.auth.email_templates import Facts, Quote, Text, compose_email
+    from app.auth.email_templates import Quote, Text, compose_email
 
-    blocks: list = [Facts([("From", email)])] if email else []
-    if message:
-        blocks.append(Quote(name, message[:EXCERPT_MAX]))
+    blocks: list = [Quote(name, message[:EXCERPT_MAX], detail=email)]
     if quick_share:
         commenter = _decision_url(request_id, "role=commenter")
         editor = _decision_url(request_id, "role=editor")

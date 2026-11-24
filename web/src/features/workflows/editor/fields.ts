@@ -29,7 +29,16 @@ import type {
   EditorField,
   EditorKey,
 } from '../types'
-import { bindingField, bindingUses, usedByText, type BindingTools } from './BindingsSection'
+import {
+  bindingAddLabel,
+  bindingChecklistField,
+  bindingEntries,
+  creatableKinds,
+  bindingField,
+  bindingUses,
+  usedByText,
+  type BindingTools,
+} from './BindingsSection'
 import { stepTitles } from './ops'
 import { flatRows, outputFieldsField, schemaText } from './OutputFields'
 import {
@@ -53,6 +62,7 @@ export interface AppJobChoices {
   jobs: readonly { name: string; words?: string; ownSchedule: boolean; params?: unknown }[]
   loading: boolean
   grant: (app: string, job: string) => ReactNode
+  appHelp: (help: string, app: string) => ReactNode
 }
 
 export interface ControlContext {
@@ -92,9 +102,13 @@ function appJobControl(
         label: base.label,
         required: base.required,
         options: withCurrent(options, current),
-        help: choices.loading
-          ? 'Loading the apps that run as a service account…'
-          : `${base.help} Only apps bound to an active service account are listed.`,
+        help: (values: FormValues) =>
+          choices.loading
+            ? 'Loading the apps that run as a service account…'
+            : choices.appHelp(
+                `${base.help} Only apps bound to an active service account are listed.`,
+                textOf(values[name]),
+              ),
         problems: ctx.problems(key),
       },
       key,
@@ -206,6 +220,9 @@ function withCurrent(options: SelectOption[], current: string): SelectOption[] {
   const label = current.startsWith('$') ? current : `Fixed value: ${clip(current, 48)}`
   return [...options, { value: current, label }]
 }
+
+const BINDING_LIST_HELP =
+  'Each entry is a binding of this workflow; changing it changes it in every step that uses it.'
 
 function noBindingsHelp(help: string, options: SelectOption[], creatable = false): string {
   if (options.length > 0) return help
@@ -555,57 +572,61 @@ function bindingListControl(
   current: unknown,
   ctx: ControlContext,
 ): Control {
-  const options = bindingOptions(ctx.definition, kinds)
-  const known = new Set(options.map((option) => option.value))
+  const choices = bindingEntries(ctx.definition)
+    .filter((entry) => kinds.length === 0 || kinds.includes(entry.kind))
+    .map((entry) => ({
+      reference: `$bindings.${entry.name}`,
+      name: entry.name,
+      kind: entry.kind,
+      value: entry.value,
+    }))
+  const known = new Set(choices.map((choice) => choice.reference))
   const others = list(current)
     .filter((item) => typeof item !== 'string' || !known.has(item))
     .map((item) => plainValue(key, item, ctx.definition))
   const problems = ctx.problems(key)
-  if (options.length === 0)
+  if (choices.length === 0 && !ctx.bindings)
     return readonly(
       key,
       base.label,
       others.length > 0 ? others.join(', ') : 'None chosen yet',
-      [noBindingsHelp(base.help, options), ...problems].join(' '),
+      [noBindingsHelp(base.help, []), ...problems].join(' '),
     )
-  const names = options.map((_, index) => fieldName(`${key}-${index}`))
-  const chosen = (values: FormValues): string => {
-    const picked = options
-      .filter((_, index) => values[names[index]!] === true)
-      .map((option) => option.label)
-    const all = [...others, ...picked]
-    return all.length > 0 ? all.join(', ') : 'None chosen yet'
-  }
+  const name = fieldName(key)
+  const adding =
+    creatableKinds(kinds, ctx.bindings).length > 0
+      ? ` This workflow has no binding of a kind this field takes yet; use ${bindingAddLabel(kinds)} to add one.`
+      : ' This workflow has no binding of a kind this field takes yet.'
+  const help =
+    choices.length === 0
+      ? `${base.help ?? ''}${adding}`.trim()
+      : [base.help, others.length === 0 ? BINDING_LIST_HELP : null].filter(Boolean).join(' ')
   return {
     key,
     fields: [
-      {
-        kind: 'readonly',
-        name: fieldName(`ro-${key}`),
+      bindingChecklistField({
+        name,
         label: base.label,
-        value: chosen,
-        help: base.help,
-      },
-      ...options.map((option, index): FormField => ({
-        kind: 'toggle',
-        name: names[index]!,
-        label: option.label,
-        problems: index === 0 ? problems : NO_PROBLEMS,
-      })),
+        help,
+        choices,
+        fixed: others,
+        kinds,
+        tools: ctx.bindings,
+        problems,
+      }),
     ],
-    read: (source) => {
-      const now = list(valueAt(source, key))
-      return Object.fromEntries(
-        options.map((option, index) => [names[index]!, now.includes(option.value)]),
-      )
-    },
+    read: (source) => ({
+      [name]: list(valueAt(source, key))
+        .filter((item): item is string => typeof item === 'string' && known.has(item))
+        .join('\n'),
+    }),
     write: (values, source) => {
       const kept = list(valueAt(source, key)).filter(
         (item) => typeof item !== 'string' || !known.has(item),
       )
-      const picked = options
-        .filter((_, index) => values[names[index]!] === true)
-        .map((option) => option.value)
+      const picked = textOf(values[name])
+        .split('\n')
+        .filter((item) => item !== '')
       const next = [...kept, ...picked]
       return next.length > 0 ? next : null
     },

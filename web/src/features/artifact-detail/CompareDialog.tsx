@@ -5,6 +5,7 @@ import { DialogShell, Note } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { ArtifactDetailApi, ArtifactVersion } from './api'
 import { DiffLines } from './DiffLines'
+import { accessRequestHref } from '../artifact-viewer/embed'
 import { comparePair, gateText, parseUnified, sortedVersions } from './model'
 import { useEmbedFrames } from './useEmbedFrames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
@@ -167,7 +168,14 @@ export function CompareDialog({
         ) : (
           <div className="tw:flex tw:flex-col tw:gap-2">
             {frames.gate !== null && (
-              <Note tone="warn" action={{ label: 'Open the artifact ↗', href: readerUrl }}>
+              <Note
+                tone="warn"
+                action={
+                  frames.gate === 'no_access'
+                    ? { label: 'Request access', href: accessRequestHref(readerUrl) ?? readerUrl }
+                    : { label: 'Open the artifact ↗', href: readerUrl }
+                }
+              >
                 {gateText(frames.gate)}
               </Note>
             )}

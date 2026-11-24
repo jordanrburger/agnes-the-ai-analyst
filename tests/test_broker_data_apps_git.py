@@ -182,24 +182,12 @@ def test_a_rejected_slug_is_audited(shared_app, upstream):
     assert any("audited-app" in str(row.get("params")) for row in rows), rows
 
 
-def test_co_sessions_and_scoped_agents_are_refused(shared_app, upstream):
-    """A co-session has no single owner to attribute a commit to, and an agent
-    session's authority is owner-grants ∩ agent-scope, which says nothing about
-    repository access. Both fail closed rather than falling through to the
-    owner — the exact mistake `_mint_identity_jwt` documents for its own
-    co-session branch."""
-    from src.db import get_system_db
-
+def test_scoped_agents_are_refused(shared_app, upstream):
+    """An agent session's authority is owner-grants ∩ agent-scope, which says
+    nothing about repository access. It fails closed rather than falling
+    through to the owner."""
     owner = _owner("co")
     data_apps_repo().create(slug="co-app", name="Co", owner_user_id=owner["id"])
-
-    co = chat_session_repo().create_session(user_email=owner["email"], surface=Surface.WEB)
-    conn = get_system_db()
-    conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [co.id])
-    conn.close()
-    r = _git(shared_app, ticket_repo().mint(co.id, "data_apps"), "co-app/info/refs")
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"] == "git_not_available_to_co_session"
 
     scoped_id = str(uuid.uuid4())
     agents_repo().create(

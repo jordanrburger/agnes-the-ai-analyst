@@ -38,8 +38,6 @@ class ChatRow(BaseModel):
     updated_iso: str
     pinned: bool
     archived: bool
-    shared: bool
-    owned: bool
     status: str
     search: str
     last_message_preview: str = ""
@@ -88,7 +86,6 @@ class ChatCounts(BaseModel):
     active: int = 0
     archived: int = 0
     pinned: int = 0
-    shared: int = 0
 
 
 class ChatFacetOption(BaseModel):
@@ -125,11 +122,6 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
     except Exception:
         logger.exception("/chats: listing own sessions failed")
         own = []
-    try:
-        shared_with_me = [s for s in repo.list_sessions_for_participant(email) if s.user_email != email]
-    except Exception:
-        logger.exception("/chats: listing shared sessions failed")
-        shared_with_me = []
 
     from app.chat.agent_display import (
         hidden_session_agent_ids,
@@ -137,14 +129,13 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
         unattended_session_ids,
     )
 
-    unattended = unattended_session_ids([s.id for s in own] + [s.id for s in shared_with_me])
+    unattended = unattended_session_ids([s.id for s in own])
     hidden = hidden_session_agent_ids(
         user.get("id") or "",
-        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
+        [s.agent_id for s in own],
     )
     if hidden:
         own = [s for s in own if s.agent_id not in hidden]
-        shared_with_me = [s for s in shared_with_me if s.agent_id not in hidden]
     from app.chat.agent_conversations import conversations_enabled, is_main_conversation, is_topic
 
     own = [s for s in own if not is_topic(s)]
@@ -153,24 +144,22 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
     own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
     if curate:
         own = curate_history(own, read_heads(repo, own), plain_agents=default_agent_ids(user.get("id")))
-    shared_with_me = [s for s in shared_with_me if not session_audience.hidden_under_view_as(s, user)]
 
     agent_display = resolve_agent_display(
         user.get("id") or "",
-        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
+        [s.agent_id for s in own],
     )
     brand_short = get_instance_brand_short()
 
-    heads = _message_heads(repo, [s.id for s in own] + [s.id for s in shared_with_me]) if curate else {}
+    heads = _message_heads(repo, [s.id for s in own]) if curate else {}
     rows: list[dict] = []
     seen: set[str] = set()
-    for s, owned in [(s, True) for s in own] + [(s, False) for s in shared_with_me]:
+    for s in own:
         if s.id in seen:
             continue
         seen.add(s.id)
         archived = bool(s.archived)
-        pinned = owned and s.pinned_at is not None and not archived
-        shared = bool(s.is_co_session) or not owned
+        pinned = s.pinned_at is not None and not archived
         status = ["all", "archived" if archived else "active"]
         if s.agent_id and s.agent_id not in agent_display:
             continue
@@ -197,8 +186,6 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
                 "updated_iso": updated.isoformat() if updated else "",
                 "pinned": pinned,
                 "archived": archived,
-                "shared": shared,
-                "owned": owned,
                 "status": "|".join(status),
                 "search": " ".join(
                     [title, agent_label, SURFACE_LABELS.get(s.surface.value, "")] + ([preview] if curate else [])
@@ -217,7 +204,6 @@ def chat_counts(rows: list[dict]) -> dict[str, int]:
         "active": sum(1 for r in rows if not r["archived"]),
         "archived": sum(1 for r in rows if r["archived"]),
         "pinned": sum(1 for r in rows if r["pinned"]),
-        "shared": sum(1 for r in rows if r["shared"]),
     }
 
 

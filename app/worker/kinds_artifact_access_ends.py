@@ -48,7 +48,7 @@ def _target_phrase(kind: str, target_id: str) -> str:
 
 
 def _access_ends_email(kind: str, target_id: str, title: str, ends_at: datetime, link: str) -> tuple[str, str, str]:
-    from app.auth.email_templates import Text, compose_email, days_phrase, human_moment
+    from app.auth.email_templates import Calendar, Text, compose_email, days_phrase, human_moment
 
     ends = ends_at if ends_at.tzinfo else ends_at.replace(tzinfo=UTC)
     when = days_phrase((ends.astimezone(UTC).date() - datetime.now(UTC).date()).days)
@@ -63,9 +63,8 @@ def _access_ends_email(kind: str, target_id: str, title: str, ends_at: datetime,
         kind="Reminder",
         preheader=note,
         heading=subject,
-        blocks=[Text(note, note)],
+        blocks=[Calendar(ends, title, f"Ends {human_moment(ends)}"), Text(note, note)],
         cta=("Review access", link),
-        badge=(f"Ends {human_moment(ends)}", "warn"),
         why=f"You're getting this because you own “{title}” and set an end date on this share.",
     )
     return subject, text, html_body

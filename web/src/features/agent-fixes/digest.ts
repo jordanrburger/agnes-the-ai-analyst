@@ -110,10 +110,20 @@ export function runHref(run: Pick<RecentRun, 'agent_id' | 'id'>): string {
   return `/agents?open=${encodeURIComponent(run.agent_id)}&run=${encodeURIComponent(run.id)}`
 }
 
+export function runTarget(
+  run: Pick<RecentRun, 'agent_id' | 'id' | 'url'>,
+  agent: Pick<AgentIndexRow, 'is_default'> | undefined,
+  defaultOpensHere: boolean,
+): string {
+  if (agent?.is_default && !defaultOpensHere && run.url) return run.url
+  return runHref(run)
+}
+
 export function buildDigest(
   runs: RecentRun[],
   agents: AgentIndexRow[] | null | undefined,
   schedules: ScheduleRow[] | null | undefined,
+  defaultOpensHere = true,
 ): Digest {
   const byAgent = new Map((agents ?? []).map((agent) => [agent.id, agent]))
   const bySchedule = new Map((schedules ?? []).map((schedule) => [schedule.id, schedule]))
@@ -138,7 +148,7 @@ export function buildDigest(
       bucket,
       tone: BUCKET_TONE[bucket],
       detail: detailOf(run, bucket),
-      href: runHref(run),
+      href: runTarget(run, agent, defaultOpensHere),
       fix: runFix(run, agent, bySchedule),
     })
   }

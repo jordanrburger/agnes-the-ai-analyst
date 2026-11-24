@@ -86,13 +86,15 @@ Where your admin has turned snapshots on, a computer's page has a **Snapshots** 
 
 **Reset keeps your files and logins.** It rebuilds the machine from the current image, which is how you get a fresh system or a newer image, and keeps everything in your home folder. It is refused while conversations are running on the computer.
 
+A conversation that was running when Agnes itself restarted does not keep the computer busy: Agnes pauses it on its own, usually within ten to twenty minutes, and it continues when you send it the next message. On most installations a reset, hibernate or remove pauses it at once; where it does not, try again a few minutes later.
+
 **Remove** deletes the computer and its files. Nothing brings them back, so the page asks you to confirm. When an agent is working on the computer, the dialog stays open and says so; wait for its turn to finish or stop it, then try again. Deleting an agent that has a computer of its own removes that computer with it; the delete dialog says so. If you remove your default computer, a new empty **My computer** is created the next time you open Computers.
 
 An admin can set the instance to delete computers that stay asleep for a number of days. Only the machine is deleted then; your files are kept and **Start** builds it again.
 
 ## When the computer is unavailable
 
-If the computer cannot start, a conversation does not fail. It runs in a temporary sandbox instead, without the computer's files, and the chat says why and what to do, for example: "The host that runs computers is already running as many as it allows, so this conversation runs in a temporary sandbox without the computer's files. Start a new conversation once one of them has gone to sleep, or ask an admin to raise the limit." Other reasons are a host that cannot be reached, a computer that did not get ready in time, or one that failed to start. The conversation keeps working in that sandbox for now, and nothing from it is kept on the computer; to work on the computer, start a new conversation once it can start. While a conversation really waits for its computer, the chat shows **Starting your computer…**.
+A conversation whose agent works on a computer always runs on that computer. While it waits for the computer, the chat shows **Starting your computer…**. If the computer cannot start, the message is not answered and the chat says why and what to do, for example: "Your computer could not start: the host that runs computers is already running as many as it allows. Try again once one of them has gone to sleep, or ask an admin to raise the limit." Other reasons are a host that cannot be reached, a computer that did not get ready in time, or one that failed to start. Reload the page and send it again once the computer can start; the conversation keeps its history.
 
 ## Teach a task
 

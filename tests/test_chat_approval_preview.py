@@ -511,7 +511,7 @@ def test_lookup_principal_resolves_the_sessions_effective_identity(monkeypatch):
         return sentinel
 
     monkeypatch.setattr("app.chat.session_identity.content_principal", _content_principal)
-    session = SimpleNamespace(id="chat_1", agent_id="ag_1", is_co_session=False)
+    session = SimpleNamespace(id="chat_1", agent_id="ag_1")
     assert ap.lookup_principal(session, "o@x") is sentinel
     assert calls == [(session, {"id": "u-9", "email": "o@x"})]
 
@@ -562,21 +562,6 @@ def test_a_scoped_agent_session_cannot_preview_what_only_its_owner_can_read(monk
     # The owner themself (a solo session) reads it as before.
     solo = ap.build_artifact_preview("mcp__agnes__artifact_comment", args, {"id": USER["id"], "email": USER["email"]})
     assert solo["readable"] is True
-
-
-def test_a_co_session_cannot_preview_outside_its_intersection(monkeypatch):
-    from app.auth.session_principal import SessionPrincipal
-
-    owned = {**ARTIFACT, "owner_user_id": USER["id"]}
-    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(owned))
-    principal = SessionPrincipal(
-        session_id="chat_1",
-        participant_user_ids=[USER["id"], "u-2"],
-        participant_emails=[USER["email"], "b@example.com"],
-        intersection={"artifact": frozenset()},
-    )
-    preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, principal)
-    assert preview["readable"] is False and preview["artifact_title"] is None and preview["version"] is None
 
 
 # ---------------------------------------------------------------------------

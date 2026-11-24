@@ -112,6 +112,7 @@ class Snapshot:
     danger_fields: dict[str, frozenset[str]]
     secret_patterns: tuple[str, ...]
     groups: frozenset[str]
+    retired: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -298,6 +299,7 @@ def fetch_snapshot(client: httpx.Client) -> Snapshot:
         danger_fields=danger_fields,
         secret_patterns=tuple(str(p).lower() for p in patterns),
         groups=frozenset(str(g.get("name")) for g in groups if isinstance(g, dict)),
+        retired=frozenset(str(key) for key in overlay.get("retired_keys") or []),
     )
 
 

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { WorkingCopySummary } from './api'
-import { copyDetail, copyStatus, hasUnpublishedChanges } from './WorkingCopiesSection'
+import {
+  collapsedSummary,
+  copyHref,
+  copyDetail,
+  copyStatus,
+  hasUnpublishedChanges,
+} from './WorkingCopiesSection'
 
 const base: WorkingCopySummary = {
   id: 'wc1',
+  kind: 'markdown',
   title: 'Pricing',
   mode: 'document',
   revision: 2,
@@ -38,5 +45,24 @@ describe('a document with draft pages', () => {
     const detail = copyDetail({ ...base, pending_pages: 2 })
     expect(detail).toContain('2 draft pages')
     expect(detail).toContain('Last saved')
+  })
+})
+
+describe('the collapsed list of unpublished changes', () => {
+  it('names the artifacts in plain words, not by where they were edited', () => {
+    const line = collapsedSummary([{ ...base, title: 'Q3 revenue review' }])
+    expect(line).toBe('1 with unpublished changes: Q3 revenue review')
+    expect(line).not.toContain('editor')
+  })
+})
+
+describe('unpublished changes made in place on an HTML artifact', () => {
+  const html: WorkingCopySummary = { ...base, id: 'h1', kind: 'html', artifact_id: 'a1' }
+
+  it('opens the artifact in the viewer, not the editor, and reads as unpublished changes', () => {
+    expect(copyHref(html)).toBe('/artifacts/a1')
+    expect(copyHref(base)).toBe('/artifacts/edit/wc1')
+    expect(copyStatus(html)).toBe('Unpublished changes')
+    expect(hasUnpublishedChanges(html)).toBe(true)
   })
 })

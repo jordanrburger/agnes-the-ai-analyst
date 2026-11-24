@@ -686,7 +686,7 @@ async def file_connector_report(
     `replayed: true`. `409 filing_paused` while the filing breaker holds; `429 rate_limited` over the filing cap."""
     from app.api.issues import _clean, _public_base_url, file_report
 
-    base_url = _public_base_url(request)
+    base_url = await run_in_threadpool(_public_base_url, request)
     replay = await run_in_threadpool(_filed_replay, connector, payload.thread_ref, base_url)
     if replay is not None:
         response.status_code = 200
@@ -988,6 +988,7 @@ async def resolve_connector_report(
     another responder while it was being resolved."""
     from app.api.issues import IssueResolve, _public_base_url, _resolve_report
 
+    base_url = await run_in_threadpool(_public_base_url, request)
     link, row, actor, version = await run_in_threadpool(_resolve_target, connector, payload, repo)
     note = IssueResolve(resolution_note=payload.note)
     try:
@@ -1003,7 +1004,7 @@ async def resolve_connector_report(
         resource=row["id"],
         params={"connector_id": connector["id"], "link_id": link["id"], "actor_user_id": actor["id"]},
     )
-    return ConnectorReportResolved(report=_report_ref(done, _public_base_url(request)))
+    return ConnectorReportResolved(report=_report_ref(done, base_url))
 
 
 class ConnectorAnswerCreate(BaseModel):
@@ -1083,6 +1084,7 @@ async def answer_connector_report(
         raise _invalid("body is required with the solved verdict.")
     if body is not None and payload.message_id is None:
         raise _invalid("message_id is required with a body.")
+    base_url = await run_in_threadpool(_public_base_url, request)
     issue_id = await run_in_threadpool(_answer_target, connector, payload)
 
     def record() -> dict[str, Any]:
@@ -1115,7 +1117,7 @@ async def answer_connector_report(
             params={"connector_id": connector["id"], "verdict": payload.verdict, "has_body": body is not None},
         )
         _notify_answer(background, done, answered)
-    return ConnectorAnswered(report=_report_ref(done, _public_base_url(request)), **answered)
+    return ConnectorAnswered(report=_report_ref(done, base_url), **answered)
 
 
 def _notify_answer(background: BackgroundTasks, report: dict[str, Any], answered: dict[str, Any]) -> None:
@@ -1309,7 +1311,7 @@ async def read_connector_feed(
         raise _invalid_cursor()
     if given_epoch != epoch or position < purged:
         raise _cursor_expired()
-    base_url = _public_base_url(request)
+    base_url = await run_in_threadpool(_public_base_url, request)
     deadline = time.monotonic() + wait
     while True:
         try:

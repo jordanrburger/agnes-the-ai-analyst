@@ -175,12 +175,12 @@ def nests_too_deeply(value: Any) -> bool:
     return False
 
 
-def parse_expression(value: Any) -> list[Reference]:
+def parse_expression(value: Any, max_chars: int | None = MAX_EXPRESSION_CHARS) -> list[Reference]:
     if isinstance(value, bool):
         return []
     if not isinstance(value, str):
         raise ExpressionError("an expression is a string")
-    if len(value) > MAX_EXPRESSION_CHARS:
+    if max_chars is not None and len(value) > max_chars:
         raise ExpressionError(f"an expression is at most {MAX_EXPRESSION_CHARS} characters")
     parser = _Parser(_tokens(value))
     parser.parse()
