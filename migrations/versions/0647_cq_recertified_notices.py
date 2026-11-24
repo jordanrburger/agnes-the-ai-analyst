@@ -7,8 +7,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0646_cq_recertified_notices"
-down_revision = "0645_session_facets_brain_use"
+revision = "0647_cq_recertified_notices"
+down_revision = "0646_artifact_data_approvals"
 branch_labels = None
 depends_on = None
 

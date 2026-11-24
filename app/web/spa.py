@@ -62,9 +62,7 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_compact_agent_panel_enabled,
     get_contribute_skill_enabled,
-    get_data_app_discuss_chat_enabled,
     get_agent_data_app_access_enabled,
-    get_data_app_trash_enabled,
     get_inline_agent_output_enabled,
     get_texting_style_enabled,
     get_instance_brand,
@@ -292,6 +290,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _artifact_data_approvals_enabled() -> bool:
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _open_counts_enabled() -> bool:
     from app.switches import switch_value
 
@@ -402,6 +406,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "service_accounts_v2": service_accounts_v2_enabled,
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
+    "artifact_data_approvals": _artifact_data_approvals_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
@@ -435,6 +440,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
+        "artifact_data_approvals",
         "debug",
         "password_provider",
         "password_change",
@@ -2266,12 +2272,11 @@ def build_bootstrap(
         "metric_governance": get_metric_governance_enabled(),
         "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
-        "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
-        "agent_data_app_access": get_agent_data_app_access_enabled() and use_pg(),
+        "agent_data_app_access": get_agent_data_app_access_enabled(),
         "data_app_viewer": get_agent_data_app_access_enabled(),
         "semantic_source_vault_token": get_semantic_source_vault_token_enabled(),
         "semantic_ossie_0_3": _ossie_0_3_available(),
-        "data_app_trash": get_data_app_trash_enabled() and use_pg(),
+        "data_app_trash": use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
         "mutation_success_toast": get_mutation_success_toast_enabled(),

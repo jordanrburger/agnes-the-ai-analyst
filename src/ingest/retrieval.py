@@ -77,7 +77,6 @@ DB fetch order, not relevance. Fixed by:
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -93,12 +92,11 @@ from src.ingest.embeddings import (
     embedding_capability,
 )
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+from src.search.words import words as _tokenize
 from src.source_links import source_urls_for_files
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
-
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 #: Default cap on the number of candidate chunks a single search loads,
 #: overridable via ``knowledge.retrieval.max_candidate_chunks`` (see
@@ -304,10 +302,6 @@ def retrieval_mode(*, builtin: bool = False) -> str:
     an expensive model init on requests where no ranking ran.
     """
     return "hybrid" if (builtin_capability() if builtin else embedding_capability()) else "lexical_only"
-
-
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall((text or "").lower())
 
 
 _TOKEN_MEMO: ContextVar[dict[str, tuple[list[str], frozenset[str]]] | None] = ContextVar("_TOKEN_MEMO", default=None)

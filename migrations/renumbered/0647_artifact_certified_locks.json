@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0646_artifact_data_approvals"
+  ],
+  "stamp": "0648_artifact_certified_locks"
+}

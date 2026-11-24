@@ -569,3 +569,26 @@ def run_view(
         },
         identity,
     )
+
+
+def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent_id: str, app_slug: str) -> list[str]:
+    from src.repositories import data_apps_repo
+
+    if source_agent_id == target_agent_id:
+        return []
+    row = data_apps_repo().get_by_slug(app_slug)
+    if not row or row.get("trashed_at") or unsupported_row(row):
+        return []
+    stored = _repo().get(str(row["id"]))
+    if not stored or not stored.get("enabled"):
+        return []
+    allowed = {str(i) for i in stored.get("allowed_agent_ids") or []}
+    if source_agent_id not in allowed or target_agent_id not in allowed:
+        return []
+    slugs: list[str] = []
+    try:
+        if caller_can_reach_app(user, row):
+            slugs.append(str(row["slug"]))
+    except ViewAccessError:
+        pass
+    return slugs

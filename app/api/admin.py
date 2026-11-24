@@ -2349,6 +2349,19 @@ def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> 
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _validate_access_requests_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("access_requests")
+    if not isinstance(section, dict):
+        return
+    text = section.get("decided_by_text")
+    if text is None:
+        return
+    if not isinstance(text, str) or len(text) > 200:
+        raise HTTPException(
+            status_code=422, detail="access_requests.decided_by_text must be text of at most 200 characters"
+        )
+
+
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
 
@@ -5322,6 +5335,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "backup",
     "telemetry",
     "certified_queries",
+    "access_requests",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -5734,6 +5748,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
+    "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -8445,6 +8460,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The most one model's answer to an approver-agent check of a workflow action may cost, in US dollars. "
                 "An action whose text would cost more to check is denied without asking the approver. Default 0.05. "
                 "Read on every check."
+            ),
+        },
+    },
+    "access_requests": {
+        "decided_by_text": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "One plain-text sentence (up to 200 characters) shown to a reader under a locked table of a data "
+                "package, saying who decides access to it. Empty means the generic line: Access is decided by "
+                "the people who manage this package. Needs the package_access_requests switch. Read on every "
+                "page load, no restart."
             ),
         },
     },
@@ -12394,15 +12421,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
-        "data_app_discuss_chat_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_discuss_chat_enabled", False),
-            "hint": (
-                'The "Discuss in Agnes" header menu item on a data app\'s detail '
-                "page and the matching data-app-discuss chat profile. OFF by "
-                "default: new agent behavior on an existing managed surface."
-            ),
-        },
         "semantic_source_vault_token_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "semantic_source_vault_token_enabled", False),
@@ -12410,33 +12428,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Lets an admin store the git token of a private-repository semantic source in the vault, on the "
                 "source's page or with `agnes admin semantic source set-secret`. OFF by default: only a server "
                 "environment variable named in token_env gives a source a credential."
-            ),
-        },
-        "data_app_labels_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_labels_enabled", False),
-            "hint": (
-                "My labels on apps: the private labels Artifacts have, on an app's row in the "
-                "Artifacts list, over REST, the CLI and MCP. Needs a Postgres-backed instance. "
-                "OFF by default: staged before every instance gets it."
-            ),
-        },
-        "data_app_trash_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_trash_enabled", False),
-            "hint": (
-                "Move to trash for apps: move an app to trash instead of deleting it, restore it, or delete "
-                "it permanently, over the web, REST, the CLI and MCP. Needs a Postgres-backed instance. "
-                "OFF by default: staged before every instance gets it."
-            ),
-        },
-        "data_app_owner_alerts_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_owner_alerts_enabled", False),
-            "hint": (
-                "Owner alerts for apps: the owner of an app is told about deploys and app errors on "
-                "the Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs "
-                "a Postgres-backed instance. OFF by default: staged before every instance gets it."
             ),
         },
         "unsaved_changes_guard": {
@@ -13242,16 +13233,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Let agents read everything about one artifact in one call: outline, decisions, comments, "
                 "links, versions and live data queries, as the caller may see them. OFF by default. "
                 "Takes effect on the next request."
-            ),
-        },
-        "data_app_query_cost": {
-            "kind": "bool",
-            "default": _flag_default("features", "data_app_query_cost", False),
-            "hint": (
-                "Stamp every query a hosted data app sends with the app's slug on its audit row and "
-                "as a data_app job label on BigQuery, and show a Query cost section on the app's "
-                "page, `agnes app query-cost` and the data_app_query_cost MCP tool. OFF by default. "
-                "Rows written while it is off carry no slug and never appear in the report."
             ),
         },
         "chat_data_overview": {
@@ -16187,6 +16168,7 @@ def update_server_config(
     _validate_graph_section(request.sections)
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
+    _validate_access_requests_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
@@ -19987,7 +19969,7 @@ def register_table_precheck(
         raise HTTPException(
             status_code=403,
             detail=(
-                f"BigQuery access denied for {fq}: {e}. Service account needs bigquery.metadata.get on the dataset."
+                f"BigQuery access denied for {fq}: {e}. If the error names bigquery.tables.get, grant the service account roles/bigquery.dataViewer on the dataset."
             ),
         ) from e
     except Exception as e:

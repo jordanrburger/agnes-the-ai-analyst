@@ -62,7 +62,7 @@ def main():
         "--no-first-run",
         "--no-default-browser-check",
         "--window-position=0,0",
-        "--window-size=1280,800",
+        "--window-size=1280,768",
     ]
     if proxy:
         args.append(f"--proxy-server={proxy}")

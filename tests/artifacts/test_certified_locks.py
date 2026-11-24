@@ -282,6 +282,25 @@ def test_an_entry_resolves_only_with_its_artifact(svc, repos, certified, live, r
         certified_entries.fresh(parse_manifest(live._stored_manifest(report)).get("big"))
 
 
+def test_data_approvals_judge_the_tables_of_the_locked_version(svc, repos, certified, live, report, monkeypatch):
+    from src.artifacts.data_approvals import prepare_manifest, version_tables
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    monkeypatch.setattr(repos["pub"], "has_data_approvals", lambda artifact_id: True)
+    _set(svc, report, big=True)
+    certified["change"](NEW_SQL.replace("FROM subs", "FROM orders"))
+    certified["certify"]()
+
+    def tables():
+        (version,) = repos["pub"].list_versions(report["id"])
+        prepared = prepare_manifest(repos["pub"], report["id"], 1, live.manifest(report))
+        return version_tables(report["id"], version), prepared[1]
+
+    assert tables() == (["subs_tbl"], ["subs_tbl"])
+    _set(svc, report, big=False)
+    assert tables() == (["orders_tbl"], ["orders_tbl"])
+
+
 def test_the_number_of_locks_is_bounded_and_only_certified_entries_lock(svc, report, monkeypatch):
     with pytest.raises(ArtifactError) as refused:
         _set(svc, report, other=True)

@@ -49,10 +49,15 @@ def deleg(pg_engine_at_head, monkeypatch, tmp_path):
         conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u_s', 's@x.com'), ('u_o', 'o@x.com')"))
         conn.execute(
             sa.text(
-                "INSERT INTO agents (id, owner_user_id, name, slug) VALUES "
-                "('ag_own', 'u_s', 'mine', 'mine'), ('ag_shared', 'u_o', 'theirs', 'theirs')"
+                "INSERT INTO agents (id, owner_user_id, name, slug, status) VALUES "
+                "('ag_own', 'u_s', 'mine', 'mine', 'ready'), ('ag_shared', 'u_o', 'Their Helper', 'theirs', 'ready')"
             )
         )
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="deleg-privacy-share", created_by="u_o")
+    user_group_members_repo().add_member("u_s", group["id"], source="admin", added_by="u_o")
+    resource_grants_repo().create(group["id"], "agent", "ag_shared", assigned_by="u_o")
     monkeypatch.setattr("src.repositories.chat_session_repo", lambda: repo)
     monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
     monkeypatch.setattr(manager_mod, "llm_usage_repo", lambda: _Usage())
@@ -138,7 +143,7 @@ def test_a_private_session_cannot_delegate_to_someone_elses_agent(deleg):
 
     async def _run():
         return await mgr.handle_delegation(
-            parent.id, target_slug="theirs", message="from A", caller_user_id="u_s", caller_email="s@x.com"
+            parent.id, target_slug="their helper", message="from A", caller_user_id="u_s", caller_email="s@x.com"
         )
 
     result = asyncio.run(_run())

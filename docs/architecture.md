@@ -2042,7 +2042,7 @@ insert) in the same transaction as the insert, and removed with the app.
 
 ### Owner alerts
 
-Behind the `data_app_owner_alerts` switch, the owner of a hosted app (and only the owner) is told about
+On a Postgres-backed instance with data apps on, the owner of a hosted app (and only the owner) is told about
 production deploys and app errors. `_finish_deployment` (`app/api/data_apps.py`), the single writer of a deployment
 result, calls `src/data_apps/alerts.py::emit_deploy_result`; every error-state write goes through
 `alerts.mark_error`, which sets the state and emits `app_error` unless a recorded deployment already reports the

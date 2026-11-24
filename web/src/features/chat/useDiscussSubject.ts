@@ -47,6 +47,7 @@ export const useDiscussSubject = ({
   const subject = row?.subject?.kind === 'artifact' ? row.subject : null
   const listedSubject = row ? row.subject : createdSubject
   const dataAppSubject = listedSubject?.kind === 'data_app' ? listedSubject : null
+  const askedInApp = listedSubject?.kind === 'data_app_ask' ? listedSubject : null
   const pinVersion = pinned && pinned.chatId === chatId ? pinned.version : null
   const publishedFor = published && published.chatId === chatId ? published.version : null
   const shownVersion = pinVersion ?? publishedFor ?? subject?.version ?? null
@@ -157,6 +158,7 @@ export const useDiscussSubject = ({
   return {
     subject,
     dataAppSubject,
+    askedInApp,
     discuss,
     legacy,
     dockAvailable,

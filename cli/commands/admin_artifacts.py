@@ -416,6 +416,49 @@ def overview(
     _echo_overview(body)
 
 
+@admin_artifacts_app.command("data-approvals", rich_help_panel=_PANEL_OPERATIONS)
+def data_approvals(
+    artifact: str | None = typer.Option(None, "--artifact", help="Only this artifact"),
+    user: str | None = typer.Option(None, "--user", help="Only this person (user id or email)"),
+    state: str | None = typer.Option(None, "--state", help="valid or not_valid"),
+    limit: int = typer.Option(50, "--limit", min=1, max=50, help="Most approvals to list"),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List who was allowed which artifact's live data.
+
+    Allowing and revoking happen in the web app only. This is server-only:
+    approvals live on the server, there is no local copy to search. Output
+    ends with `source: server`.
+
+    Calls `GET /api/admin/artifact-data-approvals`."""
+    if state not in (None, "valid", "not_valid"):
+        typer.echo("Error: --state must be valid or not_valid", err=True)
+        raise typer.Exit(2)
+    given = {"artifact_id": artifact, "user_id": resolve_user_id(user) if user else None, "state": state}
+    params: dict = {"limit": limit, **{k: v for k, v in given.items() if v}}
+    if cursor:
+        params["cursor"] = cursor
+    resp = api_get("/api/admin/artifact-data-approvals", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    rows = body.get("data") or []
+    if not rows:
+        typer.echo("No data approvals.")
+    for row in rows:
+        held = "valid" if row["state"] == "valid" else f"not valid ({row.get('reason')})"
+        person = row["person"].get("email") or row["person"]["user_id"]
+        ends = f", until {row['ends_at']}" if row.get("ends_at") else ""
+        title = row.get("artifact_title") or row["artifact_id"]
+        typer.echo(f"{row['id']}  {person}  {title}  {held}{ends}  by {row.get('decided_by') or '-'}")
+    _more_hint(body)
+    typer.echo("source: server")
+
+
 @admin_artifacts_app.command("public-link-off", rich_help_panel=_PANEL_OPERATIONS)
 def public_link_off(
     artifact_id: str = typer.Argument(...),

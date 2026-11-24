@@ -16081,6 +16081,316 @@
         "title": "ArtifactCreated",
         "type": "object"
       },
+      "ArtifactDataApprovalCreate": {
+        "properties": {
+          "artifact_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 8601 instant with an offset; null lasts as long as the share.",
+            "title": "Ends At"
+          },
+          "expected_tables": {
+            "description": "The data_tables.fingerprint of the sharing check the decision was made from.",
+            "maxLength": 64,
+            "title": "Expected Tables",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "user_ids",
+          "expected_tables"
+        ],
+        "title": "ArtifactDataApprovalCreate",
+        "type": "object"
+      },
+      "ArtifactDataApprovalCreateResponse": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataApprovalGranted"
+            },
+            "title": "Approvals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals"
+        ],
+        "title": "ArtifactDataApprovalCreateResponse",
+        "type": "object"
+      },
+      "ArtifactDataApprovalGranted": {
+        "properties": {
+          "created": {
+            "description": "False when the same approval already held, so nothing changed.",
+            "title": "Created",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "created"
+        ],
+        "title": "ArtifactDataApprovalGranted",
+        "type": "object"
+      },
+      "ArtifactDataApprovalList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataApprovalOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "ArtifactDataApprovalList",
+        "type": "object"
+      },
+      "ArtifactDataApprovalOut": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/DataApprovalPerson",
+            "description": "The service account whose data the person was allowed to see."
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the caller may not read the artifact.",
+            "title": "Artifact Title"
+          },
+          "can_revoke": {
+            "title": "Can Revoke",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "person": {
+            "$ref": "#/components/schemas/DataApprovalPerson"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not valid: revoked | ended | share_ended | access_removed | account_changed | account_unavailable | owner_changed | trashed | tables_changed | tables_unknown | person_inactive | artifact_blocked | replaced (a newer approval took its place)",
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "valid",
+              "not_valid"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "description": "The tables and views the approval was given for.",
+            "items": {
+              "$ref": "#/components/schemas/DataApprovalTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "person",
+          "account",
+          "tables",
+          "state",
+          "can_revoke"
+        ],
+        "title": "ArtifactDataApprovalOut",
+        "type": "object"
+      },
+      "ArtifactDataApprovalRevoke": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "ArtifactDataApprovalRevoke",
+        "type": "object"
+      },
+      "ArtifactDataApprovalRevoked": {
+        "properties": {
+          "changed": {
+            "description": "False when it had already been revoked.",
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "changed"
+        ],
+        "title": "ArtifactDataApprovalRevoked",
+        "type": "object"
+      },
       "ArtifactDataAttempt": {
         "properties": {
           "at": {
@@ -53609,11 +53919,6 @@
             ],
             "title": "Parent Slug"
           },
-          "query_cost_enabled": {
-            "default": false,
-            "title": "Query Cost Enabled",
-            "type": "boolean"
-          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -54997,11 +55302,6 @@
             ],
             "title": "Parent Slug"
           },
-          "query_cost_enabled": {
-            "default": false,
-            "title": "Query Cost Enabled",
-            "type": "boolean"
-          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -55439,11 +55739,6 @@
               }
             ],
             "title": "Parent Slug"
-          },
-          "query_cost_enabled": {
-            "default": false,
-            "title": "Query Cost Enabled",
-            "type": "boolean"
           },
           "reachable": {
             "title": "Reachable",
@@ -56555,6 +56850,59 @@
         "title": "DataAppWebhookOut",
         "type": "object"
       },
+      "DataApprovalPerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "DataApprovalPerson",
+        "type": "object"
+      },
+      "DataApprovalTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DataApprovalTable",
+        "type": "object"
+      },
       "DataGap": {
         "properties": {
           "name": {
@@ -56875,6 +57223,16 @@
       },
       "DataPackageDetailTable": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPackageTableAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -57011,6 +57369,37 @@
           "name"
         ],
         "title": "DataPackageDetailTable",
+        "type": "object"
+      },
+      "DataPackageTableAccess": {
+        "properties": {
+          "hidden_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Columns",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "no_access",
+              "partial",
+              "passthrough"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "reason"
+        ],
+        "title": "DataPackageTableAccess",
         "type": "object"
       },
       "DataPackagesOverview": {
@@ -60188,6 +60577,17 @@
       },
       "DelegateRequest": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -75643,6 +76043,23 @@
           "state"
         ],
         "title": "FollowItem",
+        "type": "object"
+      },
+      "FollowUpSuggestion": {
+        "properties": {
+          "suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion"
+          }
+        },
+        "title": "FollowUpSuggestion",
         "type": "object"
       },
       "FollowsResponse": {
@@ -100670,13 +101087,13 @@
           "team_hint_group": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TeamHintGroupOut"
+                "$ref": "#/components/schemas/TeamHintKeptGroupOut"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -101171,13 +101588,13 @@
           "team_hint_group": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TeamHintGroupOut"
+                "$ref": "#/components/schemas/TeamHintKeptGroupOut"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -146664,7 +147081,8 @@
           "kind": {
             "enum": [
               "artifact",
-              "data_app"
+              "data_app",
+              "data_app_ask"
             ],
             "title": "Kind",
             "type": "string"
@@ -147115,6 +147533,22 @@
       },
       "SetSharesRequest": {
         "properties": {
+          "approve_data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareDataApproval"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only, admins only, from a browser session, with artifact_data_approvals on: people of this request (by email or user_id) who may see the service-account live data although the account may not serve them. Needs expected_tables; 422 approval_without_access for a person without a direct share.",
+            "title": "Approve Data"
+          },
           "confirm_broad_share": {
             "default": false,
             "description": "Required to share a data_app broadly (a group, or everyone) while it has data_package_ids declared, in either of two cases: it is still in 'owner' data identity (every viewer would otherwise see the owner's own row-level slice), or the sharing target does not yet hold a grant on one of the declared packages (the recipient would have no standing to reach that data through the app at all). Also required when an admin adds a group to a Service app (an app bound to a service account): everyone in it then sees what the account may see; anyone else is refused with 403 service_app_share_admin_only. Ignored for every other resource type.",
@@ -147132,6 +147566,19 @@
             ],
             "description": "Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.",
             "title": "Expected Share Generation"
+          },
+          "expected_tables": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With approve_data: the data_tables.fingerprint of the sharing check the decision was made from. When what the artifact reads has changed, nothing is written and the answer is 409 data_tables_changed.",
+            "title": "Expected Tables"
           },
           "group_ends_at": {
             "anyOf": [
@@ -148288,6 +148735,106 @@
         "title": "Share",
         "type": "object"
       },
+      "ShareDataApproval": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 8601 instant with an offset; null lasts as long as the share.",
+            "title": "Ends At"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "title": "ShareDataApproval",
+        "type": "object"
+      },
+      "ShareDataApprovalOut": {
+        "properties": {
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it does not hold; null while it does.",
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "valid",
+              "not_valid"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "ShareDataApprovalOut",
+        "type": "object"
+      },
       "ShareDataBlocker": {
         "properties": {
           "id": {
@@ -148330,6 +148877,47 @@
           "kind"
         ],
         "title": "ShareDataBlocker",
+        "type": "object"
+      },
+      "ShareDataTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ShareDataTable",
+        "type": "object"
+      },
+      "ShareDataTables": {
+        "properties": {
+          "fingerprint": {
+            "description": "Pass it back as expected_tables when allowing the data.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "tables": {
+            "description": "Every table and view the live data is read from.",
+            "items": {
+              "$ref": "#/components/schemas/ShareDataTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables",
+          "fingerprint"
+        ],
+        "title": "ShareDataTables",
         "type": "object"
       },
       "ShareEndOut": {
@@ -148451,6 +149039,17 @@
             "title": "Blockers",
             "type": "array"
           },
+          "data_tables": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareDataTables"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admins only, with artifact_data_approvals on: what the live data is read from, for deciding whether to allow it. Null when it cannot be worked out."
+          },
           "people": {
             "items": {
               "$ref": "#/components/schemas/SharePersonOutcome"
@@ -148526,6 +149125,31 @@
       },
       "SharePersonOutcome": {
         "properties": {
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who allowed this person the live data; null when nobody had to.",
+            "title": "Approved By"
+          },
+          "approved_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the admin's approval of the live data ends; null without an end date.",
+            "title": "Approved Until"
+          },
           "data": {
             "description": "What the person gets from the live data once the rest is saved.",
             "enum": [
@@ -149753,6 +150377,21 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "approved_data": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with approve_data: ids of the people now allowed the live data.",
+            "title": "Approved Data"
+          },
           "audience": {
             "anyOf": [
               {
@@ -150122,6 +150761,17 @@
       },
       "ShareUserOut": {
         "properties": {
+          "data_approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareDataApprovalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The admin's approval of the live data for this person, when there is one."
+          },
           "email": {
             "anyOf": [
               {
@@ -161158,6 +161808,36 @@
           "name"
         ],
         "title": "TeamHintGroupOut",
+        "type": "object"
+      },
+      "TeamHintKeptGroupOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why Agnes picked this group itself when the author is in several groups, such as the only one of them granted the proposal's memory domain. Null when the author is in only this group.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TeamHintKeptGroupOut",
         "type": "object"
       },
       "TeamsActivityAck": {
@@ -186657,6 +187337,313 @@
         "summary": "Migrate Analytics Backend",
         "tags": [
           "admin-analytics"
+        ]
+      }
+    },
+    "/api/admin/artifact-data-approvals": {
+      "get": {
+        "description": "Who an admin allowed the live data of which artifact, newest first, with whether each approval still\nholds and why not, replaced ones included. A page can be shorter than ``limit`` while ``has_more`` is true.",
+        "operationId": "list_artifact_data_approvals_api_admin_artifact_data_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Words of the person's name or email, accents ignored.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Words of the person's name or email, accents ignored.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "valid",
+                    "not_valid"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 400,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifact Data Approvals",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Allow people the artifact is already shared with to see its service-account live data in their browser.\n\nAdmins only, from a browser session. ``409 data_tables_changed`` when what the artifact reads moved since\nthe list of tables was shown; ``422 approval_without_access`` for a person without a direct share. Repeating\nthe same decision changes nothing (``200``).",
+        "operationId": "create_artifact_data_approvals_api_admin_artifact_data_approvals_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactDataApprovalCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalCreateResponse"
+                }
+              }
+            },
+            "description": "At least one approval was made."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Artifact Data Approvals",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/artifact-data-approvals/{approval_id}/revoke": {
+      "post": {
+        "description": "Take one approval away. The person keeps the document and stops seeing the numbers on the next call.\n``409 approval_not_active`` for one that has already lapsed.",
+        "operationId": "revoke_artifact_data_approval_api_admin_artifact_data_approvals__approval_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactDataApprovalRevoke"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalRevoked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Artifact Data Approval",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -251466,6 +252453,71 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/follow-up": {
+      "get": {
+        "description": "One short follow-up question for the last answer of the caller's own conversation, or ``null``.",
+        "operationId": "get_follow_up_suggestion_api_chat_sessions__chat_id__follow_up_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpSuggestion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Follow Up Suggestion",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/messages": {
       "get": {
         "description": "This session's messages, oldest first \u2014 the route the web client's\n``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,\nincluding the owner's own reload.\n\nShape contract, same rule as `GET /sessions` (spec \u00a75.3/\u00a78): a call with\nneither `limit` nor `cursor` returns the historical bare array every\nexisting caller (the chat page's reload, `test_chat_api.py`) reads;\npassing either opts into the paged envelope `{\"messages\": [...],\n\"next_cursor\": ...}` \u2014 what `agnes chat transcript` uses to walk the\nwhole thread without a cap, never the caller of a single in-memory page.\nThat paging is KEYSET (`app.cursor.encode_id_cursor`, the last message\nof the page) rather than an offset, so \"without a cap\" costs one\nrepository read per page instead of re-reading the thread each time;\n`ChatRepository.list_messages`' own 500-row default never bounds it,\nbecause each page asks for exactly `limit + 1`.\n\n``direction=backward`` selects from the newest end instead, in the same\nenvelope: the page holds the newest ``limit`` messages (oldest first\nwithin the page) and ``next_cursor`` names the page just older, or is\nnull at the start of the conversation. It needs a Postgres app-state\nbackend. A main conversation read without ``limit``/``cursor``/\n``direction`` returns the historical bare array like any other.",
@@ -255148,7 +256200,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\nWithout ``delete_tables`` the app-owned tables are kept while the\n``data_app_trash`` switch is on (their data and declarations stay in the\ncatalog as orphans an admin can still read and purge) and deleted with the\napp while it is off. ``delete_tables=true`` or ``false`` decides either way.",
+        "description": "Runner stop + service-token revoke + git repo, sharing and registry row delete for a hosted app.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` and the\n``(data_app, <slug>)`` grants are removed, so an app created later under\nthe same slug starts with an empty repository and is shared with nobody.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene.\n\nA linked app (``repo_mode='linked'``) only loses its registry row and its\ncollaborators: Agnes hosts nothing for it, and its ``(data_app, <slug>)``\ngrants (the groups that can open it) are kept, so a lister sync that\nlists it again under the same slug shares it with the same groups; a\nlinked app created again under the slug through ``POST /api/data-apps``\ndrops them and starts shared with nobody.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\nWithout ``delete_tables`` the app-owned tables are kept while the\nPostgres-backed instance (their data and declarations stay in the\ncatalog as orphans an admin can still read and purge) and deleted with the\napp on a DuckDB-backed one. ``delete_tables=true`` or ``false`` decides either way.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -258405,7 +259457,7 @@
     },
     "/api/data-apps/{slug}/query-cost": {
       "get": {
-        "description": "Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Only BigQuery reports\nbilled bytes.",
+        "description": "Queries a hosted data app sent, the data they scanned and billed, how long they ran and who ran them.\n\nOwner, collaborator or Admin only. Counts only queries stamped with the app's slug. Only BigQuery\nreports billed bytes.",
         "operationId": "get_data_app_query_cost_api_data_apps__slug__query_cost_get",
         "parameters": [
           {
@@ -304269,7 +305321,7 @@
     },
     "/api/v1/agents/{slug}/delegate": {
       "post": {
-        "description": "Delegate the current turn's ``message`` to agent ``slug``.\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
+        "description": "Delegate the current turn's ``message`` to agent ``slug``, or to ``agent``\nfrom the body when given (a name may hold a ``/`` the path cannot carry).\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
         "operationId": "delegate_to_agent_api_v1_agents__slug__delegate_post",
         "parameters": [
           {
@@ -308335,7 +309387,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled.",
+        "description": "Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled; a rename or a new description of an archived channel is `409 channel_archived`.",
         "operationId": "update_channel_api_v1_chat_channels__channel_id__patch",
         "parameters": [
           {
