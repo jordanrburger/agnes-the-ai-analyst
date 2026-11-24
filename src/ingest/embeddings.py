@@ -17,6 +17,7 @@ import importlib.util
 import logging
 import os
 import threading
+import time
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -342,8 +343,12 @@ def embed_query(text: str) -> list[float] | None:
     if config is not None and not _endpoint_half_set():
         from src.artifacts import search_models
 
-        out = _embed_endpoint(config, [text], search_models.deadline_ms() / 1000)
-        return out[0] if out else None
+        try:
+            deadline = time.monotonic() + search_models.deadline_ms() / 1000
+            return _unit(search_models.start_query_embedding(config, text, deadline).result())
+        except search_models.SearchModelError as exc:
+            logger.warning("embeddings: the embedding endpoint did not answer a query — words only: %s", exc)
+            return None
     out = embed_texts([text])
     if not out:
         return None
