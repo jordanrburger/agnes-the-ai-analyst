@@ -288,7 +288,23 @@ newest first, and you can switch between **Open**, **Addressed** and
 **Dismissed**. When the app says **You see only your comments**, the author
 does not show everyone's comments, so there can be others. **This passage has
 changed** marks a comment whose quote can no longer be found in the current version.
-To comment on a passage, use the web.
+
+To comment on a passage, select its text and press **Comment** at the bottom of
+the screen. The quote you chose is shown above the box, with the comments
+already on that passage, so you can reply instead. Without selecting, open the
+comments, choose **Comment on a phrase** and type words that appear once in the
+text you see. If the server does not find the quote in that version, the app offers to
+comment on the whole document with the quote in the text. Passages with an open
+comment are marked in the text; tap one to open its comment (a link or a button
+in the text still does its own thing). **Show in text** in a comment scrolls to
+its passage. A passage that is missing from the text on screen, or that appears
+more than once, is not marked and its comment says so. A comment on a passage
+that you have not posted is listed under **Unsent on passages**. In a very long
+artifact passages are not marked, and **Comment** puts the quote into a comment
+on the whole document. Marks need iOS 17.2 or later.
+
+A link to a comment opens the artifact with that comment; when the comment
+cannot be found, the list of comments opens.
 
 Choose a comment to read its replies and to reply. **Comment on the whole
 document** writes a new one; the line above the box says which artifact, Page
