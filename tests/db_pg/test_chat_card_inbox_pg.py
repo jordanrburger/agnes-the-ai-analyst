@@ -302,7 +302,7 @@ def test_card_facts_keep_event_order_and_the_report_counts_them(env):
         return lambda: facts.card_raised("c1", _frame("approval_request", request_id), at)
 
     def down(request_id: str, decision: str, surface: str | None = None):
-        frame = _frame("approval_resolved", request_id, decision=decision, remembered=True)
+        frame = _frame("approval_resolved", request_id, decision=decision, remembered=request_id == "remembered")
         return lambda: facts.card_resolved("c1", frame, lambda card: surface)
 
     def auto(request_id: str):
