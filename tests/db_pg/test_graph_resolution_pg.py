@@ -925,6 +925,7 @@ def test_rebuild_keys_replaces_stale_fragment_keys_and_keeps_a_reviewed_merge_ke
     with pg_env.begin() as conn:
         for kind, value, rule, collections in [
             ("name", "z-rich", "strict_name", None),
+            ("words", "gmbh-z-rich", "word_order", None),
             ("merge", "m1", "reviewed_merge", [CORPUS_A]),
         ]:
             conn.execute(

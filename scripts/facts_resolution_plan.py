@@ -34,8 +34,8 @@ per name, and drops those of names no longer in the graph; a document that is ex
 its names' keys then. It builds a name's keys from the claims of the documents that name it and does
 not group Nodes that were only joined by a rule. Use it after a change to how keys are built (names with
 accents or in other scripts were stored as fragments before): `--write-keys` only adds, so the stale keys
-would keep matching. Pass `--word-order` where `graph_word_order_key` is on to rebuild the word-order keys
-too; without it they are left as they are.
+would keep matching. Pass `--word-order` where `graph_word_order_key` is on: without it the word-order keys are dropped, as
+the resolver does not use them, and the run says how many.
 Reviewed merges and their collection scopes are kept. It is needed only where keys were stored,
 that is where a resolution switch was on or `--write-keys` ran: check with
 `SELECT count(*) FROM node_match_keys WHERE key_kind <> 'merge'`.
@@ -172,12 +172,18 @@ def _claim_keys(conn, type_: str, natural_key: str, identity: dict[str, TypeIden
     return out
 
 
-def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_order: bool) -> int:
+def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_order: bool) -> tuple[int, int]:
     from src.repositories.graph_resolution_pg import copy_alias_sources, rebuild_keys
 
-    keep = () if word_order else (WORDS,)
     engine = sa.create_engine(dsn)
     with engine.connect() as conn:
+        dropped_word_order = (
+            0
+            if word_order
+            else conn.execute(
+                sa.text("SELECT count(*) FROM node_match_keys WHERE key_kind = :kind"), {"kind": WORDS}
+            ).scalar_one()
+        )
         stored = {
             (type_, natural_key)
             for type_, natural_key in conn.execute(
@@ -187,14 +193,14 @@ def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_
         }
     for type_, natural_key in sorted(stored - keys.keys()):
         with engine.begin() as conn:
-            rebuild_keys(conn, type_, natural_key, [], keep)
+            rebuild_keys(conn, type_, natural_key, [])
     written = 0
     for (type_, natural_key), plan_keys in keys.items():
         with engine.begin() as conn:
             copy_alias_sources(conn, type_, [natural_key])
             found = _claim_keys(conn, type_, natural_key, identity, word_order)
-            written += len(rebuild_keys(conn, type_, natural_key, list(dict.fromkeys([*plan_keys, *found])), keep))
-    return written
+            written += len(rebuild_keys(conn, type_, natural_key, list(dict.fromkeys([*plan_keys, *found]))))
+    return written, dropped_word_order
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -267,8 +273,12 @@ def main(argv: list[str] | None = None) -> int:
     if store_keys:
         try:
             if args.rebuild_keys:
-                written = _rebuild_keys(args.dsn, keys, identity, args.word_order)
+                written, dropped = _rebuild_keys(args.dsn, keys, identity, args.word_order)
                 print(f"{written} key(s) rebuilt")
+                if dropped:
+                    print(
+                        f"{dropped} word-order key(s) dropped; rerun with --word-order before turning graph_word_order_key on"
+                    )
             else:
                 written, groups = _write_keys(args.dsn, keys)
                 print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
