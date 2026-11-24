@@ -96,7 +96,9 @@ kept as arrays and each app process ranks them in memory, up to
 
 With the switch on, the `index` part of the check also counts the artifacts the
 indexer still has to work on (`artifacts_to_index`, up to 1000), which follows the
-progress after an upgrade or a model change. Artifacts and collection chunks are embedded in the background. A text matches by
+progress after an upgrade or a model change. With the switch off the field is
+absent and the indexer does not rebuild artifact vectors, after a rollback
+either. Artifacts and collection chunks are embedded in the background. A text matches by
 words only until its vector exists. `agnes artifact nearby <id>` answers `pending`
 until the artifact's sections are indexed.
 
