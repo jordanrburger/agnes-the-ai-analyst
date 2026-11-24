@@ -28,8 +28,10 @@ _ISSUE_LINK_SIGNATURE = re.compile(r"(/api/issue-(?:file|screenshot)-links/[^?#\
 _TOKEN = re.compile(r"\S+")
 _QUERY_START = re.compile(r"\?|%(?:25)*3f", re.IGNORECASE)
 _GUEST_LINK_SEGMENT = re.compile(r"guest/+link")
-_EMBED_PATH = re.compile(r"/p/[^/?#\s]+/v/\d+/embed\?")
-_EMBED_TICKET = re.compile(r"([?&])(g|c)=[^&#\s]*")
+_EMBED_PATH = re.compile(
+    r"(?:/p/[^/?#\s]+(?:/pages/[^/?#\s]+)?/v/[^/?#\s]+/embed|/w/[^/?#\s]+/preview|/_handoff)/*\?"
+)
+_EMBED_TICKET = re.compile(r"(\?|&|%(?:25)*(?:3f|26))(g|c|%(?:25)*6[37])(=|%(?:25)*3d)[^&#\s]*", re.IGNORECASE)
 
 
 def _decoded(path: str) -> str:
@@ -51,7 +53,7 @@ def _guest_link_query(match: re.Match[str]) -> str:
 
 def _embed_tickets(match: re.Match[str]) -> str:
     token = match.group(0)
-    return _EMBED_TICKET.sub(r"\1\2={token}", token) if _EMBED_PATH.search(token) else token
+    return _EMBED_TICKET.sub(r"\1\2\3{token}", token) if _EMBED_PATH.search(_decoded(token)) else token
 
 
 def redact_secret_path(path: str) -> str:

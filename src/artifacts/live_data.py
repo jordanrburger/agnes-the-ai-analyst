@@ -1869,6 +1869,12 @@ class LiveDataService:
         """
         if self._policy_fingerprint is not None:
             return self._policy_fingerprint(table_id, viewer)
+        from connectors.internal.access import is_internal_table
+
+        if is_internal_table(table_id):
+            from app.api.query import internal_rows_unscoped
+
+            return "unscoped" if internal_rows_unscoped(viewer, table_id, None) else None
         row = next((r for r in self.catalog.list_all() if str(r.get("id") or "") == table_id), None)
         if row is None or not row.get("access_policy_sql"):
             # No policy on the table (an internal table is not a registry row

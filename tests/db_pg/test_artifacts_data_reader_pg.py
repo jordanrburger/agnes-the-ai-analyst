@@ -207,7 +207,7 @@ def client(shared_app, stack) -> TestClient:
         shared_app.dependency_overrides.pop(artifacts_reader.live_data_dependency, None)
 
 
-def _auth(stack, user_id: str = READER) -> dict:
+def _auth(stack, user_id: str = READER, binding: dict | None = None) -> dict:
     """A data token as the reader page would mint it — bound to the HEAD
     version's query hash, which the routes now verify."""
     from app.artifacts.reader_auth import mint_data_token
@@ -222,7 +222,8 @@ def _auth(stack, user_id: str = READER) -> dict:
         user_id=user_id,
         version_number=(head or {}).get("number"),
         queries_hash=(head or {}).get("queries_hash"),
-        binding={"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id, "rsid": "rs-test"},
+        binding=binding
+        or {"sb": "cookie", "sms": int(time.time() * 1000) - 1, "sadm": user_id, "rsid": "rs-test"},
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -807,3 +808,64 @@ def test_markdown_download_gives_a_reader_the_version_readers_see(client, stack,
     assert "SELECT 2" not in held.text
     assert api.get(route, params={"version": number}, headers=reader).status_code == 404
     assert "SELECT 2" in api.get(route, headers=owner).text
+
+
+class _Tokens:
+    def __init__(self, surface: str) -> None:
+        self.surface = surface
+        self.reads_left: int | None = None
+
+    def get_by_id(self, token_id: str):
+        if self.reads_left is not None:
+            if self.reads_left <= 0:
+                raise RuntimeError("token row unreadable")
+            self.reads_left -= 1
+        return {
+            "id": token_id,
+            "user_id": READER,
+            "revoked_at": None,
+            "expires_at": None,
+            "scopes": None,
+            "surface": self.surface,
+        }
+
+
+@pytest.mark.parametrize("origin", ["session", "pat", "code", "cookie", "view_as"])
+@pytest.mark.parametrize("surface", ["all", "stack", "unreadable"])
+def test_an_admins_rows_follow_the_credential_that_opened_the_page(client, stack, monkeypatch, origin, surface):
+    import time
+
+    from app.auth.elevation import admin_reach
+
+    share = stack["artifact"]["share_id"]
+    _viewer_with_approved_v1(stack, monkeypatch)
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: user_id == READER)
+    stack["live"]._table_access = lambda user, table_id: admin_reach(user)
+    tokens = _Tokens("stack" if surface == "stack" else "all")
+    monkeypatch.setattr("src.repositories.access_token_repo", lambda: tokens)
+    now_ms = int(time.time() * 1000) - 1
+    pat = {"k": "pat", "jti": "tok-1"}
+    cookie = {"sb": "cookie", "sms": now_ms, "sadm": READER, "rsid": "rs-test"}
+    binding = {
+        "session": cookie,
+        "pat": {"sb": "pat", "pjti": "tok-1"},
+        "code": {"sb": "code", "cms": now_ms, "cadm": READER, "org": pat},
+        "cookie": {**cookie, "org": pat},
+        "view_as": {**cookie, "sadm": OWNER},
+    }[origin]
+
+    renewed = client.post(f"/p/{share}/data/token", headers=_auth(stack, binding=binding))
+    assert renewed.status_code == 200, renewed.text
+    if surface == "unreadable":
+        tokens.reads_left = 1
+    refreshed = client.post(f"/p/{share}/data/refresh", headers={"Authorization": f"Bearer {renewed.json()['token']}"})
+    assert refreshed.status_code == 200, refreshed.text
+    full = origin == "session" or (origin != "view_as" and surface == "all")
+    assert bool(refreshed.json()["results"]["revenue"].get("rows")) is full
+
+
+def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credential(stack, monkeypatch):
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: True)
+    wide = stack["live"]._policy_revision("agnes_sessions", {"id": READER})
+    narrow = stack["live"]._policy_revision("agnes_sessions", {"id": READER, "credential_surface": "stack"})
+    assert wide != narrow
