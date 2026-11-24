@@ -772,4 +772,130 @@ final class PushActionsTests: XCTestCase {
     let offline = await search(foundAt: nil, last: 4, stuck: true)
     XCTAssertEqual(offline.0, .unknown)
   }
+
+  private func occurrence(_ generation: Int) -> PushPayload {
+    var payload = tap("n1")
+    payload.notificationGeneration = generation
+    return payload
+  }
+
+  func testALateOlderRetractDoesNotReviveANewerRetractedOccurrence() async {
+    let tray = FakeTray()
+    let reconciler = NotificationReconciler(tray: tray)
+    for generation in [3, 2] {
+      await reconciler.retractDirectly(
+        RetractPayload(
+          notificationID: "n1", registrationID: "dev-b", generation: 5, notificationGeneration: generation))
+    }
+    let third = occurrence(3)
+    await reconciler.remind(third, content: content(third), deliveredAt: .now, allowed: { true })
+    XCTAssertTrue(tray.schedules.isEmpty)
+    let fourth = occurrence(4)
+    await reconciler.remind(fourth, content: content(fourth), deliveredAt: .now, allowed: { true })
+    XCTAssertEqual(tray.pending.map(\.notificationGeneration), [4])
+  }
+
+  func testARetractWithoutAnOccurrenceIsNotForgottenAfterANumberedOne() async {
+    let tray = FakeTray()
+    let clock = TestClock()
+    let reconciler = NotificationReconciler(tray: tray, now: { clock.date })
+    await reconciler.retractDirectly(RetractPayload(notificationID: "n1", registrationID: "dev-b", generation: 5))
+    await reconciler.retractDirectly(
+      RetractPayload(notificationID: "n1", registrationID: "dev-b", generation: 5, notificationGeneration: 1))
+    let second = occurrence(2)
+    await reconciler.remind(second, content: content(second), deliveredAt: deliveredAt, allowed: { true })
+    XCTAssertTrue(tray.schedules.isEmpty)
+  }
+
+  func testAnOlderRemindThatFinishesLastNeverReplacesTheNewerReminder() async {
+    let tray = FakeTray()
+    let reconciler = NotificationReconciler(tray: tray)
+    let older = occurrence(1)
+    let newer = occurrence(2)
+    let newerContent = content(newer)
+    let time = deliveredAt
+    tray.whileScheduling = {
+      tray.whileScheduling = nil
+      await reconciler.remind(newer, content: newerContent, deliveredAt: time, allowed: { true })
+    }
+    await reconciler.remind(older, content: content(older), deliveredAt: time, allowed: { true })
+    XCTAssertEqual(tray.pending.map(\.notificationGeneration), [2])
+  }
+
+  func testACancelledOlderRemindLeavesTheNewerReminder() async {
+    let tray = FakeTray()
+    let reconciler = NotificationReconciler(tray: tray)
+    let older = occurrence(1)
+    let newer = occurrence(2)
+    let newerContent = content(newer)
+    let time = deliveredAt
+    tray.whileScheduling = {
+      tray.whileScheduling = nil
+      await reconciler.remind(newer, content: newerContent, deliveredAt: time, allowed: { true })
+      await reconciler.retractDirectly(
+        RetractPayload(notificationID: "n1", registrationID: "dev-b", generation: 5, notificationGeneration: 1))
+    }
+    await reconciler.remind(older, content: content(older), deliveredAt: time, allowed: { true })
+    XCTAssertEqual(tray.pending.map(\.notificationGeneration), [2])
+  }
+
+  func testAnUnknownCardSearchIsRetriedWhenTheConnectionRecovers() async {
+    var ticks = 0
+    var searches = 0
+    let slow = await ConversationModel.locate(
+      present: { false }, ready: { ticks > 500 },
+      search: {
+        searches += 1
+        return .missing
+      }, tick: { ticks += 1 })
+    XCTAssertEqual(slow, .missing)
+    XCTAssertEqual(searches, 1)
+
+    var connected = true
+    var offline = 0
+    searches = 0
+    let dropped = await ConversationModel.locate(
+      present: { searches >= 2 }, ready: { connected },
+      search: {
+        searches += 1
+        if searches == 1 {
+          connected = false
+          return .missing
+        }
+        return .found
+      },
+      tick: {
+        if !connected {
+          offline += 1
+          if offline > 20 { connected = true }
+        }
+      })
+    XCTAssertEqual(dropped, .found)
+    XCTAssertEqual(searches, 2)
+
+    searches = 0
+    let failed = await ConversationModel.locate(
+      present: { false }, ready: { true },
+      search: {
+        searches += 1
+        return searches < 3 ? .unknown : .missing
+      }, tick: {})
+    XCTAssertEqual(failed, .missing)
+    XCTAssertEqual(searches, 3)
+  }
+
+  func testAServerSummaryPayloadDecodesWithTheUpdateCategory() {
+    let summary = PushPayload(userInfo: [
+      "aps": ["category": PushCategory.update, "interruption-level": "active", "sound": "default"],
+      "delivery_id": "d1", "kind": "inbox_summary", "registration_id": "dev-b", "registration_generation": 5,
+    ])
+    XCTAssertEqual(summary?.isSummary, true)
+    XCTAssertEqual(summary?.needsYou, false)
+    XCTAssertEqual(summary?.deliveryID, "d1")
+    XCTAssertNil(
+      RetractPayload(userInfo: [
+        "agnes_kind": "retract", "notification_id": "n1", "notification_generation": NSNull(),
+        "registration_id": "dev-b", "registration_generation": 5,
+      ])?.notificationGeneration)
+  }
 }

@@ -278,10 +278,17 @@ struct DeliveredCard: Equatable, Sendable {
     CardKey.of(sessionID: sessionID, requestID: requestID, notificationID: notificationID)
   }
 
-  func copies(_ payload: PushPayload) -> Bool {
+  private func sameCard(as payload: PushPayload) -> Bool {
     registrationID == payload.registrationID && generation == payload.generation && cardKey == payload.cardKey
       && (requestID != nil || notificationID != nil)
-      && (notificationGeneration ?? 0) <= (payload.notificationGeneration ?? Int.max)
+  }
+
+  func copies(_ payload: PushPayload) -> Bool {
+    sameCard(as: payload) && (notificationGeneration ?? 0) <= (payload.notificationGeneration ?? 0)
+  }
+
+  func supersedes(_ payload: PushPayload) -> Bool {
+    sameCard(as: payload) && (notificationGeneration ?? 0) > (payload.notificationGeneration ?? 0)
   }
 
   func belongs(to binding: PushBinding) -> Bool {

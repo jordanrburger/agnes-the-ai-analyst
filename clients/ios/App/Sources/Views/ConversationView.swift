@@ -148,7 +148,7 @@ struct ConversationView: View {
         .task(id: focusRequestID) {
           guard let focusRequestID, focusRequestID != searchedRequestID else { return }
           let result = await model.locateCard(focusRequestID)
-          guard !Task.isCancelled else { return }
+          guard !Task.isCancelled, result != .unknown else { return }
           searchedRequestID = focusRequestID
           if result == .missing { onFocusMissing() }
         }

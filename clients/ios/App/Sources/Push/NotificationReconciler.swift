@@ -20,8 +20,9 @@ final class NotificationReconciler {
   private var checkedNotificationsAt: [String: [String: Int]] = [:]
   private var serial = 0
   private struct Retracted {
-    let at: Date
-    let generation: Int?
+    var at: Date
+    var generation: Int?
+    var anyAt: Date?
   }
 
   static let maxRetracted = 200
@@ -58,14 +59,23 @@ final class NotificationReconciler {
     {
       retracted[oldest] = nil
     }
-    retracted[key] = Retracted(at: now(), generation: payload.notificationGeneration)
+    let time = now()
+    var record = retracted[key] ?? Retracted(at: time)
+    record.at = max(record.at, time)
+    if let generation = payload.notificationGeneration {
+      record.generation = max(record.generation ?? generation, generation)
+    } else {
+      record.anyAt = time
+    }
+    retracted[key] = record
   }
 
   private func wasRetracted(_ payload: PushPayload, deliveredAt: Date) -> Bool {
     let key = Self.key(payload.registrationID, payload.generation, payload.cardKey)
     guard let record = retracted[key] else { return false }
-    if let known = record.generation, let mine = payload.notificationGeneration { return mine <= known }
-    return deliveredAt <= record.at
+    guard let mine = payload.notificationGeneration else { return deliveredAt <= record.at }
+    if let known = record.generation, mine <= known { return true }
+    return record.anyAt.map { deliveredAt <= $0 } ?? false
   }
 
   func remind(
@@ -88,6 +98,10 @@ final class NotificationReconciler {
       kept = await tray.schedule(identifier, content: Reminder.content(content, quiet: true), after: nil)
     }
     if wasRetracted(payload, deliveredAt: deliveredAt) || !allowed() {
+      drop([identifier])
+      return
+    }
+    if await shown().contains(where: { $0.supersedes(payload) }) {
       drop([identifier])
       return
     }

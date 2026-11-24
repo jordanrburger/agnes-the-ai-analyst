@@ -257,6 +257,8 @@ final class ConversationModel {
 
   static let maxSearchPages = 10
   static let searchTicks = 100
+  static let retryTicks = 30
+  static let maxRetryTicks = 600
   static let replayTicks = 15
 
   func locateCard(
@@ -264,29 +266,49 @@ final class ConversationModel {
     tick: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 100_000_000) }
   ) async -> CardSearch {
     func present() -> Bool { items.card(requestID: requestID) != nil }
-    var waited = 0
-    while !present(), !(loaded && connection == .connected) {
-      guard waited < Self.searchTicks, !Task.isCancelled, !halted else { return .unknown }
-      waited += 1
-      await tick()
+    return await Self.locate(
+      present: present, ready: { self.loaded && self.connection == .connected },
+      search: {
+        await Self.searchPages(
+          present: present, cursor: { self.nextCursor },
+          load: {
+            var waited = 0
+            while self.loadingEarlier, waited < Self.searchTicks {
+              waited += 1
+              await tick()
+            }
+            await self.loadEarlier()
+          })
+      }, tick: tick)
+  }
+
+  static func locate(
+    present: () -> Bool, ready: () -> Bool, search: () async -> CardSearch, tick: () async -> Void
+  ) async -> CardSearch {
+    var pause = retryTicks
+    while !Task.isCancelled {
+      if present() { return .found }
+      guard ready() else {
+        pause = retryTicks
+        await tick()
+        continue
+      }
+      var waited = 0
+      while !present(), ready(), waited < replayTicks, !Task.isCancelled {
+        waited += 1
+        await tick()
+      }
+      guard present() || ready() else { continue }
+      let outcome = await search()
+      if outcome == .found || (outcome == .missing && ready()) { return outcome }
+      waited = 0
+      while !present(), ready(), waited < pause, !Task.isCancelled {
+        waited += 1
+        await tick()
+      }
+      pause = min(pause * 2, maxRetryTicks)
     }
-    waited = 0
-    while !present(), waited < Self.replayTicks {
-      guard !Task.isCancelled else { return .unknown }
-      waited += 1
-      await tick()
-    }
-    let outcome = await Self.searchPages(
-      present: present, cursor: { self.nextCursor },
-      load: {
-        var waited = 0
-        while self.loadingEarlier, waited < Self.searchTicks {
-          waited += 1
-          await tick()
-        }
-        await self.loadEarlier()
-      })
-    return outcome == .missing && connection != .connected ? .unknown : outcome
+    return .unknown
   }
 
   static func searchPages(

@@ -106,6 +106,7 @@ enum Reminder {
 
   static func identifier(_ payload: PushPayload) -> String {
     "\(prefix)\(payload.registrationID):\(payload.generation):\(payload.cardKey)"
+      + (payload.notificationGeneration.map { ":\($0)" } ?? "")
   }
 
   static func content(_ original: UNNotificationContent, quiet: Bool) -> UNNotificationContent {

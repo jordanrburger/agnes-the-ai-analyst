@@ -398,7 +398,8 @@ like a row of the Needs you tab, a chat card at its exact request. A row or
 conversation that is gone or refused, a row already resolved, or a server without
 that call, opens Needs you with a message. `inbox_summary` (no ids) opens Needs you
 without a check. The exact request is searched in the loaded and replayed items,
-then in up to ten older pages; when it is in none the app says so. Once something
+then in up to ten older pages; when it is in none the app says so, and a search cut
+short by a slow or lost connection or a failed page starts again on recovery. Once something
 opened, the payload's `delivery_id` is reported once with `POST /api/push/opened`,
 and an update is marked read with `POST /api/notifications/{id}/read`, both best
 effort. A tap closes any sheet first.
