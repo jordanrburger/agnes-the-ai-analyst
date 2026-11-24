@@ -1,8 +1,9 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import {
   FactList,
   IndexBody,
+  InfoTip,
   KindGlyph,
   StatusMark,
   TIER_LABEL,
@@ -75,30 +76,24 @@ const PASSTHROUGH_HELP =
   'Reads run as each person, with their own permissions in the source. The source decides what they see; access policies can only narrow it.'
 
 function accessCell(t: OverviewTable) {
-  const badges = []
-  if (t.has_access_policy)
-    badges.push(
-      <Tooltip
-        key="policy"
-        tooltip={t.access_policy_note || 'Filters rows or hides columns per reader.'}
-        placement="top"
-      >
-        <AppLink href={`/admin/tables?edit=${encodeURIComponent(t.id)}`}>
-          <Badge color="gray-inverse">Access policy</Badge>
-        </AppLink>
-      </Tooltip>,
-    )
-  if (t.enforcement === 'passthrough')
-    badges.push(
-      <Tooltip key="passthrough" tooltip={PASSTHROUGH_HELP} placement="top">
-        <Badge color="gray-inverse">Passthrough</Badge>
-      </Tooltip>,
-    )
-  if (badges.length === 0) return null
+  if (!t.has_access_policy && t.enforcement !== 'passthrough') return null
   return (
-    <TooltipProvider>
-      <span className="tw:inline-flex tw:flex-wrap tw:gap-1">{badges}</span>
-    </TooltipProvider>
+    <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
+      {t.has_access_policy && (
+        <>
+          <AppLink href={`/admin/tables?edit=${encodeURIComponent(t.id)}`}>Access policy</AppLink>
+          <InfoTip label="What the access policy does">
+            {t.access_policy_note || 'Filters rows or hides columns per reader.'}
+          </InfoTip>
+        </>
+      )}
+      {t.enforcement === 'passthrough' && (
+        <>
+          <Badge color="gray-inverse">Passthrough</Badge>
+          <InfoTip label="What Passthrough means">{PASSTHROUGH_HELP}</InfoTip>
+        </>
+      )}
+    </span>
   )
 }
 
