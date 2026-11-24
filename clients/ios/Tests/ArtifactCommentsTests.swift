@@ -13,6 +13,7 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
   var whilePosting: (() -> Void)?
   var hold: CheckedContinuation<Void, Never>?
   var holdsPosts = false
+  var people: [CommentPerson] = []
   private(set) var posted: [(target: CommentTarget, body: String, mentions: [String])] = []
   private(set) var reads = 0
   private(set) var replied: [String] = []
@@ -73,7 +74,7 @@ final class FakeComments: CommentsBackend, @unchecked Sendable {
     if let statusError { throw statusError }
   }
 
-  func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] { [] }
+  func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] { people }
   func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int? { 5 }
   func accountID() async throws -> String { "me" }
 }
@@ -517,6 +518,8 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(model.moveToDocument(composer), .busy)
     var posted: [PassageAnchor?] = []
     model.onPosted = { posted.append($0) }
+    var sent: [PassageAnchor?] = []
+    model.onSent = { sent.append($0) }
     backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
     composer.send()
     await composer.work?.value
@@ -534,6 +537,7 @@ final class ArtifactCommentsTests: XCTestCase {
     second.send()
     await second.work?.value
     XCTAssertEqual(posted, [anchor])
+    XCTAssertEqual(sent, [anchor])
   }
 
   func testJoiningDraftsThatMentionTooManyPeopleIsRefusedAndKeepsBoth() async {
@@ -952,6 +956,20 @@ final class ArtifactCommentsTests: XCTestCase {
     let document = composer(backend)
     document.edit(String(repeating: "é", count: 102_401))
     XCTAssertFalse(document.canSend)
+  }
+
+  func testAComposerShownAgainInAnotherContainerKeepsItsMentionSuggestions() async {
+    let backend = FakeComments(Make.listing())
+    backend.people = [CommentPerson(id: "u1", name: "Jan", email: nil)]
+    let composer = composer(backend)
+    composer.edit("Hi @Ja")
+    for _ in 0..<200 where composer.suggestions.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+    composer.flush()
+    composer.restore()
+    XCTAssertEqual(composer.suggestions.map(\.id), ["u1"])
+    XCTAssertEqual(composer.text, "Hi @Ja")
+    XCTAssertEqual(composer.receive(quote: "Ask @someone"), .merged)
+    XCTAssertEqual(composer.suggestions, [])
   }
 
   func testAMentionIsTheTypedNameAtTheEndAndBecomesAChip() {

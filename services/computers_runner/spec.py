@@ -34,6 +34,7 @@ class ComputerSpec(BaseModel):
     shares: list[Share] = Field(default_factory=list)
     labels: dict[str, str] = Field(default_factory=dict)
     brand: str = ""
+    launcher: bool = False
 
     @field_validator("brand")
     @classmethod
@@ -89,6 +90,15 @@ def _user_data(spec: ComputerSpec) -> str:
                 "owner": "root:root",
                 "encoding": "b64",
                 "content": base64.b64encode((spec.brand + "\n").encode()).decode(),
+            }
+        )
+    if spec.launcher:
+        files.append(
+            {
+                "path": "/etc/agnes-computer/launcher",
+                "permissions": "0644",
+                "owner": "root:root",
+                "content": "1\n",
             }
         )
     document = {"write_files": files}

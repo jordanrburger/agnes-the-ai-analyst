@@ -2007,6 +2007,11 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
         " document, then check again.",
         False,
     ),
+    "locked_to_earlier_definition": (
+        "The author keeps this number on an earlier version of the certified query, so it is not verified. Ask the"
+        " author to unlock it to follow the newest version.",
+        False,
+    ),
     "parameters_incompatible": (
         "The parameters stored in this document no longer fit the certified query. Ask the author to publish a new"
         " version with parameters that fit.",
@@ -2049,6 +2054,12 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
     if item.get("input_refused") and reason not in _NUMBERS_CAUSES:
         return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    if verification.get("locked") and reason == "certification_revoked":
+        text, can_request = (
+            "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
+            " version.",
+            False,
+        )
     link = ""
     if can_request and request and request.get("origin") and request.get("artifact_id"):
         href = html.escape(_numbers_request_href(item, request), quote=True)
@@ -2088,6 +2099,14 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
             ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
+        if verification.get("locked"):
+            behind = verification.get("behind")
+            lock = "Locked to an earlier version" if behind else "Locked to this version"
+            if reason == "certification_revoked":
+                lock = "The locked version was revoked, numbers are hidden; unlock to follow"
+            if behind:
+                origin = [*origin[:2], ("Daily check", "not checked for an earlier version")]
+            origin.append(("Version lock", lock))
     else:
         origin = [
             ("Metric", _numbers_metric(item, verification)),

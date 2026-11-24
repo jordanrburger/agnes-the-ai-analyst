@@ -276,6 +276,7 @@ from src.models.misc import (
     TelegramLink,
 )
 from src.models.certified_queries import (
+    ArtifactCertifiedLock,
     ArtifactCertifiedQueryUsage,
     CertifiedQuery,
     CertifiedQueryCertification,
@@ -765,6 +766,7 @@ __all__ = [
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
+    "ArtifactCertifiedLock",
     "ArtifactCertifiedQueryUsage",
     "CertifiedQuery",
     "CertifiedQueryCertification",

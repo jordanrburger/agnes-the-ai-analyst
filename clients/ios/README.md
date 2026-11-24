@@ -135,6 +135,7 @@ App/
       ArtifactCommentsModel.swift   the comments of one shown Page: list, count, status changes
       CommentComposer.swift         one comment or reply being written: draft, send, the check after an unknown outcome
       CommentDrafts.swift           drafts on disk per server, account, artifact, Page and thread
+      CommentsPanel.swift           what the comments show and where: the sheet, or the list column of the two-column layout
     Passages/
       PassageText.swift             quotes, anchors and their places in the rendered text (the rules of review-helper.js and passage.js)
       PassageScript.swift           the script in its own content world and the checks of everything it returns
@@ -183,7 +184,13 @@ pushed screens in both widths and only moves the list between the stack's root
 and its own column, so a fold never recreates an open conversation.
 The list itself is rebuilt in its other place on a
 fold: `ListPlace` scrolls it back to its top row, and its search text, filter and
-sign-out dialog live on the parent. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
+sign-out dialog live on the parent. The comments of an artifact in the detail column are drawn over the list column
+(`CommentsColumn`, offered to the detail through the environment only in a regular width): the list stays mounted
+underneath, hidden from VoiceOver, so **Done** returns it unchanged. `CommentsPanel` holds the open comment, the filter and
+the container; the same `CommentsContent` is the sheet everywhere else. A fold only changes the container, the column waits
+until the sheet is gone, and any change of the detail path closes the panel. The column hides its navigation bar and draws its own header:
+on the iPhone Duo the bar added last takes over the system side bar, and the artifact's own buttons would disappear. An inspector is not used: it opens on the
+trailing side, over the artifact. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
 from a screen pushed inside the detail column. The column split follows the
 division the system reserves at the hinge (`reservedRegions(kind: .division)`,
 iOS 27.1). The transcript does not use `defaultScrollAnchor(.bottom)` for size changes: on

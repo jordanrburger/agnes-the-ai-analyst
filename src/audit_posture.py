@@ -1973,6 +1973,7 @@ READ_POSTURE: dict[str, str] = {
     # no secrets, no other user's data. Same class as the extraction
     # observability counters exempted above.
     "GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": "exempt:ui_support",
+    "GET /api/admin/sharepoint/server-credentials": "exempt:ui_support",
     "GET /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scopes_read",
     "GET /api/sharepoint/connections/{connection_id}/sites": "sharepoint_site.list",
     "GET /api/admin/sharepoint/connections/{connection_id}/tree": "sharepoint_connection.tree_browse",

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0650_settings_change_withdrawn"
-down_revision = "0649_ops_llm_user_daily_filter"
+revision = "0651_settings_change_withdrawn"
+down_revision = "0650_artifact_certified_locks"
 branch_labels = None
 depends_on = None
 

@@ -8,7 +8,8 @@
     "0646_artifact_data_approvals",
     "0647_cq_recertified_notices",
     "0648_ops_llm_account_id",
-    "0649_ops_llm_user_daily_filter"
+    "0649_ops_llm_user_daily_filter",
+    "0650_artifact_certified_locks"
   ],
-  "stamp": "0650_settings_change_withdrawn"
+  "stamp": "0651_settings_change_withdrawn"
 }

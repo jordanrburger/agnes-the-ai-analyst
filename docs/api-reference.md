@@ -3048,6 +3048,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/splits (deprecated)
 - /api/admin/sharepoint/connections/{connection_id}/splits/merge
 - /api/admin/sharepoint/connections/{connection_id}/certificate
+- /api/admin/sharepoint/server-credentials
 - /api/admin/sharepoint/connections/{connection_id}/extract
 - /api/admin/sharepoint/extraction/run-due
 - /api/admin/sharepoint/connections/{connection_id}/webhook
@@ -7731,7 +7732,9 @@ with a non-empty `users` on any other resource type is `422 users_not_supported_
 **Live data** (wave 2 Task 4, spec §2.1/§2.3/§6). `GET`/`PUT
 …/data-settings` (manage) read/write `data_mode` (`none`/`shared`/`viewer`),
 `data_identity_user_id`, `refresh_min_interval_s`, `remote_allowed` and
-`public_snapshot_allowed`; `POST /api/artifacts` takes the same five fields as
+`public_snapshot_allowed`, plus `certified_locks` (`{query name: bool}` in, the kept version locks out,
+without any SQL; `docs/artifacts.md` → *Version lock*; a change of locks alone bumps no `share_generation`);
+`POST /api/artifacts` takes the first five fields as
 `data_settings` and applies them through the same gate before the first
 version is written (omitted, `null` or `{}` changes nothing); switching to `shared` (or widening the artifact's
 sharing while already `shared`) needs the backing account's
@@ -7929,7 +7932,7 @@ state and reapplies it with the one group added/removed (`--group ID
 `invitation-update ID INVITATION_ID --may-propose/--no-may-propose` flips
 it later; `data ID [--refresh]` reads the live-data manifest (optionally
 enqueuing a refresh first); `data-settings ID [--mode …] [--identity …]
-[--cadence N] [--remote/--no-remote]` reads with no flags, writes
+[--cadence N] [--remote/--no-remote] [--lock NAME] [--unlock NAME]` reads with no flags, writes
 otherwise; `reads ID` is the readership summary; `webhook add|list|
 remove|test` manages change webhooks (`test` sends one delivery now). `agnes admin artifacts audience
 ACCOUNT --groups a,b|--clear` (`cli/commands/admin_artifacts.py`) sets or
