@@ -23,7 +23,8 @@ def _hint(error: str) -> str | None:
         )
     if "answered 401" in error or "answered 403" in error:
         return (
-            "The model server refused the API key: store the right one with agnes admin search-key set --value-stdin."
+            "The model server wants a valid API key (none is sent when none is stored): store or replace it with "
+            "agnes admin search-key set --value-stdin."
         )
     if "answered 404" in error:
         return (
