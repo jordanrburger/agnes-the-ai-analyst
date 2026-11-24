@@ -353,10 +353,21 @@ export function bindingField(spec: {
 export interface BindingChoice {
   reference: string
   name: string
+  kind: string
   value: string
 }
 
 const ADDRESS_KINDS = new Set(['email', 'phone'])
+
+export function bindingAddLabel(kinds: readonly string[]): string {
+  return kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
+    ? 'Add an address…'
+    : 'Add a binding…'
+}
+
+export function creatableKinds(kinds: readonly string[], tools?: BindingTools): string[] {
+  return tools ? kinds.filter((kind) => tools.kinds.includes(kind)) : []
+}
 
 function BindingChecklist({
   label,
@@ -378,7 +389,7 @@ function BindingChecklist({
     const rest = chosen.filter((each) => each !== reference)
     onChange((on ? [...rest, reference] : rest).join('\n'))
   }
-  const creatable = tools ? kinds.filter((kind) => tools.kinds.includes(kind)) : []
+  const creatable = creatableKinds(kinds, tools)
   const addresses = kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
   return (
     <FieldItem
@@ -391,7 +402,7 @@ function BindingChecklist({
             type="button"
             onClick={() => tools.create(creatable, (reference) => toggle(reference, true))}
           >
-            {addresses ? 'Add an address…' : 'Add a binding…'}
+            {bindingAddLabel(kinds)}
           </ButtonInline>
         ) : undefined
       }
@@ -401,37 +412,51 @@ function BindingChecklist({
           id={control.id}
           aria-labelledby={control['aria-labelledby']}
           aria-describedby={control['aria-describedby']}
-          className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0"
+          className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0"
         >
-          {fixed.map((text) => (
-            <li key={`fixed-${text}`} className="tw:text-sm tw:text-muted-foreground">
-              {text}
-            </li>
-          ))}
-          {choices.map((choice) => {
-            const shown = choice.value || humanize(choice.name)
+          {fixed.map((text) => {
+            const shown = clip(text, 60)
             return (
-              <li key={choice.reference} className="tw:flex tw:items-center tw:gap-3">
-                <Switch
-                  aria-label={`Use ${shown}`}
-                  checked={chosen.includes(choice.reference)}
-                  onCheckedChange={(next) => toggle(choice.reference, next)}
+              <li key={`fixed-${text}`}>
+                <ListRow
+                  interactive={false}
+                  title={`Fixed value: ${shown}`}
+                  sub="Written in the definition; change it with Edit as YAML."
+                  tooltip={shown !== text ? text : undefined}
                 />
-                <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
-                  <span className="tw:truncate tw:text-sm">{shown}</span>
-                  <span className="tw:text-xs tw:text-muted-foreground">
-                    {`Binding ${humanize(choice.name)}`}
-                  </span>
-                </span>
-                {tools ? (
-                  <ButtonInline
-                    type="button"
-                    aria-label={`Change the binding ${humanize(choice.name)}`}
-                    onClick={() => tools.change(choice.name)}
-                  >
-                    {addresses ? 'Change address' : 'Change'}
-                  </ButtonInline>
-                ) : null}
+              </li>
+            )
+          })}
+          {choices.map((choice) => {
+            const name = humanize(choice.name)
+            const shown = clip(choice.value, 60)
+            const change = addresses ? 'Change address' : 'Change'
+            return (
+              <li key={choice.reference}>
+                <ListRow
+                  interactive={false}
+                  title={name}
+                  sub={`${bindingKindLabel(choice.kind)}: ${shown || 'not set'}`}
+                  tooltip={shown !== choice.value ? choice.value : undefined}
+                  trailing={
+                    <Switch
+                      aria-label={`Use ${name}`}
+                      checked={chosen.includes(choice.reference)}
+                      onCheckedChange={(next) => toggle(choice.reference, next)}
+                    />
+                  }
+                  action={
+                    tools ? (
+                      <ButtonInline
+                        type="button"
+                        aria-label={`${change} of the binding ${name}`}
+                        onClick={() => tools.change(choice.name)}
+                      >
+                        {change}
+                      </ButtonInline>
+                    ) : undefined
+                  }
+                />
               </li>
             )
           })}

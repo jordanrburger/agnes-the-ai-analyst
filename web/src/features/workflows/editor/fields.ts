@@ -30,8 +30,10 @@ import type {
   EditorKey,
 } from '../types'
 import {
+  bindingAddLabel,
   bindingChecklistField,
   bindingEntries,
+  creatableKinds,
   bindingField,
   bindingUses,
   usedByText,
@@ -575,6 +577,7 @@ function bindingListControl(
     .map((entry) => ({
       reference: `$bindings.${entry.name}`,
       name: entry.name,
+      kind: entry.kind,
       value: entry.value,
     }))
   const known = new Set(choices.map((choice) => choice.reference))
@@ -590,10 +593,14 @@ function bindingListControl(
       [noBindingsHelp(base.help, []), ...problems].join(' '),
     )
   const name = fieldName(key)
+  const adding =
+    creatableKinds(kinds, ctx.bindings).length > 0
+      ? ` This workflow has no binding of a kind this field takes yet; use ${bindingAddLabel(kinds)} to add one.`
+      : ' This workflow has no binding of a kind this field takes yet.'
   const help =
-    choices.length > 0
-      ? [base.help, BINDING_LIST_HELP].filter(Boolean).join(' ')
-      : noBindingsHelp(base.help, [], true)
+    choices.length === 0
+      ? `${base.help ?? ''}${adding}`.trim()
+      : [base.help, others.length === 0 ? BINDING_LIST_HELP : null].filter(Boolean).join(' ')
   return {
     key,
     fields: [
