@@ -754,7 +754,9 @@ def test_only_the_registered_phone_marks_its_own_notification_opened_once(pg_onl
     delivery = _one_delivery()
 
     def opened(token: str, delivery_id: str = delivery["id"]) -> int:
-        return client.post("/api/push/opened", json={"delivery_id": delivery_id}, headers=_bearer(token)).status_code
+        return client.post(
+            "/api/v1/me/push-deliveries/opened", json={"delivery_id": delivery_id}, headers=_bearer(token)
+        ).status_code
 
     assert opened(pat) == 404, "a notification that was never sent cannot be opened"
     assert _run(delivery)["status"] == "sent"

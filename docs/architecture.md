@@ -1005,7 +1005,7 @@ answering cards and the first-answer rule work with the switch off.
    header (`iphone`, `macos`, `web`, `cli`, anything else `unknown`) on the REST
    answer or on the request that minted the WebSocket ticket; it travels with a
    forwarded answer, is kept with the answer `CardAnswers` let through, and
-   decides nothing. Every alert carries its `delivery_id`; `POST /api/push/opened`
+   decides nothing. Every alert carries its `delivery_id`; `POST /api/v1/me/push-deliveries/opened`
    sets `push_deliveries.first_opened_at` once. `GET /api/admin/cards/report`
    (`agnes admin cards report`, MCP `admin_cards_report`) reads both. For a
    question answered on an engine that reports it resolved only after its own

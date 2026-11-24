@@ -12125,7 +12125,7 @@ never message content. It also carries its `delivery_id`. Audit actions `push.de
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
 list|remove`. Deliberately not MCP-exposed.
 
-`POST /api/push/opened` with `{"delivery_id": "..."}` (the one in the alert's payload) → `204`: the
+`POST /api/v1/me/push-deliveries/opened` with `{"delivery_id": "..."}` (the one in the alert's payload) → `204`: the
 person opened that alert. Accepted with the personal access token that registered the device, for an
 alert sent to its current registration; repeating it keeps the first time. Anything else, and every
 delivery while the push switch is off, answers `404 push_delivery_not_found`; a credential that is not a
@@ -12133,7 +12133,7 @@ person's own token answers `403 user_pat_required`. Audit action `push.delivery.
 
 - /api/v1/me/push-devices
 - /api/v1/me/push-devices/{device_id}
-- /api/push/opened
+- /api/v1/me/push-deliveries/opened
 
 ### `/api/me/preferences/language` — Preferred language
 
