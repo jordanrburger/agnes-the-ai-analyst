@@ -311,7 +311,9 @@ sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
 conversation that has finished its turn, or is waiting on a question card, does
 not hold a slot (TEAG-214 / #2833) — it need not wait for
 `chat.idle_ttl_seconds` or a tab disconnect to stop counting, only a card
-waiting on a write-tool approval still does. A durable turn holds its slot only
+waiting on a write-tool approval still does. A queued (`pending`) durable turn
+holds its slot from admission until a gateway claims it or it is settled. A
+claimed turn holds its slot only
 while a gateway holds its conversation's owner lease at the turn's generation:
 a turn left `delivered` by a restart or a replaced sandbox stops counting once
 that lease expires, even though it is only settled when the conversation is
