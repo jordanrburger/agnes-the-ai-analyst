@@ -1469,7 +1469,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   aliases or, with `AGNES_API_STREAM_UPSTREAM` left empty, nothing (`[]`; they
   never match then) (one line per handler:
   `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
-  with `PRINT_UPSTREAMS` set to the snippet below), then stop the
+  with `PRINT_UPSTREAMS` set to the snippet below), every stream alias answers
+  from Caddy (`docker compose exec -T caddy wget -qO- http://api<N>-stream:8000/readyz`
+  for each replica), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
   to finish) and remove it (`docker rm <id>`). `up -d` leaves it running,
   still answering the `api` and `app` aliases with the previous image. While
