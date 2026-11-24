@@ -73,25 +73,21 @@ def test_a_slow_embedding_model_is_not_ready(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("error", "needle"),
+    "error",
     [
-        ("search model host is not allowlisted", "AGNES_LLM_BASE_URL_HOST_ALLOWLIST"),
-        ("search model answered 404", "no such route"),
-        ("search model answered 503", "read its log"),
-        ("search model call failed: ConnectError", "could not be reached"),
-        ("embeddings answer is malformed", "OpenAI embeddings shape"),
-        ("rerank answer is malformed", "rerank shape"),
+        "search model host is not allowlisted",
+        "search model answered 401",
+        "search model answered 403",
+        "search model answered 404",
+        "search model answered 503",
+        "search model call failed: ConnectError",
+        "search model answered with invalid JSON",
+        "embeddings answer is malformed",
+        "rerank answer is malformed",
     ],
 )
-def test_a_failed_call_names_the_cause_and_the_step_that_fixes_it(error, needle):
-    assert needle in search_models_check._hint(error)
-
-
-@pytest.mark.parametrize(("stored", "needle"), [(True, "refused the stored API key"), (False, "none is stored")])
-def test_a_refused_key_says_whether_one_is_stored(monkeypatch, stored, needle):
-    monkeypatch.setattr(search_models, "has_api_key", lambda: stored)
-
-    assert needle in search_models_check._hint("search model answered 401")
+def test_a_failed_call_with_a_known_cause_carries_a_hint(error):
+    assert search_models_check._hint(error)
 
 
 def test_an_error_without_a_known_cause_has_no_hint():

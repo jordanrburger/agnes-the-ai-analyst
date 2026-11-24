@@ -22,11 +22,14 @@ def _hint(error: str) -> str | None:
             "(fleet instances: llm_base_url_host_allowlist)."
         )
     if "answered 401" in error or "answered 403" in error:
-        if not models.has_api_key():
-            return "The model server wants an API key and none is stored: agnes admin search-key set --value-stdin."
-        return "The model server refused the stored API key: store the right one with agnes admin search-key set --value-stdin."
+        return (
+            "The model server refused the API key: store the right one with agnes admin search-key set --value-stdin."
+        )
     if "answered 404" in error:
-        return "The model server has no such route: check the path of the address in search.embeddings.url or search.reranker.url."
+        return (
+            "The route or the model was not found: check the path of the address in search.embeddings.url or "
+            "search.reranker.url, and that the server serves the configured model name."
+        )
     if "answered 5" in error:
         return "The model server failed on the call: read its log."
     if "call failed" in error or "deadline exhausted" in error:
@@ -35,6 +38,8 @@ def _hint(error: str) -> str | None:
         return "The answer is not in the OpenAI embeddings shape: {data: [{index, embedding}]}."
     if "rerank answer" in error:
         return "The answer is not in the vLLM or Jina rerank shape: {results: [{index, relevance_score}]}."
+    if "invalid JSON" in error:
+        return "The address answers with something that is not JSON: check that it points at the model API route."
     return None
 
 
