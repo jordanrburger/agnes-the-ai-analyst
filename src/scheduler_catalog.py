@@ -136,6 +136,7 @@ CATALOG: dict[str, RowInfo] = {
         store_reap_stuck_reviews="Stuck review cleanup",
         ducklake_maintenance="DuckLake maintenance",
         push_maintenance="Push upkeep",
+        push_inbox_drain="Inbox push notifications",
         ops_export="Operations export",
         service_account_token_expiry="Service account token expiry",
         service_problem_posts="Service problem posts",

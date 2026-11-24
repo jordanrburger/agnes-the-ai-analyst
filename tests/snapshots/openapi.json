@@ -56503,6 +56503,16 @@
             ],
             "title": "Publisher Kind"
           },
+          "quality_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -70617,6 +70627,17 @@
             ],
             "title": "Agent Id"
           },
+          "agnes_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agnes Release"
+          },
           "assistant_responded_after_last_tool": {
             "default": true,
             "title": "Assistant Responded After Last Tool",
@@ -70933,6 +70954,17 @@
               }
             ],
             "title": "Prompt Version"
+          },
+          "reconcile_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconcile Version"
           },
           "run_end": {
             "anyOf": [
@@ -108098,6 +108130,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
           "frame_url": {
             "anyOf": [
               {
@@ -122016,6 +122060,23 @@
       },
       "PushDeviceItem": {
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -122074,6 +122135,23 @@
       "PushDeviceRegistered": {
         "description": "A push device registered to the caller. Registering the same token again returns the same id.",
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -122092,6 +122170,31 @@
       },
       "PushDeviceRegistration": {
         "properties": {
+          "alert_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "everything",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which push notifications this phone gets. Omitted keeps the stored choice of the same registration.",
+            "title": "Alert Level"
+          },
+          "capabilities": {
+            "description": "What this app build supports. Names the server does not know are ignored.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "device_token": {
             "pattern": "^[0-9a-fA-F]{64,200}$",
             "title": "Device Token",
@@ -122175,6 +122278,525 @@
           "secrets"
         ],
         "title": "PushSecretsStatus",
+        "type": "object"
+      },
+      "QualityComponent": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QualityItem"
+            },
+            "maxItems": 40,
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityComponent",
+        "type": "object"
+      },
+      "QualityFact": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "QualityFact",
+        "type": "object"
+      },
+      "QualityFinding": {
+        "properties": {
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "QualityFinding",
+        "type": "object"
+      },
+      "QualityGrade": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "tone": {
+            "default": "neutral",
+            "enum": [
+              "good",
+              "ok",
+              "warn",
+              "bad",
+              "neutral"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityGrade",
+        "type": "object"
+      },
+      "QualityItem": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "measured": {
+            "default": true,
+            "title": "Measured",
+            "type": "boolean"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityItem",
+        "type": "object"
+      },
+      "QualityNotice": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityNotice",
+        "type": "object"
+      },
+      "QualityRecommendation": {
+        "properties": {
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Tables",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "QualityRecommendation",
+        "type": "object"
+      },
+      "QualityReport": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/QualityComponent"
+            },
+            "maxItems": 20,
+            "title": "Components",
+            "type": "array"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFact"
+            },
+            "maxItems": 30,
+            "title": "Facts",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFinding"
+            },
+            "maxItems": 100,
+            "title": "Findings",
+            "type": "array"
+          },
+          "grade": {
+            "$ref": "#/components/schemas/QualityGrade"
+          },
+          "measured_at": {
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/QualityNotice"
+            },
+            "maxItems": 20,
+            "title": "Notices",
+            "type": "array"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/QualityRecommendation"
+            },
+            "maxItems": 100,
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "schema": {
+            "const": "quality-report/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/QualitySource"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/QualityTable"
+            },
+            "maxItems": 1000,
+            "title": "Tables",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "schema",
+          "source",
+          "grade",
+          "measured_at"
+        ],
+        "title": "QualityReport",
+        "type": "object"
+      },
+      "QualityReportStored": {
+        "properties": {
+          "package_id": {
+            "title": "Package Id",
+            "type": "string"
+          },
+          "quality_report": {
+            "$ref": "#/components/schemas/QualityReport"
+          }
+        },
+        "required": [
+          "package_id",
+          "quality_report"
+        ],
+        "title": "QualityReportStored",
+        "type": "object"
+      },
+      "QualityScore": {
+        "properties": {
+          "max": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "max"
+        ],
+        "title": "QualityScore",
+        "type": "object"
+      },
+      "QualitySource": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "QualitySource",
+        "type": "object"
+      },
+      "QualityTable": {
+        "properties": {
+          "grade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityGrade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "table_id": {
+            "maxLength": 1000,
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id"
+        ],
+        "title": "QualityTable",
         "type": "object"
       },
       "QueryDryRunResponse": {
@@ -147156,7 +147778,7 @@
             "title": "Id"
           },
           "kind": {
-            "description": "What stops the live data for everyone who can open the artifact.",
+            "description": "What stops the live data for everyone who can open the artifact. person only while the artifact_data_approvals switch is off; with it on, such a person alone does not see the data.",
             "enum": [
               "account",
               "owner",
@@ -158343,6 +158965,20 @@
               }
             ],
             "title": "Policy Mapping Status"
+          },
+          "policy_unknown_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Unknown Groups"
           },
           "precision_notice": {
             "anyOf": [
@@ -190139,6 +190775,137 @@
           }
         },
         "summary": "Get Data Package Overview",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-packages/{pkg_id}/quality-report": {
+      "delete": {
+        "description": "Remove the package's stored quality report. Idempotent.",
+        "operationId": "delete_quality_report_api_admin_data_packages__pkg_id__quality_report_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Quality Report",
+        "tags": [
+          "data-packages"
+        ]
+      },
+      "put": {
+        "description": "Store an externally computed `quality-report/v1` document for the package.\n\nThe product never computes or interprets the score: it validates the\ndocument, drops table entries that are not in the package and links that\nare not https, and keeps the newest one. A document measured before the\nstored one answers 409; a body over the size cap answers 413.",
+        "operationId": "put_quality_report_api_admin_data_packages__pkg_id__quality_report_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QualityReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityReportStored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Quality Report",
         "tags": [
           "data-packages"
         ]
@@ -238080,7 +238847,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
@@ -284851,6 +285618,69 @@
         "tags": [
           "notifications"
         ]
+      },
+      "get": {
+        "description": "One of your notifications, as the list shows it.\n\nFor a client that opens a push notification. ``deadline`` is when the request stops accepting an answer, when it\nhas one. An id that is not yours, or an item your inbox does not show (deleted, expired, not shown yet), answers\n``404``.",
+        "operationId": "get_notification_api_notifications__notification_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notification",
+        "tags": [
+          "notifications"
+        ]
       }
     },
     "/api/notifications/{notification_id}/read": {
@@ -314864,7 +315694,7 @@
         ]
       },
       "put": {
-        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.",
+        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.\nRegistering again replaces the capabilities, so a build without them stops getting the notifications that need\nthem, and updates ``alert_level`` when it is sent; a rebound token starts at ``everything`` unless it is sent.",
         "operationId": "register_push_device_api_v1_me_push_devices_put",
         "parameters": [
           {
@@ -316588,7 +317418,7 @@
     },
     "/api/v1/own-schedules": {
       "get": {
-        "description": "The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
+        "description": "The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
         "operationId": "list_own_schedules_api_v1_own_schedules_get",
         "parameters": [
           {

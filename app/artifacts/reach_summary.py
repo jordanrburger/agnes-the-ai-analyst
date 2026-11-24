@@ -64,6 +64,7 @@ def compose_reach_summary(
     owner_uncovered: bool = False,
     people: list[dict] | None = None,
     uncovered_people_names: list[str] | None = None,
+    data_approvals: bool = False,
 ) -> dict[str, Any]:
     people = people or []
     uncovered_people_names = uncovered_people_names or []
@@ -169,14 +170,24 @@ def compose_reach_summary(
                     if names_people
                     else f"{_people_count(len(uncovered_people_names))} can open this artifact"
                 )
-                checks.append(
-                    {
-                        "tone": "danger",
-                        "text": f"{subject} but the account may not serve them — "
-                        "the numbers are blocked for every reader until this is fixed. "
-                        "Narrow the sharing or ask an admin to widen the account's audience.",
-                    }
-                )
+                if data_approvals:
+                    checks.append(
+                        {
+                            "tone": "warn",
+                            "text": f"{subject} but the account may not serve them — they do not see the numbers. "
+                            "This does not affect other readers. Ask an admin to add them to a group the account "
+                            "may serve.",
+                        }
+                    )
+                else:
+                    checks.append(
+                        {
+                            "tone": "danger",
+                            "text": f"{subject} but the account may not serve them — "
+                            "the numbers are blocked for every reader until this is fixed. "
+                            "Narrow the sharing or ask an admin to widen the account's audience.",
+                        }
+                    )
     elif data_mode == "viewer":
         data = "Each reader sees their own numbers, fetched with their own access."
     else:
@@ -250,7 +261,13 @@ def reach_summary_for(
     """
     from app.artifacts.reader_auth import public_snapshot_allowed
     from app.instance_config import artifacts_config, get_instance_name
-    from src.artifacts.audience import everyone_group_id, owner_covered, uncovered_groups, uncovered_users
+    from src.artifacts.audience import (
+        data_approvals_enabled,
+        everyone_group_id,
+        owner_covered,
+        uncovered_groups,
+        uncovered_users,
+    )
 
     people = people or []
     settings = data_settings or {}
@@ -324,6 +341,7 @@ def reach_summary_for(
         owner_uncovered=owner_uncovered,
         people=[p for p in people if not p.get("ended")],
         uncovered_people_names=uncovered_people_names,
+        data_approvals=data_approvals_enabled(),
     )
     # The page links the account's name to its admin page for an admin; the
     # sentence itself stays plain text, so the name and id ride alongside.

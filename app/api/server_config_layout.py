@@ -5488,6 +5488,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.chat_schedule_browser_timezone": {
+        "label": "Schedules set from chat use the browser's time zone",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A schedule an agent sets from the web chat for a person who has not chosen a time zone uses the "
+        "time zone of their browser instead of the instance default, without saving it to their profile. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.settings_follow_approval_level": {
         "label": "Agent settings changes follow the approval level",
         "area": "ai",
@@ -6710,6 +6720,15 @@ FIELDS: dict[str, _Field] = {
         "channels instead of adding a webhook to every artifact. Readers never get them.",
         "control": "toggle",
     },
+    "features.artifact_data_approvals": {
+        "label": "Live data decided per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Someone the live-data service account may not serve does not get an artifact's numbers, and "
+        "everyone else keeps them. Off: one such person stops the numbers for everyone.",
+        "control": "toggle",
+    },
     "features.artifact_settings_redesign": {
         "label": "Focused artifact settings",
         "area": "integrations",
@@ -7227,6 +7246,20 @@ FIELDS: dict[str, _Field] = {
         "group": "Push notifications",
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
+    },
+    "push.inbox_max_age_minutes": {
+        "label": "Oldest Inbox item to push (minutes)",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "An Inbox notification older than this when Agnes gets to it is not pushed to iPhones. It stays in the Inbox.",
+    },
+    "push.inbox_burst_limit": {
+        "label": "Inbox pushes per iPhone per minute",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most Inbox notifications pushed one by one to one iPhone in a minute. The rest arrive as one summary.",
     },
     "google_chat.enabled": {
         "label": "Google Chat notifications",
@@ -8863,7 +8896,13 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("chat.llm.gateway.",), {"key": "chat.llm.provider", "values": ["gateway"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
-        ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
+        (
+            "push.apns.",
+            "push.max_devices_per_user",
+            "push.registrations_per_hour",
+            "push.inbox_max_age_minutes",
+            "push.inbox_burst_limit",
+        ),
         {"key": "push.apns.enabled", "values": [True]},
     ),
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),

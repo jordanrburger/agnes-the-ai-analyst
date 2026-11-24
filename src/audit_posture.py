@@ -918,6 +918,7 @@ POSTURE: dict[str, str] = {
     "PUT /apps/{slug}/{path:path}": "data_app.proxy_mutation",
     # -- app.api.data_packages -------------------------------------------------
     "DELETE /api/admin/data-packages/{pkg_id}": "data_package.delete",
+    "DELETE /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.delete",
     "DELETE /api/admin/data-packages/{pkg_id}/tables/{table_id}": "data_package.remove_table",
     "DELETE /api/admin/data-packages/{pkg_id}/tools/{tool_id}": "data_package.remove_tool",
     "POST /api/admin/data-packages": "data_package.create",
@@ -925,6 +926,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/data-packages/{pkg_id}/tables": "data_package.add_table",
     "POST /api/admin/data-packages/{pkg_id}/tools": "data_package.add_tool",
     "PUT /api/admin/data-packages/{pkg_id}": "data_package.update",
+    "PUT /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.set",
     # -- app.api.db_state ------------------------------------------------------
     "POST /api/admin/db/cancel/{job_id}": "db_migration.cancel",
     "POST /api/admin/db/migrate": "db_migration.start",
@@ -2137,6 +2139,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
+    "GET /api/notifications/{notification_id}": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -3558,6 +3561,7 @@ JOB_POSTURE: dict[str, str] = {
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
+    "push-inbox-drain": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
     "directory-sweep": "directory.sweep",

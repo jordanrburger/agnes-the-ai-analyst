@@ -1,6 +1,6 @@
 ---
 title: Push notifications on your iPhone
-summary: Get a push notification on your iPhone when an answer is ready or an approval or question is waiting for you, and manage the phones that receive them.
+summary: Get a push notification on your iPhone when an answer is ready, an approval or question is waiting for you or something arrives in your Inbox, and manage the phones that receive them.
 section: Using Agnes in your tools
 order: 30
 requires: push_notifications
@@ -14,9 +14,13 @@ When you start a chat and leave, {{ brand }} can tell your iPhone the moment som
 - **Needs your approval** - the agent wants to run something that waits for your yes or no.
 - **Needs your answer** - the agent asked you a question and is waiting.
 
+It also tells you when something new arrives in your [Inbox](/inbox), for example a workflow that waits for your approval or an artifact someone shared with you. Work that needs you arrives with a sound; an update arrives silently. This part needs an app version that supports it; an older app keeps getting chat notifications only.
+
 The push notification shows the agent's name and one of those lines, followed by the chat's title, for example "Needs your approval · Q3 revenue report". A long title is shortened, and a chat that has no title yet, or that read a Personal Knowledge Repository, shows the line alone. When no title could be generated for a chat, its title is the start of the first message you wrote, so the push notification can show part of what you asked. It never shows the agent's answers, its questions or the commands it wants to run; open the chat to read them.
 
 The chat title is visible on the lock screen unless you hide it there: in the iPhone's Settings, under Notifications, set **Show Previews** to **When Unlocked** or **Never** (for all apps, or for the {{ brand }} app only). The lock screen then shows only that a notification arrived. The push notification itself is not kept in your [Inbox](/inbox), but an approval or question that waits on you is also listed in Needs you there until it is answered.
+
+A push notification about an Inbox item names the agent or the part of {{ brand }} it comes from and one fixed line such as "Needs your approval". It shows the title of an artifact or workflow when you can open it at that moment, and otherwise a fixed sentence. It never shows the item's own text, a workflow step, a question or a finding.
 
 ## When you get one
 
@@ -24,6 +28,11 @@ The chat title is visible on the lock screen unless you hide it there: in the iP
 - Not while you have that chat open on a screen that can answer it. If you close the window before an approval or question is answered, the push notification follows a few seconds later.
 - Several answers in the same chat within 30 seconds become one push notification.
 - A push notification for an approval or question is dropped when that question times out.
+- An Inbox item is pushed once when it arrives and again if it comes back after it was handled or read. A change to an item you have not read yet is not pushed again.
+- When you read, handle or delete the item anywhere, {{ brand }} asks your phone to remove its push notification. This is best effort: a phone that is offline can keep it for a while.
+- An item that is already old when {{ brand }} gets to it, for example after the server was down, stays in your Inbox and is not pushed.
+- When many items arrive at once, a phone gets the first five within a minute and then one summary such as "7 new notifications".
+- Each phone can be set to **Everything** or **Only what needs me**. With the second, updates and finished answers are not pushed to that phone.
 - Each approval or question gets its own push notification. Once it is answered anywhere, times out or is cancelled, {{ brand }} asks your phone to remove its push notification. This is best effort: a phone that is offline, or an app version that does not support it, keeps the notification, and answering from it is then refused because the request is already closed.
 
 ## On your iPhone
@@ -34,7 +43,9 @@ and allow notifications when the app asks. See
 after your first sign-in; if you said no, turn notifications on for the app in
 the iPhone's Settings.
 
-- Tapping a push notification opens that chat, or the topic inside it.
+- Tapping a push notification opens that chat, or the topic inside it, at the approval or question it is about; one about something else opens that item.
+- A push notification about something that needs you has **Review** and **Remind me in 5 min** when you press and hold it. Neither answers anything. Opening it asks for Face ID, Touch ID or the passcode, unless you just unlocked the phone with Face ID or Touch ID.
+- In the account menu, **Notifications** sets **Everything** or **Only what needs me** for that server.
 - Each push notification sets the number on the app icon to your count of new Needs you items in your [Inbox](/inbox), even while the app is closed.
 - While you have that chat open in the app, no banner is shown for it.
 - A push notification that does not belong to your current sign-in on the
@@ -75,7 +86,7 @@ The key has several lines, so the command reads it only from the file through `-
 
 The Apple App ID of the build needs only the Push Notifications capability; Broadcast Capability is not needed. Turning the capability on invalidates the app's existing provisioning profiles, and the next build with automatic signing creates new ones.
 
-The switch, the team ID, the key IDs and the keys are read on every push notification, so a change to them applies at once. The bundle ID is stored with each phone when it registers, so a changed bundle ID reaches a phone only once it registers again. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered, and the app does not try again until it is restarted or someone signs in again; after you finish the setup, quit and reopen the app.
+The switch, the team ID, the key IDs and the keys are read on every push notification, so a change to them applies at once. How old an Inbox item may be and still be pushed is `push.inbox_max_age_minutes` (30 minutes by default). The bundle ID is stored with each phone when it registers, so a changed bundle ID reaches a phone only once it registers again. A phone that signs in while push is off, or while the key of its environment is missing, is simply not registered, and the app does not try again until it is restarted or someone signs in again; after you finish the setup, quit and reopen the app.
 
 ### Do they help?
 

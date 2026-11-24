@@ -223,6 +223,8 @@ class FacetRow(BaseModel):
     extracted_at: datetime | None = None
     model: str | None = None
     prompt_version: int | None = None
+    reconcile_version: int | None = None
+    agnes_release: str | None = None
     conversation_language: str | None = None
     contains_code: bool = False
     tools_used: list[str] | None = None

@@ -22,7 +22,8 @@ week, with the Sales data". The agent is created and, in the same answer, its
 schedule and the other settings you asked for are set on it, made at once or
 shown as a card for your OK, following how much you let it do without asking.
 A schedule without a time gets one: weekly runs on Monday at 09:00, daily at
-09:00 and monthly on the 1st at 09:00, in your time zone, and the card says so.
+09:00 and monthly on the 1st at 09:00, in the same time zone as any schedule you ask
+for in chat (see below), and the card says so.
 Where 09:00 on the 1st is still the previous month in UTC (time zones more than
 nine hours ahead of UTC), the monthly run is on the 2nd at 09:00 instead, and the answer names that day.
 When something you asked for cannot be given to it, such as data you cannot
@@ -41,6 +42,12 @@ unless you already said, and what it should check with you before acting.
 Answer the second with a click or the keys 1 to 4; S skips it and keeps the
 default, "before any write, send or delete". The agent saves your answers to its
 settings and asks about data or a schedule only when the job needs them.
+
+The questions never hold up work. Ask a question or give the agent something to
+do instead, and it does it right away, checking with you before any write, send
+or delete until you answer; it does not save the request as its job and does not
+ask the questions again. Asking it to create a new agent creates a separate one.
+You can answer the questions in the opening message whenever you want.
 
 When you already said what the agent is for and what it should check with you
 before acting, it asks nothing: its conversation opens with its greeting, one
@@ -61,6 +68,13 @@ a new allowed action, resuming a paused agent), nothing changes until you press
 When the agent adds or changes one of its schedules, the time zone it names
 applies only to that schedule: every schedule it does not change keeps its own
 time and time zone.
+
+Where your admin turned it on, a schedule you ask for in the web chat with only a
+clock time ("every Monday at 9:00") uses your own time zone from your settings. If you
+never chose one, it uses the time zone of the browser you are chatting from, for that
+schedule only; your settings stay as they are. Name a place ("9:00 New York time") to
+use another zone. The card names the zone, for example *Mondays at 09:00 Europe/Prague*,
+and the schedule keeps that local time when the clocks change.
 
 Where your admin turned it on, a change you ask for in chat follows how much you let that agent
 do without asking (see [How much agents may do without asking](/documentation/agent-approvals)):
