@@ -75,6 +75,7 @@ def build_payload(
     request_id: str | None = None,
     badge: int | None = None,
     badge_as_of: int | None = None,
+    delivery_id: str | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
     payload: dict[str, Any] = {
@@ -89,6 +90,8 @@ def build_payload(
         "registration_id": registration_id,
         "registration_generation": registration_generation,
     }
+    if delivery_id:
+        payload["delivery_id"] = delivery_id
     if badge is not None:
         payload["aps"]["badge"] = badge
         if badge_as_of is not None:

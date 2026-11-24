@@ -1018,7 +1018,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Knowledge and collection search return only results that match the query: a "
             "document chunk needs a content-word match of at least knowledge.retrieval.min_lexical "
-            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.58), "
+            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.5 for bge-m3, 0.58 for bge-small), "
             "question words such as what, is, the do not count as a match for chunks, tables, "
             "metrics and plugins, and the combined search shows each hit's own score instead of "
             "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "

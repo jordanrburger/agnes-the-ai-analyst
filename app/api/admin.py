@@ -1521,18 +1521,19 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
     server = sections.get("server")
-    if not isinstance(server, dict) or "public_url" not in server:
+    if not isinstance(server, dict):
         return
-    value = server.get("public_url")
-    if not isinstance(value, str) or not value.strip():
-        return
-    if not _is_public_origin(value.strip()):
-        raise HTTPException(
-            status_code=422,
-            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
-            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
-            "or empty to unset",
-        )
+    examples = {"public_url": "https://data.acme.com", "gateway_url": "http://gateway:8000"}
+    for key, example in examples.items():
+        value = server.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if not _is_public_origin(value.strip()):
+            raise HTTPException(
+                status_code=422,
+                detail=f"server.{key} must be an origin: http:// or https://, a host and an optional port, "
+                f"with no path, query, fragment or user info (e.g. {example}), or empty to unset",
+            )
 
 
 def _is_public_origin(value: str) -> bool:
@@ -5762,6 +5763,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
+    ("server", "gateway_url"): "live",
     ("chat", "llm"): "live",
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
@@ -6103,10 +6105,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
                 "min_cosine": {
                     "kind": "float",
-                    "default": 0.58,
+                    "default": 0.5,
                     "hint": (
                         "Smallest meaning similarity (0 to 1) that keeps a passage that matches few of the "
-                        "query's words. A value outside 0 to 1 is ignored and the default is used. Only used "
+                        "query's words. The default is 0.5 for bge-m3 and 0.58 for bge-small. A value outside "
+                        "0 to 1 is ignored and the default is used. Only used "
                         "while knowledge_search_relevance_floor is on. Read on every search."
                     ),
                 },
@@ -7376,8 +7379,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets artifact search rank by meaning. With url and model empty, the model built into the image is used. Used only while better_search is on.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint. Notes, corporate memory and session analysis always use the built-in model, so their text stays on the instance.",
             "fields": {
+                "builtin_model": {
+                    "kind": "select",
+                    "options": ["bge-m3", "bge-small"],
+                    "default": "bge-m3",
+                    "hint": (
+                        "The model built into the image, used when url and model are empty, by artifact search "
+                        "and Collections, and always by notes, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
+                        "numbers per text. bge-small is the older English model with 384 numbers, kept for "
+                        "instances that already hold large embedded collections. Changing it re-embeds the stored "
+                        "texts in the background; until a text is re-embedded it matches by words only. "
+                        "Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",
@@ -7468,6 +7484,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Total time a semantic artifact search may take, in milliseconds. Past it the search answers "
                 "with word matching only. Read on every call."
+            ),
+        },
+        "breaker_failures": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Failed calls in a row, 1 to 100, to a search model (embeddings or re-ranking) after which searches "
+                "stop calling it and use word matching. Read on every call."
+            ),
+        },
+        "breaker_pause_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "How long searches skip a search model that failed repeatedly, in seconds; then one call tries "
+                "it again and a success resumes normal use. Read on every call."
             ),
         },
         "memory_max_sections": {
@@ -13962,6 +13994,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "redirect_uri, Slack deep links, and artifact/data-app links where "
                 "there is no inbound request to derive the host from. Empty → those "
                 "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
+        "gateway_url": {
+            "kind": "string",
+            "hint": (
+                "Base URL a process without the gateway role uses to reach the gateway process for chat and agent "
+                "calls its own MCP tools make (e.g. http://gateway:8000). Empty → agent_ask goes through the "
+                "public URL, the rest stays local. Ignored on a process that holds the gateway role. Read on "
+                "every call."
             ),
         },
     },
@@ -22687,6 +22728,7 @@ class PolicyPreviewGroupsRequest(BaseModel):
     """
 
     sql: str | None = None
+    groups: list[str] | None = None
 
 
 @router.post("/registry/{table_id}/policy/preview-groups", response_model=PolicyPreviewGroupsResponse)
@@ -22772,6 +22814,9 @@ def preview_table_policy_all_groups(
         )
 
     group_rows = user_groups_repo().list_all()
+    if request.groups is not None:
+        wanted = set(request.groups)
+        group_rows = [g for g in group_rows if g["name"] in wanted]
     group_names = [g["name"] for g in group_rows]
     shown = {g["name"]: group_labels.group_label(g) for g in group_rows}
 
@@ -26601,14 +26646,16 @@ async def run_audit_prune(
     corporate-memory + blocked-purge jobs); admins can also run it on demand.
 
     ``retention_days`` comes from ``audit.retention_days`` (default 365, 0
-    keeps rows forever). Only ``audit_log`` has a retention policy — see
+    keeps rows forever). The chat card facts follow the same window. See
     docs/observability.md for the other audit/observability trails.
     """
     from app.instance_config import get_audit_retention_days
-    from src.audit_retention import prune_audit_log
+    from src.audit_retention import prune_audit_log, prune_card_facts
 
     retention_days = get_audit_retention_days()
-    result = prune_audit_log(retention_days=retention_days)
+    card_facts_pruned = await run_in_threadpool(prune_card_facts, retention_days)
+    result = await run_in_threadpool(prune_audit_log, retention_days=retention_days)
+    result["card_facts_pruned"] = card_facts_pruned
 
     audit_repo().log(
         user_id=user.get("id"),

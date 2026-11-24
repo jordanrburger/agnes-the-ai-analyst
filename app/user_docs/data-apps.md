@@ -382,8 +382,8 @@ live app changes only when you publish.
   looking at, Code and Changes with **Hide code** (the down arrow) right after
   them, and on the right **Clone…**, **Full screen** (the arrows icon) and
   **Publish**. The files are on the left, every folder closed except the one
-  holding the open file, and the open file is on the right with its name, Save
-  and a ⋯ menu. In a narrow pane, **Files** switches between the list of files
+  holding the open file; a click on a folder's name or its arrow opens or
+  closes it. The open file is on the right with its name, Save and a ⋯ menu. In a narrow pane, **Files** switches between the list of files
   and the open file.
 - **Full screen** (the arrows icon) opens the code on its own page: the files on
   the left, the open file across the rest of the screen, and **Changes** in a
@@ -421,7 +421,8 @@ Live versions are named by when they were deployed and their short commit
 
 The **Your draft** menu switches between your draft, live and other people's
 drafts. Another person's draft and live open read-only; someone the app is only
-shared with sees live and nothing else. A draft preview runs next to the live
+shared with sees live and nothing else. The file you have open stays open when
+you switch, unless the code you switch to does not have it. A draft preview runs next to the live
 app and differs from it:
 
 | | Live app | Draft preview |

@@ -5189,13 +5189,22 @@ class TestAgentSessionAnswerRoutesSmoke:
                 by_person=False,
                 by_agent=False,
                 idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
+                self,
+                chat_id,
+                request_id,
+                *,
+                answers=None,
+                dismissed=False,
+                sender_email=None,
+                idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")

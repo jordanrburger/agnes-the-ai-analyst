@@ -86,7 +86,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, picking one of several api replicas at random, except the MCP connector's long-lived transport paths, which go to the replica with the fewest requests in flight; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, choosing among several api replicas the one with the fewest requests in flight; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
   - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
@@ -289,6 +289,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
+  - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 - Used by:
   - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
@@ -1491,7 +1492,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 
 *Component · Python*
 
-Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
+Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, the check of who a share would give live data and the partial save that leaves out the others, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Grantee, access-request and mention notifications [in-process]
@@ -2024,10 +2025,10 @@ Report-a-problem REST with attachments, mirrored to an external tracker (while a
 
 *Component · FastAPI*
 
-PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
+POST /api/v1/me/push-deliveries/opened records that a notification was tapped; GET /api/admin/cards/report (admin) reads chat card facts and opened deliveries. PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
 
 - Uses:
-  - → `appState` App state — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - → `appState` App state — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — push.apns settings and the push_notifications switch [in-process]
   - → `coordination` Coordination backend — Pending-card markers and the registration rate limit [in-process or Redis]
   - → `wkPush` Push delivery — Queues a push-deliver job per device [job queue]
@@ -2214,6 +2215,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\*, /api/teams/messages [HTTP]
+  - ← `api` role: api — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 
 #### Session lifecycle
 
@@ -2290,7 +2292,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
   - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
-  - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
@@ -3779,7 +3781,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports [SQL]
-  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
   - ← `apiWalletPayments` Agent wallet payments — Wallets, mandates, purchases and notices; the operating key [SQL]
@@ -3796,7 +3798,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
-  - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox, execution profiles and permanent Copilot background lineage/update receipts [SQL]
   - ← `gwToolRuntime` Tools runtime — Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]

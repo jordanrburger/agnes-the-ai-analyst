@@ -1,5 +1,6 @@
 import { shortDate } from '../../patterns/moment'
 import { Note, byUrgency, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'
+import { approveRefusal, requestWarning } from '../artifact-detail/requestOutcome'
 import type { Changes } from '../artifact-reading/model'
 import type { AccessRequest } from './api'
 
@@ -47,17 +48,20 @@ export function bannerItems(input: BannerInput): NoteItem[] {
   }
   const items: NoteItem[] = input.requests.map((r) => ({
     id: `request-${r.id}`,
-    tone: 'neutral',
+    tone: requestWarning(r) ? 'warn' : 'neutral',
     title: `${requester(r)} asked to open this`,
     detail:
       [
         r.requester?.email && r.requester.email !== requester(r) ? r.requester.email : null,
         r.created_at ? relativeAgo(r.created_at) : null,
         r.message ? `“${r.message}”` : null,
+        requestWarning(r),
       ]
         .filter(Boolean)
         .join(' · ') || undefined,
-    action: { label: 'Approve', onClick: () => input.onDecide(r.id, 'approve') },
+    action: approveRefusal(r)
+      ? undefined
+      : { label: 'Approve', onClick: () => input.onDecide(r.id, 'approve') },
     onDismiss: () => input.onDecide(r.id, 'decline'),
     dismissLabel: 'Decline',
   }))

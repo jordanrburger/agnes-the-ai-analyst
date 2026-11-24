@@ -331,6 +331,54 @@ def uncovered_users(
     return uncovered
 
 
+def people_not_covered(artifact: dict, user_ids: Iterable[str]) -> list[str]:
+    from src.repositories import users_repo
+
+    identity = artifact.get("data_identity_user_id")
+    ids = list(user_ids)
+    if (artifact.get("data_mode") or "none") != "shared" or not identity or not ids:
+        return []
+    return uncovered_users(artifact, users_repo().artifact_audience(str(identity)) or [], ids)
+
+
+def account_usable(artifact: dict) -> bool:
+    from src.repositories import users_repo
+
+    identity = artifact.get("data_identity_user_id")
+    row = users_repo().get_by_id(str(identity)) if identity else None
+    if not row or not row.get("active", True):
+        return False
+    return users_repo().artifact_audience(str(identity)) is not None
+
+
+def data_blockers(artifact: dict, reach: dict) -> list[dict]:
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    if (artifact.get("data_mode") or "none") != "shared":
+        return []
+    if not account_usable(artifact):
+        return [{"kind": "account", "id": None, "name": None}]
+    gap = audience_gap(artifact, **reach)
+    everyone = everyone_group_id()
+    granted = {everyone if g == EVERYONE_TARGET_ID else str(g) for g in reach.get("grant_group_ids") or ()}
+    visibility = reach.get("visibility") if reach.get("visibility") is not None else artifact.get("visibility")
+    audience = reach.get("instance_audience")
+    audience = audience if audience is not None else artifact.get("instance_audience")
+    out: list[dict] = []
+    for group in gap["uncovered_groups"]:
+        if group["group_id"] != everyone:
+            out.append({"kind": "group", "id": group["group_id"], "name": group["name"]})
+            continue
+        if everyone in granted or (visibility == "instance" and audience == "everyone"):
+            out.append({"kind": "everyone", "id": None, "name": None})
+        if visibility == "public":
+            out.append({"kind": "public_link", "id": None, "name": None})
+    if gap["owner_uncovered"]:
+        out.append({"kind": "owner", "id": None, "name": None})
+    out += [{"kind": "person", "id": p["user_id"], "name": p["name"]} for p in gap["uncovered_people"]]
+    return out
+
+
 def require_audience(artifact: dict, *, status_code: int = 409) -> None:
     """Raise ``audience_exceeded`` unless the backing account covers the
     artifact's current audience — the check every data call makes."""

@@ -189,6 +189,7 @@ export function useCodeSession({
   const queryClient = useQueryClient()
   const [activeSlug, setActiveSlug] = useState(slug)
   const [picked, setPicked] = useState(initialPath)
+  const [carried, setCarried] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Buffer>>({})
   const editOrder = useRef(0)
@@ -294,8 +295,17 @@ export function useCodeSession({
     enabled: active,
   })
   const entries = tree.data?.entries
+  const carriedEntries =
+    carried !== null && picked === carried
+      ? entries?.filter((candidate) => candidate.path === picked)
+      : undefined
+  const pickedGone =
+    carriedEntries !== undefined &&
+    !carriedEntries.some((candidate) => candidate.status !== 'D') &&
+    (carriedEntries.length > 0 || !tree.data?.truncated)
+  const viewKey = `${activeSlug}:${viewRef ?? ''}`
   const openPath =
-    picked ||
+    (pickedGone ? '' : picked) ||
     entries?.find((entry) => !entry.binary && entry.status !== 'D')?.path ||
     entries?.find((entry) => entry.status !== 'D')?.path ||
     ''
@@ -307,7 +317,9 @@ export function useCodeSession({
     queryKey: CODE_FILE_KEY(activeSlug, sha, openPath),
     queryFn: () => client.file(activeSlug, openPath, sha),
     enabled: active && Boolean(sha && openPath),
-    placeholderData: (previous) => (previous?.path === openPath ? previous : undefined),
+    placeholderData: (previous, previousQuery) =>
+      previous?.path === openPath && previousQuery?.meta?.view === viewKey ? previous : undefined,
+    meta: { view: viewKey },
   })
   const baseFile = useQuery({
     queryKey: CODE_FILE_KEY(activeSlug, baseSha, openPath),
@@ -665,13 +677,30 @@ export function useCodeSession({
   })
 
   const dirty = Object.keys(drafts).length > 0
-  const setViewing = useCallback((next: Viewing) => {
-    setViewingState(next)
-    setCompareKey(null)
-    setPicked('')
-    setShowDiff(false)
-    setReviewRange(null)
+  const setViewing = useCallback(
+    (next: Viewing) => {
+      setViewingState(next)
+      setCompareKey(null)
+      setPicked(openPath)
+      setCarried(openPath || null)
+      setShowDiff(false)
+      setReviewRange(null)
+    },
+    [openPath],
+  )
+  const open = useCallback((path: string) => {
+    setPicked(path)
+    setCarried(null)
   }, [])
+  useEffect(() => {
+    if (!pickedGone) return
+    setCarried(null)
+    setPicked('')
+  }, [pickedGone])
+  const landed = carried !== null && file.data?.path === carried && !file.isPlaceholderData
+  useEffect(() => {
+    if (landed) setCarried(null)
+  }, [landed])
   const setCompare = useCallback((key: string) => setCompareKey(key), [])
   const loadSummaries = useCallback((on: boolean) => setSummariesOn(on), [])
   useEffect(() => {
@@ -744,12 +773,14 @@ export function useCodeSession({
   const tellMissing = onDraft && isMine
   useEffect(() => {
     if (!missingPath) return
-    if (tellMissing) setNotice(`${missingPath} no longer exists in this draft`)
+    if (tellMissing && missingPath !== carried)
+      setNotice(`${missingPath} no longer exists in this draft`)
+    setCarried(null)
     const others = (entries ?? []).filter(
       (candidate) => candidate.path !== missingPath && candidate.status !== 'D',
     )
     setPicked(others.find((candidate) => !candidate.binary)?.path ?? others[0]?.path ?? '')
-  }, [missingPath, tellMissing, entries])
+  }, [missingPath, tellMissing, entries, carried])
 
   return {
     slug: activeSlug,
@@ -770,7 +801,7 @@ export function useCodeSession({
     viewGone,
     onDraft,
     openPath,
-    open: setPicked,
+    open,
     showDiff,
     setShowDiff,
     tree,

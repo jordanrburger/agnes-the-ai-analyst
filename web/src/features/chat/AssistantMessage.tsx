@@ -293,14 +293,12 @@ export const AssistantMessage = ({
         items={actions}
         disabled={suggest.disabled}
         onPick={(text) =>
-          next && suggest.onSendAction && !resolveBlanks(text)
+          suggest.onSendAction && !resolveBlanks(text)
             ? suggest.onSendAction(text, message.turnId ?? null)
             : suggest.onPick(text, message.turnId ?? null)
         }
         onEdit={
-          next && suggest.onSendAction
-            ? (text) => suggest.onPick(text, message.turnId ?? null)
-            : undefined
+          suggest.onSendAction ? (text) => suggest.onPick(text, message.turnId ?? null) : undefined
         }
       />
     ) : null

@@ -105,6 +105,26 @@ def test_build_artifact_writes_chunks_filename_and_meta(tmp_path):
     assert not list(artifacts_dir().glob("*.tmp"))  # atomic promotion, no debris
 
 
+def test_build_artifact_follows_the_active_embedding_model(monkeypatch):
+    from src.knowledge_packaging import artifacts_dir, build_artifact
+
+    monkeypatch.setattr("src.knowledge_packaging.embedding_dimension", lambda: 1024)
+    monkeypatch.setattr("src.knowledge_packaging.embedding_model_name", lambda: "BAAI/bge-m3")
+    chunks = [dict(CHUNKS[0], embedding=[0.1] * 1024), dict(CHUNKS[1], embedding=[0.1] * 384)]
+    p1, p2, p3 = _patched(chunks)
+    with p1, p2, p3:
+        build_artifact("col_a")
+    con = duckdb.connect(str(artifacts_dir() / "col_a.duckdb"), read_only=True)
+    try:
+        rows = con.execute("SELECT embedding FROM chunks ORDER BY ordinal").fetchall()
+        meta = dict(con.execute("SELECT key, value FROM artifact_meta").fetchall())
+    finally:
+        con.close()
+    assert len(rows[0][0]) == 1024
+    assert rows[1][0] is None
+    assert (meta["embed_dim"], meta["embed_model"]) == ("1024", "BAAI/bge-m3")
+
+
 def test_build_artifact_pages_through_chunks_in_bounded_batches(tmp_path):
     """A batch_size smaller than the corpus's chunk count must still
     produce a complete, correct artifact — proves the paging loop, not
@@ -352,3 +372,18 @@ class TestDeadline:
         state = load_state()
         assert "col_a" in state  # checkpointed despite the interruption
         assert (artifacts_dir() / "col_a.duckdb").exists()
+
+
+def test_the_fingerprint_flips_when_a_vector_of_another_length_is_replaced(monkeypatch):
+    from src.knowledge_packaging import corpus_fingerprint
+
+    monkeypatch.setattr("src.knowledge_packaging.embedding_dimension", lambda: 1024)
+    old = [dict(CHUNKS[1], embedding=[0.1] * 384)]
+    new = [dict(CHUNKS[1], embedding=[0.1] * 1024)]
+    prints = []
+    for chunks in (old, new):
+        p1, p2, p3 = _patched(chunks)
+        with p1, p2, p3:
+            prints.append(corpus_fingerprint("col_a"))
+
+    assert prints[0] != prints[1]

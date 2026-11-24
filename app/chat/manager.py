@@ -92,7 +92,10 @@ from app.chat.card_answers import BUSY as ANSWER_BUSY
 from app.chat.card_answers import CONFLICT as ANSWER_CONFLICT
 from app.chat.card_answers import TAKEN as ANSWER_TAKEN
 from app.chat.card_answers import Answered, CardAnswers, mark_sending
+from app.chat.card_facts import ChatCardFacts
+from app.chat.card_inbox import ENDED as CARD_ENDED
 from app.chat.card_inbox import ChatCardInbox
+from app.chat.client_surface import UNKNOWN_SURFACE, client_surface
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
 from app.chat.config import (
     ChatConfig,
@@ -285,6 +288,9 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # row for a short moment — 120s is far beyond that window while still reaping
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
+_UNOWNED_SESSION_SIGHTINGS = 2
+_COMPUTER_SANDBOX_PREFIX = "computer:"
+_UNOWNED_SESSION_SWEEP_EVERY_TICKS = 10
 COMPUTER_SANDBOX_PREFIX = "computer:"
 
 
@@ -2074,6 +2080,7 @@ class ChatManager:
         self._harvest_tasks: dict[str, asyncio.Task] = {}
         self._push = ChatPushNotifier()
         self._card_inbox = ChatCardInbox()
+        self._card_facts = ChatCardFacts()
         self._card_answers = CardAnswers()
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
@@ -4038,6 +4045,89 @@ class ChatManager:
                 logger.warning(
                     "computer %s: conversation %s could not be released", computer_id, chat_id, exc_info=True
                 )
+        if agent_id is None:
+
+            def load() -> dict | None:
+                from src.repositories import computers_repo
+
+                return computers_repo().get(computer_id)
+
+            try:
+                computer = await asyncio.to_thread(load)
+                if computer is not None:
+                    await self.pause_unowned_on_computer(computer)
+            except Exception:
+                logger.warning("computer %s: unowned sessions could not be paused", computer_id, exc_info=True)
+
+    async def pause_unowned_on_computer(self, computer: dict, *, sightings: int = 1) -> list[str]:
+        from app.chat import routing
+
+        provider = getattr(self, "_computer_provider", None)
+        if provider is None or computer.get("status") != "running":
+            return []
+        name = str(computer["incus_name"])
+        seen: dict[tuple[str, str], int] = self.__dict__.setdefault("_unowned_computer_sessions", {})
+        running = await provider.running_session_ids(name)
+        for key in [key for key in seen if key[0] == computer["id"] and key[1] not in running]:
+            del seen[key]
+        paused: list[str] = []
+        for session_id in running:
+            key = (str(computer["id"]), session_id)
+            if session_id in self._live or self.starting_on_computer(session_id):
+                seen.pop(key, None)
+                continue
+            owner = await asyncio.to_thread(routing.owner_state, session_id)
+            if not owner.resolved or owner.owner is not None:
+                seen.pop(key, None)
+                continue
+            count = seen.get(key, 0) + 1
+            if count < sightings:
+                seen[key] = count
+                continue
+            seen.pop(key, None)
+            if await self._pause_unowned_session(provider, name, session_id):
+                paused.append(session_id)
+        if paused:
+            logger.info("computer %s: paused %d session(s) no gateway holds: %s", computer["id"], len(paused), paused)
+        return paused
+
+    async def _pause_unowned_session(self, provider: Any, name: str, session_id: str) -> bool:
+        from app.chat import routing
+
+        gateway_id = routing.this_gateway_id()
+        async with self._get_session_lock(session_id):
+            if session_id in self._live or self.starting_on_computer(session_id):
+                return False
+            if not await asyncio.to_thread(
+                routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
+            ):
+                return False
+            try:
+                await provider.stop_session(name, session_id)
+                try:
+                    await asyncio.to_thread(self._repo.set_sandbox_paused_at, session_id, datetime.now(UTC))
+                except Exception:
+                    logger.warning("computer session %s: pause time not recorded", session_id, exc_info=True)
+            finally:
+                await asyncio.to_thread(routing.release_session, session_id, gateway_id)
+        return True
+
+    async def _pause_unowned_computer_sessions(self) -> None:
+        if getattr(self, "_computer_provider", None) is None:
+            return
+
+        def running_computers() -> list[dict]:
+            from src.repositories import computers_repo
+
+            return [row for row in computers_repo().list_all() if row.get("status") == "running"]
+
+        for computer in await asyncio.to_thread(running_computers):
+            try:
+                await self.pause_unowned_on_computer(computer, sightings=_UNOWNED_SESSION_SIGHTINGS)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("computer %s: unowned session sweep failed", computer.get("id"), exc_info=True)
 
     def starting_on_computer(self, chat_id: str) -> bool:
         return chat_id in self.__dict__.get("_computer_spawns", ())
@@ -4218,6 +4308,7 @@ class ChatManager:
             await self._durable.release_all(5.0 if _remaining() is None else max(min(_remaining() or 0.0, 5.0), 0.1))
             await self._settle_bound_outcomes(_remaining())
             await self._settle_audit_writes(_remaining())
+            await self._card_facts.close(2.0 if _remaining() is None else min(_remaining() or 0.0, 2.0))
 
     async def _settle_audit_writes(self, remaining: float | None) -> None:
         writes = list(self._audit_writes)
@@ -4668,6 +4759,12 @@ class ChatManager:
         if session is None:
             raise SessionNotFound(chat_id)
         if session.sandbox_id is not None and session.runner_pid is not None:
+            if session.sandbox_id.startswith(_COMPUTER_SANDBOX_PREFIX) and not await asyncio.to_thread(
+                routing.claim_session, chat_id, this_gw, ttl_s=_ROUTING_LEASE_TTL_SEC
+            ):
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != this_gw:
+                    return await self._takeover_foreign_session(chat_id, owner)
             live = await self._resume_from_row(session)
             if live is not None:
                 return live
@@ -8793,11 +8890,13 @@ class ChatManager:
             # fan-out, where it belongs: a card must not stop being answerable
             # before its resolution has been published.
             ftype = frame.get("type")
+            card_raised_at = datetime.now(UTC)
             if ftype in ("approval_request", "question_request"):
                 rid = frame.get("request_id")
                 if rid:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
+                    self._card_facts.card_opening(live.chat_id, frame, card_raised_at)
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
                 apply_held_action(live.unpaired_timeout_actions, frame)
@@ -8955,6 +9054,7 @@ class ChatManager:
                 card_recipient = self._turn_actor_email(live, live.turn_sender_email)
                 self._push.card_pending(live, frame, card_recipient)
                 self._card_inbox.card_pending(live, frame, card_recipient)
+                self._card_facts.card_raised(live.chat_id, frame, card_raised_at)
             if ftype == "assistant_message":
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
@@ -9655,6 +9755,8 @@ class ChatManager:
         ``app.coordination.memory``/``app.coordination.redis_backend``).
         """
         dead: list[SinkEntry] = []
+        if frame.get("type") in ("approval_resolved", "question_resolved"):
+            self._card_facts.card_resolved(live.chat_id, frame, self._card_answers.winning_surface)
         async with live._broadcast_lock:
             # The turn's id rides the same envelope as its seq (spec 3.2), so
             # a client can group a turn's frames and name the turn it is
@@ -10815,6 +10917,7 @@ class ChatManager:
         by_agent: bool = False,
         change: str = "",
         idempotency_key: str | None = None,
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
@@ -10856,6 +10959,7 @@ class ChatManager:
                 change=change,
                 idempotency_key=idempotency_key,
                 fingerprint=fingerprint,
+                answered_from=answered_from,
             )
 
         card = (chat_id, "approval", request_id)
@@ -10872,6 +10976,7 @@ class ChatManager:
             key=idempotency_key,
             fingerprint=fingerprint,
             deliver=route,
+            surface=answered_from,
         )
         return self._answered_delivery(chat_id, request_id, "approval", answered)
 
@@ -10882,6 +10987,11 @@ class ChatManager:
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
             self._card_inbox.card_retired(live, frame_type, str(request_id))
+            self._card_facts.card_resolved(
+                live.chat_id,
+                {"type": frame_type, "request_id": request_id, "decision": CARD_ENDED},
+                self._card_answers.winning_surface,
+            )
             self._card_answers.card_closed(live.chat_id, str(request_id))
 
     def _runs_here(self, chat_id: str) -> bool:
@@ -10909,6 +11019,7 @@ class ChatManager:
             key=key if isinstance(key, str) and key else None,
             fingerprint=forwarded if isinstance(forwarded, str) and forwarded else fingerprint,
             deliver=deliver,
+            surface=client_surface(entry.get("answered_from")),
         )
 
     async def _route_approval_decision(
@@ -10924,6 +11035,7 @@ class ChatManager:
         change: str = "",
         idempotency_key: str | None = None,
         fingerprint: str = "",
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
@@ -10996,6 +11108,7 @@ class ChatManager:
                         "change": change,
                         "idempotency_key": idempotency_key,
                         "fingerprint": fingerprint,
+                        "answered_from": answered_from,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -11427,6 +11540,8 @@ class ChatManager:
         ):
             return
         request_id = str(frame.get("request_id", ""))
+        if request_id:
+            self._card_facts.card_unattended(live.chat_id, request_id)
         if not request_id or live.handle is None:
             return
         is_question = frame.get("type") == "question_request"
@@ -12176,6 +12291,7 @@ class ChatManager:
         dismissed: bool = False,
         sender_email: str | None = None,
         idempotency_key: str | None = None,
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
@@ -12217,6 +12333,7 @@ class ChatManager:
                 sender_email=sender_email,
                 idempotency_key=idempotency_key,
                 fingerprint=fingerprint,
+                answered_from=answered_from,
             )
 
         card = (chat_id, "question", request_id)
@@ -12233,6 +12350,7 @@ class ChatManager:
             key=idempotency_key,
             fingerprint=fingerprint,
             deliver=route,
+            surface=answered_from,
         )
         return self._answered_delivery(chat_id, request_id, "question", answered)
 
@@ -12246,6 +12364,7 @@ class ChatManager:
         sender_email: str | None,
         idempotency_key: str | None = None,
         fingerprint: str = "",
+        answered_from: str = UNKNOWN_SURFACE,
     ) -> Delivery:
         if clean is None:
             dismissed = True
@@ -12309,6 +12428,7 @@ class ChatManager:
                         "sender": sender_email or "",
                         "idempotency_key": idempotency_key,
                         "fingerprint": fingerprint,
+                        "answered_from": answered_from,
                     },
                 )
             except inbound.InboundPublishFailed:
@@ -14876,6 +14996,8 @@ class ChatManager:
         claimed = await asyncio.to_thread(routing.claim_session, chat_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC)
         if not claimed:
             owner = await asyncio.to_thread(routing.owner_of, chat_id)
+            if owner == gateway_id:
+                return
             logger.warning(
                 "routing lease for %s not claimed (held by %s) — serving it locally anyway "
                 "(narrow same-tick race; see the cross-gateway takeover path in attach()/"
@@ -15246,6 +15368,12 @@ class ChatManager:
             raise
         except Exception:
             logger.exception("startup orphan sandbox sweep failed; continuing")
+        try:
+            await self._pause_unowned_computer_sessions()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("startup unowned computer session sweep failed; continuing")
         while True:
             await asyncio.sleep(60)
             # #867: never let a single failed sweep kill the reaper task. Before
@@ -15459,6 +15587,13 @@ class ChatManager:
                     await self.reap_orphan_sandboxes()
                 except Exception:
                     logger.exception("reaper: orphan sandbox sweep failed; continuing")
+                ticks = self.__dict__.get("_unowned_session_sweep_ticks", 0) + 1
+                self.__dict__["_unowned_session_sweep_ticks"] = ticks % _UNOWNED_SESSION_SWEEP_EVERY_TICKS
+                if ticks == _UNOWNED_SESSION_SWEEP_EVERY_TICKS:
+                    try:
+                        await self._pause_unowned_computer_sessions()
+                    except Exception:
+                        logger.exception("reaper: unowned computer session sweep failed; continuing")
                 paused_cutoff = now - timedelta(seconds=self._config.paused_ttl_seconds)
                 # #867: a failing list_paused_sessions (DB hiccup) must skip
                 # this cycle's sweep, not propagate out and kill the reaper.

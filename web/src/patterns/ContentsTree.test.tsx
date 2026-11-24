@@ -51,6 +51,12 @@ describe('ContentsTree', () => {
     render(<ContentsTree label="Files" items={tree} collapsed />)
     expect(screen.queryByText('logo.svg')).toBeNull()
     expect(screen.getByText('app.py')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'assets' }))
+    const folder = screen.getByRole('treeitem', { name: /assets/ })
+    expect(folder.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(folder)
+    fireEvent.keyDown(folder, { key: 'ArrowDown' })
+    expect((document.activeElement as HTMLElement).textContent).toContain('logo.svg')
   })
 
   it('marks the current item and does not link it', () => {

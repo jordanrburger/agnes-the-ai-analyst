@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0640_drop_co_sessions"
+    "0640_drop_co_sessions",
+    "0641_chat_card_facts"
   ],
-  "stamp": "0641_settings_change_withdrawn"
+  "stamp": "0642_settings_change_withdrawn"
 }

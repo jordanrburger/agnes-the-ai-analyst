@@ -1757,6 +1757,51 @@
         "title": "AccessRequestCreated",
         "type": "object"
       },
+      "AccessRequestDataOutcome": {
+        "properties": {
+          "approvable": {
+            "description": "Whether approving would be accepted; false when the live-data account may not serve the requester.",
+            "title": "Approvable",
+            "type": "boolean"
+          },
+          "blockers": {
+            "description": "What stops the live data for everyone who can open the artifact.",
+            "items": {
+              "$ref": "#/components/schemas/ShareDataBlocker"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "data": {
+            "description": "What the requester would get from the live data if the request were approved now.",
+            "enum": [
+              "will_see_data",
+              "needs_data_approval",
+              "blocked",
+              "no_shared_data"
+            ],
+            "title": "Data",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "data",
+          "approvable"
+        ],
+        "title": "AccessRequestDataOutcome",
+        "type": "object"
+      },
       "AccessRequestDecided": {
         "properties": {
           "artifact_id": {
@@ -1867,6 +1912,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "data_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestDataOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pending requests the caller may approve; null otherwise."
+          },
           "decided_at": {
             "anyOf": [
               {
@@ -1945,6 +2001,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "data_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessRequestDataOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pending requests the caller may approve; null otherwise."
           },
           "decided_at": {
             "anyOf": [
@@ -33282,6 +33349,200 @@
           "text"
         ],
         "title": "CardFilter",
+        "type": "object"
+      },
+      "CardKindSummary": {
+        "properties": {
+          "answered_by_people": {
+            "title": "Answered By People",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "median_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Seconds"
+          },
+          "p90_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90 Seconds"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "raised": {
+            "title": "Raised",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "raised",
+          "answered_by_people",
+          "pending",
+          "unknown",
+          "median_seconds",
+          "p90_seconds"
+        ],
+        "title": "CardKindSummary",
+        "type": "object"
+      },
+      "CardOutcome": {
+        "properties": {
+          "cards": {
+            "title": "Cards",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "median_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Seconds"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "p90_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90 Seconds"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface"
+          }
+        },
+        "required": [
+          "kind",
+          "outcome",
+          "surface",
+          "cards",
+          "median_seconds",
+          "p90_seconds"
+        ],
+        "title": "CardOutcome",
+        "type": "object"
+      },
+      "CardPushes": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "sent",
+          "opened"
+        ],
+        "title": "CardPushes",
+        "type": "object"
+      },
+      "CardsReport": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/CardKindSummary"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/CardOutcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "pushes": {
+            "items": {
+              "$ref": "#/components/schemas/CardPushes"
+            },
+            "title": "Pushes",
+            "type": "array"
+          },
+          "pushes_since": {
+            "format": "date-time",
+            "title": "Pushes Since",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "generated_at",
+          "pushes_since",
+          "kinds",
+          "outcomes",
+          "pushes"
+        ],
+        "title": "CardsReport",
         "type": "object"
       },
       "CatalogParentPackage": {
@@ -82394,6 +82655,101 @@
         "title": "InboxStatus",
         "type": "object"
       },
+      "IndexVerdict": {
+        "properties": {
+          "artifacts_more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts More"
+          },
+          "artifacts_to_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts To Index"
+          },
+          "chunks_current_model": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Current Model"
+          },
+          "chunks_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Per Second"
+          },
+          "chunks_to_embed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks To Embed"
+          },
+          "chunks_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Total"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "estimated_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Hours"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "detail"
+        ],
+        "title": "IndexVerdict",
+        "type": "object"
+      },
       "IndicatorInput": {
         "additionalProperties": false,
         "properties": {
@@ -104317,9 +104673,32 @@
       },
       "ModelVerdict": {
         "properties": {
+          "breaker": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breaker"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
           },
           "model": {
             "anyOf": [
@@ -111755,6 +112134,17 @@
             "title": "Group Id",
             "type": "string"
           },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
           "group_name": {
             "title": "Group Name",
             "type": "string"
@@ -111789,6 +112179,17 @@
       },
       "OverviewTable": {
         "properties": {
+          "access_policy_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy Note"
+          },
           "age_minutes": {
             "anyOf": [
               {
@@ -111821,6 +112222,26 @@
               }
             ],
             "title": "Display Name"
+          },
+          "enforcement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement"
+          },
+          "has_access_policy": {
+            "default": false,
+            "title": "Has Access Policy",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -118434,6 +118855,20 @@
       "PolicyPreviewGroupsRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/preview-groups`` (review\nplan P1.4). ``sql`` is optional, same meaning as\n:class:`PolicyPreviewRequest` -- omitted previews the stored policy,\ngiven previews a candidate body first.",
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
           "sql": {
             "anyOf": [
               {
@@ -121676,6 +122111,21 @@
           "environment"
         ],
         "title": "PushDeviceRegistration",
+        "type": "object"
+      },
+      "PushOpened": {
+        "properties": {
+          "delivery_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Delivery Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "title": "PushOpened",
         "type": "object"
       },
       "PushSecretBody": {
@@ -135269,6 +135719,9 @@
           "embeddings": {
             "$ref": "#/components/schemas/ModelVerdict"
           },
+          "index": {
+            "$ref": "#/components/schemas/IndexVerdict"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -135280,7 +135733,8 @@
         "required": [
           "ready",
           "embeddings",
-          "reranker"
+          "reranker",
+          "index"
         ],
         "title": "SearchModelCheck",
         "type": "object"
@@ -145600,6 +146054,18 @@
             "description": "Artifacts only: groups to stop sharing with, on both grant layers (plain read and Commenter/Editor). Unlike an omission from group_ids, this also removes a group outside the caller's own groups that an Admin or a previous owner added \u2014 an owner may always take access away. A group may not be both here and in group_ids/levels (422 conflicting_group). Ignored for every other resource type.",
             "title": "Remove Group Ids"
           },
+          "skip_uncovered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: leave out the changes that would give more access to a person the live-data account may not serve, save everything else and list them in outcomes and not_added. Such a person keeps the stored role and end. A group, everyone or an unknown email still refuses the whole request. Omitted: one such person refuses the whole request with 409 audience_exceeded.",
+            "title": "Skip Uncovered"
+          },
           "users": {
             "anyOf": [
               {
@@ -146676,6 +147142,50 @@
         "title": "Share",
         "type": "object"
       },
+      "ShareDataBlocker": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "description": "What stops the live data for everyone who can open the artifact.",
+            "enum": [
+              "account",
+              "owner",
+              "group",
+              "everyone",
+              "public_link",
+              "person"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ShareDataBlocker",
+        "type": "object"
+      },
       "ShareEndOut": {
         "properties": {
           "ended": {
@@ -146694,6 +147204,268 @@
           "ended"
         ],
         "title": "ShareEndOut",
+        "type": "object"
+      },
+      "ShareOutcomeRequest": {
+        "properties": {
+          "group_ends_at": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxProperties": 500,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Ends At"
+          },
+          "group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Ids"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "maxProperties": 500,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels"
+          },
+          "remove_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Group Ids"
+          },
+          "users": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareOutcomeUser"
+                },
+                "maxItems": 5000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The people as in the PUT. At most 200 of them may gain access by this request (added, raised, or with a later or removed end); people who stay as they are do not count.",
+            "title": "Users"
+          }
+        },
+        "title": "ShareOutcomeRequest",
+        "type": "object"
+      },
+      "ShareOutcomeResponse": {
+        "properties": {
+          "blockers": {
+            "description": "What would stop the live data for everyone after the save. Covers this request and the saved link settings, not link settings still being edited.",
+            "items": {
+              "$ref": "#/components/schemas/ShareDataBlocker"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/SharePersonOutcome"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "enum": [
+                  "audience_exceeded",
+                  "unknown_user"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the save would be refused as a whole even with skip_uncovered; null when it would not.",
+            "title": "Refused"
+          },
+          "share_generation": {
+            "description": "The share_generation this answer was computed from.",
+            "title": "Share Generation",
+            "type": "integer"
+          },
+          "shared_data": {
+            "description": "Whether the live data comes from a service account (data mode shared).",
+            "title": "Shared Data",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "share_generation",
+          "shared_data"
+        ],
+        "title": "ShareOutcomeResponse",
+        "type": "object"
+      },
+      "ShareOutcomeUser": {
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "title": "Email",
+            "type": "string"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this person's access ends: an ISO 8601 instant with an offset, in the future. Omitted = leave the stored end untouched; null = remove it. A date alone or a time without an offset is 422 invalid_access_end.",
+            "title": "Ends At"
+          },
+          "level": {
+            "description": "\"read\"|\"contribute\"|\"manage\", or \"reader\"|\"commenter\"|\"editor\"",
+            "title": "Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "level"
+        ],
+        "title": "ShareOutcomeUser",
+        "type": "object"
+      },
+      "SharePersonOutcome": {
+        "properties": {
+          "data": {
+            "description": "What the person gets from the live data once the rest is saved.",
+            "enum": [
+              "will_see_data",
+              "needs_data_approval",
+              "blocked",
+              "not_possible",
+              "no_shared_data"
+            ],
+            "title": "Data",
+            "type": "string"
+          },
+          "disposition": {
+            "description": "apply: the change is saved. skip: it is left out and the stored access stays. unchanged: nothing to change.",
+            "enum": [
+              "apply",
+              "skip",
+              "unchanged"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "effective_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role the person holds after the save; null when they hold none.",
+            "title": "Effective Level"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "not_covered | artifact_blocked | account_unavailable | access_ended | unknown_user | account_inactive | owner",
+            "title": "Reason"
+          },
+          "requested_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Level"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the email is not an active person's account.",
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "disposition",
+          "data"
+        ],
+        "title": "SharePersonOutcome",
         "type": "object"
       },
       "SharePointAccessRefreshJob": {
@@ -147847,6 +148619,21 @@
             "description": "Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
             "title": "Audience"
           },
+          "blockers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareDataBlocker"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with skip_uncovered: what stops the live data for everyone.",
+            "title": "Blockers"
+          },
           "declined": {
             "anyOf": [
               {
@@ -147910,6 +148697,36 @@
               }
             ],
             "title": "Locked Groups"
+          },
+          "not_added": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with skip_uncovered: ids of the people left out, who hold no access here.",
+            "title": "Not Added"
+          },
+          "outcomes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SharePersonOutcome"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with skip_uncovered: what happened to each person named.",
+            "title": "Outcomes"
           },
           "pending_group_ids": {
             "items": {
@@ -186776,6 +187593,74 @@
         "summary": "Warmup Stream"
       }
     },
+    "/api/admin/cards/report": {
+      "get": {
+        "description": "How chat cards that waited on a person were answered, for the cards raised in the last `days` days.\n\n`kinds` has one entry per card kind (approval, question) with how many were raised, answered by a person, still\npending or of unknown outcome, and the median and 90th percentile seconds until a person answered. `outcomes`\nsplits them by outcome and by the surface the winning answer says it came from (`iphone`, `macos`, `web`, `cli`\nor `unknown`; `null` when no person answered). A surface is what the client reported about itself. `pushes`\ncounts, per kind and device, the notifications Apple accepted from `pushes_since` on and how many of those a person\nopened: the delivery ledger keeps 30 days, and only of phones that are still registered, because removing a phone\nremoves its history. A question answered through an engine that confirms it only in its own response is timed until\nthat confirmation. No prompt, title, command or answer is recorded.",
+        "operationId": "cards_report_api_admin_cards_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardsReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cards Report",
+        "tags": [
+          "admin-cards"
+        ]
+      }
+    },
     "/api/admin/certification-requests": {
       "get": {
         "description": "The certification request queue (admin only): open first, then by votes, then by age.",
@@ -207965,7 +208850,7 @@
     },
     "/api/admin/run-audit-prune": {
       "post": {
-        "description": "Trigger the retention-based ``audit_log`` prune.\n\nWraps :func:`src.audit_retention.prune_audit_log`. The scheduler service\nhits this endpoint daily (under ``SCHEDULER_API_TOKEN`` like the\ncorporate-memory + blocked-purge jobs); admins can also run it on demand.\n\n``retention_days`` comes from ``audit.retention_days`` (default 365, 0\nkeeps rows forever). Only ``audit_log`` has a retention policy \u2014 see\ndocs/observability.md for the other audit/observability trails.",
+        "description": "Trigger the retention-based ``audit_log`` prune.\n\nWraps :func:`src.audit_retention.prune_audit_log`. The scheduler service\nhits this endpoint daily (under ``SCHEDULER_API_TOKEN`` like the\ncorporate-memory + blocked-purge jobs); admins can also run it on demand.\n\n``retention_days`` comes from ``audit.retention_days`` (default 365, 0\nkeeps rows forever). The chat card facts follow the same window. See\ndocs/observability.md for the other audit/observability trails.",
         "operationId": "run_audit_prune_api_admin_run_audit_prune_post",
         "parameters": [
           {
@@ -208863,9 +209748,19 @@
     },
     "/api/admin/search/check": {
       "get": {
-        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.",
+        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.\n\nWith ``throughput=true`` it also embeds eight full-size chunks and reports chunks per second and the hours\nthe collection chunks still to embed would take.",
         "operationId": "check_search_models_api_admin_search_check_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "throughput",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Throughput",
+              "type": "boolean"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -231678,6 +232573,25 @@
               ],
               "description": "Only requests for this artifact.",
               "title": "Artifact Id"
+            }
+          },
+          {
+            "description": "Only this pending request; an empty list when it is not open.",
+            "in": "query",
+            "name": "request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this pending request; an empty list when it is not open.",
+              "title": "Request Id"
             }
           },
           {
@@ -287503,6 +288417,81 @@
         ]
       }
     },
+    "/api/sharing/artifact/{artifact_id}/outcome": {
+      "post": {
+        "description": "Who would get the artifact's live data if this sharing were saved; nothing is written.\n\nOwner or admin, like the save itself (`404` for anyone else, before any\nemail is looked up). The body is the same desired state as `PUT\n/api/sharing/artifact/{id}`; at most 200 people in it may gain access\n(`422 too_many_people`; people who stay as they are do not count). The\nanswer is for `skip_uncovered` and is advisory: the save checks everything\nagain. It covers the saved link settings and the artifact's saved\nlive-data account, and never names a person's groups or the groups the\naccount may serve. `429` past 30 checks or 500 checked people a minute per\nperson, across artifacts; `503 sharing_check_unavailable` when that limit\ncannot be read.",
+        "operationId": "check_artifact_share_outcome_api_sharing_artifact__artifact_id__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareOutcomeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Artifact Share Outcome",
+        "tags": [
+          "sharing"
+        ]
+      }
+    },
     "/api/sharing/groups": {
       "get": {
         "description": "Audiences the caller may share into \u2014 their own memberships, plus\neveryone (the ``\"everyone\"`` sentinel, flagged ``is_everyone``).\n\nDrives the Library's Share dialog. An admin sees every group.",
@@ -313820,6 +314809,68 @@
         "summary": "My Share Stop",
         "tags": [
           "knowledge-repository"
+        ]
+      }
+    },
+    "/api/v1/me/push-deliveries/opened": {
+      "post": {
+        "description": "Report that the person opened one push notification.\n\n`delivery_id` is the one in the notification's payload. Counts only for the personal access token and the\nregistration the notification was sent to; repeating it changes nothing. Any other delivery answers 404, as does\nevery delivery while push notifications are switched off.",
+        "operationId": "report_push_opened_api_v1_me_push_deliveries_opened_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushOpened"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "push_delivery_not_found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Push Opened",
+        "tags": [
+          "push-devices"
         ]
       }
     },
