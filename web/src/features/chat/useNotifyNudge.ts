@@ -13,10 +13,12 @@ export interface NotifyNudge {
 export const useNotifyNudge = ({
   chatId,
   turnInFlight,
+  answerStarted = turnInFlight,
   client,
 }: {
   chatId: string | null
   turnInFlight: boolean
+  answerStarted?: boolean
   client: Pick<LandingApi, 'telegramLinked'>
 }) => {
   const bot = telegramBot()
@@ -29,6 +31,9 @@ export const useNotifyNudge = ({
   })
   const [nudge, setNudge] = useState<NotifyNudge | null>(null)
   const [seen, setSeen] = useState({ chatId, turnInFlight })
+  const [run, setRun] = useState({ chatId, started: turnInFlight && answerStarted })
+  const started = turnInFlight && (answerStarted || (run.chatId === chatId && run.started))
+  if (run.chatId !== chatId || run.started !== started) setRun({ chatId, started })
   if (seen.chatId !== chatId || seen.turnInFlight !== turnInFlight) {
     setSeen({ chatId, turnInFlight })
     if (nudge && (seen.chatId !== chatId || turnInFlight)) setNudge(null)
@@ -43,7 +48,7 @@ export const useNotifyNudge = ({
   })
 
   useEffect(() => {
-    if (!turnInFlight || offered.current || nudgeDismissed() || pending.current) return
+    if (!started || offered.current || nudgeDismissed() || pending.current) return
     const show = () => {
       if (offered.current) return
       const telegram = bot !== '' && !telegramLinked ? bot : null
@@ -67,7 +72,7 @@ export const useNotifyNudge = ({
       document.addEventListener('visibilitychange', listener)
     }, LONG_RUN_MS)
     return () => clearTimeout(timer)
-  }, [turnInFlight, bot, telegramLinked])
+  }, [started, bot, telegramLinked])
 
   useEffect(
     () => () => {

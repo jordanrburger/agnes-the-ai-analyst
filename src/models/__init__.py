@@ -194,6 +194,7 @@ from src.models.source_access import (
 )
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
+from src.models.data_package_quality_reports import DataPackageQualityReport
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.monitoring import (
@@ -667,6 +668,7 @@ __all__ = [
     "IssueComment",
     "IssueCommentAttachment",
     "HomeLayout",
+    "DataPackageQualityReport",
     "HomePin",
     "NavPin",
     "MonitoringDeliveryReceipt",

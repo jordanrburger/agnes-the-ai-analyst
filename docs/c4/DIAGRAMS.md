@@ -1792,7 +1792,7 @@ flowchart LR
   e_apiMcp -->|"Page, Space and agent content grant tools using the caller's bearer [HTTP]"| e_apiArtifactKnowledgeSpaces
   e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
   e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
-  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches as the reader through the reader-only…"| e_apiMcpSources
+  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches and the MCP inputs of certified query…"| e_apiMcpSources
   e_apiMarketplaceServer -->|"Narrows an agent caller to its scope [in-process]"| e_apiAgentAuthority
   e_apiMcp -->|"data_app_agent_info, data_app_views_list, data_app_view_read and…"| e_apiDataAppViews
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
@@ -1989,8 +1989,8 @@ flowchart LR
   e_apiArtifactsLiveData -->|"One JSON object per query for shared snapshots [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifactsLiveData -->|"Starts it per run over MCP fetches; typed rows and queries in on stdin…"| e_fetchSqlRunner
   e_apiArtifactsLiveData -->|"Queues artifacts-refresh [job queue]"| e_wkRuntime
-  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches as the reader through the reader-only…"| e_apiMcpSources
-  e_apiArtifactsLiveData -->|"Viewer-mode per-reader cache, the single-flight lease of a fetch run and its…"| e_coordination
+  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches and the MCP inputs of certified query…"| e_apiMcpSources
+  e_apiArtifactsLiveData -->|"Viewer-mode per-reader cache, the single-flight lease of a fetch or certified…"| e_coordination
   e_apiArtifactsLiveData -->|"artifact_data snapshot rows [SQL]"| e_appState
   e_apiArtifactsLiveData -->|"Refuses passthrough BigQuery in shared mode and view-as; withholds rows the…"| e_apiSourceAccess
   e_apiArtifactsLiveData -->|"Re-checks the viewer's table access on every serve [in-process]"| e_apiGrants

@@ -192,6 +192,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_priorities": ["agent_id"],
     "agent_avatars": ["agent_id"],
     "home_layouts": ["user_id"],
+    "data_package_quality_reports": ["package_id"],
     "agent_contacts": ["agent_id", "user_id"],
     "agent_question_hops": ["question_id", "seq"],
     "agent_task_runs": ["run_id"],

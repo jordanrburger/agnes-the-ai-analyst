@@ -190,14 +190,17 @@ def notifications_delete(
 
 @notifications_app.command("count")
 def notifications_count(
-    json: bool = typer.Option(False, "--json", help="Emit {count, needs_you, needs_you_new, updates_unread, source}"),
+    json: bool = typer.Option(
+        False, "--json", help="Emit {count, needs_you, needs_you_new, needs_you_badge, updates_unread, source}"
+    ),
 ) -> None:
     """What the bell counts: work waiting on you, how much of it is new, and unread updates.
 
     ``count`` is every unread notification still waiting to be handled;
     ``needs_you`` is the work still waiting on you, read or not, and
-    ``needs_you_new`` how much of it arrived or came back since you last ran
-    ``agnes notifications seen``; ``updates_unread`` counts unread items that
+    ``needs_you_new`` how many items of it arrived or came back since you last
+    ran ``agnes notifications seen``; ``needs_you_badge`` is the same without
+    the roll-up rows of admin queues; ``updates_unread`` counts unread items that
     ask nothing of you. Server-only: the inbox is server app-state and is
     never pulled locally.
     """

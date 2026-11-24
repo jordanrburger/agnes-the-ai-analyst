@@ -19,6 +19,7 @@ INBOX_PUSH_DONE = "done"
 INBOX_EXCLUDED_KINDS = frozenset(
     {"chat_approval", "chat_question", "computer_hand_request", "agent_schedule_attention"}
 )
+INBOX_QUIET_HOURS = 24
 CAPABILITY_STRUCTURED = "structured_v1"
 KNOWN_CAPABILITIES = frozenset({CAPABILITY_STRUCTURED})
 ALERT_EVERYTHING = "everything"

@@ -614,7 +614,7 @@ html.agnes-presenting .pubstatus-badge {
     function note(text) { if (notes.indexOf(text) < 0) { notes.push(text); } }
     for (var i = 0; i < queries.length; i++) {
       var q = queries[i];
-      if (!q || q.over !== "fetches") { continue; }
+      if (!q || !(q.refusal || q.completeness)) { continue; }
       var refusal = q.refusal || null;
       var source = refusal && typeof refusal.source === "string" && refusal.source ? refusal.source : "the source";
       if (refusal && refusal.kind === "needs_connection") {

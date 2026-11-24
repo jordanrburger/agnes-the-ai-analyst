@@ -789,13 +789,19 @@ def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
         assert [row.id for row in repo.list_messages(chat_id)] == [rows[0].id]
 
 
+@pytest.mark.parametrize(("cause", "kind"), [(None, "delivery_failed"), ("cap", "concurrency_cap")])
 def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a_retry(
-    fake_provider_client: TestClient, monkeypatch
+    fake_provider_client: TestClient, monkeypatch, cause, kind
 ):
     """Devin Review on #2701: the row exists, only the runner hand-off failed.
     Answering plain `delivery_failed` made the client refill the composer and
     the retry landed a second row. `persisted: true` names the row instead."""
-    from app.chat.manager import UserMessagePersistedButUndelivered
+    from app.api.chat import _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
+    from app.chat.manager import (
+        DELIVERY_FAILED_AFTER_PERSIST_MESSAGE,
+        ConcurrencyCapHit,
+        UserMessagePersistedButUndelivered,
+    )
 
     app = fake_provider_client.app
     mgr = app.state.chat_manager
@@ -804,7 +810,10 @@ def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
 
     async def _after_persist(*args, **kwargs):
-        raise UserMessagePersistedButUndelivered("msg-row-1", kwargs.get("client_msg_id"))
+        refused = UserMessagePersistedButUndelivered("msg-row-1", kwargs.get("client_msg_id"))
+        if cause == "cap":
+            raise refused from ConcurrencyCapHit("The active conversation limit was reached")
+        raise refused
 
     monkeypatch.setattr(mgr, "send_user_message", _after_persist)
 
@@ -814,11 +823,13 @@ def test_ws_stream_reports_a_persisted_but_undelivered_submit_without_inviting_a
         frame = ws.receive_json()
         while frame["type"] != "error":
             frame = ws.receive_json()
-        assert frame["kind"] == "delivery_failed"
+        assert frame["kind"] == kind
         assert frame["persisted"] is True
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["message_id"] == "msg-row-1"
-        assert "saved" in frame["message"].lower()
+        assert frame["message"] == (
+            _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE if cause else DELIVERY_FAILED_AFTER_PERSIST_MESSAGE
+        )
         # The socket is still the reader's: a second submit is answered too.
         ws.send_json({"type": "user_msg", "text": "again", "client_msg_id": "submit-def"})
         frame = ws.receive_json()

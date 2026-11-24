@@ -69,6 +69,7 @@ class FakeRunner:
         timeout_s: int,
         shared_identity: bool = False,
         http_request: Any = None,
+        inputs: Any = None,
     ):
         self.calls.append(
             {
@@ -78,6 +79,7 @@ class FakeRunner:
                 "timeout_s": timeout_s,
                 "shared_identity": shared_identity,
                 "http_request": http_request,
+                "inputs": inputs,
             }
         )
         outcome = self.results.get(sql, self.default)

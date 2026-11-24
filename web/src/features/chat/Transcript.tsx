@@ -56,6 +56,7 @@ export interface TranscriptProps {
   onContinue: (() => void) | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  onAskAgainMessage?: ((clientMsgId: string) => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
   suggest: Suggest | null
@@ -133,6 +134,7 @@ export const Transcript = ({
   onContinue,
   onFeedback,
   onAskAgain,
+  onAskAgainMessage = null,
   decisionHandlers,
   notes,
   suggest,
@@ -307,7 +309,9 @@ export const Transcript = ({
               ? null
               : item.notice.resendId
                 ? () => onRetry(item.notice.resendId ?? '')
-                : onAskAgain
+                : item.notice.askAgainId && onAskAgainMessage
+                  ? () => onAskAgainMessage(item.notice.askAgainId ?? '')
+                  : onAskAgain
           }
         />
       )
