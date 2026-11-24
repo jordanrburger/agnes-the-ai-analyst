@@ -570,15 +570,15 @@ _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset(
-        {
-            _AGNES_MCP_SERVER_NAME,
-            _FOUNDATION_MCP_SERVER_NAME,
-            "agnes-delegation",
-            _WALLET_MCP_SERVER_NAME,
-            _BROWSER_MCP_SERVER_NAME,
-        }
-    )
+    names = {
+        _AGNES_MCP_SERVER_NAME,
+        _FOUNDATION_MCP_SERVER_NAME,
+        "agnes-delegation",
+        _WALLET_MCP_SERVER_NAME,
+    }
+    if _browser_active():
+        names.add(_BROWSER_MCP_SERVER_NAME)
+    return frozenset(names)
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:

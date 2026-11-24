@@ -748,12 +748,13 @@ def _directory_sweep_schedule() -> "str | None":
 
 def _computers_idle_sweep_schedule() -> "str | None":
     try:
+        from app.switches import switch_value
         from src.repositories import use_pg
 
-        if not use_pg():
+        if not use_pg() or not switch_value("computers"):
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no computers-idle-sweep row")
+        logger.exception("scheduler: could not read the computers switch; no computers-idle-sweep row")
         return None
     return "every 5m"
 
