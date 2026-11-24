@@ -1149,7 +1149,7 @@ class ReadScope:
         return nodes >= FILTER_NARROWING_MIN_NODES
 
     def search_candidates(
-        self, filter_count: int, withheld_sql: str, *, narrowed: bool, exact_indexes: tuple[int, ...] = ()
+        self, filter_count: int, withheld_sql: str, narrowed: bool, exact_indexes: tuple[int, ...] = ()
     ) -> tuple[Sql, Sql]:
         if filter_count:
             if not narrowed:
