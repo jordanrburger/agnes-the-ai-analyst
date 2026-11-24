@@ -607,6 +607,89 @@ final class MultiServerTests: XCTestCase {
     XCTAssertEqual(harness.tray.badge, 2)
   }
 
+  private func eventually(_ condition: () async -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(5)
+    while Date() < deadline {
+      if await condition() { return true }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return await condition()
+  }
+
+  func testOtherServersWithNewItemsAreListedAndOpeningOneMarksOnlyItSeen() async {
+    let countA = FakeNeedsYouBackend(newCount: 0)
+    let countB = FakeNeedsYouBackend(newCount: 3)
+    let harness = await makeHarness(counts: [originA: countA, originB: countB])
+    let model = harness.model
+    model.sceneActive = true
+    await model.refreshOtherCounts()
+    XCTAssertEqual(model.otherServersWithNew.map(\.account.origin), [originB])
+    XCTAssertEqual(model.otherServersWithNew.map(\.count), [3])
+    XCTAssertEqual(model.shownCounts[originB], 3)
+
+    model.select(originB)
+    XCTAssertEqual(model.tab, .needsYou)
+    XCTAssertTrue(model.otherServersWithNew.isEmpty)
+    model.setNeedsYouListShowing(true)
+    await model.refreshNeedsYou()
+
+    let callsA = await countA.calls
+    let callsB = await countB.calls
+    XCTAssertFalse(callsA.contains("seen"))
+    XCTAssertTrue(callsB.contains("seen"))
+    XCTAssertEqual(model.counts[originB], 0)
+    model.select(originA)
+    XCTAssertTrue(model.otherServersWithNew.isEmpty)
+    XCTAssertEqual(harness.tray.badge, 0)
+  }
+
+  func testAnOlderCountOfAnotherServerNeverComesBackOverANewerZero() async {
+    for (older, newer) in [(Int64?(100), Int64?(200)), (nil, nil)] {
+      let countB = FakeNeedsYouBackend(newCount: 4, holdsCount: true)
+      let harness = await makeHarness(counts: [originB: countB])
+      let model = harness.model
+      model.sceneActive = true
+      await countB.set(count: 4, asOf: older)
+      let stale = Task { await model.refreshOtherCounts() }
+      let held = await eventually { await countB.isHoldingCount }
+      XCTAssertTrue(held)
+
+      await countB.set(count: 4, asOf: newer)
+      model.select(originB)
+      model.setNeedsYouListShowing(true)
+      await model.refreshNeedsYou()
+      XCTAssertEqual(model.counts[originB], 0)
+      model.select(originA)
+      await countB.releaseCount(4)
+      await stale.value
+
+      XCTAssertEqual(model.counts[originB], 0)
+      XCTAssertTrue(model.otherServersWithNew.isEmpty)
+      XCTAssertEqual(harness.tray.badge, 0)
+    }
+  }
+
+  func testLeavingAServerWhileItsCountClearsStillClearsIt() async {
+    let countB = FakeNeedsYouBackend(newCount: 4)
+    let harness = await makeHarness(counts: [originB: countB])
+    let model = harness.model
+    model.sceneActive = true
+    model.select(originB)
+    model.setNeedsYouListShowing(true)
+    await countB.holdAfterSeen()
+    let refresh = Task { await model.refreshNeedsYou() }
+    let held = await eventually { await countB.isHoldingCount }
+    XCTAssertTrue(held)
+    XCTAssertEqual(model.counts[originB], 4)
+
+    model.select(originA)
+    await countB.releaseCount(0)
+    await refresh.value
+
+    XCTAssertEqual(model.counts[originB], 0)
+    XCTAssertTrue(model.otherServersWithNew.isEmpty)
+  }
+
   func testAnOlderReaderOriginAnswerDoesNotOverwriteANewerOne() async {
     let gate = ReaderOriginGate()
     let harness = await makeHarness(register: false, readerOrigin: { _ in await gate.next() })

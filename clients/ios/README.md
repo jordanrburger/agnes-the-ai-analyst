@@ -455,9 +455,22 @@ server's order (most recent activity first), on appear, on pull to refresh, on
 every foreground and when a notification arrives while the app is open. A row
 whose `resolved_at` is set or whose `needs_you` is false is left out. Reading a
 row changes nothing on the server; it leaves the list only when the work is
-handled. The tab badge and the app icon badge are `needs_you` from
-`GET /api/notifications/unread-count`, or the number of rows when that call
-fails.
+handled. The tab badge, the app icon and the per-server counts are
+`needs_you_badge` from `GET /api/notifications/unread-count`, or `needs_you_new`
+on a server without it. A reading is dropped when its `needs_you_new_as_of` is
+older than the known one, or, without it, when its request started earlier than
+the applied one, so a slow refresh never brings a count back over a newer zero;
+a count read after `POST /api/notifications/seen` is kept even when the person
+switched server meanwhile. Only the selected server is marked seen.
+
+The account menu shows each server's count in its title (`host (3)`; a menu does
+not render a second line). Other servers with new items are rows at the top of
+Needs you, with the number the icon uses; a tap switches to that server. Rows the
+number meant have a dot: those that arrived (`created_at`, or `visible_after` when
+later) after the last seen time, at most as many as the count. The API gives no
+seen time, so the app keeps it per server and person, from the count's `as_of`
+(the phone's clock without one); the first time, the newest rows up to the count
+are marked. Dots stay after the number clears, until the person leaves the tab.
 
 A tapped row opens by its `kind` and `url` (resolved against the origin,
 `https` only). Only a plain artifact read opens natively: an artifact link opens
@@ -519,7 +532,7 @@ REST (bearer personal access token, JSON):
 | `PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
 | `GET /api/chat/sessions/{id}/status` | `state` (`idle` clears the conversation's delivered card notifications) |
 | `GET /api/notifications?section=needs_you&limit=100` | the Needs you tab (`items[]`: `id`, `kind`, `title`, `body`, `url`, `reason`, `created_at`, `resolved_at`, `needs_you`) |
-| `GET /api/notifications/unread-count` | the badge (`needs_you`) |
+| `GET /api/notifications/unread-count` | the badge (`needs_you_badge`, else `needs_you_new`; `needs_you_new_as_of`) |
 
 Errors are normalized from `detail.code`, `detail.kind`, a top-level `error`
 or a string `detail`:

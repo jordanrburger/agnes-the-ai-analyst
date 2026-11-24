@@ -14,6 +14,24 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
   private var holdsList: Bool
   private var heldList: CheckedContinuation<Void, Never>?
 
+  private var arrivals: [String: String] = [:]
+  private var asOf: Int64?
+
+  func set(count: Int, asOf: Int64?) {
+    newCount = count
+    self.asOf = asOf
+  }
+
+  private var holdsAfterSeen = false
+  func holdAfterSeen() { holdsAfterSeen = true }
+
+  func arrived(_ id: String, at iso: String) { arrivals[id] = iso }
+
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    let stamp = asOf
+    return try await needsYouNewCount().map { NeedsYouCountReading(count: $0, asOf: stamp) }
+  }
+
   init(newCount: Int, seenFails: Bool = false, listFails: Bool = false, holdsCount: Bool = false,
     holdsList: Bool = false
   ) {
@@ -33,7 +51,8 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
     if listFails { throw APIError.transport("offline") }
     let items = (cursor == nil ? firstPage : ["n2"]).map {
       NeedsYouItem(
-        id: $0, kind: "workflow_task", title: $0, body: nil, url: nil, reason: nil, createdAt: nil, waiting: true)
+        id: $0, kind: "workflow_task", title: $0, body: nil, url: nil, reason: nil, createdAt: arrivals[$0],
+        waiting: true)
     }
     return NeedsYouPage(items: items, nextCursor: cursor == nil ? "c2" : nil)
   }
@@ -51,6 +70,10 @@ actor FakeNeedsYouBackend: NeedsYouBackend {
     calls.append("seen")
     if seenFails { throw APIError.transport("offline") }
     newCount = 0
+    if holdsAfterSeen {
+      holdsAfterSeen = false
+      holdsCount = true
+    }
   }
 
   func handle(_ id: String) {
@@ -84,7 +107,8 @@ final class NeedsYouBadgeTests: XCTestCase {
     expiresAt: nil)
 
   private func makeModel(
-    backend: FakeNeedsYouBackend, tray: FakeTray, push status: PushAuthorization = .authorized
+    backend: FakeNeedsYouBackend, tray: FakeTray, push status: PushAuthorization = .authorized,
+    defaults: UserDefaults? = nil
   ) -> AppModel {
     let push = PushRegistrar(
       system: FakePushSystem(status: status), makeBackend: { _ in FakePushBackend() },
@@ -93,7 +117,8 @@ final class NeedsYouBadgeTests: XCTestCase {
     let model = AppModel(
       push: push, reconciler: NotificationReconciler(tray: tray), accounts: FakeAccountStore(),
       teardown: { _, _ in TeardownResult(confirmed: true) }, needsYouBackend: { _ in backend },
-      pendingUnregisters: FakePendingStore())
+      pendingUnregisters: FakePendingStore(),
+      defaults: defaults ?? UserDefaults(suiteName: "NeedsYouBadgeTests-\(UUID().uuidString)")!)
     model.adopt(session)
     model.sceneActive = true
     model.setNeedsYouListShowing(true)
@@ -329,5 +354,90 @@ final class NeedsYouBadgeTests: XCTestCase {
     let calls = await backend.calls
     XCTAssertEqual(calls, ["list", "count", "seen", "count"])
     XCTAssertEqual(tray.badge, 0)
+  }
+
+  func testTheBadgeFieldWinsAndAnOlderServerFallsBack() {
+    let both: JSONValue = .object(["needs_you_new": .number(794), "needs_you_badge": .number(2)])
+    XCTAssertEqual(NeedsYouCount.newItems(both), 2)
+    XCTAssertEqual(NeedsYouCount.newItems(.object(["needs_you_new": .number(5), "needs_you_badge": .number(0)])), 0)
+    XCTAssertEqual(NeedsYouCount.newItems(.object(["needs_you_new": .number(5), "needs_you_badge": .null])), 5)
+    XCTAssertEqual(NeedsYouCount.newItems(.object(["needs_you_new": .number(5)])), 5)
+  }
+
+  func testTheServerTitleCarriesItsCount() {
+    XCTAssertEqual(PhoneText.serverTitle("a.example.com", newCount: 3), "a.example.com (3)")
+    XCTAssertEqual(PhoneText.serverTitle("a.example.com", newCount: 0), "a.example.com")
+    XCTAssertEqual(PhoneText.serverTitle("a.example.com", newCount: nil), "a.example.com")
+  }
+
+  private func item(_ id: String, _ created: String?, visibleAfter: String? = nil) -> NeedsYouItem {
+    NeedsYouItem(
+      id: id, kind: "workflow_task", title: id, body: nil, url: nil, reason: nil, createdAt: created, waiting: true,
+      visibleAfter: visibleAfter)
+  }
+
+  func testTheMarksAreTheItemsTheNumberMeant() {
+    let items = [
+      item("a", "2026-11-24T10:00:00Z"), item("b", "2026-11-24T09:00:00Z"), item("c", "2026-11-24T08:00:00Z"),
+      item("d", nil),
+    ]
+    func marked(_ count: Int, _ lastSeen: String?) -> [String] {
+      guard
+        let cutoff = NeedsYouMarks.cutoff(
+          items, count: count, lastSeen: lastSeen.flatMap { RelativeStamp.parse($0) })
+      else { return [] }
+      return items.filter { $0.arrivedAt.map { $0 > cutoff } ?? false }.map(\.id)
+    }
+    XCTAssertEqual(marked(0, nil), [])
+    XCTAssertEqual(marked(2, nil), ["a", "b"])
+    XCTAssertEqual(marked(9, nil), ["a", "b", "c"])
+    XCTAssertEqual(marked(3, "2026-11-24T09:30:00Z"), ["a"])
+    XCTAssertEqual(marked(1, "2026-11-24T07:00:00Z"), ["a"])
+    XCTAssertEqual(
+      item("e", "2026-11-24T07:00:00Z", visibleAfter: "2026-11-24T11:00:00Z").arrivedAt,
+      RelativeStamp.parse("2026-11-24T11:00:00Z"))
+  }
+
+  func testNewRowsStayMarkedAfterSeenUntilAnotherTabAndTheNextVisitMarksOnlyLaterOnes() async {
+    let backend = FakeNeedsYouBackend(newCount: 0)
+    let model = makeModel(backend: backend, tray: FakeTray())
+    await backend.arrived("n1", at: "2026-11-24T10:00:00Z")
+    await backend.set(count: 1, asOf: Int64(RelativeStamp.parse("2026-11-24T10:05:00Z")!.timeIntervalSince1970 * 1000))
+    await model.refreshNeedsYou()
+    XCTAssertEqual(model.counts[session.origin], 0)
+    XCTAssertEqual(model.needsYou.items.filter(model.needsYou.isNew).map(\.id), ["n1"])
+
+    await model.refreshNeedsYou()
+    XCTAssertEqual(model.needsYou.items.filter(model.needsYou.isNew).map(\.id), ["n1"])
+
+    model.tab = .agents
+    XCTAssertTrue(model.needsYou.items.filter(model.needsYou.isNew).isEmpty)
+
+    model.tab = .needsYou
+    await backend.arrive("n3")
+    await backend.arrived("n3", at: "2026-11-24T10:10:00Z")
+    await model.refreshNeedsYou()
+    XCTAssertEqual(model.needsYou.items.filter(model.needsYou.isNew).map(\.id), ["n3"])
+  }
+
+  func testMarksThatWereNotSeenSurviveAnotherTab() async {
+    let backend = FakeNeedsYouBackend(newCount: 1, seenFails: true)
+    let model = makeModel(backend: backend, tray: FakeTray())
+    await backend.arrived("n1", at: "2026-11-24T10:00:00Z")
+    await model.refreshNeedsYou()
+    model.tab = .agents
+    XCTAssertEqual(model.needsYou.items.filter(model.needsYou.isNew).map(\.id), ["n1"])
+  }
+
+  func testTheSeenTimeBelongsToOnePersonOnOneServer() {
+    let store = NeedsYouSeenStore(defaults: UserDefaults(suiteName: "NeedsYouBadgeTests-\(UUID().uuidString)")!)
+    let early = Date(timeIntervalSince1970: 100)
+    let late = Date(timeIntervalSince1970: 200)
+    store.save(late, for: session)
+    store.save(early, for: session)
+    XCTAssertEqual(store.load(session), late)
+    let other = AuthSession(
+      origin: session.origin, token: "t", tokenID: "tok-9", email: "b@example.com", expiresAt: nil)
+    XCTAssertNil(store.load(other))
   }
 }

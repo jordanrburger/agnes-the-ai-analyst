@@ -64,8 +64,8 @@ sign-in screen and asks you to sign in again.
 The app can stay signed in to more than one {{ brand }} server at once, for
 example your company's server and a test server. Open the account menu
 (your profile icon) on the Needs you, agents, artifacts or apps list: under
-**Servers** it lists every server you are signed in to, with your account
-and the number of new items waiting on you there. Choose one to switch to it;
+**Servers** it lists every server you are signed in to, with the number of new
+items waiting on you there, for example *agnes.example.com (3)*. Choose one to switch to it;
 the app then shows that server only, from its **Needs you** tab. **Add
 server** asks for the address of another server and signs you in the same
 way as the first time; signing in again to a server you already use
@@ -145,7 +145,12 @@ you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
 number on the tab and on the app icon counts only the items that arrived or
 came back since you last opened the tab, like the bell on the web, so it
-clears when you open **Needs you** while the items stay listed.
+clears when you open **Needs you** while the items stay listed. A dot marks the
+new items until you go to another tab or server.
+
+When another server you are signed in to has new items, a row at the top says so,
+for example **3 new on agnes.example.com**. Tap it to switch to that server; only
+opening **Needs you** there clears its part of the number on the icon.
 
 - An item that only points to an artifact to read opens the artifact in the app.
 - An approval or a question waiting in a chat opens that agent's conversation

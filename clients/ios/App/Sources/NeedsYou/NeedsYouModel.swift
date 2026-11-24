@@ -15,6 +15,11 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
   var targetID: String? = nil
   var resolved = false
   var read = false
+  var visibleAfter: String? = nil
+
+  var arrivedAt: Date? {
+    [createdAt, visibleAfter].compactMap { $0.flatMap(RelativeStamp.parse) }.max()
+  }
 
   static let questionKind = "agent_question"
   static let chatApprovalKind = "chat_approval"
@@ -60,7 +65,8 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
       targetType: text("target_type"),
       targetID: text("target_id"),
       resolved: resolved,
-      read: text("read_at") != nil)
+      read: text("read_at") != nil,
+      visibleAfter: text("visible_after"))
   }
 }
 
@@ -71,7 +77,7 @@ struct NeedsYouCountReading: Equatable, Sendable {
 
 enum NeedsYouCount {
   static func newItems(_ value: JSONValue) -> Int? {
-    value["needs_you_new"]?.intValue.map { max($0, 0) }
+    (value["needs_you_badge"]?.intValue ?? value["needs_you_new"]?.intValue).map { max($0, 0) }
   }
 
   static func reading(_ value: JSONValue) -> NeedsYouCountReading? {
@@ -95,6 +101,33 @@ struct NeedsYouPage: Equatable, Sendable {
   static func appending(_ items: [NeedsYouItem], to existing: [NeedsYouItem]) -> [NeedsYouItem] {
     var known = Set(existing.map(\.id))
     return existing + items.filter { known.insert($0.id).inserted }
+  }
+}
+
+enum NeedsYouMarks {
+  static func cutoff(_ items: [NeedsYouItem], count: Int, lastSeen: Date?) -> Date? {
+    guard count > 0 else { return nil }
+    let arrivals = items.compactMap(\.arrivedAt).sorted(by: >)
+    let beyond = arrivals.count > count ? arrivals[count] : .distantPast
+    return max(lastSeen ?? .distantPast, beyond)
+  }
+}
+
+struct NeedsYouSeenStore {
+  static let prefix = "needsYouSeen."
+  let defaults: UserDefaults
+
+  private func key(_ session: AuthSession) -> String {
+    Self.prefix + session.origin + "|" + session.email.lowercased()
+  }
+
+  func load(_ session: AuthSession) -> Date? {
+    defaults.object(forKey: key(session)) as? Date
+  }
+
+  func save(_ date: Date, for session: AuthSession) {
+    if let stored = load(session), stored >= date { return }
+    defaults.set(date, forKey: key(session))
   }
 }
 
@@ -140,6 +173,8 @@ final class NeedsYouModel {
   private(set) var phase: Phase = .loading
   private(set) var count = 0
   private(set) var loadingMore = false
+  private(set) var newSince: Date?
+  @ObservationIgnored private var marksSeen = false
   @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var pagesLoaded = 1
   @ObservationIgnored private var generation = 0
@@ -147,6 +182,27 @@ final class NeedsYouModel {
 
   init(knownCount: Int = 0) {
     count = max(0, knownCount)
+  }
+
+  func isNew(_ item: NeedsYouItem) -> Bool {
+    guard let newSince, let arrived = item.arrivedAt else { return false }
+    return arrived > newSince
+  }
+
+  func mark(count: Int, lastSeen: Date?) {
+    guard let cutoff = NeedsYouMarks.cutoff(items, count: count, lastSeen: lastSeen) else { return }
+    newSince = cutoff
+    marksSeen = false
+  }
+
+  func marksWereSeen() {
+    marksSeen = true
+  }
+
+  func clearSeenMarks() {
+    guard marksSeen else { return }
+    newSince = nil
+    marksSeen = false
   }
 
   var hasMore: Bool { nextCursor != nil }
