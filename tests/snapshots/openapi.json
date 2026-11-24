@@ -15970,6 +15970,316 @@
         "title": "ArtifactCreated",
         "type": "object"
       },
+      "ArtifactDataApprovalCreate": {
+        "properties": {
+          "artifact_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 8601 instant with an offset; null lasts as long as the share.",
+            "title": "Ends At"
+          },
+          "expected_tables": {
+            "description": "The data_tables.fingerprint of the sharing check the decision was made from.",
+            "maxLength": 64,
+            "title": "Expected Tables",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "User Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "user_ids",
+          "expected_tables"
+        ],
+        "title": "ArtifactDataApprovalCreate",
+        "type": "object"
+      },
+      "ArtifactDataApprovalCreateResponse": {
+        "properties": {
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataApprovalGranted"
+            },
+            "title": "Approvals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals"
+        ],
+        "title": "ArtifactDataApprovalCreateResponse",
+        "type": "object"
+      },
+      "ArtifactDataApprovalGranted": {
+        "properties": {
+          "created": {
+            "description": "False when the same approval already held, so nothing changed.",
+            "title": "Created",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "created"
+        ],
+        "title": "ArtifactDataApprovalGranted",
+        "type": "object"
+      },
+      "ArtifactDataApprovalList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactDataApprovalOut"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "ArtifactDataApprovalList",
+        "type": "object"
+      },
+      "ArtifactDataApprovalOut": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/DataApprovalPerson",
+            "description": "The service account whose data the person was allowed to see."
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the caller may not read the artifact.",
+            "title": "Artifact Title"
+          },
+          "can_revoke": {
+            "title": "Can Revoke",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "person": {
+            "$ref": "#/components/schemas/DataApprovalPerson"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not valid: revoked | ended | share_ended | access_removed | account_changed | account_unavailable | owner_changed | trashed | tables_changed | tables_unknown | person_inactive | artifact_blocked",
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "valid",
+              "not_valid"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "description": "The tables and views the approval was given for.",
+            "items": {
+              "$ref": "#/components/schemas/DataApprovalTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "person",
+          "account",
+          "tables",
+          "state",
+          "can_revoke"
+        ],
+        "title": "ArtifactDataApprovalOut",
+        "type": "object"
+      },
+      "ArtifactDataApprovalRevoke": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "ArtifactDataApprovalRevoke",
+        "type": "object"
+      },
+      "ArtifactDataApprovalRevoked": {
+        "properties": {
+          "changed": {
+            "description": "False when it had already been revoked.",
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "changed"
+        ],
+        "title": "ArtifactDataApprovalRevoked",
+        "type": "object"
+      },
       "ArtifactDataAttempt": {
         "properties": {
           "at": {
@@ -56362,6 +56672,59 @@
           "failures"
         ],
         "title": "DataAppWebhookOut",
+        "type": "object"
+      },
+      "DataApprovalPerson": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "DataApprovalPerson",
+        "type": "object"
+      },
+      "DataApprovalTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DataApprovalTable",
         "type": "object"
       },
       "DataGap": {
@@ -146778,6 +147141,22 @@
       },
       "SetSharesRequest": {
         "properties": {
+          "approve_data": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareDataApproval"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only, admins only, from a browser session, with artifact_data_approvals on: people of this request (by email or user_id) who may see the service-account live data although the account may not serve them. Needs expected_tables; 422 approval_without_access for a person without a direct share.",
+            "title": "Approve Data"
+          },
           "confirm_broad_share": {
             "default": false,
             "description": "Required to share a data_app broadly (a group, or everyone) while it has data_package_ids declared, in either of two cases: it is still in 'owner' data identity (every viewer would otherwise see the owner's own row-level slice), or the sharing target does not yet hold a grant on one of the declared packages (the recipient would have no standing to reach that data through the app at all). Also required when an admin adds a group to a Service app (an app bound to a service account): everyone in it then sees what the account may see; anyone else is refused with 403 service_app_share_admin_only. Ignored for every other resource type.",
@@ -146795,6 +147174,19 @@
             ],
             "description": "Artifacts only: the share_generation this change was computed from. When it no longer matches, nothing is written and the request answers 409 share_changed_since. Omitted: no check. Ignored for every other resource type.",
             "title": "Expected Share Generation"
+          },
+          "expected_tables": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With approve_data: the data_tables.fingerprint of the sharing check the decision was made from. When what the artifact reads has changed, nothing is written and the answer is 409 data_tables_changed.",
+            "title": "Expected Tables"
           },
           "group_ends_at": {
             "anyOf": [
@@ -147951,6 +148343,106 @@
         "title": "Share",
         "type": "object"
       },
+      "ShareDataApproval": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 8601 instant with an offset; null lasts as long as the share.",
+            "title": "Ends At"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "title": "ShareDataApproval",
+        "type": "object"
+      },
+      "ShareDataApprovalOut": {
+        "properties": {
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it does not hold; null while it does.",
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "valid",
+              "not_valid"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "title": "ShareDataApprovalOut",
+        "type": "object"
+      },
       "ShareDataBlocker": {
         "properties": {
           "id": {
@@ -147993,6 +148485,47 @@
           "kind"
         ],
         "title": "ShareDataBlocker",
+        "type": "object"
+      },
+      "ShareDataTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ShareDataTable",
+        "type": "object"
+      },
+      "ShareDataTables": {
+        "properties": {
+          "fingerprint": {
+            "description": "Pass it back as expected_tables when allowing the data.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "tables": {
+            "description": "Every table and view the live data is read from.",
+            "items": {
+              "$ref": "#/components/schemas/ShareDataTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables",
+          "fingerprint"
+        ],
+        "title": "ShareDataTables",
         "type": "object"
       },
       "ShareEndOut": {
@@ -148114,6 +148647,17 @@
             "title": "Blockers",
             "type": "array"
           },
+          "data_tables": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareDataTables"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admins only, with artifact_data_approvals on: what the live data is read from, for deciding whether to allow it. Null when it cannot be worked out."
+          },
           "people": {
             "items": {
               "$ref": "#/components/schemas/SharePersonOutcome"
@@ -148189,6 +148733,31 @@
       },
       "SharePersonOutcome": {
         "properties": {
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who allowed this person the live data; null when nobody had to.",
+            "title": "Approved By"
+          },
+          "approved_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the admin's approval of the live data ends; null without an end date.",
+            "title": "Approved Until"
+          },
           "data": {
             "description": "What the person gets from the live data once the rest is saved.",
             "enum": [
@@ -149416,6 +149985,21 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "approved_data": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts saved with approve_data: ids of the people now allowed the live data.",
+            "title": "Approved Data"
+          },
           "audience": {
             "anyOf": [
               {
@@ -149785,6 +150369,17 @@
       },
       "ShareUserOut": {
         "properties": {
+          "data_approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareDataApprovalOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The admin's approval of the live data for this person, when there is one."
+          },
           "email": {
             "anyOf": [
               {
@@ -182652,7 +183247,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -186320,6 +186915,313 @@
         "summary": "Migrate Analytics Backend",
         "tags": [
           "admin-analytics"
+        ]
+      }
+    },
+    "/api/admin/artifact-data-approvals": {
+      "get": {
+        "description": "Who an admin allowed the live data of which artifact, newest first, with whether each approval still\nholds and why not. A page can be shorter than ``limit`` while ``has_more`` is true.",
+        "operationId": "list_artifact_data_approvals_api_admin_artifact_data_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "artifact_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Part of the person's name or email.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Part of the person's name or email.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "valid",
+                    "not_valid"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 400,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifact Data Approvals",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Allow people the artifact is already shared with to see its service-account live data in their browser.\n\nAdmins only, from a browser session. ``409 data_tables_changed`` when what the artifact reads moved since\nthe list of tables was shown; ``422 approval_without_access`` for a person without a direct share. Repeating\nthe same decision changes nothing (``200``).",
+        "operationId": "create_artifact_data_approvals_api_admin_artifact_data_approvals_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactDataApprovalCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalCreateResponse"
+                }
+              }
+            },
+            "description": "At least one approval was made."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Artifact Data Approvals",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/artifact-data-approvals/{approval_id}/revoke": {
+      "post": {
+        "description": "Take one approval away. The person keeps the document and stops seeing the numbers on the next call.\n``409 approval_not_active`` for one that has already lapsed.",
+        "operationId": "revoke_artifact_data_approval_api_admin_artifact_data_approvals__approval_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "approval_id",
+            "required": true,
+            "schema": {
+              "title": "Approval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactDataApprovalRevoke"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDataApprovalRevoked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Artifact Data Approval",
+        "tags": [
+          "admin"
         ]
       }
     },

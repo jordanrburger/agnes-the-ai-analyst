@@ -755,7 +755,8 @@ both in one call. An email that is not an active human user answers `422
 unknown_user`; service accounts are refused. Adding a person the live-data
 audience does not cover is refused the same way an ungranted group is
 (`409 audience_exceeded`, naming the person), also with
-`artifact_data_approvals` on. The audience rule judges only
+`artifact_data_approvals` on, unless a data approval holds for that person or
+an admin gives one in the same request (`approve_data`). The audience rule judges only
 what a request widens: a request that only narrows — removes groups or
 people, lowers a role, adds nothing — is never refused, even when stored
 sharing it leaves in place is already uncovered (the account's audience
@@ -2019,14 +2020,53 @@ the set is not found. Numbers already in a transcript, an export or a frozen
 preview someone has opened are not recalled. The check runs when the request
 starts; a request already past it may finish. Preview pictures stay strict: no picture
 with numbers is drawn or served while any live direct grantee is uncovered.
-Writes: saving data settings, ownership transfers and offers stay strict, and
-an uncovered person can still not be added, raised or reactivated; adding a
+Writes: ownership transfers and offers stay strict, saving data settings is
+judged by the artifact part, and an uncovered person can still not be added,
+raised or reactivated without a data approval; adding a
 group, `Everyone` or a public link is judged by the artifact part, and people
 in the same request are always judged separately. On a refusal with a
 `reason`, the document helper drops its cached rows and rejects every
 `Agnes.data` and `Agnes.run` that started before it; copies the author's
 script already took stay. In a Slack thread the rule counts the person asking
 and the agent's owner, not the other members of the Slack channel.
+
+**Data approvals (same switch).** An admin may allow one directly shared person
+the live data of one `shared` artifact (table `artifact_data_approvals`,
+Postgres only; `src/artifacts/data_approvals.py`). An approval counts at read
+time, never from its stored status alone: status `approved`, end date in the
+future, the person active with a live direct grant, the artifact not trashed,
+still `shared` under the approved account, the account usable, the artifact part
+covered, and every table of the version served inside the approved list. Tables
+that cannot be worked out refuse. A stored filtered result is checked against
+the approved list too.
+
+- *Who it counts for.* Only a `BrowserReader`: a person in their own interactive
+  browser session on the main origin (`browser_reader`), or a reader-host cookie
+  or embed code minted from one (`bound_reader`; the origin carries a positive
+  `person` mark and view-as, tokens and chat-bound sessions never get it). A
+  token, the CLI, MCP, an agent, chat grounding, a data app, a channel,
+  monitoring, knowledge, search, preview pictures and the anonymous snapshot
+  never use one, however many people stand behind them.
+- *Tables are resources.* The approval lists registry tables and views.
+  Redefining a view behind the same name is covered, and the dialog says so.
+- *Granting.* `PUT /api/sharing/artifact/{id}` with `approve_data` and
+  `expected_tables`, or `POST /api/admin/artifact-data-approvals` for a person
+  who already has the share. Admin, elevation on, interactive browser session.
+  `expected_tables` is the fingerprint of the list the admin saw (account, data
+  generation, tables); under the reach lock the artifact row is locked and its
+  head, account, mode and generation compared again, so a concurrent publish
+  answers `409 data_tables_changed`.
+- *Lapsing.* Stamped in the same transaction as the change: the grant removed, an
+  ended share extended or cleared, trash, owner, account or data mode changed, a
+  head whose tables are not all approved or cannot be worked out. Undoing the
+  change does not revive it. The access-ends job stamps what time ended. A
+  catalog change without a new head is checked at read time only, so it can come
+  back once the tables are inside the approved list again. Fewer tables, and a
+  query change over the same tables, keep it.
+- *Lock order.* Reach lock, artifact row (`FOR NO KEY UPDATE`) on the writing
+  connection, approval rows by id.
+- *Audit.* `artifact.data_approval.granted`, `.revoked`, `.lapsed`, `.repeat`,
+  `.list`. The person is notified when allowed, the owner when revoked.
 
 ### Live data from MCP tools (fetches)
 
@@ -6875,7 +6915,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -8981,6 +9021,7 @@ agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts deactivated-owners [--json]
 agnes admin artifacts owned-by <user> [--json]
+agnes admin artifacts data-approvals [--artifact <id>] [--user <user>] [--state valid|not_valid] [--json]
 agnes admin artifacts reassign --from <user> --to <user> [--artifact <id> ...] [--json]
 agnes admin deactivate <user> --reassign-artifacts-to <user>
 agnes admin artifacts code-review <id> --approve|--revoke --reason "…" [--version N]

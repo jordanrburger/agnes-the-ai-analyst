@@ -5274,7 +5274,8 @@ SWITCHES: tuple[Switch, ...] = (
             "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
             "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
             "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
-            "person stops the live data for everyone. Live, read per call. Postgres only."
+            "person stops the live data for everyone. An admin can allow one such person the data of one artifact, in "
+            "that person's browser only, and revoke it on Data approvals. Live, read per call. Postgres only."
         ),
     ),
     Switch(
