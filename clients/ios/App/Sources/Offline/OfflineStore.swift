@@ -66,6 +66,8 @@ struct OfflineManifest: Codable, Equatable, Sendable {
       .values.reduce(0, +)
   }
 
+  var landing: String? { document(pageID: nil) == nil ? documents.first?.pageID : nil }
+
   func document(pageID: String?) -> OfflineDocument? { documents.first { $0.pageID == pageID } }
 
   static let home = "home"
@@ -117,6 +119,34 @@ enum OfflineStoreError: Error, Equatable {
   case unavailable
 }
 
+struct OfflineUsage: Equatable, Sendable {
+  var manual = 0
+  var automatic = 0
+
+  init(_ manifests: some Sequence<OfflineManifest>) {
+    var sizes: [String: Int] = [:]
+    var kept: Set<String> = []
+    for manifest in manifests {
+      for entry in manifest.documents.flatMap(\.entries) {
+        sizes[entry.sha256] = entry.size
+        if manifest.kind == .manual { kept.insert(entry.sha256) }
+      }
+    }
+    for (sha256, size) in sizes {
+      if kept.contains(sha256) { manual += size } else { automatic += size }
+    }
+  }
+}
+
+struct OfflineShelfLimits: Sendable {
+  var copies = 20
+  var bytes = 300 * 1024 * 1024
+
+  func allow(_ manifests: [OfflineManifest]) -> Bool {
+    manifests.filter { $0.kind == .automatic }.count <= copies && OfflineUsage(manifests).automatic <= bytes
+  }
+}
+
 struct OfflineShelfFiles: Sendable {
   var manifests: [OfflineManifest] = []
   var marks: [String: Date] = [:]
@@ -133,6 +163,9 @@ final class OfflineStore: @unchecked Sendable {
   private var scopes: [String: Set<String>] = [:]
   private var pins: [String: [String: Int]] = [:]
   private var policies: [String: Int] = [:]
+  private var holds: [String: [String: Int]] = [:]
+  private var evicted: Set<String> = []
+  private var openings: [String: [String: Date]] = [:]
 
   init(root: URL? = nil, readData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) }) {
     self.readData = readData
@@ -156,6 +189,7 @@ final class OfflineStore: @unchecked Sendable {
     state.withLock {
       for owner in scopes[origin] ?? [] where owner != kept {
         closings[CommentDraftStore.path(origin, owner), default: 0] += 1
+        openings[CommentDraftStore.path(origin, owner)] = nil
       }
     }
     io.async { [self] in
@@ -251,7 +285,8 @@ final class OfflineStore: @unchecked Sendable {
       try? saveManifest(manifest, path)
     }
     for copy in listing(folder(path, "copies")) { try? files.removeItem(at: copy) }
-    try? files.removeItem(at: folder(path, "clock.json"))
+    for name in ["clock.json", "opened.json"] { try? files.removeItem(at: folder(path, name)) }
+    state.withLock { openings[path] = nil }
     collect(path)
   }
 
@@ -285,6 +320,7 @@ final class OfflineStore: @unchecked Sendable {
     guard shelf.complete else { throw OfflineStoreError.unavailable }
     let existing = shelf.manifests.filter { $0.artifactID == manifest.artifactID }
     if let base, !existing.contains(where: { $0.copyID == base }) { throw OfflineStoreError.changed }
+    if manifest.kind == .automatic, existing.contains(where: { $0.kind == .manual }) { throw OfflineStoreError.changed }
     let staged = folder(path, "tmp").appendingPathComponent(capture, isDirectory: true)
     let blobs = folder(path, "blobs")
     try makeFolder(blobs)
@@ -333,6 +369,7 @@ final class OfflineStore: @unchecked Sendable {
     } else if files.fileExists(atPath: clock.path) {
       shelf.complete = false
     }
+    readOpened(path)
     return shelf
   }
 
@@ -340,11 +377,70 @@ final class OfflineStore: @unchecked Sendable {
     Dictionary(grouping: manifests, by: \.artifactID).values.compactMap { $0.max { $0.savedAt < $1.savedAt } }
   }
 
-  fileprivate func remove(artifactID: String, _ path: String) {
-    for manifest in loadAll(path).manifests where manifest.artifactID == artifactID {
-      try? files.removeItem(at: copy(manifest.copyID, path))
+  fileprivate func remove(_ artifacts: Set<String>, kind: OfflineKind?, _ path: String) {
+    for manifest in loadAll(path).manifests where artifacts.contains(manifest.artifactID) {
+      if kind == nil || manifest.kind == kind { try? files.removeItem(at: copy(manifest.copyID, path)) }
     }
+    forgetOpened(artifacts, path)
     collect(path)
+  }
+
+  fileprivate func evict(_ limits: OfflineShelfLimits, _ path: String) -> [OfflineManifest] {
+    let shelf = loadAll(path)
+    guard shelf.complete else { return [] }
+    readOpened(path)
+    let opened = state.withLock { openings[path] ?? [:] }
+    var kept = newest(shelf.manifests)
+    var victims: [OfflineManifest] = []
+    let automatic = kept.filter { $0.kind == .automatic }
+    for manifest in automatic.sorted(by: { opened[$0.artifactID] ?? $0.savedAt < opened[$1.artifactID] ?? $1.savedAt }) {
+      guard !limits.allow(kept) else { break }
+      let free = state.withLock { () -> Bool in
+        guard holds[path]?[manifest.artifactID] == nil else { return false }
+        evicted.insert(manifest.copyID)
+        policies["\(path)/\(manifest.artifactID)", default: 0] += 1
+        return true
+      }
+      guard free else { continue }
+      kept.removeAll { $0.copyID == manifest.copyID }
+      victims.append(manifest)
+    }
+    if !victims.isEmpty { remove(Set(victims.map(\.artifactID)), kind: .automatic, path) }
+    return victims
+  }
+
+  fileprivate func opened(_ artifactID: String, _ path: String) -> Date? {
+    state.withLock { openings[path]?[artifactID] }
+  }
+
+  fileprivate func touch(_ artifactID: String, at date: Date, _ path: String) {
+    state.withLock { openings[path, default: [:]][artifactID] = date }
+  }
+
+  fileprivate func saveOpened(_ path: String) {
+    guard readOpened(path) else { return }
+    let shelf = loadAll(path)
+    let known = Set(shelf.manifests.map(\.artifactID))
+    let dates = state.withLock { (openings[path] ?? [:]).filter { !shelf.complete || known.contains($0.key) } }
+    guard let data = try? JSONEncoder().encode(dates), (try? makeFolder(folder(path, nil))) != nil else { return }
+    try? save(data, to: folder(path, "opened.json"))
+  }
+
+  @discardableResult
+  private func readOpened(_ path: String) -> Bool {
+    let file = folder(path, "opened.json")
+    guard let data = readData(file) else { return !files.fileExists(atPath: file.path) }
+    let dates = (try? JSONDecoder().decode([String: Date].self, from: data)) ?? [:]
+    state.withLock { openings[path, default: [:]].merge(dates, uniquingKeysWith: { memory, _ in memory }) }
+    return true
+  }
+
+  private func forgetOpened(_ artifacts: Set<String>, _ path: String) {
+    let file = folder(path, "opened.json")
+    state.withLock { for id in artifacts { openings[path]?[id] = nil } }
+    guard let data = readData(file), var dates = try? JSONDecoder().decode([String: Date].self, from: data) else { return }
+    dates = dates.filter { !artifacts.contains($0.key) }
+    if let data = try? JSONEncoder().encode(dates) { try? save(data, to: file) }
   }
 
   fileprivate func dropStage(_ capture: String, _ path: String) {
@@ -358,12 +454,31 @@ final class OfflineStore: @unchecked Sendable {
     try? save(data, to: clock)
   }
 
-  fileprivate func pin(_ blobs: Set<String>, _ path: String) {
-    state.withLock { for blob in blobs { pins[path, default: [:]][blob, default: 0] += 1 } }
+  fileprivate func isEvicted(_ copyID: String) -> Bool { state.withLock { evicted.contains(copyID) } }
+
+  fileprivate func hold(_ artifactID: String, _ path: String) {
+    state.withLock { holds[path, default: [:]][artifactID, default: 0] += 1 }
   }
 
-  fileprivate func unpin(_ blobs: Set<String>, _ path: String) {
+  fileprivate func release(_ artifactID: String, _ path: String) { state.withLock { drop(artifactID, path) } }
+
+  private func drop(_ artifactID: String, _ path: String) {
+    let left = (holds[path]?[artifactID] ?? 0) - 1
+    holds[path]?[artifactID] = left > 0 ? left : nil
+  }
+
+  fileprivate func pin(_ manifest: OfflineManifest, _ blobs: Set<String>, _ path: String) -> Bool {
     state.withLock {
+      guard !evicted.contains(manifest.copyID) else { return false }
+      for blob in blobs { pins[path, default: [:]][blob, default: 0] += 1 }
+      holds[path, default: [:]][manifest.artifactID, default: 0] += 1
+      return true
+    }
+  }
+
+  fileprivate func unpin(_ manifest: OfflineManifest, _ blobs: Set<String>, _ path: String) {
+    state.withLock {
+      drop(manifest.artifactID, path)
       for blob in blobs {
         let left = (pins[path]?[blob] ?? 0) - 1
         pins[path]?[blob] = left > 0 ? left : nil
@@ -474,11 +589,35 @@ struct OfflineScope: Sendable {
     }
   }
 
-  func remove(artifactID: String) { store.later(self) { store.remove(artifactID: artifactID, path) } }
+  func remove(artifactID: String) { store.later(self) { store.remove([artifactID], kind: nil, path) } }
+
+  func removeAutomatic(_ artifacts: Set<String>) {
+    store.later(self) { store.remove(artifacts, kind: .automatic, path) }
+  }
+
+  func evict(_ limits: OfflineShelfLimits) -> [OfflineManifest] {
+    (try? store.write(self) { store.evict(limits, path) }) ?? []
+  }
+
+  func isEvicted(_ copyID: String) -> Bool { store.isEvicted(copyID) }
+
+  func hold(_ artifactID: String) { store.hold(artifactID, path) }
+
+  func release(_ artifactID: String) { store.release(artifactID, path) }
+
+  func opened(_ artifactID: String) -> Date? { store.opened(artifactID, path) }
+
+  func touch(_ artifactID: String, at date: Date) {
+    guard isOpen else { return }
+    store.touch(artifactID, at: date, path)
+    store.later(self) { store.saveOpened(path) }
+  }
 
   func advancePolicies() { store.advancePolicies(path) }
 
   func removeAll() { try? store.write(self) { store.removeAll(path) } }
+
+  func removeAllLater() { store.later(self) { store.removeAll(path) } }
 
   func dropStage(_ capture: String) { store.later(self) { store.dropStage(capture, path) } }
 
@@ -486,11 +625,11 @@ struct OfflineScope: Sendable {
 
   func content(_ manifest: OfflineManifest, pageID: String?, capture: String? = nil) -> OfflineContent? {
     guard isOpen, let document = manifest.document(pageID: pageID) else { return nil }
-    store.pin(Set(document.entries.map(\.sha256)), path)
+    guard store.pin(manifest, Set(document.entries.map(\.sha256)), path) else { return nil }
     return OfflineContent(manifest: manifest, document: document, scope: self, capture: capture)
   }
 
-  fileprivate func unpin(_ blobs: Set<String>) { store.unpin(blobs, path) }
+  fileprivate func unpin(_ manifest: OfflineManifest, _ blobs: Set<String>) { store.unpin(manifest, blobs, path) }
 }
 
 final class OfflineContent: Sendable {
@@ -506,7 +645,7 @@ final class OfflineContent: Sendable {
     self.capture = capture
   }
 
-  deinit { scope.unpin(Set(document.entries.map(\.sha256))) }
+  deinit { scope.unpin(manifest, Set(document.entries.map(\.sha256))) }
 
   var isOpen: Bool { scope.isOpen }
 

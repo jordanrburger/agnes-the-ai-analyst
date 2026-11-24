@@ -241,6 +241,7 @@ final class OfflineFallback {
       return
     }
     replace(next)
+    library.opened(artifactID, origin: origin)
     onSaved()
   }
 

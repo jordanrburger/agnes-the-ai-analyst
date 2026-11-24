@@ -4,6 +4,8 @@ struct OfflineRequest: Sendable {
   let url: URL
   let limit: Int
   let types: Set<String>
+  var allowsExpensive = true
+  var allowsConstrained = true
 }
 
 struct OfflineResponse: Sendable {
@@ -58,7 +60,10 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
 
   func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
     try Task.checkCancellation()
-    let task = session.dataTask(with: URLRequest(url: request.url))
+    var asked = URLRequest(url: request.url)
+    asked.allowsExpensiveNetworkAccess = request.allowsExpensive
+    asked.allowsConstrainedNetworkAccess = request.allowsConstrained
+    let task = session.dataTask(with: asked)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         lock.withLock { jobs[task.taskIdentifier] = Job(request: request, continuation: continuation) }
@@ -143,4 +148,37 @@ final class ReaderFetcher: NSObject, OfflineFetching, URLSessionDataDelegate, @u
     (response.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first
       .map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
   }
+}
+
+final class OfflineBudget: OfflineFetching, @unchecked Sendable {
+  private let fetcher: any OfflineFetching
+  private let expensive: Bool
+  private let lock = NSLock()
+  private var left: Int
+
+  init(_ fetcher: any OfflineFetching, limit: Int, expensive: Bool) {
+    self.fetcher = fetcher
+    self.expensive = expensive
+    left = limit
+  }
+
+  func fetch(_ request: OfflineRequest) async throws -> OfflineResponse {
+    let allowed = lock.withLock { min(request.limit, left) }
+    guard allowed > 0 else { throw OfflineRefusal.tooLarge }
+    do {
+      let response = try await fetcher.fetch(
+        OfflineRequest(
+          url: request.url, limit: allowed, types: request.types, allowsExpensive: expensive, allowsConstrained: false))
+      let rest = lock.withLock { () -> Int in
+        left -= response.data.count
+        return left
+      }
+      guard rest >= 0 else { throw OfflineRefusal.tooLarge }
+      return response
+    } catch OfflineFetchError.tooLarge where allowed < request.limit {
+      throw OfflineRefusal.tooLarge
+    }
+  }
+
+  func finish() { fetcher.finish() }
 }

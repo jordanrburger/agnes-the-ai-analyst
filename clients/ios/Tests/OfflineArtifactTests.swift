@@ -11,6 +11,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
   private var storedPages: [(id: String, version: Int)] = []
   private var failure: Error?
   private var storedReads = 0
+  private var storedIDs: [String] = []
   private var hook: (@Sendable (Int) async -> Void)?
 
   init(id: String = "art_1", share: String = "share1") {
@@ -29,6 +30,8 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   var reads: Int { lock.withLock { storedReads } }
 
+  var ids: [String] { lock.withLock { storedIDs } }
+
   func set(_ key: String, _ value: JSONValue?) { lock.withLock { storedFacts[key] = value } }
 
   func setPages(_ pages: [(id: String, version: Int)]) { lock.withLock { storedPages = pages } }
@@ -40,6 +43,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
   func offlineFacts(id: String) async throws -> OfflineTerms {
     let (count, hook) = lock.withLock { () -> (Int, (@Sendable (Int) async -> Void)?) in
       storedReads += 1
+      storedIDs.append(id)
       return (storedReads, self.hook)
     }
     await hook?(count)

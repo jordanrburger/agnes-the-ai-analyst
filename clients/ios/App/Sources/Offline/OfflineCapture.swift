@@ -9,6 +9,7 @@ enum OfflineLimits {
   static let aliases = 50
   static let total = 200 * 1024 * 1024
   static let libraryAge: TimeInterval = 24 * 60 * 60
+  static let metered = 5 * 1024 * 1024
   static let freeSpace: Int64 = 500 * 1024 * 1024
 }
 
@@ -27,6 +28,12 @@ enum OfflineReplayOutcome: Equatable, Sendable {
   case unsafe
 }
 
+struct OfflineRead: Hashable, Sendable {
+  let artifactID: String
+  let pageID: String?
+  let version: Int
+}
+
 struct OfflineCapture {
   let artifactID: String
   let origin: String
@@ -39,6 +46,7 @@ struct OfflineCapture {
   let device: OfflineDevice
   let replay: OfflineReplay
   var total = OfflineLimits.total
+  var read: OfflineRead?
   let policy: Int
   let id = UUID().uuidString
 
@@ -90,9 +98,16 @@ struct OfflineCapture {
     guard policy.pages.count <= OfflineLimits.pages else { throw OfflineRefusal.tooLarge }
     var gaps: [OfflineGap: Int] = [:]
     let unsavable = policy.pages.filter { !$0.savable }.count
-    if unsavable > 0 { gaps[.page] = unsavable }
+    if unsavable > 0, kind == .manual { gaps[.page] = unsavable }
     var wanted = [(page: String?.none, title: policy.facts.title, version: head)]
     wanted += policy.pages.filter(\.savable).map { (page: Optional($0.id), title: $0.title, version: $0.version) }
+    if kind == .automatic {
+      let held = Set(base?.documents.map(\.pageID) ?? []).union(read.map { [$0.pageID] } ?? [])
+      wanted = wanted.filter { held.contains($0.page) }
+      guard !wanted.isEmpty, read.map({ read in wanted.contains { $0.page == read.pageID } }) ?? true else {
+        throw OfflineRefusal.changed
+      }
+    }
     var shelf = OfflineResources(
       owner: OfflineOwner(artifactID: artifactID, share: policy.facts.shareID), origin: readerOrigin, scope: scope,
       capture: id, fetcher: fetcher, now: device.now(), library: scope.library(readerOrigin.absoluteString),
@@ -102,7 +117,7 @@ struct OfflineCapture {
     let sharing = base.map { $0.facts.sameSharing(as: policy.facts) } ?? false
     for want in wanted {
       try Task.checkCancellation()
-      if reuse, sharing, let known = base?.document(pageID: want.page), known.version == want.version,
+      if sharing, let known = base?.document(pageID: want.page), keeps(known, version: want.version),
         known.entries.allSatisfy({ scope.read($0.sha256) != nil })
       {
         reused.insert(want.page)
@@ -143,11 +158,18 @@ struct OfflineCapture {
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)
     guard final.size <= total else { throw OfflineRefusal.tooLarge }
-    if let base, final.isPartial, !base.isPartial, sharing, !base.suspended, final.follows(base) {
+    if let base, sharing, !base.suspended, final.isLessComplete(than: base) {
       throw OfflineRefusal.lessComplete
     }
     try scope.commit(final, capture: id, replacing: base?.copyID, policy: self.policy)
     return final
+  }
+
+  private func keeps(_ known: OfflineDocument, version: Int) -> Bool {
+    guard let base else { return false }
+    if let read { return known.pageID != read.pageID && !base.suspended && known.version <= version }
+    guard reuse, known.version == version else { return false }
+    return base.kind == kind || known.gaps.isEmpty
   }
 
   private func aliases(_ documents: [OfflineDocument], policy: Policy) async throws -> [String: String] {
@@ -235,6 +257,14 @@ enum OfflinePath {
 }
 
 extension OfflineManifest {
+  func isLessComplete(than base: OfflineManifest) -> Bool {
+    if base.kind == .manual { return isPartial && !base.isPartial && follows(base) }
+    return base.documents.contains { old in
+      guard let next = document(pageID: old.pageID) else { return false }
+      return old.gaps.isEmpty && !next.gaps.isEmpty && next.version >= old.version
+    }
+  }
+
   func follows(_ base: OfflineManifest) -> Bool {
     base.documents.allSatisfy { old in
       guard let next = document(pageID: old.pageID) else { return false }

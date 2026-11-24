@@ -110,7 +110,7 @@ struct ArtifactListView: View {
 
   var body: some View {
     ListDetailView(
-      path: $path, firstRow: scope == .saved ? savedRows.first?.id : model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
+      path: $path, firstRow: scope == .saved ? (savedRows.first ?? recentRows.first)?.id : model.rows.first?.id, emptyText: PhoneText.pickArtifact, emptySymbol: "doc.text"
     ) {
       List {
         Section {
@@ -158,9 +158,13 @@ struct ArtifactListView: View {
     ArtifactScope.lists + (app.offline.listsSaved(session.origin) ? [.saved] : [])
   }
 
-  private var savedRows: [SavedRow] {
+  private var savedRows: [SavedRow] { rows(app.offline.saved(session.origin)) }
+
+  private var recentRows: [SavedRow] { rows(app.offline.recent(session.origin)) }
+
+  private func rows(_ copies: [OfflineCopy]) -> [SavedRow] {
     let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return app.offline.copies(origin: session.origin)
+    return copies
       .filter { term.isEmpty || $0.manifest.facts.title.localizedCaseInsensitiveContains(term) }
       .map(SavedRow.init)
   }
@@ -200,8 +204,9 @@ struct ArtifactListView: View {
         .foregroundStyle(Paper.infoInk)
         .listRowBackground(Paper.infoBackground)
     }
-    let rows = savedRows
-    if rows.isEmpty {
+    let saved = savedRows
+    let recent = recentRows
+    if saved.isEmpty, recent.isEmpty {
       if query.isEmpty {
         ListMessage(title: OfflineText.emptyTitle, message: OfflineText.emptyBody).listRowBackground(Color.clear)
       } else {
@@ -209,15 +214,31 @@ struct ArtifactListView: View {
           .listRowBackground(Color.clear)
       }
     }
-    ForEach(rows) { row in
-      let route = ArtifactRoute(id: row.id, title: row.copy.manifest.facts.title)
-      ListDetailRow(route: .artifact(route), selected: path.first?.artifactID == row.id) {
-        path = [.artifact(route)]
-      } label: {
-        OfflineRow(copy: row.copy).keepsListPlace(row.id)
-      }
-      .swipeActions {
-        Button(OfflineText.remove, role: .destructive) { app.offline.remove(row.id, origin: session.origin) }
+    if !saved.isEmpty { savedSection(OfflineText.savedByYou, saved) }
+    if !recent.isEmpty { savedSection(OfflineText.recentlyRead, recent) }
+  }
+
+  private func savedSection(_ title: String, _ rows: [SavedRow]) -> some View {
+    Section {
+      ForEach(rows) { row in savedRow(row) }
+    } header: {
+      Text(title).foregroundStyle(Paper.textMuted)
+    }
+  }
+
+  private func savedRow(_ row: SavedRow) -> some View {
+    let manifest = row.copy.manifest
+    let route = ArtifactRoute(id: row.id, title: manifest.facts.title, pageID: manifest.landing)
+    let activity = app.offline.activity(row.id, origin: session.origin)
+    return ListDetailRow(route: .artifact(route), selected: path.first?.artifactID == row.id) {
+      path = [.artifact(route)]
+    } label: {
+      OfflineRow(copy: row.copy, activity: activity).keepsListPlace(row.id)
+    }
+    .swipeActions {
+      Button(OfflineText.remove, role: .destructive) { app.offline.remove(row.id, origin: session.origin) }
+      if manifest.kind == .automatic, activity != .saving, app.offline.offered(session.origin) == true {
+        Button(OfflineText.keep) { app.offline.save(row.id, origin: session.origin) }.tint(Paper.action)
       }
     }
   }

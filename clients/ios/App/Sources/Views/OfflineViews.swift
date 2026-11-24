@@ -118,7 +118,7 @@ struct OfflineControl: View {
           if saving {
             Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
           } else if app.offline.offered(origin) == true, !historical {
-            Button(OfflineText.saveAgain) { app.offline.save(artifactID, origin: origin) }
+            Button(copy.manifest.kind == .automatic ? OfflineText.keep : OfflineText.saveAgain) { app.offline.save(artifactID, origin: origin) }
           }
           Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
         }
@@ -141,7 +141,7 @@ struct OfflineControl: View {
 
   private func status(_ copy: OfflineCopy) -> String {
     metaLine([
-      OfflineText.state(copy), OfflineText.size(copy.manifest.size),
+      copy.manifest.kind == .automatic ? OfflineText.recentlyRead : nil, OfflineText.state(copy), OfflineText.size(copy.manifest.size),
       copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil,
       historical ? OfflineText.onlyCurrent : nil, refusal,
     ])
@@ -158,7 +158,7 @@ struct OfflineMenuLabel: View {
     let saving = origin.map { app.offline.activity(artifactID, origin: $0) == .saving } ?? false
     if saving {
       ProgressView().accessibilityLabel("\(OfflineText.more), \(OfflineText.saving)")
-    } else if let copy {
+    } else if let copy, copy.manifest.kind == .manual {
       Image(systemName: symbol(copy))
         .accessibilityLabel("\(OfflineText.more), \(OfflineText.state(copy))")
     } else {
@@ -174,6 +174,7 @@ struct OfflineMenuLabel: View {
 
 struct OfflineRow: View {
   let copy: OfflineCopy
+  var activity: OfflineActivity?
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -195,8 +196,14 @@ struct OfflineRow: View {
             .font(.footnote)
             .foregroundStyle(Paper.warnInk)
         }
+        if case .refused(let refusal) = activity {
+          Text(OfflineText.refused(refusal))
+            .font(.footnote)
+            .foregroundStyle(Paper.warnInk)
+        }
       }
       Spacer(minLength: 0)
+      if activity == .saving { ProgressView().accessibilityLabel(OfflineText.saving) }
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
