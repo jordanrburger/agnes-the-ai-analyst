@@ -1498,7 +1498,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, set
   `AGNES_API_STREAM_UPSTREAM` to an empty value wherever it was set (the
   `caddy` service of the overlay or `.env`; on a managed VM, the source the
-  overlay is rendered from, applied so the VM renders it), apply,
+  overlay is rendered from, delivered to the VM as described for enabling
+  below), apply,
   wait until the restored container itself is ready (`docker compose exec -T
   api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
   reach the replicas), recreate the proxy if the run did not
@@ -1544,11 +1545,15 @@ to spare. Separate replicas let Caddy choose a process per request.
   (one line of plain `host:port` addresses, no backticks) on the `caddy`
   service in the source the overlay is rendered from (a managed VM rewrites
   both `.env` and the rendered overlay at boot, so set and clear it there and
-  apply that change so the VM renders it; when the overlay comes from the
-  VM's startup script, which `infra/modules/customer-instance` ignores after
-  creation, a plain apply changes nothing on the VM and the change needs the
-  VM replaced, `terraform apply -replace='module.<name>.google_compute_instance.vm["<vm>"]'`).
-  Recreate `caddy` if the apply did
+  apply that change so the VM renders it: through the deployment's own live
+  update of the overlay where it has one; where the VM's startup script is
+  the only path that writes it, a plain apply changes nothing on the VM,
+  because `infra/modules/customer-instance` ignores startup-script changes
+  after creation, and the VM has to be replaced, as for any startup-script
+  change in that module, e.g.
+  `terraform apply -replace='module.<name>.google_compute_instance.vm["<vm>"]'`,
+  minding deletion protection and the downtime of a replacement). The same
+  holds for clearing it in a rollback. Recreate `caddy` if the apply did
   not, then check with the `/config/` command of the rollout above that both
   stream handlers dial the aliases before counting the split as on. Every request to the MCP transport then
   goes to the available replica with the fewest requests open on the stream aliases, and every other
