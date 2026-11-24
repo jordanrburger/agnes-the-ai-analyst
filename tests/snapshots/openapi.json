@@ -114727,6 +114727,13 @@
           "request": {
             "$ref": "#/components/schemas/PackageAccessRequestState"
           },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/PackageAccessRequestState"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
           "url": {
             "anyOf": [
               {
@@ -114741,6 +114748,7 @@
         },
         "required": [
           "request",
+          "requests",
           "created"
         ],
         "title": "PackageAccessRequestCreated",
@@ -261597,7 +261605,7 @@
     },
     "/api/data-packages/{slug}/access-requests": {
       "post": {
-        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open; a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. Only the reader's own browser session or own person credential can file it: a chat sandbox's credential is refused. The request only reaches the operator; it never grants access. One\nopen request per reader, package and table: a repeat answers the existing one with `created` false.\nAnswers `404 access_requests_off` while the switch is off or no destination is set up.",
+        "description": "Ask the operator's own approval process for access to restricted tables of a data package.\n\n`tables` are table ids of the package that are restricted for the caller; an empty list asks for the\npackage itself and is accepted only for a package that is not shared with the caller. The reason is plain\ntext of at most 500 characters. A destination of `url` answers the address to open (`409\naccess_request_destination_invalid` when the URL template is not a valid https address); a destination of\n`webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver\ncannot be reached after three attempts. The request only reaches the operator; it never grants access.\nOnly a browser session can file it. A person's CLI login token or personal token is accepted only while the\n`agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.\nOne open request per reader, package and table: tables that already have a pending or opened request are\nnot filed again, and `requests` lists every request that covers the submission (the new one first) with\n`created` true when a new one was filed. A declined request does not block a new one. Answers `404\naccess_requests_off` while the switch is off or no destination is set up.",
         "operationId": "create_access_request_api_data_packages__slug__access_requests_post",
         "parameters": [
           {

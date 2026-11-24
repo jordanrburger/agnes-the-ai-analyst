@@ -104,7 +104,10 @@ function tablesMeta(tables: DataPackageDetailTable[]): string | undefined {
 }
 
 export function canRequestAccess(table: DataPackageDetailTable): boolean {
-  return table.access != null && table.access_request == null
+  return (
+    table.access != null &&
+    (table.access_request == null || table.access_request.status === 'declined')
+  )
 }
 
 function RequestPart({ table }: { table: DataPackageDetailTable }) {

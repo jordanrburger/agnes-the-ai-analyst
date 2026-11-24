@@ -10,6 +10,7 @@ import {
   type PackageAccessCreated,
   type RestrictedTable,
 } from './api'
+import { RequestStateLine } from './RequestStateLine'
 
 export interface RequestAccessDialogProps {
   slug: string
@@ -42,6 +43,7 @@ export function RequestAccessDialog({
   const [picked, setPicked] = useState<string[]>(preselected)
   const [reason, setReason] = useState('')
   const [opened, setOpened] = useState<PackageAccessCreated | null>(null)
+  const [sent, setSent] = useState<PackageAccessCreated | null>(null)
   const packageLevel = tables.length === 0
 
   const send = useMutation({
@@ -52,7 +54,11 @@ export function RequestAccessDialog({
     },
     onSuccess: (created) => {
       onRequested(created)
-      if (!created.url) return onClose()
+      if (!created.url) {
+        if (created.requests.some((r) => r.receiver_request_id || r.status_url))
+          return setSent(created)
+        return onClose()
+      }
       const tab = window.open(created.url, '_blank')
       if (tab) {
         tab.opener = null
@@ -65,6 +71,31 @@ export function RequestAccessDialog({
   const toggle = (id: string, on: boolean) =>
     setPicked((current) => (on ? [...current, id] : current.filter((t) => t !== id)))
   const blocked = !packageLevel && picked.length === 0
+
+  if (sent) {
+    return (
+      <DialogShell
+        open
+        title="Request sent"
+        onDismiss={onClose}
+        actions={
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        {sent.requests.map((r) => (
+          <div key={r.id} className="tw:flex tw:flex-col tw:gap-1">
+            <span className="tw:font-medium">
+              {r.tables.map((id) => tables.find((t) => t.id === id)?.name ?? id).join(', ') ||
+                'The data package'}
+            </span>
+            <RequestStateLine request={r} />
+          </div>
+        ))}
+      </DialogShell>
+    )
+  }
 
   if (opened?.url) {
     return (

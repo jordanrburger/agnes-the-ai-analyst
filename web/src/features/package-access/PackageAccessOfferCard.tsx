@@ -33,7 +33,7 @@ export function PackageAccessOfferCard({
   const [open, setOpen] = useState(false)
   const current = live.data
   const requestable: RestrictedTable[] = current.tables
-    .filter((t) => !t.request)
+    .filter((t) => !t.request || t.request.status === 'declined')
     .map((t) => ({ id: t.id, name: t.name, state: t.state }))
 
   if (current.kind === 'nothing_restricted') return null

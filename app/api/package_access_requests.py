@@ -48,6 +48,7 @@ class PackageAccessRequestState(BaseModel):
 
 class PackageAccessRequestCreated(BaseModel):
     request: PackageAccessRequestState
+    requests: list[PackageAccessRequestState]
     created: bool
     url: str | None = None
 
@@ -63,11 +64,16 @@ def create_access_request(
 
     `tables` are table ids of the package that are restricted for the caller; an empty list asks for the
     package itself and is accepted only for a package that is not shared with the caller. The reason is plain
-    text of at most 500 characters. A destination of `url` answers the address to open; a destination of
+    text of at most 500 characters. A destination of `url` answers the address to open (`409
+    access_request_destination_invalid` when the URL template is not a valid https address); a destination of
     `webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver
-    cannot be reached after three attempts. Only the reader's own browser session or own person credential can file it: a chat sandbox's credential is refused. The request only reaches the operator; it never grants access. One
-    open request per reader, package and table: a repeat answers the existing one with `created` false.
-    Answers `404 access_requests_off` while the switch is off or no destination is set up.
+    cannot be reached after three attempts. The request only reaches the operator; it never grants access.
+    Only a browser session can file it. A person's CLI login token or personal token is accepted only while the
+    `agent_surface_parity` switch is on (it is off by default), and a chat sandbox's credential is refused.
+    One open request per reader, package and table: tables that already have a pending or opened request are
+    not filed again, and `requests` lists every request that covers the submission (the new one first) with
+    `created` true when a new one was filed. A declined request does not block a new one. Answers `404
+    access_requests_off` while the switch is off or no destination is set up.
     """
     from app.api.stack_views import require_readable_package
 
@@ -97,10 +103,14 @@ def create_access_request(
             raise RequestRefused(
                 422, "tables_not_visible", "Tables of a package that is not shared with you cannot be named."
             )
-        row, created, link = service.create_request(user=user, package=package, tables=tables, reason=reason)
+        rows, created, link = service.create_request(user=user, package=package, tables=tables, reason=reason)
     except RequestRefused as exc:
         raise _refuse(exc) from None
-    return {"request": service.public_request(row, link), "created": created, "url": link}
+    states = [
+        service.public_request(r, link if i == 0 else service.form_url(r, package, str(user.get("email") or "")))
+        for i, r in enumerate(rows)
+    ]
+    return {"request": states[0], "requests": states, "created": created, "url": link}
 
 
 def _require_restricted(package: dict, user: dict, tables: list[str]) -> None:

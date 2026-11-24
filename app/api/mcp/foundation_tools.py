@@ -223,6 +223,18 @@ def _markdown_label(text: str) -> str:
     return markdown_label(text)
 
 
+_AGENT_VISIBLE_REQUEST_FIELDS = ("id", "status", "destination", "tables", "requested_at", "decided_at")
+
+
+def _agent_safe_package_card(card: dict) -> dict:
+    tables = []
+    for table in card.get("tables") or []:
+        request = table.get("request")
+        safe = {key: request.get(key) for key in _AGENT_VISIBLE_REQUEST_FIELDS} if isinstance(request, dict) else None
+        tables.append({**table, "request": safe})
+    return {**card, "tables": tables}
+
+
 def _path_segment(value: object) -> str:
     """Percent-encode ONE caller-controlled URL path segment.
 
@@ -6321,7 +6333,7 @@ def register_foundation_tools(
         params = {"package": package.strip(), "tables": tables.strip()}
         status, data = await _wallet_call("GET", "/api/v1/package-access/card", params=params)
         if status == 200:
-            return {"status": "shown", "package_access_card": data}
+            return {"status": "shown", "package_access_card": _agent_safe_package_card(data)}
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}

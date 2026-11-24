@@ -152,13 +152,18 @@ def restricted_table_ids(table_ids: Iterable[str], user: Any, passthrough: set[s
     return found
 
 
+def counts_as_open(row: dict, mode: str) -> bool:
+    if row["status"] not in OPEN_STATUSES:
+        return False
+    return row.get("destination") != URL or mode == URL
+
+
 def open_requests(package_id: str, user_id: str) -> list[dict]:
     from src.repositories import package_access_requests_repo
 
+    mode = destination()
     return [
-        row
-        for row in package_access_requests_repo().list_for_reader(package_id, user_id)
-        if row["status"] in OPEN_STATUSES
+        row for row in package_access_requests_repo().list_for_reader(package_id, user_id) if counts_as_open(row, mode)
     ]
 
 
@@ -168,7 +173,7 @@ def uncovered_tables(rows: list[dict], tables: list[str]) -> list[str]:
 
 
 def form_url(row: dict, package: dict, email: str) -> str | None:
-    if row.get("destination") != URL or row.get("status") != "opened":
+    if row.get("destination") != URL or row.get("status") != "opened" or destination() != URL:
         return None
     try:
         return build_url(
@@ -224,7 +229,7 @@ def _deliver(request: dict, payload: dict, user_id: str) -> tuple[bool, str | No
 
 def create_request(
     *, user: dict, package: dict, tables: list[str], reason: str | None
-) -> tuple[dict, bool, str | None]:
+) -> tuple[list[dict], bool, str | None]:
     from src.repositories import package_access_requests_repo
 
     mode = destination()
@@ -232,40 +237,46 @@ def create_request(
         raise RequestRefused(409, "access_requests_off", "Requesting access is not set up on this instance.")
     repo = package_access_requests_repo()
     open_rows = open_requests(package["id"], user["id"])
-    existing = None
-    if tables:
-        missing = uncovered_tables(open_rows, tables)
-        if missing:
-            tables = missing
-        else:
-            existing = next(r for r in open_rows if set(r["tables"] or []) & set(tables))
-    else:
-        existing = next((r for r in open_rows if not (r["tables"] or [])), None)
     email = str(user.get("email") or "")
-    if existing is not None:
-        return existing, False, form_url(existing, package, email)
+    if tables:
+        covering = [r for r in open_rows if set(r["tables"] or []) & set(tables)]
+        missing = uncovered_tables(open_rows, tables)
+    else:
+        covering = [r for r in open_rows if not (r["tables"] or [])]
+        missing = [] if covering else None
+    if missing is not None and not missing:
+        return covering, False, next((f for f in (form_url(r, package, email) for r in covering) if f), None)
+    new_tables = missing or []
     if mode == URL:
+        link = build_url(
+            url_template(),
+            package=package["slug"],
+            package_id=package["id"],
+            tables=new_tables,
+            email=email,
+            reason=reason or "",
+        )
         row = repo.create(
             package_id=package["id"],
             requested_by=user["id"],
-            tables=tables,
+            tables=new_tables,
             reason=reason,
             destination=URL,
             status="opened",
         )
-        return row, True, form_url(row, package, email)
+        return [row, *covering], True, link
     row = repo.create(
         package_id=package["id"],
         requested_by=user["id"],
-        tables=tables,
+        tables=new_tables,
         reason=reason,
         destination=WEBHOOK,
         status="pending",
     )
     payload = {
         "package_id": package["id"],
-        "tables": tables,
-        "user": str(user.get("email") or ""),
+        "tables": new_tables,
+        "user": email,
         "reason": reason or "",
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -278,7 +289,7 @@ def create_request(
             "The request could not be delivered. Try again in a few minutes.",
         )
     row = repo.update(row["id"], receiver_request_id=receiver_id, status_url=status_url) or row
-    return row, True, None
+    return [row, *covering], True, None
 
 
 def decide(*, receiver_request_id: str, decision: str, note: str | None) -> dict:
@@ -302,9 +313,12 @@ def reader_request_states(package: dict, user: dict, access_by_table: dict[str, 
         return {}
     repo = package_access_requests_repo()
     rows = repo.list_for_reader(package["id"], user["id"])
+    mode = destination()
     shown: dict[str, dict] = {}
     for row in rows:
         if row["status"] not in SHOWN_STATUSES:
+            continue
+        if row["status"] == "opened" and not counts_as_open(row, mode):
             continue
         tables = list(row["tables"] or [])
         if not tables or all(access_by_table.get(t) is None for t in tables if t in access_by_table):
@@ -325,7 +339,11 @@ def latest_package_request(user: Any, slug: str) -> dict | None:
     if not package:
         return None
     for row in package_access_requests_repo().list_for_reader(package["id"], user["id"]):
-        if not (row["tables"] or []) and row["status"] in SHOWN_STATUSES:
+        if (
+            not (row["tables"] or [])
+            and row["status"] in SHOWN_STATUSES
+            and (row["status"] != "opened" or counts_as_open(row, destination()))
+        ):
             return public_request(row, form_url(row, package, str(user.get("email") or "")))
     return None
 
@@ -403,7 +421,7 @@ def package_card(user: Any, conn: Any, *, package_slug: str, table_ids: list[str
         kind = "nothing_restricted"
     elif mode == OFF or not user_id:
         kind = "link_only"
-    elif all(t["request"] for t in tables):
+    elif all(t["request"] and t["request"]["status"] != "declined" for t in tables):
         kind = "requested"
     else:
         kind = "request_access"

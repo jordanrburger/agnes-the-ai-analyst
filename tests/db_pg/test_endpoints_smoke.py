@@ -363,6 +363,9 @@ class TestPackageAccessRequestsSmoke:
             and detail["access_request"]["decision_note"] == "Ask finance"
         )
         assert c.post(decision, json={"request_id": "REQ-7", "decision": "approved"}, headers=h).status_code == 409
+        again = c.post(url, json={"tables": [table_id]}, headers=a)
+        assert again.status_code == 200, again.text
+        assert again.json()["created"] is True and len(again.json()["requests"]) == 1
 
     def test_failed_delivery_is_readable_and_access_clears_the_request(
         self, seeded_app_both, registered_table_both, monkeypatch

@@ -21,13 +21,12 @@ export function RequestPackageAccess({
   const [created, setCreated] = useState<PackageAccessRequest | null>(initial ?? null)
   return (
     <>
-      {created ? (
-        <RequestStateLine request={created} />
-      ) : (
+      {created ? <RequestStateLine request={created} /> : null}
+      {!created || created.status === 'declined' ? (
         <Button variant="primary" onClick={() => setOpen(true)}>
           Request access
         </Button>
-      )}
+      ) : null}
       {open ? (
         <RequestAccessDialog
           slug={slug}

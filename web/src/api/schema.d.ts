@@ -44970,6 +44970,7 @@ export interface components {
         PackageAccessRequestCreated: {
             created: boolean;
             request: components["schemas"]["PackageAccessRequestState"];
+            requests: components["schemas"]["PackageAccessRequestState"][];
             url?: string | null;
         };
         PackageAccessRequestState: {
