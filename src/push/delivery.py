@@ -75,7 +75,6 @@ class Alert:
 EMPTY_ALERT = Alert("", "")
 RENDER_FRESH_S = 1.0
 MAX_RENDERS = 3
-RENDER_RETRY_S = 5
 
 
 def _structured(device: dict[str, Any]) -> bool:
@@ -400,27 +399,28 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     if not ledger.is_claimable(row["status"], row["claimed_at"], now):
         return {"status": "skipped", "reason": "not_pending"}
     config = apns_config()
-    for _ in range(MAX_RENDERS):
-        started = time.monotonic()
+    attempt = 0
+    while True:
+        attempt += 1
         prepared = _prepare(row, config, datetime.now(UTC))
         if isinstance(prepared, Verdict):
             deliveries.settle(row["id"], prepared.status, arm_generation=arm_generation, last_reason=prepared.reason)
             _log(row, row["attempts"], prepared.status, prepared.reason, None)
             return {"status": prepared.status, "reason": prepared.reason}
+        rendered_at = time.monotonic()
         try:
             with deliveries.send_scope(
                 delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S
             ) as scope:
                 if scope.outcome != ledger.CLAIMED:
                     return {"status": scope.outcome}
-                if time.monotonic() - started > RENDER_FRESH_S:
+                if attempt < MAX_RENDERS and time.monotonic() - rendered_at > RENDER_FRESH_S:
                     raise _StaleRender
                 result = _send_checked(scope, prepared)
         except _StaleRender:
             continue
         _follow_up(row, result)
         return result
-    return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=RENDER_RETRY_S))
 
 
 class _StaleRender(Exception):

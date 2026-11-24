@@ -1025,8 +1025,9 @@ answering cards and the first-answer rule work with the switch off.
    is still the person's, of the same generation, unread, unhandled and shown.
    A delivery is checked and rendered before it takes the device lock. Under the
    lock, on the same connection, the row and the phone's settings are checked
-   again; a render older than a second by then is thrown away and made again (three
-   times, then the job is deferred), so a send never takes a second connection. No
+   again; after a wait of over a second for the lock the render is thrown away and made
+   again, at most twice; the third is sent when the recheck passes. A send never
+   takes a second connection. No
    notification row is locked during the call.
    The alert is rendered then, from an allowlist (`src/push/inbox_projection.py`,
    `src/push/inbox_phrases.py`): title the agent (when the person may run it) or

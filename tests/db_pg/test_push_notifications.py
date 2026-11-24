@@ -1584,10 +1584,7 @@ def test_a_render_that_waited_for_the_phone_is_thrown_away_and_access_checked_ag
     assert (_device(device_id)["disabled_at"] is not None) is (change == "token")
 
 
-def test_a_phone_that_stays_busy_defers_the_push_without_spending_an_attempt(
-    pg_only, store_key, apns_calls, monkeypatch
-):
-    from app.worker.registry import Deferred
+def test_a_phone_that_stays_busy_gets_the_push_on_the_last_try(pg_only, store_key, apns_calls, monkeypatch):
     from src.push import delivery as sender
 
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
@@ -1595,9 +1592,31 @@ def test_a_phone_that_stays_busy_defers_the_push_without_spending_an_attempt(
     _inbox_item()
     _drain()
     monkeypatch.setattr(sender, "RENDER_FRESH_S", -1.0)
-    assert isinstance(_run(_inbox_deliveries()[0]), Deferred)
+    assert _run(_inbox_deliveries()[0])["status"] == "sent"
     [delivery] = _inbox_deliveries()
-    assert delivery["status"] == "queued" and delivery["attempts"] == 0 and apns_calls.calls == []
+    assert delivery["attempts"] == 1 and len(apns_calls.calls) == 1
+
+
+def test_a_slow_preparation_with_a_free_phone_sends_on_the_first_try(pg_only, store_key, apns_calls, monkeypatch):
+    from src.push import delivery as sender
+
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register_structured(pg_only["client"], pat)
+    _inbox_item()
+    _drain()
+    clock = {"now": 0.0}
+    prepared: list[bool] = []
+    real = sender._prepare
+
+    def slow(*args):
+        clock["now"] += 60.0
+        prepared.append(True)
+        return real(*args)
+
+    monkeypatch.setattr(sender, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(sender, "_prepare", slow)
+    assert _run(_inbox_deliveries()[0])["status"] == "sent"
+    assert prepared == [True] and len(apns_calls.calls) == 1
 
 
 def test_no_second_connection_is_taken_while_a_send_holds_one(pg_only, store_key, apns_calls, monkeypatch):
