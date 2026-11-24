@@ -538,7 +538,7 @@ the reason (host not allowlisted, no answer, a malformed answer, a vector length
 failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
 route, unreachable server, wrong answer shape). With the switch on, it also prints how many artifacts
 the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a
-reindex after an upgrade or a model change.
+reindex after an upgrade or a model change. It needs the Postgres app state; on DuckDB the line is left out.
 The command exits 1 when the models are not ready.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
