@@ -8627,9 +8627,11 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   run (`POST .../run`) that meets such a column does not fail: it loads the column as
   empty values and names it in `inputs_meta[].missing_columns`, and a number computed
   from it is not the certified one. A column typed
-  `DECIMAL(p,s)` keeps amounts exact, so a sum certifies against a decimal string with
-  zero tolerance; a JSON number with more than 15 significant digits is
-  `input_type_mismatch`, so longer amounts must arrive as strings. A call the source throttles (Agnes's own per-tool rate limit, or an
+  `DECIMAL(p,s)` keeps an amount sent as a string exact, so a sum certifies against a
+  decimal string with zero tolerance. An amount sent as a JSON number is exact only up
+  to 15 significant digits: a longer one is `input_type_mismatch` when it still shows
+  more than 15 digits after parsing, but it can be rounded before Agnes reads it, so
+  longer amounts must arrive as strings. A call the source throttles (Agnes's own per-tool rate limit, or an
   upstream HTTP 429 with `Retry-After`) is repeated after the wait it names, at least one
   second, when that wait ends before the run deadline (a source on the legacy SSE
   transport does not pass `Retry-After` on, so its 429 is not repeated); otherwise it is `input_throttled` at once. A

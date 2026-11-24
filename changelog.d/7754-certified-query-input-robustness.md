@@ -1,8 +1,9 @@
 ### Added
 - **Certified-query inputs are safe for money and steadier in daily use.** A fetch column
-  can be typed `DECIMAL(p,s)`: an amount sent as text (`"990691.91"`) or as a number is
-  kept exactly, a value that does not fit is a type error and nothing is rounded (a JSON
-  number with more than 15 significant digits is refused too, send it as text), so a sum
+  can be typed `DECIMAL(p,s)`: an amount sent as text (`"990691.91"`) is kept exactly,
+  and so is a JSON number of up to 15 significant digits; a value that does not fit is a
+  type error and nothing is rounded by Agnes (a longer JSON number is refused when the
+  loss is visible, but can be rounded before Agnes reads it, so send it as text), so a sum
   certifies against a decimal string with zero tolerance; Artifact fetches accept the type
   too. When a tool call of a certified query is throttled and names a wait (Agnes's own
   rate limit, or an upstream HTTP 429 with `Retry-After`), Agnes waits and calls again
