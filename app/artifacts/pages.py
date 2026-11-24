@@ -1832,15 +1832,18 @@ def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
     parent (``/_static/embed-gate.js`` -> ``postMessage`` to exactly
     ``parent_origin``) that the reader host has no session for this browser,
     and the modal shows the one-line fix. ``reason`` is ``sign_in``,
-    ``password`` or ``unavailable`` (the version's content cannot be read).
+    ``password``, ``no_access`` (signed in, but the reader host gives this
+    person no level) or ``unavailable`` (the version's content cannot be read).
     """
     texts = {
         "password": "This artifact is password-protected. Open it once to unlock it on the reader host.",
+        "no_access": "This artifact isn't shared with you. Admin rights alone don't open its content.",
         "unavailable": "This version's preview isn't available. Open the artifact to see it.",
     }
     text = texts.get(reason, "Open the artifact once to sign in on the reader host.")
+    titles = {"no_access": "No access", "unavailable": "Preview unavailable"}
     return _page(
-        "Preview unavailable" if reason == "unavailable" else "Sign in required",
+        titles.get(reason, "Sign in required"),
         _UNLOCK_CSS,
         f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
 <script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"

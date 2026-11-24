@@ -4990,7 +4990,9 @@ link**; the created thread and reply carry `url`. A link grants no access.
   response and `referrerpolicy="no-referrer"` on the frames keep it out of
   any `Referer`). Only a live version is codeable. So the comparison works on any host pairing, same-site or not. A spent,
   expired or refused code gets the same small gate page a signed-out frame
-  gets, which tells the modal to show its hint; a password-protected
+  gets, which tells the modal to show its hint; a person the reader host
+  gives no level (an admin who is not a reader) gets the reason `no_access`
+  instead, so the app says the artifact is not shared with them; a password-protected
   artifact still needs its unlock (or manage level) — the code proves who
   is asking, not the password. Without a code the embed behaves as before:
   the reader-host session if the browser sends one, else the gate.

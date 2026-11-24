@@ -254,7 +254,9 @@ export const foldText = (gap: number) => `⋯ ${gap} unchanged ${pluralWord(gap,
 export const gateText = (reason: unknown) =>
   reason === 'password'
     ? 'This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison.'
-    : 'Open the artifact once to sign in on the reader host, then reopen this comparison.'
+    : reason === 'no_access'
+      ? 'This artifact isn’t shared with you. Admin rights alone don’t open its content. Ask its owner to share it.'
+      : 'Open the artifact once to sign in on the reader host, then reopen this comparison.'
 
 export const embedSrc = (
   readerUrl: string,

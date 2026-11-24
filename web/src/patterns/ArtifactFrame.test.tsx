@@ -60,4 +60,32 @@ describe('ArtifactFrame', () => {
       expect(screen.getByText(/password-protected/)).toBeTruthy()
     })
   })
+
+  it('offers Request access instead of Open when the reader gives no access', async () => {
+    const { container } = render(
+      <ArtifactFrame
+        title="Q3 review"
+        seed="a"
+        loadKey="1"
+        openHref="https://reader.example/p/x"
+        accessHref="/artifacts-access?share=x"
+        load={() => Promise.resolve('https://reader.example/p/x/v/1/embed')}
+      />,
+    )
+    await waitFor(() => expect(container.querySelector('iframe')).toBeTruthy())
+    const frame = container.querySelector('iframe')
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'agnes-artifact-embed-gate', reason: 'no_access' },
+          source: frame?.contentWindow,
+        }),
+      )
+    })
+    expect(await screen.findByText(/isn’t shared with you/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Request access' }).getAttribute('href')).toBe(
+      '/artifacts-access?share=x',
+    )
+    expect(screen.queryByRole('link', { name: 'Open' })).toBeNull()
+  })
 })
