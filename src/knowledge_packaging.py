@@ -232,7 +232,11 @@ def _save_state(state: Dict[str, Any]) -> None:
 
 
 def corpus_fingerprint(
-    corpus_id: str, *, batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE, exclude_sharepoint: bool = False
+    corpus_id: str,
+    *,
+    batch_size: int = _DEFAULT_CHUNK_BATCH_SIZE,
+    exclude_sharepoint: bool = False,
+    current_vectors_only: bool = True,
 ) -> str:
     """Content fingerprint: flips on any chunk add/remove/edit/embedding change.
 
@@ -251,7 +255,7 @@ def corpus_fingerprint(
             h.update(
                 f"{ch.get('id')}|{ch.get('ordinal')}|"
                 f"{hashlib.md5((ch.get('text') or '').encode()).hexdigest()}|"
-                f"{1 if embedding and len(embedding) == dim else 0}|".encode()
+                f"{1 if embedding and (len(embedding) == dim or not current_vectors_only) else 0}|".encode()
             )
     return h.hexdigest()
 

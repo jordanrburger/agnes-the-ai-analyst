@@ -327,6 +327,11 @@ def _encode(model, texts: list[str]):
         return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
 
 
+def embed_builtin_query(text: str) -> list[float] | None:
+    out = embed_builtin_texts([text])
+    return out[0] if out else None
+
+
 def embed_query(text: str) -> list[float] | None:
     """Embed a single query string, or None when unavailable."""
     config = _endpoint_config()

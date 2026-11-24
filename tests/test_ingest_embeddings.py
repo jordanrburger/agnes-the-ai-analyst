@@ -335,6 +335,7 @@ def test_notes_sessions_and_memory_never_reach_the_endpoint(monkeypatch, embeddi
     monkeypatch.setattr(embeddings, "_model", _Built())
 
     vectors = embeddings.embed_builtin_texts(["a private note"])
+    assert len(embeddings.embed_builtin_query("a question about it")) == embeddings.builtin_dimension()
 
     assert len(vectors[0]) == embeddings.builtin_dimension() != embeddings.embedding_dimension()
     assert embeddings.builtin_model_name() == "BAAI/bge-m3"
