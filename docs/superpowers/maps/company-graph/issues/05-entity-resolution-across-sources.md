@@ -123,7 +123,8 @@ when a different entity with a similar name is on it. It ran on the adversarial 
 - **False merge.** Any form of entity B ends up on entity A's row. Each planted pair counts twice, once in each direction.
 
 The intervals are 95% Wilson intervals over directed pairs. Every pair was written for this set, so n is small and the rates are
-not a sample of real names.
+not a sample of real names. The two directions of one planted pair often fail together (a legal-form pair merges both ways), so they
+are not independent and each interval is narrower than it should be.
 
 | Case | Pairs | Before | After | How "after" got there |
 |---|---|---|---|---|
@@ -148,7 +149,7 @@ What drives each number:
   differs only by a legal form always links.
 - **Values.** Every merged pair has at least one attribute where the two entities disagree, so a merge puts wrong values on the
   row's node:
-  - 27 of 27 alone on the list (country, employees, tier, team, certification, price);
+  - 27 of 27 alone on the list (country, employees, tier, team, price; certifications are left out because a person can hold several);
   - 9 of 9 same core;
   - 3 of 3 both on the list.
 

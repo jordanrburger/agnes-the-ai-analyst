@@ -38,7 +38,9 @@ def _parser() -> argparse.ArgumentParser:
         "registry-namesakes",
         help="Count the namesakes registry-first resolution would link, before and after the list lookup. Calls no model.",
     )
-    registry.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
+    registry.add_argument(
+        "--lock", type=Path, default=DEFAULT_FIXTURE.with_name("outfitters_wide_adversarial") / "protocol.lock"
+    )
     prove = sub.add_parser("prove", help="Upload and index every document on a stack, then time search.")
     prove.add_argument("--lock", type=Path, default=DEFAULT_FIXTURE / "protocol.lock")
     prove.add_argument("--base-url", default="http://127.0.0.1:8775")

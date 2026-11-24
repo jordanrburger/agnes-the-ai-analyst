@@ -10,7 +10,14 @@ from typing import Any
 from scripts.eval.lock import LockMismatch, load_lock, tree_digest
 from scripts.eval.wide_company.collisions import PLANT_PLACES, Collision, load_collisions
 from scripts.eval.wide_company.false_merges import FIXTURE_IDENTITY, TYPE_ALIAS, entity_attrs, slug
-from scripts.eval.wide_company.world import SUPPLIER_SUFFIXES, SUPPLIER_TRADES, Entity, World, load_truth
+from scripts.eval.wide_company.world import (
+    MULTI_VALUED,
+    SUPPLIER_SUFFIXES,
+    SUPPLIER_TRADES,
+    Entity,
+    World,
+    load_truth,
+)
 from scripts.facts_quality_report import wilson_interval
 from src.facts.match_keys import TypeIdentity
 from src.facts.merge_plan import resolution_roots
@@ -276,7 +283,7 @@ def scalar_conflicts(world: World, a: str, b: str) -> list[str]:
         return {
             (f.relation, f.period): f.value
             for f in world.facts.values()
-            if f.subject == entity_id and f.object is None and f.value is not None
+            if f.subject == entity_id and f.object is None and f.value is not None and f.relation not in MULTI_VALUED
         }
 
     left, right = values(a), values(b)
