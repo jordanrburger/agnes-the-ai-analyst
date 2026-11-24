@@ -17351,7 +17351,7 @@ def register_foundation_tools(
         parts: dict[str, Any] | None = None,
     ) -> dict:
         """Publish a new version of an existing artifact (report, dashboard, document): fix or change its HTML or Markdown, its charts and scripts, as an Editor or an explicitly granted agent with current independent read access; its live-data SQL queries as an Editor.
-        Load the artifact-publisher skill first, and read what you change: an HTML page with ``artifact_read(representation="html")``, Markdown with ``representation="source"`` (both Editors), its queries with ``artifact_data``.
+        Load the artifact-publisher skill first, and read what you change: an HTML page with ``artifact_read(representation="html")``, Markdown with ``representation="source"`` (both Editors; the html where the Space reader is on), its queries with ``artifact_data`` (the served version: to change queries while an older version is pinned, do not resend those). Leave ``queries`` out to keep them.
 
         A Sheet is written only through ``artifact_sheet_write`` and
         ``artifact_sheet_publish``; this tool answers it ``409 kind_mismatch``.
@@ -18325,7 +18325,7 @@ def register_foundation_tools(
     # test_every_tool_title_says_what_calling_it_does.
     @tool(read_only=True, title="Get Artifact Data")
     async def artifact_data(artifact_id: str) -> dict:
-        """Read an artifact's live data: which queries feed its charts and numbers, each query's SQL (Editors), and the current snapshots.
+        """Read an artifact's live data: which queries feed its charts and numbers in the served version, each query's SQL (Editors), and the current snapshots; no queries while live data is off.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -18363,7 +18363,7 @@ def register_foundation_tools(
         limit: int = 40000,
     ) -> dict:
         """Read an existing artifact (report, dashboard, document), paged: its text, or for an Editor its Markdown source
-        (``representation="source"``) or the full HTML page source code with its scripts (``representation="html"``).
+        (``representation="source"``) or, where the Space reader is on, the full HTML page source code with its scripts (``representation="html"``).
         Use it to answer a question about the document, and on an HTML artifact read the html before you change a chart, a date label or a script.
 
         A Sheet is read here as the text of its published version; read
@@ -20030,7 +20030,7 @@ def register_foundation_tools(
         limit: int = 200,
         working_copy: bool = False,
     ) -> dict:
-        """List the editable text spans of one version of an HTML artifact (the head version when version is left out), paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after. It lists text only; an Editor gets scripts from artifact_read(representation="html") and queries from artifact_data.
+        """List the editable text spans of one version of an HTML artifact (the head version when version is left out), paged, each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; when two spans have the same text, tell them apart by path, heading, before and after. On a composed version it also lists the blocks and datasets. It never shows scripts or queries; an Editor gets scripts from artifact_read(representation="html") and queries from artifact_data.
 
         Each span carries index (reading order), path (the enclosing
         elements, nearest last, such as body > div.card > p), heading (the
@@ -21505,7 +21505,7 @@ def register_foundation_tools(
         everyone_ends_at: str | None = None,
         public_link_ends_at: str | None = None,
     ) -> dict:
-        """Change an artifact's settings: title, who can open it (the people it is shared with, everyone signed in, or a public link; owner only), comments, expiry and Ask Agnes, or mark it final or reopen it as a draft; Editors.
+        """Change an artifact's settings: title, who can open it (the people it is shared with, everyone signed in, or a public link, which only the owner turns on), comments, expiry and Ask Agnes, or mark it final or reopen it as a draft; Editors.
 
         Only the fields you pass change; with none, this just reads the
         artifact (``artifact_get``). ``visibility`` is owner-only and is its
