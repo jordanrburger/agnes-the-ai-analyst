@@ -10524,7 +10524,11 @@ class ChatManager:
         if session_counts_toward_cap(chat_id, live):
             return False
         async with self._get_cap_lock(sender):
-            active_ids = await asyncio.to_thread(self.cap_counted_session_ids, sender)
+            active_ids = (
+                await asyncio.to_thread(self.cap_counted_session_ids, sender)
+                if use_pg()
+                else self.cap_counted_session_ids(sender)
+            )
             active = len(active_ids)
             cap = concurrency_cap_for(self._config, sender)
             if active >= cap:

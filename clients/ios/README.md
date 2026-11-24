@@ -597,7 +597,7 @@ password, a path under `/api/chat/sessions/` and exactly one query parameter,
 | `tool_call` (`tool`, `args`), `tool_result` (`result`) | folded under *Steps* |
 | `approval_request`, `question_request` | a card, deduplicated by `request_id` |
 | `approval_resolved`, `question_resolved` | settles the card, deduplicated by `request_id` |
-| `question_answer_refused` | the card accepts an answer again, with a notice |
+| `question_answer_refused`, `approval_decision_refused` | the card accepts an answer again, with a notice |
 | `done` | the turn ended |
 | `cancelled` | a *Stopped* notice under the transcript; `done` follows |
 | `error` | a turn error (shown under the transcript until the next send, so history reconciliation does not wipe it), a card delivery failure (`request_id` + `card_state`), or the answer to a submit (`client_msg_id`, or `persisted: false`): `persisted: true` keeps the message with a notice and never offers it for resend, `persisted: false` puts the text back in the composer |

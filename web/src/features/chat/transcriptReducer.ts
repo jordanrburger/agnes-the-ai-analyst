@@ -1171,6 +1171,7 @@ const onFrame = (
         ],
       }
     case 'approval_decision_refused':
+      return settleDecision(state, frame.request_id, (card) => ({ ...card, sending: false }))
     case 'question_answer_refused': {
       const reopened = settleDecision(state, frame.request_id, (card) => ({
         ...card,
