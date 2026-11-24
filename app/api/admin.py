@@ -1015,6 +1015,8 @@ def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPExce
 
 
 def _validate_directory_sources(before: dict, prospective: dict) -> None:
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
+    from src.directory.sources.hr import validate_source_settings
     from src.directory.sync import (
         INTERVAL_MAX,
         INTERVAL_MIN,
@@ -1022,8 +1024,6 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         SOURCE_KINDS,
         base_url_error,
     )
-    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
-    from src.directory.sources.hr import validate_source_settings
 
     def block(config: dict) -> Any:
         directory = config.get("directory")
@@ -9703,6 +9703,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
+        "brain_use": {
+            "kind": "object",
+            "hint": (
+                "Brain definitions used and accepted: which Brain definitions each analysed conversation got and "
+                "whether its answer used them, judged in the same analysis call."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "brain_use", "enabled"), False),
+                    "hint": (
+                        "Off by default. Adds input tokens only to conversations that got a definition; no extra "
+                        "call and no backfill."
+                    ),
                 },
             },
         },
