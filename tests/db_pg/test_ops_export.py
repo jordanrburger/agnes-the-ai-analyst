@@ -564,8 +564,10 @@ def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extens
 
     chunks = (
         "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) VALUES "
-        "('sx1', 'sxc', 'sxf', 0, 'a', ARRAY[0.1]::real[]), ('sx2', 'sxc', 'sxf', 1, 'b', ARRAY[0.2]::real[]), "
-        "('sx3', 'sxc', 'sxf', 2, 'c', ARRAY[0.3]::real[]), ('sx4', 'sxc', 'sxf', 3, 'd', NULL)"
+        "('sx1', 'sxc', 'sxf', 0, 'a', array_fill(0.1::real, ARRAY[384])), "
+        "('sx2', 'sxc', 'sxf', 1, 'b', array_fill(0.2::real, ARRAY[384])), "
+        "('sx3', 'sxc', 'sxf', 2, 'c', array_fill(0.3::real, ARRAY[384])), ('sx4', 'sxc', 'sxf', 3, 'd', NULL), "
+        "('sx5', 'sxc', 'sxf', 4, 'e', ARRAY[0.1]::real[])"
     )
     with get_engine().begin() as conn:
         conn.execute(sa.text("DELETE FROM corpus_chunks"))
@@ -580,7 +582,7 @@ def test_search_index_reports_the_embedded_share_of_chunks_and_the_vector_extens
     with get_engine().connect() as conn:
         installed = bool(conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first())
     assert row["pgvector_installed"] is installed and row["postgres_major"] >= 14
-    assert row["chunks_total_estimate"] == 4 and row["chunks_embedded_estimate"] == 3
+    assert row["chunks_total_estimate"] == 5 and row["chunks_embedded_estimate"] == 3
     assert row["artifact_sections_embedded_percent"] == 0
 
 

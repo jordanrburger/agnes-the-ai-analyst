@@ -51,6 +51,7 @@ ALLOWED_FILES: dict[str, str] = {
     "src/semantic/adapters/__init__.py": "registers the Power BI model adapters",
     "src/semantic_context.py": "names Power BI where a model's definition-only expressions are described",
     "tests/test_powerbi_*.py": "tests of the Power BI model import",
+    "tests/db_pg/test_powerbi_source_sync.py": "admin API regression for Power BI model import",
     "tests/test_semantic_ossie_0_3.py": "Ossie 0.3 tests use a Power BI model as the example",
     "tests/test_semantic_adapters.py": "lists the Power BI adapters among the adapters",
     "app/api/mcp/foundation_tools.py": "tool help names imported Power BI models",

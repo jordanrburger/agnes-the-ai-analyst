@@ -18,10 +18,12 @@ export const StoreUploadDialog = ({
   api,
   brand,
   onClose,
+  onSaved,
 }: {
   api: ApiClient
   brand: string
   onClose: () => void
+  onSaved?: (kind: StoreKind) => void
 }) => {
   const homeLabel = useStoreHomeLabel()
   const home = storeHome(homeLabel)
@@ -40,10 +42,12 @@ export const StoreUploadDialog = ({
       const saved = await uploadsApi(api).saveToStore({ file, kind, share }, stack)
       toast.success(storeSavedCopy(saved, homeLabel), { timeout: 6000 })
       onClose()
-      setTimeout(
-        () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
-        600,
-      )
+      if (onSaved) onSaved(kind)
+      else
+        setTimeout(
+          () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
+          600,
+        )
     } catch (failure: unknown) {
       setError(storeError(brand, failure, share))
     } finally {
@@ -81,7 +85,7 @@ export const StoreUploadDialog = ({
                 : 'Saving…'
               : share
                 ? 'Submit to Store'
-                : 'Save to Library'}
+                : `Save to ${home.name}`}
           </Button>
         </>
       }
@@ -116,7 +120,7 @@ export const StoreUploadDialog = ({
         onRejected={setError}
       />
       <Checkbox checked disabled description="Always. Private to you until you share it below.">
-        Save to my Library
+        Save to {home.yours}
       </Checkbox>
       <Checkbox
         checked={stack}

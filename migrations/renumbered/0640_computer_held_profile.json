@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0640_drop_co_sessions"
+    "0640_drop_co_sessions",
+    "0641_chat_card_facts"
   ],
-  "stamp": "0641_computer_held_profile"
+  "stamp": "0642_computer_held_profile"
 }

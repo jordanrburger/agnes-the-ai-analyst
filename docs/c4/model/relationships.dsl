@@ -105,6 +105,7 @@ api -> extracts "Serves the parquet downloads Caddy does not; writes Jira, colle
 api -> coordination "Rate limits, caches, leases, notifications" "in-process or Redis"
 api -> stateDisk "Config overlay, uploads, clones, collection files and queued backend-switch jobs" "File"
 api -> worker "Queues jobs" "job queue"
+api -> gateway "MCP tools' chat, agent and session-file calls on an instance split into processes" "HTTP"
 gateway -> appsRunner "Creates the docker sandbox; stdin and frame stream" "HTTP"
 gateway -> computersRunner "Starts the computer; runs the session; stdin and frame stream" "HTTP"
 gateway -> kaiAgent "Runs a turn on the kai-agent engine" "HTTP + SSE"
