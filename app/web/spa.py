@@ -292,6 +292,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _artifact_data_approvals_enabled() -> bool:
+    from src.artifacts.audience import data_approvals_enabled
+
+    return bool(artifacts_nav_enabled() and data_approvals_enabled())
+
+
 def _open_counts_enabled() -> bool:
     from app.switches import switch_value
 
@@ -402,6 +408,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "service_accounts_v2": service_accounts_v2_enabled,
     "data_app_jobs": _data_app_jobs_enabled,
     "open_counts": _open_counts_enabled,
+    "artifact_data_approvals": _artifact_data_approvals_enabled,
     "issue_triage": _issue_triage_enabled,
     "debug": _debug_enabled,
     "people": _people_enabled,
@@ -435,6 +442,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
+        "artifact_data_approvals",
         "debug",
         "password_provider",
         "password_change",

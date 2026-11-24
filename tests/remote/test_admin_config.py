@@ -157,7 +157,16 @@ class FieldProbe:
     on_lists: tuple[str, ...]
 
 
-Probe = StatusProbe | MarkerProbe | ReasonProbe | FieldProbe
+PACKAGE_TABLE_ACCESS_STATES = ("no_access", "partial", "passthrough")
+
+
+@dataclass(frozen=True)
+class PackageTableAccessProbe:
+    persona: str
+    path: str = "/api/admin/data-packages"
+
+
+Probe = StatusProbe | MarkerProbe | ReasonProbe | FieldProbe | PackageTableAccessProbe
 
 
 @dataclass(frozen=True)
@@ -309,6 +318,7 @@ SWEEP: dict[str, SweptFlag] = {
     "person_initials_avatars": SweptFlag(("features", "person_initials_avatars")),
     "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
     "package_quality_report": SweptFlag(("features", "package_quality_report")),
+    "package_access_requests": SweptFlag(("features", "package_access_requests"), (PackageTableAccessProbe("admin"),)),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -757,6 +767,29 @@ def _probe_mismatches(probes: tuple[Probe, ...], clients, slug_prefix: str, *, o
                 probe.marker in response.text or bool(probe.spa_marker and probe.spa_marker in response.text)
             ) is not on:
                 mismatches.append(f"{where}: marker {probe.marker} must be {'present' if on else 'absent'}")
+        elif isinstance(probe, PackageTableAccessProbe):
+            listed = json_or_none(response)
+            if response.status_code != 200 or not isinstance(listed, list):
+                mismatches.append(f"{where}: must list packages; {brief(response)}")
+                continue
+            for package in listed[:20]:
+                slug = package.get("slug") if isinstance(package, dict) else None
+                if not slug:
+                    mismatches.append(f"{where}: a listed package has no slug")
+                    continue
+                detail = clients[probe.persona].request("GET", f"/api/data-packages/{slug}/detail")
+                body = json_or_none(detail)
+                if detail.status_code != 200 or not isinstance(body, dict):
+                    mismatches.append(f"{where}: package {slug} detail must answer 200; {brief(detail)}")
+                    continue
+                for table in body.get("tables", []):
+                    access = table.get("access")
+                    if not on and access is not None:
+                        mismatches.append(f"{where}: {slug} table {table.get('id')} access must be null while off")
+                    elif on and access is not None and access.get("state") not in PACKAGE_TABLE_ACCESS_STATES:
+                        mismatches.append(
+                            f"{where}: {slug} table {table.get('id')} access state {access.get('state')!r}"
+                        )
         elif isinstance(probe, FieldProbe):
             body = json_or_none(response)
             if response.status_code != 200 or not isinstance(body, dict) or probe.field not in body:

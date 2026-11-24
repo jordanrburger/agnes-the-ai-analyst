@@ -307,6 +307,16 @@ ID or an email), attach an access policy to the table.
   With it off, those two surfaces refuse a policied live table for everyone
   except admins; `agnes query` applies the policy either way.
 
+- **Readers see the restriction.** With `features.package_access_requests` on in
+  [Instance settings](/admin/server-config), a data package page marks a table the
+  policy gives the reader no rows of as locked (**No access**), names the columns
+  a mask hides from that reader, and counts the restricted tables. The reason never
+  names the policy's groups. Set `access_requests.decided_by_text` (one plain-text
+  sentence, up to 200 characters) to tell readers who decides access, for
+  example the team or process to ask; empty shows "Access is decided by the people
+  who manage this package." A query that touches such a table tells the agent to
+  say it is restricted, not that there is no data.
+
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
 each person's next `agnes pull`. Snapshots and exports already taken stay
