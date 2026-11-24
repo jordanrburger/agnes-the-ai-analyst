@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
 import {
   ConfirmAction,
@@ -55,6 +55,31 @@ export function matchesHistory(row: RecentArtifact, query: string): boolean {
 
 const THUMB = { wide: { width: 96, height: 72 }, narrow: { width: 64, height: 48 } } as const
 const SKETCH_SCALE = 3
+const UPDATED_INK: CSSProperties = { color: 'var(--ds-primary)' }
+const UPDATED_DOT: CSSProperties = { width: 6, height: 6, background: 'currentColor' }
+const COVER_TOP: CSSProperties = { objectPosition: 'top' }
+const COVER_BACKDROP: CSSProperties = {
+  filter: 'blur(10px) saturate(1.1)',
+  transform: 'scale(1.3)',
+}
+
+function thumbFrame(width: number, height: number): CSSProperties {
+  return {
+    width,
+    height,
+    background: 'var(--ds-surface-dim, var(--ds-surface))',
+    boxShadow: 'inset 0 0 0 1px var(--ds-border-subtle, transparent)',
+  }
+}
+
+function sketchStage(width: number, height: number): CSSProperties {
+  return {
+    width: width * SKETCH_SCALE,
+    height: height * SKETCH_SCALE,
+    transform: `scale(${1 / SKETCH_SCALE})`,
+    transformOrigin: 'top left',
+  }
+}
 
 export function updatedSinceOpened(row: RecentArtifact, me: string | null): boolean {
   if (!row.accessible || row.changed_since_opened !== true) return false
@@ -63,16 +88,8 @@ export function updatedSinceOpened(row: RecentArtifact, me: string | null): bool
 
 function updatedMark(label: string): ReactNode {
   return (
-    <span
-      key="updated"
-      className="tw:inline-flex tw:items-center tw:gap-1.5"
-      style={{ color: 'var(--ds-primary)' }}
-    >
-      <span
-        aria-hidden
-        className="tw:inline-block tw:rounded-full"
-        style={{ width: 6, height: 6, background: 'currentColor' }}
-      />
+    <span key="updated" className="tw:inline-flex tw:items-center tw:gap-1.5" style={UPDATED_INK}>
+      <span aria-hidden className="tw:inline-block tw:rounded-full" style={UPDATED_DOT} />
       {label}
     </span>
   )
@@ -157,12 +174,7 @@ function RecentThumb({ row, narrow }: { row: RecentArtifact; narrow: boolean }) 
       aria-hidden
       data-recent-thumb={cover ? 'cover' : 'sketch'}
       className="tw:relative tw:block tw:overflow-hidden tw:rounded-md"
-      style={{
-        width: THUMB_WIDTH,
-        height: THUMB_HEIGHT,
-        background: 'var(--ds-surface-dim, var(--ds-surface))',
-        boxShadow: 'inset 0 0 0 1px var(--ds-border-subtle, transparent)',
-      }}
+      style={thumbFrame(THUMB_WIDTH, THUMB_HEIGHT)}
     >
       {cover && row.cover_source === 'rendered' ? (
         <img
@@ -173,7 +185,7 @@ function RecentThumb({ row, narrow }: { row: RecentArtifact; narrow: boolean }) 
           loading="lazy"
           decoding="async"
           className="tw:block tw:h-full tw:w-full tw:object-cover"
-          style={{ objectPosition: 'top' }}
+          style={COVER_TOP}
         />
       ) : cover ? (
         <>
@@ -183,7 +195,7 @@ function RecentThumb({ row, narrow }: { row: RecentArtifact; narrow: boolean }) 
             loading="lazy"
             decoding="async"
             className="tw:absolute tw:inset-0 tw:h-full tw:w-full tw:object-cover"
-            style={{ filter: 'blur(10px) saturate(1.1)', transform: 'scale(1.3)' }}
+            style={COVER_BACKDROP}
           />
           <img
             src={`${cover}&w=480`}
@@ -198,12 +210,7 @@ function RecentThumb({ row, narrow }: { row: RecentArtifact; narrow: boolean }) 
       ) : (
         <span
           className="tw:absolute tw:top-0 tw:left-0 tw:block"
-          style={{
-            width: THUMB_WIDTH * SKETCH_SCALE,
-            height: THUMB_HEIGHT * SKETCH_SCALE,
-            transform: `scale(${1 / SKETCH_SCALE})`,
-            transformOrigin: 'top left',
-          }}
+          style={sketchStage(THUMB_WIDTH, THUMB_HEIGHT)}
         >
           <KindSketch
             kind={sketchKind({
@@ -234,7 +241,6 @@ function RecentRow({
   removing: boolean
   onRemove: (row: RecentArtifact) => void
 }) {
-  const THUMB_WIDTH = (narrow ? THUMB.narrow : THUMB.wide).width
   const title = rowTitle(row)
   const opened = (
     <>
@@ -269,8 +275,7 @@ function RecentRow({
         mark={
           <span
             aria-hidden
-            className="tw:flex tw:items-center tw:justify-center tw:text-muted-foreground"
-            style={{ width: THUMB_WIDTH }}
+            className={`tw:flex tw:items-center tw:justify-center tw:text-muted-foreground ${narrow ? 'tw:w-16' : 'tw:w-24'}`}
           >
             <Lock size={16} />
           </span>
