@@ -558,12 +558,8 @@ def test_a_shadow_replay_never_calls_the_shared_tools():
     assert gate.state.write_attempts == 3
 
 
-def test_shared_note_search_never_reaches_a_configured_embedding_endpoint(shared_world, monkeypatch):
-    def refuse(*args, **kwargs):
-        raise AssertionError("shared note search reached the embedding endpoint")
-
-    monkeypatch.setattr("src.ingest.embeddings._endpoint_config", lambda: object())
-    monkeypatch.setattr("src.ingest.embeddings._embed_endpoint", refuse)
+def test_shared_note_search_never_reaches_a_configured_embedding_endpoint(shared_world, embedding_endpoint):
+    served, _ = embedding_endpoint
 
     answer = shared_world.client.get(
         "/api/v1/me/shared-knowledge/search",
@@ -572,3 +568,4 @@ def test_shared_note_search_never_reaches_a_configured_embedding_endpoint(shared
     )
 
     assert answer.status_code == 200 and answer.json()["results"]
+    assert served["requests"] == []

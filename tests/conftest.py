@@ -1634,3 +1634,42 @@ def isolated_data_app_debounce(monkeypatch):
         if isinstance(thread, threading.Timer) and thread.function is tables_service._run_deferred_rebuild:
             thread.cancel()
             thread.join(timeout=5)
+
+
+@pytest.fixture
+def embedding_endpoint(monkeypatch):
+    import http.server
+    import json
+    import threading
+
+    from src.artifacts import search_models
+
+    served = {"dims": 8, "requests": [], "mode": "ok"}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            served["requests"].append(body)
+            data = [{"index": i, "embedding": [0.5] * served["dims"]} for i, _ in enumerate(body["input"])]
+            out = b"not json" if served["mode"] == "garbage" else json.dumps({"data": data}).encode()
+            self.send_response(500 if served["mode"] == "error" else 200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings = {
+        ("embeddings", "url"): f"http://127.0.0.1:{server.server_port}/v1/embeddings",
+        ("embeddings", "model"): "BAAI/bge-m3",
+        ("embeddings", "dimensions"): 8,
+    }
+    monkeypatch.setattr(search_models, "_value", lambda *k: settings.get(k))
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    yield served, settings
+    server.shutdown()
