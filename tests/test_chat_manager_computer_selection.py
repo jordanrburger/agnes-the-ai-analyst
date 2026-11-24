@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.chat import routing
 from app.chat.manager import ComputerStartFailed, agnes_server_url
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
@@ -398,10 +399,12 @@ def test_a_session_no_gateway_holds_is_paused_so_the_computer_is_not_busy(wired)
         first = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
         second = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
         stopped = [call.args for call in mgr._computer_provider.stop_session.await_args_list]
+        lease = routing.owner_state("chat_left_behind")
         await _stop(mgr, s, task, computer)
-        return first, second, stopped
+        return first, second, stopped, lease
 
-    first, second, stopped = asyncio.run(go())
+    first, second, stopped, lease = asyncio.run(go())
     assert first == []
     assert second == ["chat_left_behind"]
     assert stopped == [("agnes-c-1", "chat_left_behind")]
+    assert lease.resolved and lease.owner is None

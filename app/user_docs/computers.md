@@ -86,6 +86,8 @@ Where your admin has turned snapshots on, a computer's page has a **Snapshots** 
 
 **Reset keeps your files and logins.** It rebuilds the machine from the current image, which is how you get a fresh system or a newer image, and keeps everything in your home folder. It is refused while conversations are running on the computer.
 
+A conversation that was running when Agnes itself restarted does not keep the computer busy: Agnes pauses it within about ten minutes, or at once when you reset, hibernate or remove the computer, and it continues when you send it the next message.
+
 **Remove** deletes the computer and its files. Nothing brings them back, so the page asks you to confirm. When an agent is working on the computer, the dialog stays open and says so; wait for its turn to finish or stop it, then try again. Deleting an agent that has a computer of its own removes that computer with it; the delete dialog says so. If you remove your default computer, a new empty **My computer** is created the next time you open Computers.
 
 An admin can set the instance to delete computers that stay asleep for a number of days. Only the machine is deleted then; your files are kept and **Start** builds it again.
