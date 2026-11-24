@@ -110,21 +110,29 @@ description records the approval, and the copy follows this procedure:
 3. Verify the copy resolves to the same digest:
    `crane digest <registry>/<name>:<tag>`.
 4. Reference the copy by tag and digest in code.
-
-An image built rather than copied, such as the pgvector Postgres a fleet platform
-names, replaces steps 1-3: pin by digest a base that carries the target
-version (for Postgres, the patch release the tag names) and the source it adds by
-commit, pass both to the build explicitly rather than relying on the recipe's
-defaults (`POSTGRES_IMAGE` and `PGVECTOR_COMMIT` for the pgvector recipe), build for the platform the image runs on (`linux/amd64` for the fleet's
-VMs), push under an explicit tag, and verify that
-`crane digest <registry>/<name>:<tag>` returns the top-level digest the push
-reported (an index's digest when the push publishes an index). The register's Source column names the base and the pinned source;
-the build toolchain the recipe installs is not pinned.
-
 5. Add a row to the register below. Every later bump of that reference repeats
    steps 1-4 before its pull request merges and updates the row, or adds a new
    one while something still runs the earlier digest (a fleet platform keeps
    naming it); the pull request states the digest of the published copy or build.
+
+An image built rather than copied, such as the pgvector Postgres a fleet
+platform names, replaces steps 1-3 above:
+
+- Pin by digest a base from a private registry that carries the target version
+  (for Postgres, the patch release the tag names); a public base is first
+  copied privately by steps 1-3.
+- Pin the source the build adds to the commit its upstream release tag resolves
+  to (`git ls-remote <repo> refs/tags/<tag>`), the release the image tag names.
+- Pass both to the build explicitly rather than relying on the recipe's
+  defaults (`POSTGRES_IMAGE` and `PGVECTOR_COMMIT` for the pgvector recipe),
+  build for the platform the image runs on (`linux/amd64` for the fleet's VMs)
+  and push under an explicit tag.
+- Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
+  digest the push reported (an index's digest when the push publishes an
+  index).
+
+The register's Source column names the base and the pinned source; the build
+toolchain the recipe installs is not pinned.
 
 ### Register of manual copies
 
