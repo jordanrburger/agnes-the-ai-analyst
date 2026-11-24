@@ -1,0 +1,71 @@
+import { AppLink, pluralize, type Column } from '../../patterns'
+import { relativeAgo } from '../../patterns/moment'
+import { untilText } from '../artifact-detail/accessEnds'
+import type { DataApproval } from './api'
+import { personText, reasonText } from './copy'
+
+export const approvalColumns: Column<DataApproval>[] = [
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => (
+      <>
+        <strong>{personText(row.person)}</strong>
+        {row.person.name && <div className="index-cell-muted">{row.person.email}</div>}
+      </>
+    ),
+  },
+  {
+    id: 'artifact',
+    header: 'Artifact',
+    cell: (row) =>
+      row.artifact_title ? (
+        <AppLink href={`/artifacts/${row.artifact_id}`}>{row.artifact_title}</AppLink>
+      ) : (
+        <span className="index-cell-muted">Not shared with you</span>
+      ),
+  },
+  {
+    id: 'data',
+    header: 'Data',
+    cell: (row) => (
+      <>
+        {personText(row.account)}
+        <div
+          className="index-cell-muted"
+          title={row.tables.map((table) => table.name).join(', ') || undefined}
+        >
+          {pluralize(row.tables.length, 'table')}
+        </div>
+      </>
+    ),
+  },
+  {
+    id: 'allowed',
+    header: 'Allowed by',
+    cell: (row) => (
+      <>
+        {row.decided_by || 'Unknown'}
+        <div className="index-cell-muted">{relativeAgo(row.decided_at)}</div>
+      </>
+    ),
+  },
+  {
+    id: 'ends',
+    header: 'Lasts',
+    cell: (row) => (row.ends_at ? untilText(row.ends_at) : 'As long as the share'),
+  },
+  {
+    id: 'state',
+    header: 'State',
+    cell: (row) =>
+      row.state === 'valid' ? (
+        'Valid'
+      ) : (
+        <>
+          <strong>Not valid</strong>
+          <div className="index-cell-muted">{reasonText(row.reason)}</div>
+        </>
+      ),
+  },
+]

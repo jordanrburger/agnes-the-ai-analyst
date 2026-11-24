@@ -64,23 +64,26 @@ import {
   savePreview,
   saveRefusal,
   shareBody,
+  waitingForData,
   withoutSkipped,
   type LeftOut,
   type OutcomeLine,
   type PersonOutcome,
 } from './outcome'
-import { BlockedNote, CheckFailedNote, LeftOutNote } from './OutcomeNotes'
+import { AllowDataNote, BlockedNote, CheckFailedNote, LeftOutNote } from './OutcomeNotes'
 import { postShareCheck, useShareCheck } from './useShareCheck'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { pluralWord } from '../../patterns/pluralize'
+import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { AccessEndField } from '../artifact-detail/AccessEndField'
 import { addPersonProblem } from '../artifact-detail/access'
-import { endSavedText } from '../artifact-detail/accessEnds'
+import { endSavedText, hasEnded } from '../artifact-detail/accessEnds'
 import type { PersonMatch } from '../artifact-detail/api'
 import { PeopleRows } from '../artifact-detail/PeopleGrants'
+import { AllowData, type AllowTarget, type DataApprovalWrite } from '../data-approvals/AllowData'
+import { RevokeApproval, type RevokeTarget } from '../data-approvals/RevokeApproval'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -288,6 +291,8 @@ export function ShareDialog({
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [savedAll, setSavedAll] = useState(false)
   const [confirmBroad, setConfirmBroad] = useState<{ hint: string } | null>(null)
+  const [allowing, setAllowing] = useState<AllowTarget | null>(null)
+  const [revoking, setRevoking] = useState<RevokeTarget | null>(null)
   const [readied, setReadied] = useState(false)
   const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
@@ -484,11 +489,11 @@ export function ShareDialog({
     return true
   }
 
-  const save = async (confirmBroadShare = false) => {
-    if (!model || leadSaving || refusal) return
+  const save = async (confirmBroadShare = false, approval?: DataApprovalWrite) => {
+    if (!model || leadSaving || (refusal && !approval)) return
     if (!checkExtras()) return
     const hadExtras = extraDirty
-    if (!needsSharingSave(model)) {
+    if (!approval && !needsSharingSave(model)) {
       setBusy(true)
       setError(null)
       const cleared = clearedDeclines(model).length
@@ -544,6 +549,7 @@ export function ShareDialog({
           ...shareBody(model),
           confirm_broad_share: confirmBroadShare,
           ...(model.artifact ? { skip_uncovered: true } : {}),
+          ...approval,
           ...(model.artifact && model.generation !== null
             ? { expected_share_generation: model.generation }
             : {}),
@@ -575,6 +581,7 @@ export function ShareDialog({
           setError(RELOAD_FAILED)
           return
         }
+        if (approval) recheck()
         setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
@@ -597,6 +604,13 @@ export function ShareDialog({
         )
       } else if (left.length > 0) {
         toast(partialToast(left, !unchanged || hadExtras), 'warning')
+      } else if (approval) {
+        toast(
+          `${pluralize(approval.approve_data.length, 'person', 'people')} can now see the numbers.`,
+          'success',
+        )
+        setSavedAll(true)
+        recheck()
       } else {
         toast(
           extra
@@ -649,13 +663,46 @@ export function ShareDialog({
     const isNew = !model?.peopleAtOpen.some((p) => p.id === personId)
     const person = model?.people.find((p) => p.id === personId)
     const outcome = person ? outcomeOf(person) : undefined
-    if (outcome) return outcomeLine(outcome, isNew)
+    if (outcome) {
+      const line = outcomeLine(outcome, isNew)
+      const held = state.data?.users?.find((u) => u.user_id === personId)?.data_approval
+      if (!line || !person || !outcome.approved_by || !held || !check.data?.data_tables) return line
+      return {
+        ...line,
+        action: {
+          label: 'Revoke…',
+          description: `Revoke the data approval of ${person.name}`,
+          onClick: () =>
+            setRevoking({
+              id: held.id,
+              person: person.name,
+              artifact: request.title ? `“${request.title}”` : 'this artifact',
+            }),
+        },
+      }
+    }
     return isNew && check.checking && check.data?.shared_data
       ? { text: CHECKING, attention: false }
       : null
   }
+  const waiting = check.fresh
+    ? waitingForData(
+        check.data,
+        (personId) => !hasEnded(model?.people.find((p) => p.id === personId)?.endsAt),
+      )
+    : null
+  const allowTarget = (): AllowTarget | null =>
+    waiting && {
+      people: waiting.ids.map((personId) => ({
+        id: personId,
+        name: model?.people.find((p) => p.id === personId)?.name ?? 'A person',
+        isNew: !model?.peopleAtOpen.some((p) => p.id === personId),
+      })),
+      tables: waiting.tables.tables,
+      fingerprint: waiting.tables.fingerprint,
+    }
   const notesStyle =
-    leftOut.length > 0 || check.failed || (check.data?.blockers ?? []).length > 0
+    leftOut.length > 0 || waiting || check.failed || (check.data?.blockers ?? []).length > 0
       ? { marginBottom: 16 }
       : undefined
   const editor: PeopleEditor = {
@@ -743,6 +790,10 @@ export function ShareDialog({
                   />
                   <BlockedNote check={check} linkPending={extraDirty} />
                   <CheckFailedNote check={check} />
+                  <AllowDataNote
+                    count={waiting?.ids.length ?? 0}
+                    onAllow={() => setAllowing(allowTarget())}
+                  />
                 </div>
                 {(findPeople || !noGroups) && (
                   <label
@@ -1099,6 +1150,22 @@ export function ShareDialog({
           Unsaved changes will be lost. Changes already saved will be kept.
         </AlertModal.Content>
       </AlertModal>
+
+      {allowing && (
+        <AllowData
+          target={allowing}
+          busy={busy}
+          otherChanges={dirty}
+          onClose={() => setAllowing(null)}
+          onAllow={(write) => void save(false, write).finally(() => setAllowing(null))}
+        />
+      )}
+      <RevokeApproval
+        api={api}
+        target={revoking}
+        onClose={() => setRevoking(null)}
+        onRevoked={() => void reload()}
+      />
 
       <AlertModal
         open={!!confirmBroad}

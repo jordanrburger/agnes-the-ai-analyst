@@ -1,4 +1,5 @@
-import { Note } from '../../patterns'
+import { Button } from '@keboola/design'
+import { Note, pluralize } from '../../patterns'
 import {
   APPROVAL_STEP,
   blockersText,
@@ -35,6 +36,15 @@ export function LeftOutNote({
         dismissLabel: `Dismiss the note about ${p.name}`,
       }))}
     />
+  )
+}
+
+export function AllowDataNote({ count, onAllow }: { count: number; onAllow: () => void }) {
+  if (count === 0) return null
+  return (
+    <Note tone="neutral" role="status" actions={[{ label: 'Allow data…', onClick: onAllow }]}>
+      {pluralize(count, 'person needs', 'people need')} data approval. As an admin you can allow it.
+    </Note>
   )
 }
 
@@ -93,6 +103,17 @@ export function OutcomeText({ line }: { line: OutcomeLine }) {
       style={line.attention ? { color: 'var(--ds-status-warn-ink)' } : undefined}
     >
       {line.text}
+      {line.action && (
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          aria-label={line.action.description}
+          onClick={line.action.onClick}
+        >
+          {line.action.label}
+        </Button>
+      )}
     </span>
   )
 }

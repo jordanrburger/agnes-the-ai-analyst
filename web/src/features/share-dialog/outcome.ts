@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import { pluralize } from '../../patterns/pluralize'
+import { lastDayText } from '../artifact-detail/accessEnds'
 import {
   desiredGroupIds,
   groupEndsBody,
@@ -23,6 +24,7 @@ export const APPROVAL_STEP =
 export interface OutcomeLine {
   text: string
   attention: boolean
+  action?: { label: string; description: string; onClick: () => void }
 }
 
 export interface LeftOut {
@@ -38,6 +40,11 @@ function roleName(level: string | null | undefined): string {
 export function outcomeLine(outcome: PersonOutcome, isNew: boolean): OutcomeLine | null {
   switch (outcome.data) {
     case 'will_see_data':
+      if (outcome.approved_by)
+        return {
+          text: `Data allowed by ${outcome.approved_by}${outcome.approved_until ? ` until ${lastDayText(outcome.approved_until)}` : ''}`,
+          attention: false,
+        }
       return isNew ? { text: 'Will see the data', attention: false } : null
     case 'needs_data_approval':
       return {
@@ -86,6 +93,17 @@ export function personOutcomes(
   return (person) =>
     byId.get(person.id) ??
     (person.email ? byEmail.get(person.email.trim().toLowerCase()) : undefined)
+}
+
+export function waitingForData(
+  outcome: ShareOutcome | undefined,
+  open: (userId: string) => boolean,
+): { ids: string[]; tables: NonNullable<ShareOutcome['data_tables']> } | null {
+  if (!outcome?.data_tables) return null
+  const ids = outcome.people?.flatMap((p) =>
+    p.data === 'needs_data_approval' && p.user_id && open(p.user_id) ? [p.user_id] : [],
+  )
+  return ids?.length ? { ids, tables: outcome.data_tables } : null
 }
 
 export function checkBody(m: Model): CheckBody {
