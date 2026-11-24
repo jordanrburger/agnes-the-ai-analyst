@@ -82461,6 +82461,101 @@
         "title": "InboxStatus",
         "type": "object"
       },
+      "IndexVerdict": {
+        "properties": {
+          "artifacts_more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts More"
+          },
+          "artifacts_to_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts To Index"
+          },
+          "chunks_current_model": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Current Model"
+          },
+          "chunks_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Per Second"
+          },
+          "chunks_to_embed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks To Embed"
+          },
+          "chunks_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Total"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "estimated_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Hours"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "detail"
+        ],
+        "title": "IndexVerdict",
+        "type": "object"
+      },
       "IndicatorInput": {
         "additionalProperties": false,
         "properties": {
@@ -111845,6 +111940,17 @@
             "title": "Group Id",
             "type": "string"
           },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
           "group_name": {
             "title": "Group Name",
             "type": "string"
@@ -111879,6 +111985,17 @@
       },
       "OverviewTable": {
         "properties": {
+          "access_policy_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Policy Note"
+          },
           "age_minutes": {
             "anyOf": [
               {
@@ -111911,6 +112028,26 @@
               }
             ],
             "title": "Display Name"
+          },
+          "enforcement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "service",
+                  "passthrough"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforcement"
+          },
+          "has_access_policy": {
+            "default": false,
+            "title": "Has Access Policy",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -118524,6 +118661,20 @@
       "PolicyPreviewGroupsRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/preview-groups`` (review\nplan P1.4). ``sql`` is optional, same meaning as\n:class:`PolicyPreviewRequest` -- omitted previews the stored policy,\ngiven previews a candidate body first.",
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
           "sql": {
             "anyOf": [
               {
@@ -135359,6 +135510,9 @@
           "embeddings": {
             "$ref": "#/components/schemas/ModelVerdict"
           },
+          "index": {
+            "$ref": "#/components/schemas/IndexVerdict"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -135370,7 +135524,8 @@
         "required": [
           "ready",
           "embeddings",
-          "reranker"
+          "reranker",
+          "index"
         ],
         "title": "SearchModelCheck",
         "type": "object"
@@ -209316,9 +209471,19 @@
     },
     "/api/admin/search/check": {
       "get": {
-        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.",
+        "description": "Call the saved embedding and re-ranking models once with a fixed sample text and report what answered.\n\nWith ``throughput=true`` it also embeds eight full-size chunks and reports chunks per second and the hours\nthe collection chunks still to embed would take.",
         "operationId": "check_search_models_api_admin_search_check_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "throughput",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Throughput",
+              "type": "boolean"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

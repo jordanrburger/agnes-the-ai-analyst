@@ -421,14 +421,14 @@ def _positive_int(default: int, *keys: str) -> int:
 
 
 def _builtin_config() -> EmbeddingsConfig | None:
-    from src.ingest.embeddings import EMBED_DIM, embedding_extra_installed, embedding_model_name
+    from src.ingest.embeddings import builtin_dimension, builtin_model_name, embedding_extra_installed
 
     if not embedding_extra_installed():
         return None
     return EmbeddingsConfig(
         url="",
-        model=embedding_model_name(),
-        dimensions=EMBED_DIM,
+        model=builtin_model_name(),
+        dimensions=builtin_dimension(),
         timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
         batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
         revision=_text("embeddings", "model_revision"),
@@ -440,9 +440,13 @@ def half_set(part: str) -> bool:
 
 
 def embeddings_config() -> EmbeddingsConfig | None:
-    url, model = _text("embeddings", "url"), _text("embeddings", "model")
-    if not url and not model:
+    if not _text("embeddings", "url") and not _text("embeddings", "model"):
         return _builtin_config()
+    return endpoint_embeddings_config()
+
+
+def endpoint_embeddings_config() -> EmbeddingsConfig | None:
+    url, model = _text("embeddings", "url"), _text("embeddings", "model")
     if not url or not model:
         return None
     return EmbeddingsConfig(
@@ -710,9 +714,9 @@ def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[fl
 
 
 def _builtin_vectors(texts: list[str]) -> list[list[float]]:
-    from src.ingest.embeddings import embed_texts
+    from src.ingest.embeddings import embed_builtin_texts
 
-    vectors = embed_texts(texts)
+    vectors = embed_builtin_texts(texts)
     if vectors is None:
         raise SearchModelError("the built-in embedding model is unavailable")
     return vectors

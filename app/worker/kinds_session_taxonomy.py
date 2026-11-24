@@ -13,7 +13,7 @@ from app.instance_config import (
 )
 from app.switches import switch_value
 from connectors.llm.exceptions import LLMError
-from src.ingest.embeddings import embedding_model_name
+from src.ingest.embeddings import builtin_model_name
 from src.observability.llm_context import llm_context
 from src.repositories import (
     RequiresPostgresBackend,
@@ -214,7 +214,7 @@ def _name_topic(
                 system=system,
                 max_tokens=NAMING_MAX_TOKENS,
                 subject=topic["node_id"],
-            )
+            ),
         )
         if retry is not None and (retry.keep_name or not name_collides(retry.name, taken)):
             return retry
@@ -503,7 +503,11 @@ def _cold_start(namer: _Namer, taxonomy: Any, topics: Any, run_id: str, queue: l
         values, events = _naming_update(topic, proposal)
         _apply(
             taxonomy,
-            run_id=run_id, now=datetime.now(UTC), new_nodes=[], updates=[(topic["node_id"], values)], events=events
+            run_id=run_id,
+            now=datetime.now(UTC),
+            new_nodes=[],
+            updates=[(topic["node_id"], values)],
+            events=events,
         )
         namer.bump("named")
         for item in run_topics:
@@ -533,9 +537,7 @@ class _Regrouping:
         self.created_events.append(event)
 
 
-def _regroup(
-    induction: Induction, by_ref: dict[str, dict[str, Any]], live: list[dict[str, Any]]
-) -> _Regrouping:
+def _regroup(induction: Induction, by_ref: dict[str, dict[str, Any]], live: list[dict[str, Any]]) -> _Regrouping:
     plan = _Regrouping()
     by_id = {node["id"]: node for node in live}
     assigned = set(induction.assignments.values())
@@ -586,20 +588,16 @@ def _regroup(
             plan.retirements.append(node["id"])
             parents.pop(node["id"], None)
     retired = set(plan.retirements)
-    used_themes = {
-        parents.get(n["id"])
-        for n in live
-        if n["level"] == "category" and n["id"] not in retired
-    } | {row["parent_id"] for row in plan.new_nodes if row["level"] == "category"}
+    used_themes = {parents.get(n["id"]) for n in live if n["level"] == "category" and n["id"] not in retired} | {
+        row["parent_id"] for row in plan.new_nodes if row["level"] == "category"
+    }
     for node in live:
         if node["level"] == "theme" and not node["name_pinned"] and node["id"] not in used_themes:
             plan.retirements.append(node["id"])
     return plan
 
 
-def _rebuild(
-    payload: dict[str, Any], taxonomy: Any, run: dict[str, Any], extractor_factory: Any
-) -> dict[str, Any]:
+def _rebuild(payload: dict[str, Any], taxonomy: Any, run: dict[str, Any], extractor_factory: Any) -> dict[str, Any]:
     run_id = run["id"]
     view = taxonomy.taxonomy_view(run_id)
     if not view.categories:
@@ -666,7 +664,7 @@ def _repair_stored_descriptions(taxonomy: Any, run_id: str) -> dict[str, int]:
 
 
 def _backfill_share(run: dict[str, Any]) -> float:
-    pending = session_facet_embeddings_repo().pending_count(EMBEDDING_VERSION, embedding_model_name())
+    pending = session_facet_embeddings_repo().pending_count(EMBEDDING_VERSION, builtin_model_name())
     total = pending + int(run.get("n_conversations") or 0)
     return pending / total if total else 0.0
 

@@ -39911,6 +39911,17 @@ export interface components {
             pending_bytes: number;
             pending_rows: number;
         };
+        IndexVerdict: {
+            artifacts_more?: boolean | null;
+            artifacts_to_index?: number | null;
+            chunks_current_model?: number | null;
+            chunks_per_second?: number | null;
+            chunks_to_embed?: number | null;
+            chunks_total?: number | null;
+            detail: string;
+            estimated_hours?: number | null;
+            state: string;
+        };
         IndicatorInput: {
             name: string;
             position: number;
@@ -44360,15 +44371,19 @@ export interface components {
         OverviewShare: {
             grant_id: string;
             group_id: string;
+            group_key?: string | null;
             group_name: string;
             is_everyone: boolean;
             member_count: number;
             requirement: "available" | "required";
         };
         OverviewTable: {
+            access_policy_note?: string | null;
             age_minutes?: number | null;
             bucket?: string | null;
             display_name?: string | null;
+            enforcement?: ("service" | "passthrough") | null;
+            has_access_policy: boolean;
             id: string;
             last_sync?: string | null;
             missing: boolean;
@@ -45315,6 +45330,7 @@ export interface components {
             name: string;
         };
         PolicyPreviewGroupsRequest: {
+            groups?: string[] | null;
             sql?: string | null;
         };
         PolicyPreviewGroupsResponse: {
@@ -47835,6 +47851,7 @@ export interface components {
         };
         SearchModelCheck: {
             embeddings: components["schemas"]["ModelVerdict"];
+            index: components["schemas"]["IndexVerdict"];
             ready: boolean;
             reranker: components["schemas"]["ModelVerdict"];
         };
@@ -72504,7 +72521,9 @@ export interface operations {
     };
     check_search_models_api_admin_search_check_get: {
         parameters: {
-            query?: never;
+            query?: {
+                throughput?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

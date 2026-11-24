@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.agent_schedules import _load_agent_by_slug
-from app.api.computers import ComputerOut, _mapped, _out, _view_path, require_computers_enabled, with_browser_ready
+from app.api.computers import (
+    ComputerOut,
+    _mapped,
+    _out,
+    _view_path,
+    release_idle_conversations,
+    require_computers_enabled,
+    with_browser_ready,
+)
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import require_session_or_user_pat
 from src.computers import service
@@ -62,12 +72,13 @@ def start_agent_computer(slug: str, user: dict = Depends(_caller)) -> AgentCompu
 
 
 @router.post("/{slug}/computer/hibernate", response_model=AgentComputerOut)
-def hibernate_agent_computer(slug: str, user: dict = Depends(_caller)) -> AgentComputerOut:
+async def hibernate_agent_computer(slug: str, user: dict = Depends(_caller)) -> AgentComputerOut:
     """Hibernate the computer an agent you own works on, keeping its files. `404 computer_not_found` when it has none, `409 computer_busy` while sessions run on it. Audited as `computer.hibernate`."""
-    agent = _load_agent_by_slug(slug, user)
-    computer, source = service.agent_computer(agent, user["id"])
+    agent = await asyncio.to_thread(_load_agent_by_slug, slug, user)
+    computer, source = await asyncio.to_thread(service.agent_computer, agent, user["id"])
     if computer is None:
         raise HTTPException(status_code=404, detail="computer_not_found")
+    await release_idle_conversations(computer["id"])
     with _mapped():
-        stopped = service.hibernate(computer)
-    return _answer(stopped, source, False)
+        stopped = await asyncio.to_thread(service.hibernate, computer)
+    return await asyncio.to_thread(_answer, stopped, source, False)

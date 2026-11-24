@@ -324,12 +324,12 @@ make the plan again.
 ### Refresh from a job
 
 A scheduled job refreshes one source with a token that can do nothing else. An
-admin mints a token for a [service account](/documentation/service-accounts)
-with the scope `directory-import:hr`:
-
-```bash
-agnes admin service-account token SERVICE_ACCOUNT --name nightly --scope directory-import:hr
-```
+admin mints a token for a [service account](/documentation/service-accounts) in
+its **Mint token** dialog: the kind **Directory import** and the source `hr`,
+picked from the sources the directory imports or typed as a new name. The token
+gets the scope `directory-import:hr`. The kind is there with
+`features.service_accounts_v2` on, and a token is minted only from your
+signed-in session in the browser, not from the CLI.
 
 The job runs, with that token:
 
