@@ -696,23 +696,36 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
 
 
-def test_the_monthly_default_falls_back_to_the_2nd_where_the_1st_is_another_utc_month(settings_world):
+def test_the_monthly_default_falls_back_to_the_2nd_only_where_the_schedule_is_stored_in_utc(settings_world):
+    from app.chat.browser_zone import remember_browser_zone
     from src.repositories import agent_schedules_repo
 
     world = settings_world
     _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = True
 
-    def monthly(cron: str):
+    def monthly(cron: str, patch_zone: str | None, session=None):
         routine = {"name": "Monthly", "schedule_local": cron, "prompt": "Report.", "enabled": True}
-        patch = {"timezone": "Pacific/Auckland", "schedules": [routine]}
-        return _chat(world, _live_turn(world), "post", PATH, json={"patch": patch})
+        patch = {"schedules": [routine]}
+        if patch_zone:
+            patch["timezone"] = patch_zone
+        return _chat(world, session or _live_turn(world), "post", PATH, json={"patch": patch})
 
-    refused = monthly("cron 0 9 1 * *")
+    world.flags["chat_schedule_browser_timezone"] = False
+    refused = monthly("cron 0 9 1 * *", "Pacific/Auckland")
     assert refused.status_code == 400 and refused.json()["detail"]["code"] == "invalid_schedule", refused.text
-    stored = monthly("cron 0 9 2 * *")
+    stored = monthly("cron 0 9 2 * *", "Pacific/Auckland")
     assert stored.status_code in (200, 201) and stored.json()["status"] == "applied", stored.text
     [row] = agent_schedules_repo().list_for_agent(world.agent_id)
-    assert row["schedule"].split()[3] == "1"
+    assert row["timezone"] is None and row["schedule"].split()[3] == "1"
+
+    world.flags["chat_schedule_browser_timezone"] = True
+    session = _live_turn(world)
+    remember_browser_zone(session.id, OWNER, "Pacific/Auckland")
+    kept = monthly("cron 0 9 1 * *", None, session)
+    assert kept.status_code in (200, 201) and kept.json()["status"] == "applied", kept.text
+    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
+    assert (row["schedule"], row["timezone"]) == ("cron 0 9 1 * *", "Pacific/Auckland")
 
 
 @pytest.mark.parametrize(

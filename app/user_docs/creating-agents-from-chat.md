@@ -24,8 +24,11 @@ shown as a card for your OK, following how much you let it do without asking.
 A schedule without a time gets one: weekly runs on Monday at 09:00, daily at
 09:00 and monthly on the 1st at 09:00, in the same time zone as any schedule you ask
 for in chat (see below), and the card says so.
-Where 09:00 on the 1st is still the previous month in UTC (time zones more than
-nine hours ahead of UTC), the monthly run is on the 2nd at 09:00 instead, and the answer names that day.
+A monthly schedule kept in a time zone of its own (the browser's zone or a place
+you named, where your admin turned that on, see below) runs on the 1st. Otherwise
+the schedule is stored in UTC, and where 09:00 on the 1st is then still the previous
+month in UTC (time zones more than nine hours ahead of UTC), the monthly run is on
+the 2nd at 09:00 instead, and the answer names that day.
 When something you asked for cannot be given to it, such as data you cannot
 use yourself, the agent is still created and the answer says in one line what
 was left out.
