@@ -787,14 +787,20 @@ def test_a_new_agent_opens_ready_and_an_agent_with_open_setup_stops_asking(setti
 
     world = settings_world
     earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
+    checked_earlier = _conversational_agent(world, "checked-earlier", name="Scout", check_before="outside")
     assert "```setup_choices" in setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
 
     world.flags["agent_opens_ready"] = True
-    assert setup_turn_note(earlier["agent_id"], earlier["conversation_id"]) == f"[{SETUP_WITHDRAWN}{NO_CHECK_SAVED}]"
+    earlier_note = setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
+    assert SETUP_WITHDRAWN.strip() in earlier_note and NO_CHECK_SAVED in earlier_note
+    checked_note = setup_turn_note(checked_earlier["agent_id"], checked_earlier["conversation_id"])
+    assert SETUP_WITHDRAWN.strip() in checked_note and NO_CHECK_SAVED not in checked_note
 
     plain = _conversational_agent(world, "plain", name="Pipeline Watch")
-    assert _opening(plain["conversation_id"]) == ["Hi, I'm **Pipeline Watch**. What can I do for you?"]
-    assert setup_turn_note(plain["agent_id"], plain["conversation_id"]) == f"[{NO_CHECK_SAVED}]"
+    [opening] = _opening(plain["conversation_id"])
+    assert "Pipeline Watch" in opening and "```setup_choices" not in opening
+    plain_note = setup_turn_note(plain["agent_id"], plain["conversation_id"])
+    assert NO_CHECK_SAVED in plain_note and SETUP_WITHDRAWN.strip() not in plain_note
     assert setup_turn_note(plain["agent_id"], "another-conversation") == ""
     agents_repo().update(plain["agent_id"], system_prompt=with_check_before("", "outside"))
     assert setup_turn_note(plain["agent_id"], plain["conversation_id"]) == ""

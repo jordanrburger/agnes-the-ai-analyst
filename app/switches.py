@@ -588,9 +588,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A new agent, made in chat, on the Agents page, from a template, from Claude or the CLI, opens its "
-            "conversation with its greeting and is ready to use: it no longer asks what to do and what to check "
-            "before acting (the 1-4 / S choices). A person who wants a check-before rule says it while creating "
+            "A new agent whose conversation Agnes opens for it (made in chat, or by name on the Agents page, from "
+            "Claude or with the CLI, while `agent_chat_setup` and agent conversations are on) opens it with its "
+            "greeting and is ready to use: it no longer asks what to do and what to check before acting (the 1-4 / S "
+            "choices). An agent made in the builder never had that opening and is unchanged. A person who wants a check-before rule says it while creating "
             "the agent or sets it later; the creating agent saves it with `agent_settings_update`. An agent whose "
             "setup questions are still open stops asking them, and the web chat no longer shows their choices. Until a "
             "check-before rule is saved, the agent checks with the person before any write, send or delete. "

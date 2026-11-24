@@ -137,14 +137,15 @@ NO_CHECK_SAVED = (
 def ready_turn_note(agent: dict[str, Any], session_id: str) -> str:
     from src.repositories import chat_message_repo
 
-    if check_before_of(str(agent.get("system_prompt") or "")) is not None:
-        return ""
     messages = chat_message_repo()
     asked = messages.get_message_by_client_msg_id(session_id, f"agent-setup-{agent['id']}") is not None
     greeted = asked or messages.get_message_by_client_msg_id(session_id, f"agent-greeting-{agent['id']}") is not None
     if not greeted:
         return ""
-    return f"[{SETUP_WITHDRAWN if asked else ''}{NO_CHECK_SAVED}]"
+    withdrawn = SETUP_WITHDRAWN if asked and open_questions(agent) else ""
+    unchecked = NO_CHECK_SAVED if check_before_of(str(agent.get("system_prompt") or "")) is None else ""
+    note = f"{withdrawn}{unchecked}".strip()
+    return f"[{note}]" if note else ""
 
 
 def setup_turn_note(agent_id: str, session_id: str) -> str:
