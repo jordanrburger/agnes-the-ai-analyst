@@ -153,10 +153,15 @@ export function policyEligible(row: RegistryRow): boolean {
   return row.query_mode === 'remote' || row.server_only === true
 }
 
-export function unknownGroupPolicies(rows: TableRow[]): { table: string; groups: string[] }[] {
+export const UNKNOWN_GROUP_FIX =
+  "Nobody is in a group that does not exist, so that audience gets no rows. Use the group's key as shown on Access, for example okta:…."
+
+export function unknownGroupPolicies(
+  rows: TableRow[],
+): { id: string; table: string; groups: string[] }[] {
   return rows.flatMap((t) =>
     t.row.policy_unknown_groups && t.row.policy_unknown_groups.length > 0
-      ? [{ table: t.name, groups: t.row.policy_unknown_groups }]
+      ? [{ id: t.row.id, table: t.name, groups: t.row.policy_unknown_groups }]
       : [],
   )
 }

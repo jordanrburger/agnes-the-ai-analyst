@@ -37,6 +37,7 @@ import { editHref, TABLE_COLUMNS } from '../../features/admin-tables/columns'
 import {
   DEFAULT_SORT,
   keboolaDisconnected,
+  UNKNOWN_GROUP_FIX,
   unknownGroupPolicies,
   NO_PACKAGE,
   refreshNudgeRows,
@@ -420,7 +421,16 @@ function AdminTablesRoute() {
       id: 'policy-unknown-groups',
       tone: 'warn',
       title: `${pluralize(unknownGroups.length, 'table has a policy that names', 'tables have policies that name')} a group that does not exist`,
-      detail: `${unknownGroups.map((u) => `${u.table}: ${u.groups.join(', ')}`).join('; ')}. Nobody is in these groups, so the policy gives that audience no rows. Use the group's key as shown on Access, for example okta:…, in the policy.`,
+      detail: `${unknownGroups
+        .slice(0, 3)
+        .map((u) => `${u.table}: ${u.groups.join(', ')}`)
+        .join(
+          '; ',
+        )}${unknownGroups.length > 3 ? `; and ${unknownGroups.length - 3} more` : ''}. ${UNKNOWN_GROUP_FIX}`,
+      action: {
+        label: 'Edit policy',
+        href: `/admin/tables?policy=${encodeURIComponent(unknownGroups[0]!.id)}`,
+      },
     })
   if (cache.item) notices.push(cache.item)
   if (drafts > 0)

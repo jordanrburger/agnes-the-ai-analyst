@@ -13,7 +13,7 @@ import {
 } from '../../patterns'
 import { useFormSections, type FormValues, type SubmitConfirm } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { policyEligible } from './model'
+import { UNKNOWN_GROUP_FIX, policyEligible } from './model'
 import type { PolicyClient, PolicyRevision } from './policyApi'
 import { compileBody, filtersNothing } from './policyModel'
 import { errorText } from './register'
@@ -44,10 +44,8 @@ function storedDraft(row: RegistryRow, key = 0): Draft {
   }
 }
 
-function unknownGroupWarning(result: unknown): string | null {
-  const groups = (result as { policy_unknown_groups?: string[] }).policy_unknown_groups ?? []
-  if (groups.length === 0) return null
-  return `This policy names ${pluralize(groups.length, 'group')} that ${pluralWord(groups.length, 'does', 'do')} not exist: ${groups.join(', ')}. Nobody is in ${pluralWord(groups.length, 'it', 'them')}, so that audience gets no rows. Use the group's key as shown on Access, for example okta:….`
+function unknownGroups(result: unknown): string[] {
+  return (result as { policy_unknown_groups?: string[] }).policy_unknown_groups ?? []
 }
 
 function shareWarning(result: unknown): string | null {
@@ -196,8 +194,13 @@ export function PolicyPanel({
       toast.success('Access policy saved.')
       const warning = shareWarning(result)
       if (warning) toast(warning, 'warning')
-      const unknown = unknownGroupWarning(result)
-      if (unknown) toast(unknown, 'warning')
+      const unknown = unknownGroups(result)
+      if (unknown.length > 0)
+        toast(
+          `Saved, but ${pluralize(unknown.length, 'group')} in this policy ${pluralWord(unknown.length, 'does', 'do')} not exist: ${unknown.join(', ')}.`,
+          'warning',
+          { description: UNKNOWN_GROUP_FIX },
+        )
     }
     void refresh()
     setSaved(true)
