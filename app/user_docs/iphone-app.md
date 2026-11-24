@@ -23,7 +23,8 @@ when you are away from your computer. It does a few things well:
 - stops an answer that is still running;
 - lists the artifacts you can open, shows them in the app and lets you read
   and write comments on them;
-- saves an artifact on the phone, so you can read it without a connection;
+- saves an artifact on the phone, so you can read it without a connection, if an
+  admin of this server allows it;
 - lists the apps you can open and opens them in Safari.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
@@ -251,7 +252,7 @@ passage that matched, with the matched words in bold.
 
 Choose an artifact to read it in the app. The menu with the list icon switches
 between its **Home Page** and its other Pages, and the **More** menu shares its
-reader link, opens it in Safari and saves it on the phone. Ask Agnes,
+reader link, opens it in Safari and, if saved copies are allowed, saves it on the phone. Ask Agnes,
 editing and sharing settings stay on the web; comments are described below.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
@@ -280,6 +281,10 @@ password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
 
 ### Reading without a connection
+
+Saved copies are off until an admin of this server turns them on. While they are off, or
+when the server is too old to say, the app does not offer to save and shows **On this
+phone** only if you already have saved copies. Each of your servers decides for itself.
 
 Open an artifact and choose **Save for offline** in its **More** menu. The app saves the version you can read now, with all its Pages, its images, fonts and
 chart libraries. The menu's icon is then an arrow; the menu says whether the saved copy
@@ -329,6 +334,12 @@ Page that was removed is removed from the copy. A copy that could not be checked
 the phone's clock back by more than an hour from the latest time the app noted (while it runs, and
 when it goes to the background) locks the copies until the next check. This is a rule the app
 keeps, not a technical guarantee against someone who controls the phone.
+
+When an admin turns saved copies off, the app stops saving, and locks and deletes every
+copy from that server at its next check. A phone without a connection cannot learn about
+it, so until it connects its copies still open for up to 7 days after their last check.
+Turning saved copies on again brings none of them back: save them again. A server that cannot be
+reached or answers with an error never counts as turned off.
 
 Saved copies are encrypted by the phone while it is locked, are not part of its
 backups, and are kept per server and per person. Signing out, signing in as someone

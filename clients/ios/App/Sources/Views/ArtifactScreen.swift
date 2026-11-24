@@ -78,7 +78,7 @@ struct ArtifactScreen: View {
         }
       } else if opening.phase == .closed {
         ListMessage(
-          title: nil, message: failure ?? OfflineText.closed, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain
+          title: nil, message: failure ?? closedText, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain
         ) { attempt += 1 }
       } else if homeIsIndex, pageID == nil, pinnedVersion == nil {
         SpaceIndexScreen(spaceID: route.id, api: api)
@@ -181,7 +181,14 @@ struct ArtifactScreen: View {
     }
   }
 
-  private var offersSaving: Bool { offlineOrigin != nil && !showsIndex }
+  private var offersSaving: Bool {
+    guard let offlineOrigin, !showsIndex else { return false }
+    return app.offline.offersSaving(route.id, origin: offlineOrigin)
+  }
+
+  private var closedText: String {
+    offlineOrigin.flatMap { app.offline.offered($0) } == false ? OfflineText.turnedOff : OfflineText.closed
+  }
 
   private var offlineOrigin: String? { app.offlineOrigin(for: api) }
 
@@ -601,10 +608,12 @@ struct ArtifactScreen: View {
     let fragment = self.fragment
     do {
       if info == nil {
+        let ask = offlineOrigin.flatMap { app.offline.ask($0) }
         async let detail = api.artifact(id: route.id)
         async let listed = pagesOrEmpty()
         async let index = indexOrAuthored()
         let found = try await detail
+        if found.id == route.id { await app.offline.heard(found.offlineCopies, ask) }
         guard opening.isWaiting(running) else { return offline.showsSaved }
         info = found
         app.noteReaderURL(info?.readerURL, from: api)

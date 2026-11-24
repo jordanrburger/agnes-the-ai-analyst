@@ -20,12 +20,19 @@ enum OfflineCheck: Equatable, Sendable {
   case current
   case outdated
   case removed
+  case turnedOff
   case suspended
   case unavailable
   case rateLimited
   case unreadable
   case unauthorized
   case closed
+}
+
+struct OfflineAsk: Equatable, Sendable {
+  let origin: String
+  let opening: UUID
+  let turnedOff: Int
 }
 
 struct OfflineNetwork: Equatable, Sendable {
@@ -68,6 +75,10 @@ final class OfflineLibrary {
     var unreadableUntil: [String: Date] = [:]
     var outdated: Set<String> = []
     var loaded = false
+    var offered: Bool?
+    var turnedOff = 0
+
+    var ask: OfflineAsk { OfflineAsk(origin: account.origin, opening: opening, turnedOff: turnedOff) }
   }
 
   private var shelves: [String: Shelf] = [:]
@@ -125,8 +136,18 @@ final class OfflineLibrary {
     let origin = shelf.account.origin
     let scope = shelf.scope
     loads[origin] = Task { [weak self] in
-      let files = await Task.detached { try? scope.load() }.value
-      guard let self, self.current(shelf), let files else { return }
+      var read: OfflineShelfFiles?
+      var ask: OfflineAsk?
+      repeat {
+        ask = self?.ask(origin)
+        read = await Task.detached { try? scope.load() }.value
+      } while ask != self?.ask(origin)
+      guard let self, self.current(shelf), let files = read else { return }
+      if self.shelves[origin]?.offered == false {
+        self.shelves[origin]?.loaded = files.complete
+        await self.turnOff(shelf)
+        return
+      }
       let manifests = Dictionary(files.manifests.map { ($0.artifactID, $0) }, uniquingKeysWith: { first, _ in first })
       self.shelves[origin]?.manifests = manifests
       self.shelves[origin]?.marks = files.marks
@@ -217,6 +238,44 @@ final class OfflineLibrary {
       .sorted { $0.manifest.savedAt > $1.manifest.savedAt }
   }
 
+  func offered(_ origin: String) -> Bool? { shelves[origin]?.offered }
+
+  func offersSaving(_ artifactID: String, origin: String) -> Bool {
+    offered(origin) == true || copy(artifactID, origin: origin) != nil
+      || activity(artifactID, origin: origin) == .saving
+  }
+
+  func listsSaved(_ origin: String) -> Bool {
+    offered(origin) == true || !copies(origin: origin).isEmpty
+  }
+
+  func ask(_ origin: String) -> OfflineAsk? { shelves[origin]?.ask }
+
+  func heard(_ offered: Bool?, _ ask: OfflineAsk?) async {
+    guard let ask, let shelf = shelves[ask.origin], shelf.opening == ask.opening else { return }
+    if offered == false {
+      shelves[ask.origin]?.offered = false
+      shelves[ask.origin]?.turnedOff += 1
+      await turnOff(shelf)
+    } else if shelf.turnedOff == ask.turnedOff {
+      shelves[ask.origin]?.offered = offered
+    }
+  }
+
+  private func turnOff(_ shelf: Shelf) async {
+    let origin = shelf.account.origin
+    let scope = shelf.scope
+    scope.advancePolicies()
+    cancelCaptures(origin)
+    shelves[origin]?.manifests = [:]
+    shelves[origin]?.marks = [:]
+    shelves[origin]?.outdated = []
+    shelves[origin]?.unreadableUntil = [:]
+    shelves[origin]?.activity = shelf.activity.filter { $0.value != .saving }
+    arm()
+    await Task.detached { scope.removeAll() }.value
+  }
+
   func activity(_ artifactID: String, origin: String) -> OfflineActivity? {
     shelves[origin]?.activity[artifactID]
   }
@@ -250,7 +309,7 @@ final class OfflineLibrary {
   }
 
   func save(_ artifactID: String, origin: String) {
-    guard let shelf = shelves[origin], shelf.loaded, shelf.activity[artifactID] != .saving else { return }
+    guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true, shelf.activity[artifactID] != .saving else { return }
     startCapture(artifactID, shelf: shelf, kind: .manual, reuse: false)
   }
 
@@ -314,6 +373,7 @@ final class OfflineLibrary {
       shelves[origin]?.activity[artifactID] = .refused(.busy)
       return
     }
+    let ask = latest.ask
     let fetcher = fetcher()
     defer { fetcher.finish() }
     let base = shelves[origin]?.manifests[artifactID]
@@ -335,7 +395,7 @@ final class OfflineLibrary {
       if !cancelled { shelves[origin]?.activity[artifactID] = nil }
       let scope = shelf.scope
       let files = await Task.detached { try? scope.load() }.value
-      guard current(shelf), files?.manifests.contains(where: { $0.copyID == manifest.copyID }) == true else { return }
+      guard current(shelf), shelves[origin]?.turnedOff == ask.turnedOff, files?.manifests.contains(where: { $0.copyID == manifest.copyID }) == true else { return }
       if cancelled, base == nil {
         shelf.scope.remove(artifactID: artifactID)
       } else {
@@ -347,6 +407,8 @@ final class OfflineLibrary {
       let failure = OfflineFailure.of(error)
       shelves[origin]?.activity[artifactID] = failure.refusal.map(OfflineActivity.refused)
       handle(failure, artifactID: artifactID, shelf: shelf)
+      if failure == .refused(.turnedOff) { await heard(false, ask) }
+      if failure == .refused(.notOffered) { await heard(nil, ask) }
     }
   }
 
@@ -431,6 +493,7 @@ final class OfflineLibrary {
     guard let shelf = shelves[origin], let before = shelf.manifests[artifactID] else { return .none }
     if backedOff(shelf) { return .rateLimited }
     if let until = shelf.unreadableUntil[artifactID], device.now() < until { return .unreadable }
+    let ask = shelf.ask
     let generation = shelf.scope.policy(artifactID)
     let outcome: Result<OfflineCapture.Policy, Error>
     do {
@@ -439,6 +502,13 @@ final class OfflineLibrary {
       outcome = .failure(error)
     }
     guard current(shelf) else { return .closed }
+    switch outcome {
+    case .success(let found): await heard(found.offered ? true : nil, ask)
+    case .failure(let error) where OfflineFailure.of(error) == .refused(.turnedOff):
+      await heard(false, ask)
+      return .turnedOff
+    default: break
+    }
     guard let saved = shelves[origin]?.manifests[artifactID] else { return .none }
     guard saved.copyID == before.copyID else { return .current }
     let stricter = switch outcome {
@@ -470,7 +540,7 @@ final class OfflineLibrary {
     let head = policy.facts.headVersion ?? 0
     guard let home = saved.document(pageID: nil), saved.facts.sameSharing(as: policy.facts), head >= home.version else {
       await suspend(artifactID, origin: origin)
-      refresh(artifactID, origin: origin, kind: saved.kind, reuse: false)
+      if policy.offered { refresh(artifactID, origin: origin, kind: saved.kind, reuse: false) }
       return .suspended
     }
     let pages = Dictionary(
@@ -481,10 +551,15 @@ final class OfflineLibrary {
     }
     var checked = OfflineManifest(
       copyID: saved.copyID, kind: saved.kind, facts: policy.facts, readerOrigin: saved.readerOrigin,
-      savedAt: saved.savedAt, checkedAt: device.now(), documents: kept, gaps: saved.gaps)
+      savedAt: saved.savedAt, checkedAt: saved.checkedAt, documents: kept, gaps: saved.gaps, suspended: saved.suspended)
     if kept.count == saved.documents.count, saved.facts == policy.facts { checked = saved }
-    checked.checkedAt = device.now()
-    checked.suspended = false
+    if policy.offered {
+      checked.checkedAt = device.now()
+      checked.suspended = false
+    } else {
+      shelves[origin]?.unreadableUntil[artifactID] = device.now().addingTimeInterval(Self.unreadableInterval)
+      if checked == saved { return .unreadable }
+    }
     switch await write(checked, shelf: shelf, policy: generation) {
     case .written: break
     case .closed: return .closed
@@ -496,6 +571,10 @@ final class OfflineLibrary {
     guard shelf.scope.policy(artifactID) == generation, shelves[origin]?.manifests[artifactID]?.copyID == checked.copyID
     else { return .none }
     shelves[origin]?.manifests[artifactID] = checked
+    guard policy.offered else {
+      arm()
+      return .unreadable
+    }
     mark(checked.copyID, at: checked.checkedAt, origin: origin)
     let savedPages = Dictionary(
       kept.compactMap { document in document.pageID.map { ($0, document.version) } }, uniquingKeysWith: { first, _ in first })

@@ -26,6 +26,8 @@ enum OfflineText {
   static let cannotShow = "This saved copy cannot be shown safely on this phone, so it stays closed."
   static let closed =
     "The server may no longer let you read this artifact, so its saved copy is closed. Try again when you have a connection."
+  static let turnedOff =
+    "Saved copies are turned off on this server, so this one is closed and removed. Try again to open the artifact online."
   static let emptyTitle = "Nothing saved yet"
   static let emptyBody =
     "Open an artifact and choose \(save) to read it without a connection."
@@ -81,6 +83,8 @@ enum OfflineText {
 
   static func refused(_ refusal: OfflineRefusal) -> String {
     switch refusal {
+    case .turnedOff: "Saving artifacts on the phone is turned off on this server."
+    case .notOffered: "This server does not offer saving artifacts on the phone."
     case .password: "Artifacts protected with a password cannot be saved on this phone."
     case .liveData: "Artifacts with live data cannot be saved on this phone."
     case .sheet: "Sheets cannot be saved on this phone."

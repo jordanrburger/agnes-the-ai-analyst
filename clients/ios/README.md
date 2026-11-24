@@ -649,7 +649,7 @@ container, and sign-out tombstoning the binding before it is removed. Everything
 
 `OfflineArtifactTests` covers saved copies: unknown policy values, tokens and paths, partial and failed captures, a
 policy that changes, sign-out during a capture, accounts and servers apart, a crash before the manifest, an unreadable
-Keychain, the handler, the lock rule, checks and denials, the opening, links, and the layers failing closed.
+Keychain, the handler, the lock rule, checks and denials, the instance switch, the opening, links, and the layers failing closed.
 
 `ArtifactCommentsTests` covers comments: rights and scope never widened by an unknown answer, form answers
 left out, inert rendering, the captured version, a lost answer never posted twice, the check after the app was
@@ -698,6 +698,11 @@ artifact. Opening checks only when the last check is over 5 minutes old. Only a 
 `detail.error` or `detail.code`. A denial, trash, password, live data, a sheet or an expiry remove the
 copy; a changed share or a lower version, or a definitive refusal of the running open, locks it (`suspended`) first; Pages are compared one by one. Newer content is captured on an unmetered
 network outside Low Data and Low Power Mode, else the copy is marked outdated.
+The instance switch `artifact_offline_copies` (default off) arrives as `offline_copies` in `GET /api/artifacts/{id}`, so every
+open, check and capture reads it, the capture once more just before its commit. It is kept in memory per server, never on
+disk. Saving needs an explicit `true`. An explicit `false` in a `200` JSON answer for that artifact (`OfflineTerms`) cancels captures, raises
+the account's policy generation so nothing more commits, locks the copies on disk and deletes them. A missing field offers nothing and
+does not refresh the checked time, but deletes nothing. A phone without a connection learns nothing: its copies open until the 7-day lock.
 `429` backs off captures too. `401` ends the account as everywhere, which also removes its copies, as does a stored sign-in
 that has expired at launch.
 

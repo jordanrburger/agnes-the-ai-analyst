@@ -371,8 +371,8 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .embed).code
   }
 
-  func offlineFacts(id: String) async throws -> OfflineFacts {
-    try OfflineFacts.decode(try await offlineRead("/api/artifacts/\(Self.segment(id))"), requested: id)
+  func offlineFacts(id: String) async throws -> OfflineTerms {
+    try OfflineTerms.decode(try await offlineRead("/api/artifacts/\(Self.segment(id))"), requested: id)
   }
 
   func offlinePages(id: String) async throws -> [OfflinePageRef] {

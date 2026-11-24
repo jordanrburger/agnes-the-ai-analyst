@@ -43,6 +43,7 @@ struct OfflineCapture {
 
   struct Policy: Equatable {
     let facts: OfflineFacts
+    let offered: Bool
     let pages: [OfflinePageRef]
   }
 
@@ -71,12 +72,13 @@ struct OfflineCapture {
   }
 
   static func policy(_ artifactID: String, backend: any OfflineBackend) async throws -> Policy {
-    let facts = try await backend.offlineFacts(id: artifactID)
-    return Policy(facts: facts, pages: try await backend.offlinePages(id: artifactID))
+    let terms = try await backend.offlineFacts(id: artifactID)
+    return Policy(facts: terms.facts, offered: terms.offered, pages: try await backend.offlinePages(id: artifactID))
   }
 
   private func attempt() async throws -> OfflineManifest? {
     let policy = try await Self.policy(artifactID, backend: backend)
+    guard policy.offered else { throw OfflineRefusal.notOffered }
     if let refusal = policy.facts.refusal(now: device.now()) { throw refusal }
     guard let head = policy.facts.headVersion,
       let readerOrigin = ReaderOrigin.home(policy.facts.readerURL, shareID: policy.facts.shareID)
@@ -131,6 +133,7 @@ struct OfflineCapture {
       diagnosed.append(try document.diagnosed(await replay(content)))
     }
     let confirmed = try await Self.policy(artifactID, backend: backend)
+    guard confirmed.offered else { throw OfflineRefusal.notOffered }
     if let refusal = confirmed.facts.refusal(now: device.now()) { throw refusal }
     guard confirmed == policy else { return nil }
     try Task.checkCancellation()

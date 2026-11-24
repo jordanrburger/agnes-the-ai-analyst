@@ -5033,6 +5033,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_offline_copies",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_offline_copies"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Saved copies in the iPhone app: a signed-in person may save an artifact with its Pages on their "
+            "iPhone and read it without a connection for up to 7 days after the last check with the server. "
+            "`GET /api/artifacts/{id}` tells the app with `offline_copies`. Off: the app offers no saving, and a "
+            "phone that has copies from this server deletes them at its next check, which needs a connection; "
+            "until then a phone without a connection can still open them within their 7 days. Turning it on "
+            "again brings no copy back. Live, read per request."
+        ),
+    ),
+    Switch(
         name="artifact_live_cursors",
         purpose="rollout",
         issue=7230,

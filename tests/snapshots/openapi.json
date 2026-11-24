@@ -17992,6 +17992,18 @@
             ],
             "title": "Next Version"
           },
+          "offline_copies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only in GET /api/artifacts/{id}: whether this instance lets the iPhone app save artifacts to read without a connection.",
+            "title": "Offline Copies"
+          },
           "open_as": {
             "anyOf": [
               {
@@ -21636,6 +21648,18 @@
               }
             ],
             "title": "Next Version"
+          },
+          "offline_copies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only in GET /api/artifacts/{id}: whether this instance lets the iPhone app save artifacts to read without a connection.",
+            "title": "Offline Copies"
           },
           "open_as": {
             "anyOf": [

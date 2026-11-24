@@ -116,14 +116,14 @@ struct OfflineControl: View {
         Section(status(copy)) {
           if saving {
             Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
-          } else {
+          } else if app.offline.offered(origin) == true {
             Button(OfflineText.saveAgain) { app.offline.save(artifactID, origin: origin) }
           }
           Button(OfflineText.remove, role: .destructive) { app.offline.remove(artifactID, origin: origin) }
         }
       } else if saving {
         Button(OfflineText.stop) { app.offline.stopSaving(artifactID, origin: origin) }
-      } else {
+      } else if app.offline.offered(origin) == true {
         Section(refusal ?? "") {
           Button(OfflineText.save) { app.offline.save(artifactID, origin: origin) }
         }

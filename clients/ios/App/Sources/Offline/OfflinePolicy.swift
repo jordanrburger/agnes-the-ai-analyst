@@ -2,6 +2,8 @@ import AgnesCore
 import Foundation
 
 enum OfflineRefusal: String, Codable, Error, Equatable, Sendable {
+  case turnedOff
+  case notOffered
   case password
   case liveData
   case sheet
@@ -141,6 +143,17 @@ struct OfflineFacts: Codable, Equatable, Sendable {
   }
 }
 
+struct OfflineTerms: Equatable, Sendable {
+  let facts: OfflineFacts
+  let offered: Bool
+
+  static func decode(_ value: JSONValue, requested: String) throws -> OfflineTerms {
+    let offered = value["offline_copies"]?.boolValue
+    if value["id"]?.stringValue == requested, offered == false { throw OfflineFailure.refused(.turnedOff) }
+    return OfflineTerms(facts: try OfflineFacts.decode(value, requested: requested), offered: offered == true)
+  }
+}
+
 struct OfflinePageRef: Equatable, Sendable {
   let id: String
   let title: String
@@ -184,7 +197,7 @@ extension ReaderOrigin {
 }
 
 protocol OfflineBackend: Sendable {
-  func offlineFacts(id: String) async throws -> OfflineFacts
+  func offlineFacts(id: String) async throws -> OfflineTerms
   func offlinePages(id: String) async throws -> [OfflinePageRef]
   func spaceHomeIsIndex(id: String) async throws -> Bool
   func plainEmbedCode(artifactID: String, version: Int, pageID: String?) async throws -> String

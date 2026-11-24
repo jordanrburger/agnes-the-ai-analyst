@@ -15,6 +15,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   init(id: String = "art_1", share: String = "share1") {
     storedFacts = FakeOfflineBackend.row(id: id, share: share)
+    storedFacts["offline_copies"] = .bool(true)
   }
 
   static func row(id: String = "art_1", share: String = "share1") -> [String: JSONValue] {
@@ -28,7 +29,7 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   var reads: Int { lock.withLock { storedReads } }
 
-  func set(_ key: String, _ value: JSONValue) { lock.withLock { storedFacts[key] = value } }
+  func set(_ key: String, _ value: JSONValue?) { lock.withLock { storedFacts[key] = value } }
 
   func setPages(_ pages: [(id: String, version: Int)]) { lock.withLock { storedPages = pages } }
 
@@ -36,17 +37,18 @@ final class FakeOfflineBackend: OfflineBackend, @unchecked Sendable {
 
   func onRead(_ hook: (@Sendable (Int) async -> Void)?) { lock.withLock { self.hook = hook } }
 
-  func offlineFacts(id: String) async throws -> OfflineFacts {
+  func offlineFacts(id: String) async throws -> OfflineTerms {
     let (count, hook) = lock.withLock { () -> (Int, (@Sendable (Int) async -> Void)?) in
       storedReads += 1
       return (storedReads, self.hook)
     }
     await hook?(count)
-    let row = try lock.withLock { () throws -> [String: JSONValue] in
+    var row = try lock.withLock { () throws -> [String: JSONValue] in
       if let failure { throw failure }
       return storedFacts
     }
-    return try OfflineFacts.decode(.object(row), requested: id)
+    row["id"] = .string(id)
+    return try OfflineTerms.decode(.object(row), requested: id)
   }
 
   func offlinePages(id: String) async throws -> [OfflinePageRef] {
@@ -194,6 +196,7 @@ final class OfflineArtifactTests: XCTestCase {
     let account = account ?? self.account()
     library.begin(account)
     await library.ready(account.origin)
+    await library.heard(true, library.ask(account.origin))
   }
 
   private func files() -> [URL] {
@@ -517,6 +520,7 @@ final class OfflineArtifactTests: XCTestCase {
         push: push, reconciler: NotificationReconciler(tray: FakeTray()), accounts: FakeAccountStore(session: session()),
         teardown: { _, _ in TeardownResult(confirmed: true) }, pendingUnregisters: FakePendingStore(), offline: library)
       await library.ready(origin)
+      await library.heard(true, library.ask(origin))
       library.save("art_1", origin: origin)
       await library.waitForCaptures()
       XCTAssertNotNil(library.copy("art_1", origin: origin))
@@ -652,6 +656,106 @@ final class OfflineArtifactTests: XCTestCase {
       XCTAssertEqual(check, .removed)
       XCTAssertNil(library.copy("art_1", origin: origin))
       XCTAssertTrue(files().filter { $0.pathComponents.contains("blobs") }.isEmpty)
+    }
+  }
+
+  func testOnlyAnExplicitYesOffersSavingAndAMissingAnswerIsNoCheck() async throws {
+    var row = FakeOfflineBackend.row()
+    let answers: [(JSONValue?, Bool)] = [(nil, false), (.null, false), (.string("true"), false), (.bool(true), true)]
+    for (answer, offered) in answers {
+      row["offline_copies"] = answer
+      XCTAssertEqual(try OfflineTerms.decode(.object(row), requested: "art_1").offered, offered)
+    }
+    row["offline_copies"] = .bool(false)
+    row["data_mode"] = .string("new")
+    XCTAssertThrowsError(try OfflineTerms.decode(.object(row), requested: "art_1")) {
+      XCTAssertEqual($0 as? OfflineFailure, .refused(.turnedOff))
+    }
+    let library = makeLibrary()
+    library.begin(account())
+    await library.ready(origin)
+    for answer in [nil, false] as [Bool?] {
+      await library.heard(answer, library.ask(origin))
+      XCTAssertFalse(library.offersSaving("art_1", origin: origin))
+      XCTAssertFalse(library.listsSaved(origin))
+      library.save("art_1", origin: origin)
+      await library.waitForCaptures()
+      XCTAssertEqual(backend.reads, 0)
+    }
+    await library.heard(true, library.ask(origin))
+    XCTAssertTrue(library.offersSaving("art_1", origin: origin))
+    XCTAssertTrue(library.listsSaved(origin))
+    library.save("art_1", origin: origin)
+    await library.waitForCaptures()
+    let saved = try XCTUnwrap(library.copy("art_1", origin: origin))
+    backend.set("offline_copies", nil)
+    backend.set("head_version", .number(4))
+    clock.advance(3601)
+    let check = await library.verify("art_1", origin: origin)
+    XCTAssertEqual(check, .unreadable)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.manifest.checkedAt, saved.manifest.checkedAt)
+    XCTAssertNil(library.offered(origin))
+    library.save("art_1", origin: origin)
+    XCTAssertNil(library.activity("art_1", origin: origin))
+    clock.advance(OfflineAccess.lockAfter)
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .unchecked)
+  }
+
+  func testTurningItOffRemovesEveryCopyOfThatServerAndNothingComesBack() async throws {
+    fetcher.answer("/p/share1/v/3/embed", Data("<p>Plan</p>".utf8), type: "text/html")
+    let library = await saved()
+    let other = "https://other.example.com"
+    for id in ["art_2", "art_3"] {
+      library.save(id, origin: origin)
+      await library.waitForCaptures()
+    }
+    await begin(library, account(session(other, tokenID: "tok-3")))
+    library.save("art_1", origin: other)
+    await library.waitForCaptures()
+    XCTAssertEqual(library.copies(origin: origin).count, 3)
+    let early = library.ask(origin)
+    backend.fail(OfflineFailure.unavailable)
+    let failed = await library.verify("art_1", origin: origin)
+    XCTAssertEqual(failed, .unavailable)
+    XCTAssertEqual(library.copies(origin: origin).count, 3)
+    XCTAssertEqual(library.offered(origin), true)
+    backend.fail(nil)
+    let latch = Latch()
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    library.save("art_4", origin: origin)
+    while backend.reads == reads { await Task.yield() }
+    backend.set("offline_copies", .bool(false))
+    let off = await library.verify("art_2", origin: origin)
+    XCTAssertEqual(off, .turnedOff)
+    backend.set("offline_copies", .bool(true))
+    latch.open()
+    await library.waitForCaptures()
+    XCTAssertTrue(library.copies(origin: origin).isEmpty)
+    XCTAssertFalse(library.offersSaving("art_4", origin: origin))
+    await library.heard(true, early)
+    XCTAssertEqual(library.offered(origin), false)
+    XCTAssertEqual(library.copy("art_1", origin: other)?.access, .open)
+    XCTAssertEqual(library.offered(other), true)
+    await library.heard(true, library.ask(origin))
+    XCTAssertTrue(library.copies(origin: origin).isEmpty)
+    let relaunched = makeLibrary()
+    await begin(relaunched)
+    XCTAssertTrue(relaunched.copies(origin: origin).isEmpty)
+    XCTAssertEqual(accountFiles().filter { $0.lastPathComponent == "manifest.json" }.count, 1)
+  }
+
+  func testTurningItOffBetweenTheReadAndTheCommitStoresNothing() async {
+    for answer in [.bool(false), nil] as [JSONValue?] {
+      backend = FakeOfflineBackend()
+      let backend = backend
+      backend.onRead { if $0 == 2 { backend.set("offline_copies", answer) } }
+      let library = await saved()
+      XCTAssertNil(library.copy("art_1", origin: origin))
+      XCTAssertEqual(library.activity("art_1", origin: origin), .refused(answer == nil ? .notOffered : .turnedOff))
+      XCTAssertNotEqual(library.offered(origin), true)
+      XCTAssertTrue(accountFiles().filter { $0.lastPathComponent != "clock.json" }.isEmpty)
+      library.end(origin: origin)
     }
   }
 

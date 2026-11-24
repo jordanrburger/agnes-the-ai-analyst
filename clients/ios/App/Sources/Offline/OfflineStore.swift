@@ -222,11 +222,25 @@ final class OfflineStore: @unchecked Sendable {
   }
 
   fileprivate func policy(_ artifactID: String, _ path: String) -> Int {
-    state.withLock { policies["\(path)/\(artifactID)", default: 0] }
+    state.withLock { policies[path, default: 0] + policies["\(path)/\(artifactID)", default: 0] }
   }
 
   fileprivate func advancePolicy(_ artifactID: String, _ path: String) {
     state.withLock { policies["\(path)/\(artifactID)", default: 0] += 1 }
+  }
+
+  fileprivate func advancePolicies(_ path: String) {
+    state.withLock { policies[path, default: 0] += 1 }
+  }
+
+  fileprivate func removeAll(_ path: String) {
+    for var manifest in loadAll(path).manifests where !manifest.suspended {
+      manifest.suspended = true
+      try? saveManifest(manifest, path)
+    }
+    for copy in listing(folder(path, "copies")) { try? files.removeItem(at: copy) }
+    try? files.removeItem(at: folder(path, "clock.json"))
+    collect(path)
   }
 
   fileprivate func later(_ scope: OfflineScope, _ body: @escaping @Sendable () -> Void) {
@@ -449,6 +463,10 @@ struct OfflineScope: Sendable {
   }
 
   func remove(artifactID: String) { store.later(self) { store.remove(artifactID: artifactID, path) } }
+
+  func advancePolicies() { store.advancePolicies(path) }
+
+  func removeAll() { try? store.write(self) { store.removeAll(path) } }
 
   func dropStage(_ capture: String) { store.later(self) { store.dropStage(capture, path) } }
 

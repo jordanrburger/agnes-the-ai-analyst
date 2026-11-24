@@ -13167,6 +13167,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "visible only to them. OFF by default. Takes effect on the next open."
             ),
         },
+        "artifact_offline_copies": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_offline_copies", False),
+            "hint": (
+                "Let people save artifacts in the iPhone app and read them without a connection. OFF by default. "
+                "Turning it off deletes the copies on a phone at its next check with this server, so a phone "
+                "without a connection can open them for up to 7 days after its last check."
+            ),
+        },
         "artifact_live_cursors": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_live_cursors", False),

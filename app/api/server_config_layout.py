@@ -6708,6 +6708,15 @@ FIELDS: dict[str, _Field] = {
         "can see it, shorten how long it is kept or clear it.",
         "control": "toggle",
     },
+    "features.artifact_offline_copies": {
+        "label": "Saved copies in the iPhone app",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People can save an artifact on their iPhone and read it without a connection for up to 7 days "
+        "after the last check. Turning this off deletes the copies on a phone the next time it connects.",
+        "control": "toggle",
+    },
     "features.artifact_live_cursors": {
         "label": "Live cursors on artifact documents",
         "area": "integrations",

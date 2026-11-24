@@ -1542,6 +1542,7 @@ def get_artifact(
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
+    from app.switches import switch_value
     from src.artifacts.code_review import as_seen_at
 
     user, pub, level = ctx
@@ -1550,6 +1551,7 @@ def get_artifact(
     out.update(svc.cover_view({**out, "password_hash": seen.get("password_hash")}, audience=previews.MEMBER))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    out["offline_copies"] = bool(switch_value("artifact_offline_copies"))
     _add_ownership_transfer(out, pub, user)
     if include in ("viewer", "settings"):
         out["viewer"] = _viewer_context(request, user, pub, seen, level, svc)

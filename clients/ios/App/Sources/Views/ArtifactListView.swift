@@ -116,7 +116,7 @@ struct ArtifactListView: View {
     ) {
       List {
         Section {
-          ArtifactScopePicker(scope: Binding(get: { scope }, set: { choose($0) }))
+          ArtifactScopePicker(scopes: scopes, scope: Binding(get: { scope }, set: { choose($0) }))
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         }
@@ -136,6 +136,9 @@ struct ArtifactListView: View {
         }
         await reload()
       }
+      .onChange(of: app.offline.listsSaved(session.origin)) { _, lists in
+        if !lists, scope == .saved { choose(scopeBeforeOffline ?? .list(.all)) }
+      }
       .onChange(of: app.offline.network.reachable) { _, reachable in
         if reachable, let before = scopeBeforeOffline { choose(before) }
         if !reachable, !model.isLoaded { showSavedWhileOffline() }
@@ -152,6 +155,10 @@ struct ArtifactListView: View {
     .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
     .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+  }
+
+  private var scopes: [ArtifactScope] {
+    ArtifactScope.lists + (app.offline.listsSaved(session.origin) ? [.saved] : [])
   }
 
   private var savedRows: [SavedRow] {
@@ -296,7 +303,7 @@ enum ArtifactScope: Hashable {
   case list(ListScope)
   case saved
 
-  static let all: [ArtifactScope] = ListScope.allCases.map(ArtifactScope.list) + [.saved]
+  static let lists: [ArtifactScope] = ListScope.allCases.map(ArtifactScope.list)
 
   var title: String {
     switch self {
@@ -313,13 +320,14 @@ private struct SavedRow: Identifiable {
 }
 
 private struct ArtifactScopePicker: View {
+  let scopes: [ArtifactScope]
   @Binding var scope: ArtifactScope
 
   var body: some View {
     ViewThatFits(in: .horizontal) {
-      ArtifactScopeSegments(scope: $scope).frame(maxWidth: .infinity)
+      ArtifactScopeSegments(scopes: scopes, scope: $scope).frame(maxWidth: .infinity)
       Picker(PhoneText.scopePicker, selection: $scope) {
-        ForEach(ArtifactScope.all, id: \.self) { scope in
+        ForEach(scopes, id: \.self) { scope in
           Text(scope.title).tag(scope)
         }
       }
@@ -329,12 +337,14 @@ private struct ArtifactScopePicker: View {
 }
 
 private struct ArtifactScopeSegments: UIViewRepresentable {
+  let scopes: [ArtifactScope]
   @Binding var scope: ArtifactScope
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
   func makeUIView(context: Context) -> UISegmentedControl {
-    let control = UISegmentedControl(items: ArtifactScope.all.map(\.title))
+    let control = UISegmentedControl(items: scopes.map(\.title))
+    context.coordinator.scopes = scopes
     control.apportionsSegmentWidthsByContent = true
     control.accessibilityLabel = PhoneText.scopePicker
     control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
@@ -343,16 +353,25 @@ private struct ArtifactScopeSegments: UIViewRepresentable {
 
   func updateUIView(_ control: UISegmentedControl, context: Context) {
     context.coordinator.choose = { scope = $0 }
-    control.selectedSegmentIndex = ArtifactScope.all.firstIndex(of: scope) ?? UISegmentedControl.noSegment
+    if context.coordinator.scopes != scopes {
+      context.coordinator.scopes = scopes
+      control.removeAllSegments()
+      for (index, scope) in scopes.enumerated() {
+        control.insertSegment(withTitle: scope.title, at: index, animated: false)
+      }
+      control.invalidateIntrinsicContentSize()
+    }
+    control.selectedSegmentIndex = scopes.firstIndex(of: scope) ?? UISegmentedControl.noSegment
   }
 
   @MainActor
   final class Coordinator: NSObject {
+    var scopes: [ArtifactScope] = []
     var choose: (ArtifactScope) -> Void = { _ in }
 
     @objc func changed(_ control: UISegmentedControl) {
-      guard ArtifactScope.all.indices.contains(control.selectedSegmentIndex) else { return }
-      choose(ArtifactScope.all[control.selectedSegmentIndex])
+      guard scopes.indices.contains(control.selectedSegmentIndex) else { return }
+      choose(scopes[control.selectedSegmentIndex])
     }
   }
 }

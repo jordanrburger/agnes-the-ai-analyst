@@ -79,6 +79,11 @@ final class OfflineOpening {
       case .waiting, .saved, .locked: phase = .closed
       default: break
       }
+    case .turnedOff:
+      switch phase {
+      case .saved, .locked: phase = .closed
+      default: break
+      }
     case .suspended:
       switch phase {
       case .waiting, .saved: phase = .locked(.suspended)
