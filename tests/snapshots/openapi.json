@@ -13757,6 +13757,68 @@
         "title": "ArtifactCapabilities",
         "type": "object"
       },
+      "ArtifactCertifiedLock": {
+        "properties": {
+          "behind": {
+            "description": "A newer certification or a changed definition exists.",
+            "title": "Behind",
+            "type": "boolean"
+          },
+          "certification_id": {
+            "title": "Certification Id",
+            "type": "string"
+          },
+          "certified_at": {
+            "title": "Certified At",
+            "type": "string"
+          },
+          "certified_query_slug": {
+            "title": "Certified Query Slug",
+            "type": "string"
+          },
+          "in_use": {
+            "description": "The current version has an entry of that name over this certified query.",
+            "title": "In Use",
+            "type": "boolean"
+          },
+          "locked_at": {
+            "title": "Locked At",
+            "type": "string"
+          },
+          "locked_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked By Email"
+          },
+          "query_name": {
+            "title": "Query Name",
+            "type": "string"
+          },
+          "revoked": {
+            "description": "The locked certification was revoked, so the entry shows no rows.",
+            "title": "Revoked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query_name",
+          "certified_query_slug",
+          "certification_id",
+          "certified_at",
+          "locked_at",
+          "behind",
+          "revoked",
+          "in_use"
+        ],
+        "title": "ArtifactCertifiedLock",
+        "type": "object"
+      },
       "ArtifactChatAgentOption": {
         "properties": {
           "label": {
@@ -16646,6 +16708,30 @@
       },
       "ArtifactDataQuery": {
         "properties": {
+          "behind": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: a newer version of the query is certified or its definition changed.",
+            "title": "Behind"
+          },
+          "certified_query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: the certified query this entry runs, by slug.",
+            "title": "Certified Query"
+          },
           "complete": {
             "anyOf": [
               {
@@ -16703,6 +16789,18 @@
               }
             ],
             "title": "Last Error"
+          },
+          "locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: the certified entry is kept on one version of its query.",
+            "title": "Locked"
           },
           "max_rows": {
             "anyOf": [
@@ -16770,6 +16868,18 @@
             ],
             "description": "Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.",
             "title": "Refusal"
+          },
+          "revoked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: the locked version was revoked, so the entry shows no rows.",
+            "title": "Revoked"
           },
           "row_count": {
             "anyOf": [
@@ -17004,6 +17114,14 @@
       },
       "ArtifactDataSettings": {
         "properties": {
+          "certified_locks": {
+            "description": "Version locks of certified query entries, unused ones included.",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactCertifiedLock"
+            },
+            "title": "Certified Locks",
+            "type": "array"
+          },
           "data_identity_user_id": {
             "anyOf": [
               {
@@ -26047,6 +26165,18 @@
             ],
             "title": "Approved By Email"
           },
+          "behind": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The locked version is older than the newest certification or definition.",
+            "title": "Behind"
+          },
           "certified_by_email": {
             "anyOf": [
               {
@@ -26131,6 +26261,18 @@
               }
             ],
             "title": "Last Check At"
+          },
+          "locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A certified entry its author keeps on one version of the query.",
+            "title": "Locked"
           },
           "metric_id": {
             "anyOf": [
@@ -57764,6 +57906,21 @@
       },
       "DataSettingsUpdate": {
         "properties": {
+          "certified_locks": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version locks of certified query entries, by query name: true keeps the entry on the version of its query that is certified now (already locked: no change), false removes the lock kept under that name, so the entry follows the newest certified version again. Names you leave out keep their state. A name the current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`).",
+            "title": "Certified Locks"
+          },
           "data_identity_user_id": {
             "anyOf": [
               {
@@ -106723,6 +106880,17 @@
             ],
             "title": "Approved By Email"
           },
+          "behind": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behind"
+          },
           "certified_by_email": {
             "anyOf": [
               {
@@ -106832,6 +107000,17 @@
               }
             ],
             "title": "Last Check At"
+          },
+          "locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked"
           },
           "metric_id": {
             "anyOf": [
@@ -240537,6 +240716,16 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactErrorResponse"
+                }
+              }
+            },
+            "description": "The data mode is refused (`audience_exceeded`, `identity_cannot_read`, `input_needs_viewer_mode`), or `certified_locks` is: `certified_query_not_certified` (the query has no current certification), `parameters_incompatible` or `inputs_invalid` (its current version does not fit the entry), `too_many_certified_locks`."
           },
           "422": {
             "content": {

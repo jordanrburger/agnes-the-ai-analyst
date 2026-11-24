@@ -18600,6 +18600,7 @@ def register_foundation_tools(
         refresh_min_interval_s: int | None = None,
         remote_allowed: bool | None = None,
         public_snapshot_allowed: bool | None = None,
+        certified_locks: dict[str, bool] | None = None,
     ) -> dict:
         """Read (no arguments beyond the id) or change an artifact's live-data settings — owner or manager only.
 
@@ -18617,10 +18618,15 @@ def register_foundation_tools(
             refresh_min_interval_s:   Minimum seconds between refreshes (author-set cadence).
             remote_allowed:           Whether queries may touch ``query_mode='remote'`` tables.
             public_snapshot_allowed:  Whether public-link visitors get the ``"shared"`` snapshot.
+            certified_locks:          ``{query name: true | false}`` for certified query entries: ``true`` keeps the
+                                      entry on the version of its query that is certified now, ``false`` lets it follow
+                                      the newest certified version again. An earlier version cannot be locked again
+                                      after an unlock, so ask the person first. Not ``artifact_lock``.
 
         Returns ``{"data_mode", "data_identity_user_id",
         "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed",
-        "share_generation"}``. Mirrors
+        "share_generation", "certified_locks"}``; ``certified_locks`` lists each
+        kept version lock with ``behind``, ``revoked`` and ``in_use``. Mirrors
         ``GET``/``PUT /api/artifacts/{id}/data-settings`` and
         ``agnes artifact data-settings``.
         """
@@ -18636,6 +18642,8 @@ def register_foundation_tools(
             fields["remote_allowed"] = remote_allowed
         if public_snapshot_allowed is not None:
             fields["public_snapshot_allowed"] = public_snapshot_allowed
+        if certified_locks is not None:
+            fields["certified_locks"] = certified_locks
         async with _self_call_client() as c:
             if fields:
                 r = await c.put(

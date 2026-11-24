@@ -506,12 +506,7 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
     warnings: strings(preview.warnings),
     notes: strings(preview.notes),
     queries: queryList(preview.queries),
-    facts: (Array.isArray(preview.facts) ? preview.facts : []).flatMap((item) => {
-      const f = rec(item)
-      return f && typeof f.label === 'string' && typeof f.value === 'string'
-        ? [{ label: f.label, value: f.value }]
-        : []
-    }),
+    facts: factList(preview.facts),
   }
   if (sentence.message) out.message = sentence.message
   if (refusals.length) {
@@ -534,6 +529,14 @@ const describeAction = (preview: Rec, who: string, args?: Rec): ApprovalPreview 
   if (href) out.link = { href, label: 'Open the artifact' }
   return out
 }
+
+const factList = (value: unknown) =>
+  (Array.isArray(value) ? value : []).flatMap((item) => {
+    const f = rec(item)
+    return f && typeof f.label === 'string' && typeof f.value === 'string'
+      ? [{ label: f.label, value: f.value }]
+      : []
+  })
 
 const describeWrite = (preview: Rec, kind: 'comment' | 'reply' | 'version'): ApprovalPreview => {
   const title = text(preview.title)
@@ -570,10 +573,10 @@ const describeWrite = (preview: Rec, kind: 'comment' | 'reply' | 'version'): App
     kind,
     question: question(sentenceParts(preview)),
     ...approvalButtons('', kind),
-    warnings: [],
+    warnings: strings(preview.warnings),
     notes,
     queries: queryList(liveData?.queries),
-    facts: [],
+    facts: factList(preview.facts),
   }
   const refusal = refusalText(preview)
   if (refusal) out.refusal = refusal

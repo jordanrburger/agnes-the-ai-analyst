@@ -30132,6 +30132,17 @@ export interface components {
             public_links: boolean;
             share: boolean;
         };
+        ArtifactCertifiedLock: {
+            behind: boolean;
+            certification_id: string;
+            certified_at: string;
+            certified_query_slug: string;
+            in_use: boolean;
+            locked_at: string;
+            locked_by_email?: string | null;
+            query_name: string;
+            revoked: boolean;
+        };
         ArtifactChatAgentOption: {
             label: string;
             value: string;
@@ -30487,6 +30498,8 @@ export interface components {
             state: string;
         };
         ArtifactDataQuery: {
+            behind?: boolean | null;
+            certified_query?: string | null;
             complete?: boolean | null;
             completeness?: {
                 [key: string]: unknown;
@@ -30494,6 +30507,7 @@ export interface components {
             description?: string | null;
             last_attempt_at?: string | null;
             last_error?: string | null;
+            locked?: boolean | null;
             max_rows?: number | null;
             name: string;
             over?: string | null;
@@ -30504,6 +30518,7 @@ export interface components {
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            revoked?: boolean | null;
             row_count?: number | null;
             run_date?: string | null;
             sql?: string | null;
@@ -30534,6 +30549,7 @@ export interface components {
             };
         };
         ArtifactDataSettings: {
+            certified_locks?: components["schemas"]["ArtifactCertifiedLock"][];
             data_identity_user_id?: string | null;
             data_mode: string;
             public_snapshot_allowed: boolean;
@@ -31694,6 +31710,7 @@ export interface components {
         };
         ArtifactVerification: {
             approved_by_email?: string | null;
+            behind?: boolean | null;
             certified_by_email?: string | null;
             certified_query_slug?: string | null;
             certified_query_title?: string | null;
@@ -31703,6 +31720,7 @@ export interface components {
             expires_at?: string | null;
             kind: string;
             last_check_at?: string | null;
+            locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
             reason?: string | null;
@@ -36409,6 +36427,9 @@ export interface components {
             table_ids?: string[];
         };
         DataSettingsUpdate: {
+            certified_locks?: {
+                [key: string]: boolean;
+            } | null;
             data_identity_user_id?: string | null;
             data_mode?: ("none" | "shared" | "viewer") | null;
             public_snapshot_allowed?: boolean | null;
@@ -43661,6 +43682,7 @@ export interface components {
         };
         MonitoringVerificationOut: {
             approved_by_email?: string | null;
+            behind?: boolean | null;
             certified_by_email?: string | null;
             certified_query_slug?: string | null;
             certified_query_title?: string | null;
@@ -43671,6 +43693,7 @@ export interface components {
             expires_at?: string | null;
             kind?: string | null;
             last_check_at?: string | null;
+            locked?: boolean | null;
             metric_id?: string | null;
             metric_name?: string | null;
             number_verified?: boolean | null;
@@ -89817,6 +89840,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactErrorResponse"];
+                };
             };
             422: {
                 headers: {

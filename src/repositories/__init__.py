@@ -341,6 +341,7 @@ __all__ = [
     "design_systems_repo",
     "content_system_example_imports_repo",
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
+    "artifact_certified_locks_repo",
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_visits_repo",
@@ -1372,6 +1373,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
     # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
     # brand-new app-state tables, no DuckDB backend.
+    "artifact_certified_locks": {
+        PG: ("src.repositories.artifact_certified_locks_pg", "ArtifactCertifiedLocksPgRepository"),
+    },
     "artifact_data": {
         PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
     },
@@ -2676,6 +2680,10 @@ def content_system_example_imports_repo() -> Any:
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; the artifacts
 # data/reads/webhooks surface lets that propagate to the app-wide typed 501
 # handler.
+def artifact_certified_locks_repo() -> Any:
+    return _build("artifact_certified_locks")
+
+
 def artifact_data_repo() -> Any:
     """Stored live-data snapshots, one per (artifact, query) (PG-only)."""
     return _build("artifact_data")

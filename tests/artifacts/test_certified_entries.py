@@ -46,7 +46,11 @@ def certified(pg_engine, repos, catalog, sync_states, monkeypatch):
     from src.repositories.certified_queries_pg import CertifiedQueriesPgRepository
 
     repo = CertifiedQueriesPgRepository(pg_engine)
+    from src.repositories.artifact_certified_locks_pg import ArtifactCertifiedLocksPgRepository
+
+    locks = ArtifactCertifiedLocksPgRepository(pg_engine)
     monkeypatch.setattr("src.repositories.certified_queries_repo", lambda: repo, raising=False)
+    monkeypatch.setattr("src.repositories.artifact_certified_locks_repo", lambda: locks, raising=False)
     monkeypatch.setattr("src.repositories.users_repo", lambda: Emails(), raising=False)
     specs = binder.normalize_parameters(PARAMETERS)
     parsed = binder.parse_template(SQL)
