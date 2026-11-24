@@ -70,7 +70,7 @@ function takeFirstResponse(id: string): ((request: Request) => Promise<Response>
   }
 }
 
-function readArtifact(api: ApiClient, id: string): Answer {
+export function readArtifact(api: ApiClient, id: string): Answer {
   return api.GET('/api/artifacts/{artifact_id}', {
     params: { path: { artifact_id: id }, query: { include: 'viewer' } },
     fetch: takeFirstResponse(id),
@@ -92,12 +92,8 @@ export function readArtifactForGate(api: ApiClient, id: string): Answer {
   return answer
 }
 
-export async function readArtifactForViewer(
-  api: ApiClient,
-  id: string,
-  first: boolean,
-): Promise<Awaited<Answer>> {
-  const gate = first ? answered.get(api) : undefined
+export async function readArtifactForViewer(api: ApiClient, id: string): Promise<Awaited<Answer>> {
+  const gate = answered.get(api)
   answered.delete(api)
   if (
     gate?.id === id &&

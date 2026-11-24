@@ -2,7 +2,7 @@ import type { RequestOutcome } from '../artifact-detail/requestOutcome'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { readArtifactForViewer } from '../../artifactOpen'
+import { readArtifact, readArtifactForViewer } from '../../artifactOpen'
 
 import { decideArtifactAccess } from '../artifact-access/api'
 
@@ -55,7 +55,8 @@ function errorText(error: unknown, response: Response): string {
 export function viewerApi(api: ApiClient, id: string) {
   const path = { params: { path: { artifact_id: id } } }
   return {
-    artifact: (first = false) => unwrap<ArtifactView>(readArtifactForViewer(api, id, first)),
+    artifact: () => unwrap<ArtifactView>(readArtifact(api, id)),
+    firstArtifact: () => unwrap<ArtifactView>(readArtifactForViewer(api, id)),
     versions: async (): Promise<VersionList> => {
       const page = await unwrap<{ data: VersionRow[]; reader_version?: number | null }>(
         api.GET('/api/artifacts/{artifact_id}/versions', path as never),

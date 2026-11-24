@@ -47,6 +47,7 @@ def opened(shared_app, seeded_app, artifacts_on, reader_state, artifact, monkeyp
         main=main,
         reader=reader,
         artifact=artifact,
+        service=reader_state["service"],
         switches=switches,
         minted=minted,
         token=seeded_app["analyst_token"],
@@ -199,6 +200,7 @@ def _index_home(o):
 
 
 def _html_working_copy(o):
+    o.service._user_id = lambda actor, required=True: actor["id"]
     o.patch.setattr("src.artifacts.html_working_copies.enabled", lambda: True)
     rows = [{"revision": 0, "html_sha256": "a"}, {"revision": 1, "html_sha256": "b"}]
     copies = SimpleNamespace(

@@ -292,7 +292,9 @@ export function useArtifactViewer(
   const artifact = useQuery({
     queryKey: VIEWER_KEYS.artifact(id),
     queryFn: () =>
-      client.artifact(queryClient.getQueryData(VIEWER_KEYS.artifact(id)) === undefined),
+      queryClient.getQueryData(VIEWER_KEYS.artifact(id)) === undefined
+        ? client.firstArtifact()
+        : client.artifact(),
     enabled,
     refetchInterval: (query) =>
       query.state.data !== undefined && unreachable(query.state.error) ? OUTAGE_POLL_MS : false,

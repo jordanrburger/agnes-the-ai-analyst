@@ -232,7 +232,7 @@ describe('the first answer', () => {
       new URLSearchParams(),
     )
     expect(gate.response.status).toBe(status)
-    const viewer = viewerApi(api, 'a1').artifact(true)
+    const viewer = viewerApi(api, 'a1').firstArtifact()
     if (status === 200) expect(await viewer).toMatchObject({ id: 'a1' })
     else await expect(viewer).rejects.toMatchObject({ status })
     expect(fetched).toHaveBeenCalledTimes(status === 200 ? 0 : 1)
@@ -252,10 +252,10 @@ describe('the first answer', () => {
     expect(await viewer.artifact()).toMatchObject({ title: 'read 2' })
     await gate()
     dropGateAnswer(api)
-    expect(await viewer.artifact(true)).toMatchObject({ title: 'read 4' })
+    expect(await viewer.firstArtifact()).toMatchObject({ title: 'read 4' })
     await gate()
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001)
-    expect(await viewer.artifact(true)).toMatchObject({ title: 'read 6' })
+    expect(await viewer.firstArtifact()).toMatchObject({ title: 'read 6' })
   })
 
   it('of another account is asked again', async () => {
@@ -265,7 +265,7 @@ describe('the first answer', () => {
     )
     open(json({ id: 'a1', title: 'theirs' }, 200, 'other'))
     const api = createApiClient('csrf', 'http://localhost')
-    expect(await viewerApi(api, 'a1').artifact(true)).toMatchObject({ title: 'mine' })
+    expect(await viewerApi(api, 'a1').firstArtifact()).toMatchObject({ title: 'mine' })
   })
 })
 
