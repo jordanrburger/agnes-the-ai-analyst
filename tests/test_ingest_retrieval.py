@@ -850,11 +850,11 @@ def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(
         {"id": "b", "file_id": "f2", "text": "alpha network signal", "embedding": [1.0] + [0.0] * 7},
     ]
 
+    served["vector"] = [1.0] + [0.0] * 7
     served["mode"] = "error"
     words, _ = retrieval.rank_chunks(chunks, "network signal")
     assert [chunk["id"] for _, chunk in words] == ["a", "b"]
 
     served["mode"] = "ok"
-    served["vector"] = [1.0] + [0.0] * 7
     meaning, _ = retrieval.rank_chunks(chunks, "network signal")
     assert [chunk["id"] for _, chunk in meaning] == ["b", "a"]
