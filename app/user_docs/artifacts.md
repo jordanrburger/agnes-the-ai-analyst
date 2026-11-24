@@ -2042,7 +2042,7 @@ channel that has one, enter the header again or remove it. After a URL change,
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
-is certified again (off unless you pick **Certified query**). Enter the receiver URL, pick the events and select
+is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can

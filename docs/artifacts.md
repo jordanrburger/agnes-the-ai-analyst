@@ -3609,7 +3609,7 @@ Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
 document — or a comment's status changed), *Read* (someone opened it),
 *Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
-only), *Certified query* (a certified query the artifact uses was certified
+only), *Certified query certified again* (a certified query the artifact uses was certified
 again; URL webhooks only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
