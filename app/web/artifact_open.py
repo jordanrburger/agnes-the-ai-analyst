@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any, Final
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import HTTPException, Request
 
@@ -84,12 +84,14 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
     from app.api.artifacts import authorize_and_mint_embed_codes
     from app.artifacts.access import human_id
     from app.instance_config import artifacts_config
+    from src.artifacts.code_review import as_seen_at
     from src.artifacts.service import reader_urls_for
 
     def head_for_reader(pub: dict, level: str) -> list[int]:
-        if not _opens_on_head(pub, artifact_id) or _opens_on_working_copy(user, pub, level):
+        seen = as_seen_at(pub, level)
+        if not _opens_on_head(seen, artifact_id) or _opens_on_working_copy(user, pub, level):
             raise _NotPrepared
-        return [int(pub["head_version"])]
+        return [int(seen["head_version"])]
 
     minted = authorize_and_mint_embed_codes(request, user, artifact_id, head_for_reader, purpose="view")
     log_safe(
@@ -110,6 +112,7 @@ def _mint_early_frame(request: Request, user: Any, artifact_id: str) -> dict[str
     return {
         "version": int(version),
         "lang": lang,
+        "origin": "{0.scheme}://{0.netloc}".format(urlsplit(base)),
         "src": f"{base}/v/{version}/embed?{'&'.join(part for part in query if part)}",
         "ticket": minted.frames[version],
         "title": f"{pub.get('title') or 'Untitled artifact'}, version {version}",
@@ -137,13 +140,9 @@ def _opens_on_head(pub: dict, artifact_id: str) -> bool:
 def _opens_on_working_copy(user: Any, pub: dict, level: str) -> bool:
     from app.artifacts.access import at_least, human_id
     from src.artifacts import html_working_copies
-    from src.artifacts.markdown_agnes_edits import MarkdownAgnesEdits
+    from src.artifacts.agnes_working_copy import AgnesWorkingCopies
     from src.artifacts.service import service
-    from src.repositories import artifact_html_working_copies_repo
 
     if not at_least(level, "manage") or not html_working_copies.enabled():
         return False
-    owner = human_id(user)
-    if artifact_html_working_copies_repo().get(pub["id"], owner) is not None:
-        return True
-    return MarkdownAgnesEdits(service()).pending({"id": owner}, pub["id"]) is not None
+    return AgnesWorkingCopies(service()).has_changes(actor={"id": human_id(user)}, artifact_id=pub["id"])

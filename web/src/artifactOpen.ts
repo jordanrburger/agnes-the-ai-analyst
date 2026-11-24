@@ -15,6 +15,7 @@ export interface EarlyFrame {
   iframe: HTMLIFrameElement | null
   loaded: boolean
   snapshot: { bridge: { ready: boolean } | null; ready: boolean; hint: string | null }
+  place: (slot: HTMLElement) => void
   stop: () => void
   dispose: () => void
 }
@@ -46,7 +47,6 @@ export function leaveEarlyFrame(pathname: string | null): void {
 type Answer = Promise<{ response: Response; data?: unknown; error?: unknown }>
 
 const ANSWER_AGE_MS = 30_000
-const REFUSED: ReadonlySet<number> = new Set([403, 404])
 const answered = new WeakMap<
   ApiClient,
   { id: string; identity: string; at: number; answer: Answer }
@@ -60,12 +60,7 @@ function takeFirstResponse(id: string): ((request: Request) => Promise<Response>
   return async (request) => {
     if (request.url === first.url && !request.headers.has('Authorization')) {
       const response = await first.response
-      if (
-        response &&
-        (responseMatchesIdentity(response, first.identity) ||
-          (REFUSED.has(response.status) && currentIdentity() === first.identity))
-      )
-        return response
+      if (response && responseMatchesIdentity(response, first.identity)) return response
     }
     return sessionFetch(request)
   }

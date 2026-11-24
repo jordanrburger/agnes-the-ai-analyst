@@ -554,13 +554,7 @@ export function useArtifactViewer(
   }, [viewer, shareAsked, trashed])
   const recentOn = bootstrap.switches?.artifact_recently_opened === true
   const recentlyOpenedOn = useCallback(() => recentOn, [recentOn])
-  useRecordOpen(
-    id,
-    id,
-    artifact.isSuccess && !trashed && afterSecond,
-    detailClient.opened,
-    recentlyOpenedOn,
-  )
+  useRecordOpen(id, id, artifact.isSuccess && !trashed, detailClient.opened, recentlyOpenedOn)
 
   useEffect(() => {
     if (!data) return
@@ -1674,13 +1668,18 @@ export function useArtifactViewer(
     else if (request) followLink(request)
     else openApp(url!)
   }
+  const adoptedLoaded = useRef(false)
   onFrameLoad.current = (node) => {
     if (node !== frameRef.current) return
-    frameGen.current += 1
-    bridgeSeen.current = false
-    setDesignFallback(false)
-    clearPending()
-    if (presentingRef.current) setPresenting(false)
+    const firstLoadOfAdopted = node === early?.iframe && !adoptedLoaded.current
+    if (firstLoadOfAdopted) adoptedLoaded.current = true
+    else {
+      frameGen.current += 1
+      bridgeSeen.current = false
+      setDesignFallback(false)
+      clearPending()
+      if (presentingRef.current) setPresenting(false)
+    }
     sendToFrame(node, { type: 'pub-nav-ready' })
     if (screen) sendToFrame(node, { type: 'pub-data-screen' })
     liveRef.current?.frameLoaded()
@@ -1734,7 +1733,7 @@ export function useArtifactViewer(
     if (!early || !adopted || handedOver.current) return
     handedOver.current = true
     const held = takeSnapshot(early)
-    if (early.loaded && frameGen.current === 0) onFrameLoad.current(adopted)
+    if (early.loaded && !adoptedLoaded.current) onFrameLoad.current(adopted)
     if (held.bridge) bridgeRef.current({ type: 'pub-bridge', ready: held.bridge.ready })
     if (held.ready) onFrameReady.current()
     if (held.hint) liveRef.current?.hint(held.hint)
@@ -1960,7 +1959,16 @@ export function useArtifactViewer(
   useEffect(() => {
     if (frameless) settleFrame()
   }, [frameless])
-  useEffect(() => settleFrame, [])
+  const here = useRef(false)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+      queueMicrotask(() => {
+        if (!here.current) settleFrame()
+      })
+    }
+  }, [])
 
   const embedCanvas = (regular: () => ReactNode): ReactNode =>
     embedTarget ? (

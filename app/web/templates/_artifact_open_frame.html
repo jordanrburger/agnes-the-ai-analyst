@@ -45,8 +45,18 @@
       if (early.state !== 'waiting') return;
       early.state = 'gone';
       early.stop();
-      const slot = early.iframe && early.iframe.parentNode;
-      if (slot) slot.remove();
+      if (early.iframe) early.iframe.parentNode.remove();
+    };
+    early.place = (slot) => {
+      if (early.state !== 'waiting' || !early.iframe) return;
+      const start = early.iframe.parentNode;
+      try {
+        slot.moveBefore(early.iframe, null);
+        early.iframe.removeAttribute('style');
+        start.remove();
+      } catch (_) {
+        early.dispose();
+      }
     };
     window.addEventListener('message', onMessage);
     window.addEventListener('focus', recheck);
@@ -68,9 +78,11 @@
     iframe.addEventListener('load', () => { early.loaded = true; });
     iframe.src = early.src + early.hash;
     early.iframe = iframe;
-    const slot = document.createElement('div');
-    slot.className = 'artifact-open';
-    slot.append(iframe);
-    document.currentScript.before(slot);
+    const railWidth = matchMedia('(min-width: 1025px)').matches ? 248 : 0;
+    iframe.style.cssText = `position:fixed;top:56px;left:${railWidth}px;width:calc(100vw - ${railWidth}px);`
+      + 'height:calc(100dvh - 56px);border:0;visibility:hidden';
+    const start = document.createElement('div');
+    start.append(iframe);
+    document.documentElement.append(start);
   })();
 </script>

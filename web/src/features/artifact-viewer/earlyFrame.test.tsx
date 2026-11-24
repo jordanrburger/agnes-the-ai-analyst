@@ -37,6 +37,10 @@ function prepare(): EarlyFrame {
     },
   })
   new Function(SCRIPT)()
+  const slot = document.createElement('div')
+  slot.className = 'artifact-open'
+  document.body.append(slot)
+  earlyFrame()!.place(slot)
   return earlyFrame()!
 }
 
@@ -218,9 +222,9 @@ describe('the first answer', () => {
     })
 
   it.each([200, 404])('is shared by the gate and the viewer (%s)', async (status) => {
-    const fetched = vi.fn()
+    const fetched = vi.fn(async () => json({ detail: 'gone' }, 404, ''))
     vi.stubGlobal('fetch', fetched)
-    open(json({ id: 'a1', detail: 'gone' }, status))
+    open(json({ id: 'a1', detail: 'gone' }, status, status === 200 ? 'me' : ''))
     const api = createApiClient('csrf', 'http://localhost')
     const gate = await ENTITY_CHECKS.artifact!.get(
       api,
@@ -231,7 +235,7 @@ describe('the first answer', () => {
     const viewer = viewerApi(api, 'a1').artifact()
     if (status === 200) expect(await viewer).toMatchObject({ id: 'a1' })
     else await expect(viewer).rejects.toMatchObject({ status })
-    expect(fetched).not.toHaveBeenCalled()
+    expect(fetched).toHaveBeenCalledTimes(status === 200 ? 0 : 1)
   })
 
   it('of another account is asked again', async () => {

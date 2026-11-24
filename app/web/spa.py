@@ -2625,7 +2625,7 @@ def render_shell(
             ),
             spa_artifacts_first_page=bootstrap_json({**first_page, "csrf_token": token}) if first_page else None,
             spa_artifact_open=bootstrap_json({**artifact_open, "csrf_token": token}) if artifact_open else None,
-            spa_artifact_frame=bool(artifact_open and artifact_open["frame"]),
+            spa_artifact_frame=artifact_open["frame"] if artifact_open else None,
             spa_asset_tags=asset_tags(
                 None if serving_from_dev else read_manifest(), dev_server, ROUTE_CHUNKS.get(route.path)
             ),

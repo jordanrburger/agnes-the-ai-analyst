@@ -77,6 +77,39 @@ def test_a_signed_in_open_carries_one_spendable_frame(opened):
     assert "embed-gate.js" in opened.reader.get(frame["src"]).text
 
 
+def test_an_unchanged_working_copy_still_opens_on_the_published_page(opened):
+    _html_working_copy(opened)
+    rows = [{"revision": 0, "html_sha256": "a"}, {"revision": 2, "html_sha256": "a"}]
+    copies = SimpleNamespace(
+        get=lambda artifact_id, owner: {"id": "wc1", "revision": 2}, list_revisions=lambda copy_id: rows
+    )
+    opened.patch.setattr("src.repositories.artifact_html_working_copies_repo", lambda: copies)
+    assert _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"]["version"] == 1
+
+
+@pytest.mark.parametrize(("level", "version"), [("read", 1), ("manage", 2)])
+def test_the_frame_is_the_version_the_metadata_names(opened, reader_state, level, version):
+    repo = reader_state["repo"]
+    repo.versions.append(_fx.make_version(2))
+    repo.newest_approved_live_version = lambda artifact_id, head, policy: 1
+    opened.artifact.update(head_version=2, data_mode="viewer", owner_user_id="somebody-else")
+    opened.switches["artifact_reader_version"] = True
+    opened.patch.setattr("app.artifacts.access.effective_level", lambda user, pub: level)
+    opened.patch.setattr("src.artifacts.owner_only_data.owner_only_chat_live_data", lambda pub, row: False)
+
+    prepared = _prepared(opened.main.get(PATH, headers=NAVIGATION))
+
+    assert prepared["frame"]["version"] == version
+    assert f"/v/{version}/embed?" in prepared["frame"]["src"]
+    assert len(opened.minted) == 1
+
+
+def test_nothing_is_prepared_when_the_reader_sees_no_version(opened):
+    opened.patch.setattr("src.artifacts.code_review.as_seen_at", lambda pub, level: {**pub, "head_version": None})
+    assert _prepared(opened.main.get(PATH, headers=NAVIGATION))["frame"] is None
+    assert opened.minted == []
+
+
 def _prefetch(o):
     return PATH, {**NAVIGATION, "Sec-Purpose": "prefetch;prerender"}
 
@@ -146,7 +179,10 @@ def _index_home(o):
 
 def _html_working_copy(o):
     o.patch.setattr("src.artifacts.html_working_copies.enabled", lambda: True)
-    copies = SimpleNamespace(get=lambda artifact_id, owner: {"id": "wc1"})
+    rows = [{"revision": 0, "html_sha256": "a"}, {"revision": 1, "html_sha256": "b"}]
+    copies = SimpleNamespace(
+        get=lambda artifact_id, owner: {"id": "wc1", "revision": 1}, list_revisions=lambda copy_id: rows
+    )
     o.patch.setattr("src.repositories.artifact_html_working_copies_repo", lambda: copies)
     return PATH, NAVIGATION
 
