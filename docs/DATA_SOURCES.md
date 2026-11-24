@@ -273,8 +273,9 @@ The billing project is the connection's `billing_project`, else
 `BIGQUERY_PROJECT` environment variable replaces both. See
 [Project moves and the billing project](#project-moves-and-the-billing-project).
 
-Without `roles/bigquery.readSessionUser`, the connection test passes but
-registering a remote table fails with `BigQuery Storage Read API permission
+Without `roles/bigquery.readSessionUser`, the BigQuery connection test
+(`POST /api/admin/bigquery/test-connection`) and a plain remote count can pass,
+but registering a remote table fails with `BigQuery Storage Read API permission
 denied while creating a read session`. The table stays registered without its
 view; after granting the role, the next registry rebuild builds it. Registering
 another remote BigQuery table runs one; when BigQuery is the instance's primary
