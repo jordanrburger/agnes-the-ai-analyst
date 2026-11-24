@@ -25,7 +25,7 @@ export interface RequestAccessDialogProps {
 const NOTE: Record<RestrictedTable['state'], string> = {
   no_access: 'No access',
   partial: 'Some columns hidden',
-  passthrough: 'Runs on your own source access',
+  passthrough: 'Your own access in the source decides',
 }
 
 export function RequestAccessDialog({
@@ -92,8 +92,8 @@ export function RequestAccessDialog({
       title="Request access"
       body={
         packageLevel
-          ? `Ask for access to ${packageName}.`
-          : `Pick the tables of ${packageName} you need access to.`
+          ? 'Ask for access to this data package.'
+          : `Pick the tables of the ${packageName} data package you need access to.`
       }
       onDismiss={onClose}
       initialFocusId={reasonId}

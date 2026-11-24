@@ -26,7 +26,7 @@ export function RequestPackageAccess({
       {open ? (
         <RequestAccessDialog
           slug={slug}
-          packageName={`the ${slug} data package`}
+          packageName={slug}
           destination={destination}
           tables={[]}
           preselected={[]}

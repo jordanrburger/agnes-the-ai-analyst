@@ -47,7 +47,8 @@ export function PackageAccessOfferCard({
       />
       {current.tables.map((t) =>
         t.request ? (
-          <div key={t.id}>
+          <div key={t.id} className="tw:flex tw:flex-wrap tw:gap-x-2 tw:text-sm">
+            <span className="tw:font-medium">{t.name}</span>
             <RequestStateLine request={t.request} />
           </div>
         ) : null,

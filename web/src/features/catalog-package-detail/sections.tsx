@@ -18,6 +18,8 @@ import {
   ReadMore,
   SidePanel,
   type Column,
+  type CardContext,
+  type ViewState,
   type PageHeaderFact,
   type PageHeaderStatus,
   type StatusTone,
@@ -105,29 +107,11 @@ export function canRequestAccess(table: DataPackageDetailTable): boolean {
   return table.access != null && table.access_request == null
 }
 
-function RequestPart({
-  table,
-  onRequest,
-}: {
-  table: DataPackageDetailTable
-  onRequest?: (tableId: string) => void
-}) {
-  if (table.access_request) return <RequestStateLine request={table.access_request} />
-  if (!onRequest || !canRequestAccess(table)) return null
-  return (
-    <span data-row-activate-ignore>
-      <ButtonInline onClick={() => onRequest(table.id)}>Request access</ButtonInline>
-    </span>
-  )
+function RequestPart({ table }: { table: DataPackageDetailTable }) {
+  return table.access_request ? <RequestStateLine request={table.access_request} /> : null
 }
 
-function TableName({
-  table,
-  onRequest,
-}: {
-  table: DataPackageDetailTable
-  onRequest?: (tableId: string) => void
-}) {
+function TableName({ table }: { table: DataPackageDetailTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -142,7 +126,7 @@ function TableName({
         {restrictionMark(table)}
       </span>
       {table.access && <AccessNotice access={table.access} />}
-      <RequestPart table={table} onRequest={onRequest} />
+      <RequestPart table={table} />
       {table.description && (
         <span
           className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
@@ -211,7 +195,7 @@ function PackageTables({
     {
       id: 'name',
       header: 'Table',
-      cell: (t) => <TableName table={t} onRequest={onRequest} />,
+      cell: (t) => <TableName table={t} />,
     },
     {
       id: 'rows',
@@ -245,6 +229,35 @@ function PackageTables({
       cell: (t) => <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />,
     },
   ]
+  const bodyProps = (rows: DataPackageDetailTable[], state: ViewState | 'ready') => ({
+    columns,
+    rows,
+    rowKey: (t: DataPackageDetailTable) => t.id,
+    state,
+    tableClassName: 'ds-table' as const,
+    messages: {
+      loading: null,
+      empty: 'No tables in this package yet. They appear here once an admin adds them.',
+      nothingFound: 'No tables match your search.',
+    },
+    view: narrow ? ('cards' as const) : ('table' as const),
+    onRowActivate: (t: DataPackageDetailTable) => setOpenId(t.id),
+    card: (t: DataPackageDetailTable, { actions }: CardContext) => (
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <div className="tw:flex tw:items-start tw:justify-between tw:gap-2">
+          <TableName table={t} />
+          {actions}
+        </div>
+        <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+          <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+            {cardMeta(t, quality?.of(t.id) ?? null)}
+          </p>
+          <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
+        </div>
+      </div>
+    ),
+  })
+  const requestable = onRequest !== undefined && tables.some(canRequestAccess)
   if (tables.length === 0)
     return (
       <StateView
@@ -260,33 +273,22 @@ function PackageTables({
         noun={{ one: 'table', other: 'tables' }}
         matches={(t, term) => matchesAllTerms([tableLabel(t), t.name, t.description ?? ''], term)}
       >
-        {(visible, state) => (
-          <IndexBody<DataPackageDetailTable>
-            columns={columns}
-            rows={visible}
-            rowKey={(t) => t.id}
-            state={state}
-            tableClassName="ds-table"
-            messages={{
-              loading: null,
-              empty: 'No tables in this package yet. They appear here once an admin adds them.',
-              nothingFound: 'No tables match your search.',
-            }}
-            view={narrow ? 'cards' : 'table'}
-            onRowActivate={(t) => setOpenId(t.id)}
-            card={(t) => (
-              <div className="tw:flex tw:flex-col tw:gap-2">
-                <TableName table={t} onRequest={onRequest} />
-                <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
-                    {cardMeta(t, quality?.of(t.id) ?? null)}
-                  </p>
-                  <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
-                </div>
-              </div>
-            )}
-          />
-        )}
+        {(visible, state) =>
+          requestable ? (
+            <IndexBody<DataPackageDetailTable>
+              {...bodyProps(visible, state)}
+              rowActions={{
+                label: (t) => `Actions for ${tableLabel(t)}`,
+                menu: (t) =>
+                  canRequestAccess(t)
+                    ? [{ label: 'Request access', onSelect: () => onRequest?.(t.id) }]
+                    : [],
+              }}
+            />
+          ) : (
+            <IndexBody<DataPackageDetailTable> {...bodyProps(visible, state)} />
+          )
+        }
       </LongList>
       <SidePanel
         open={open !== null}

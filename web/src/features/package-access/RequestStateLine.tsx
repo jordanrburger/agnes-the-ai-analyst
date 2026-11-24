@@ -1,4 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
+import { StatusMark } from '../../patterns/StatusMark'
 import { Timestamp } from '../../patterns/Timestamp'
 import type { PackageAccessRequest } from './api'
 
@@ -20,7 +21,7 @@ export function RequestStateLine({ request }: { request: Shown }) {
   return (
     <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:text-sm tw:text-muted-foreground">
       <span>
-        {word}
+        {request.status === 'declined' ? <StatusMark tone="stopped" label={word} /> : word}
         {at ? (
           <>
             {' · '}
