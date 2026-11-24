@@ -1,6 +1,6 @@
 ### Changed
-- **Caddy again sends every api request to the replica with the fewest
-  requests in flight.** The random choice among api replicas for short
+- **For requests it forwards to the api replicas, Caddy again chooses the
+  available replica with the fewest requests in flight.** The random choice among api replicas for short
   requests, shipped in recent stable builds, is withdrawn: under a
   production-like load it raised steady-state latency several-fold (OTLP p95
   from about 40 ms to about 450 ms, heavy queries about 2.5 times slower). The
