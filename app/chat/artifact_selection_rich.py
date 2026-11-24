@@ -426,7 +426,7 @@ class _NoRefresh:
         return {"results": {}}
 
 
-def _data_parity(user: Any, pub: dict) -> None:
+def _data_parity(user: Any, pub: dict, reader: Any) -> None:
     """A grantless reader admitted through a public link gets live data only
     when the reader host would give them a data token — the backing
     account's audience must cover the artifact (mirrors
@@ -437,17 +437,6 @@ def _data_parity(user: Any, pub: dict) -> None:
 
     if access.effective_level(user, pub) is not None:
         return
-    audience.require_audience(pub, reader=user, status_code=403)
-
-
-def _session_parity(user: Any, pub: dict, session_id: str | None) -> None:
-    from src.artifacts import audience
-    from src.repositories import chat_session_repo
-
-    if not session_id or not audience.data_approvals_enabled():
-        return
-    session = chat_session_repo().get_session(session_id)
-    reader = audience.with_agent_owner(user, getattr(session, "agent_id", None))
     audience.require_audience(pub, reader=reader, status_code=403)
 
 
@@ -518,8 +507,10 @@ def _resolve_queries(
     from app.auth.session_binding import session_context
     from src.artifacts.agent_access import read_query
     from src.artifacts.live_data import live_data_service
+    from src.artifacts.session_readers import SessionReaders
     from src.source_access.refusals import SourceAccessRefusal
 
+    reader = (user, SessionReaders(session_id)) if session_id else user
     names = sel.query_names
     if not names:
         return [], []
@@ -535,8 +526,7 @@ def _resolve_queries(
     if (pub.get("data_mode") or "none") == "none":
         return [], [*dropped, *({"name": n, "reason": "data_disabled"} for n in names)]
     try:
-        _data_parity(user, pub)
-        _session_parity(user, pub, session_id)
+        _data_parity(user, pub, reader)
     except ArtifactError as exc:
         return [], [*dropped, *({"name": n, "reason": exc.code} for n in names)]
     # The level for the ref the companion was opened with (the CURRENT
@@ -560,6 +550,7 @@ def _resolve_queries(
                 hold_version=int(binding.version),
                 schedule_review=False,
                 http_request=session,
+                reader=reader,
             )
         except ArtifactError as exc:
             dropped.append({"name": name, "reason": exc.code})

@@ -1934,24 +1934,33 @@ does not cover stops the data for everyone. On, it splits into two:
   covered by their own groups (or the account's `Everyone`, or be an Admin);
   otherwise only that call is refused (`reason: "reader"`, naming nobody).
   `readers_of` names the people: a signed-in person or token is that person
-  (view-as: the subject); an agent is its caller and its owner, because the
-  owner can read the transcript (so do a report action and a selection
-  grounded into a chat with an agent: `with_agent_owner`); a data app is its viewer and its owner; a
-  channel is the sender and every member; monitoring is every member. A
-  principal without a person is refused. `COMPUTE` (a refresh or filtered-run
+  (view-as: the subject); an agent is its caller, its owner and everyone
+  behind the conversation it runs in; a data app is its viewer and its owner
+  (and everyone behind the conversation the app is used from); a channel is
+  the sender and every member; monitoring is every member. A chat session
+  token counts everyone behind its conversation too. They are, resolved from
+  the stored session and never from an argument (`session_readers.py`): the
+  person of each session and the owner of each agent along `delegated_from`,
+  agent handoffs and open agent-to-agent questions, at most 12 sessions. A
+  missing session, person, agent or handoff, or a longer chain, is refused. A
+  report action adds the owner of the agent it opens, a selection in a chat
+  everyone behind that chat. A principal without a person is refused. `COMPUTE` (a refresh or filtered-run
   job, whose output nobody sees) needs the artifact part only, `ANYONE` (the
   anonymous snapshot and the preview renderer) keeps the strict rule.
 
-Every read that serves a stored result checks its own reader, cached and
-polled filtered runs included. The check runs when the request starts; a
-request already past it may finish. Preview pictures stay strict: no picture
+Cached and polled filtered runs check their own reader. Stored monitoring
+values need every member covered, and through an agent everyone behind it, or
+the set is not found. Numbers already in a transcript, an export or a frozen
+preview someone has opened are not recalled. The check runs when the request
+starts; a request already past it may finish. Preview pictures stay strict: no picture
 with numbers is drawn or served while any live direct grantee is uncovered.
 Writes: saving data settings, ownership transfers and offers stay strict, and
 an uncovered person can still not be added, raised or reactivated; adding a
 group, `Everyone` or a public link is judged by the artifact part, and people
 in the same request are always judged separately. On a refusal with a
-`reason`, the document helper drops its cached rows and discards answers to
-calls that started before it; copies the author's script already took stay.
+`reason`, the document helper drops its cached rows and rejects every
+`Agnes.data` and `Agnes.run` that started before it; copies the author's
+script already took stay.
 
 ### Live data from MCP tools (fetches)
 

@@ -103,7 +103,21 @@ def may_read_set(row: dict, user: Any) -> bool:
         members = user_ids(row)
     except MonitoringRefused:
         return False
-    return uid in members
+    return uid in members and _sources_open(row, user)
+
+
+def _sources_open(row: dict, user: Any) -> bool:
+    from src.artifacts.audience import others_covered
+    from src.repositories import monitoring_repo
+
+    if not isinstance(user, AgentPrincipal) and not isinstance(user, dict):
+        return True
+    ids = (
+        str(item["source"]["artifact_id"])
+        for item in monitoring_repo().list_indicators(row["id"])
+        if (item.get("source") or {}).get("artifact_id")
+    )
+    return others_covered(ids, user)
 
 
 def may_manage_set(row: dict, user: Any) -> bool:

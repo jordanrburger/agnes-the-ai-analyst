@@ -163,6 +163,7 @@ def resolve_input(
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
 
+    disclosed_to = with_agent_owner(reader, agent_id)
     live = live_data_service()
     mode = artifact.get("data_mode") or "none"
     if mode not in ("viewer", "shared"):
@@ -175,9 +176,9 @@ def resolve_input(
             if held is not None:
                 raise _unavailable(alias, held)
         else:
-            live._require_audience(artifact, reader=with_agent_owner(reader, agent_id))
+            live._require_audience(artifact, reader=disclosed_to)
         if result_id:
-            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs())
+            found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs(), disclosed_to)
         else:
             found = _from_snapshot(artifact, query_name, reader, live)
     except SourceAccessRefusal as exc:
@@ -204,7 +205,7 @@ def resolve_input(
 
 
 def _from_result_id(
-    artifact: dict, result_id: str, reader: dict, http_request: Any, live: Any, runs: Any
+    artifact: dict, result_id: str, reader: dict, http_request: Any, live: Any, runs: Any, disclosed_to: Any
 ) -> dict[str, Any] | None:
     if (artifact.get("data_mode") or "none") == "viewer":
         try:
@@ -213,7 +214,7 @@ def _from_result_id(
             found = None
         if found is not None:
             return _with_verification(artifact, found, live)
-    return runs.action_result(artifact, result_id, reader)
+    return runs.action_result(artifact, result_id, reader, disclosed_to=disclosed_to)
 
 
 def _with_verification(artifact: dict, found: dict[str, Any], live: Any) -> dict[str, Any]:

@@ -1134,9 +1134,6 @@ def _guard_artifact_audience(
     * A request that ADDS a group (one not among the stored grant groups,
       either layer) validates the full prospective audience, as a new
       group widens who the account's data reaches.
-    * With ``artifact_data_approvals`` on, an added group is judged without
-      the directly granted people, and the people the same request adds or
-      raises are judged on their own.
     * Otherwise, a request that adds or raises people validates only those
       people: each must be covered. A stored group or person the request
       leaves in place is pre-existing state it does not widen.

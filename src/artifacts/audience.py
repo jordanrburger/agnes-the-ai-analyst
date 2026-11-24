@@ -42,6 +42,9 @@ from enum import Enum
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
+from src.artifacts.session_readers import AgentOwner, SessionReaders, agent_owners, session_readers
+
+READER_SESSION_KEY = "reader_session_id"
 
 
 class NotAPerson(Enum):
@@ -267,29 +270,38 @@ def readers_of(principal: Any) -> frozenset[str]:
     if isinstance(principal, tuple):
         parts = [readers_of(part) for part in principal]
         return frozenset().union(*parts) if all(parts) else frozenset()
+    if isinstance(principal, SessionReaders):
+        return session_readers(principal.session_id)
+    if isinstance(principal, AgentOwner):
+        return agent_owners({principal.agent_id})
     ids: tuple[Any, ...]
+    session_id = None
     if isinstance(principal, AgentPrincipal):
         ids = (principal.caller_user_id or principal.owner_user_id, principal.owner_user_id)
+        session_id = principal.session_id or ""
     elif isinstance(principal, DataAppViewerPrincipal):
         ids = (principal.viewer_user_id, principal.owner_user_id)
+        session_id = principal.chat_session_id
     elif isinstance(principal, ChannelPrincipal):
         ids = (principal.actor_user_id, *principal.member_user_ids)
     elif isinstance(principal, MonitoringPrincipal):
         ids = principal.member_user_ids
     elif isinstance(principal, dict):
         ids = (principal.get("id"),)
+        session_id = principal.get(READER_SESSION_KEY)
     else:
         ids = ()
-    return frozenset(str(i) for i in ids) if all(ids) else frozenset()
+    if not all(ids):
+        return frozenset()
+    people = frozenset(str(i) for i in ids)
+    if session_id is None:
+        return people
+    behind = session_readers(session_id)
+    return people | behind if behind else frozenset()
 
 
 def with_agent_owner(reader: Any, agent_id: str | None) -> Any:
-    if not agent_id or not data_approvals_enabled():
-        return reader
-    from src.repositories import agents_repo
-
-    agent = agents_repo().get_by_id(str(agent_id)) or {}
-    return (reader, {"id": agent.get("owner_user_id")})
+    return (reader, AgentOwner(str(agent_id))) if agent_id else reader
 
 
 def _person_active(user_id: str) -> bool:
@@ -322,6 +334,21 @@ def _withheld(artifact: dict, reader: Any) -> str | None:
     if reader is COMPUTE:
         return None
     return None if _readers_covered(artifact, readers_of(reader)) else REASON_READER
+
+
+def others_covered(artifact_ids: Iterable[str], principal: Any) -> bool:
+    if isinstance(principal, dict) and principal.get(READER_SESSION_KEY) is None:
+        return True
+    if not data_approvals_enabled():
+        return True
+    from src.repositories import artifacts_repo
+
+    for artifact_id in artifact_ids:
+        artifact = artifacts_repo().get(artifact_id)
+        shared = artifact is not None and (artifact.get("data_mode") or "none") == "shared"
+        if artifact is not None and shared and _withheld(artifact, principal) is not None:
+            return False
+    return True
 
 
 def reader_open(artifact: dict, *, reader: Any) -> bool | None:

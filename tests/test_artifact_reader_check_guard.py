@@ -20,7 +20,9 @@ READS = {
     "read_query",
 }
 MENTIONS = re.compile(
-    r"\b(?:" + "|".join([*READS, "snapshot", "admit", "result", "_load", "COMPUTE", "ANYONE"]) + r")\b"
+    "|".join(
+        [*READS, r"\.snapshot\b", r"runs(?:\([^)]*\))?\.(?:admit|result|_load)\b", "FilteredRuns", "COMPUTE", "ANYONE"]
+    )
 )
 SNAPSHOT_ARGUMENTS = {"artifact", "name", "viewer", "include_rows"}
 CORE = {"src/artifacts/live_data.py", "src/artifacts/filtered_runs.py"}
@@ -48,7 +50,7 @@ REVIEWED = {
     "src/artifacts/certification_prefill.py": {"resolve"},
     "src/artifacts/reader_data_status.py": {"status_for"},
     "src/monitoring/authority.py": {"_artifact_withheld"},
-    "src/monitoring/sources.py": {"_artifact_descriptor", "resolve_source", "_refresh_due"},
+    "src/monitoring/sources.py": {"_artifact_descriptor", "_observation", "_refresh_due"},
 }
 MAY_COMPUTE = {"src/artifacts/audience.py", *CORE}
 MAY_SERVE_ANYONE = {"app/artifacts/reader_auth.py", "src/artifacts/audience.py"}

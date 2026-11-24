@@ -498,17 +498,17 @@
     };
   }
 
-  function followRun(name, runKey, maxWaitS) {
-    var key = name + "\u0000" + runKey;
+  function followRun(name, runKey, maxWaitS, epoch) {
+    var key = name + "\u0000" + runKey + "\u0000" + epoch;
     if (!following[key]) {
       var done = function () { delete following[key]; };
-      following[key] = pollRun(name, runKey, maxWaitS);
+      following[key] = pollRun(name, runKey, maxWaitS, epoch);
       following[key].then(done, done);
     }
     return following[key];
   }
 
-  function pollRun(name, runKey, maxWaitS) {
+  function pollRun(name, runKey, maxWaitS, epoch) {
     var started = Date.now();
     var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 500;
@@ -521,6 +521,8 @@
         delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 15000);
       }
       function poll() {
+        var late = refusedSince(epoch);
+        if (late) { reject(late); return; }
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
           if (body.status === "failed") {
@@ -702,6 +704,7 @@
       if (options && options.filters) { payload.filters = options.filters; }
       if (options && options.time_range) { payload.time_range = options.time_range; }
       if (options && options.params) { payload.params = options.params; }
+      var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
         if (body.status === "failed") {
@@ -709,7 +712,11 @@
           failed.detail = body;
           throw failed;
         }
-        return followRun(name, body.run_key, body.max_wait_s);
+        return followRun(name, body.run_key, body.max_wait_s, epoch);
+      }).then(function (result) {
+        var late = refusedSince(epoch);
+        if (late) { throw late; }
+        return result;
       });
     },
 

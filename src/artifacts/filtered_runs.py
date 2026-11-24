@@ -415,11 +415,11 @@ class FilteredRuns:
         requested_by: str | None,
         http_request: Any = None,
         raw_params: Any = None,
-        reader: Any = None,
+        reader: Any,
     ) -> tuple[int, dict, Plan]:
         self._require_enabled(artifact, name)
         live = self.live
-        self._gate(artifact, viewer, http_request, reader=reader if reader is not None else viewer)
+        self._gate(artifact, viewer, http_request, reader=reader)
         plan = self.plan(artifact, name, raw_filters, raw_range, viewer, raw_params)
         hit = self._cached(artifact, plan, viewer)
         if hit is not None:
@@ -495,10 +495,10 @@ class FilteredRuns:
         *,
         viewer: dict | None,
         http_request: Any = None,
-        reader: Any = None,
+        reader: Any,
     ) -> dict:
         self._require_enabled(artifact, name)
-        self._gate(artifact, viewer, http_request, reader=reader if reader is not None else viewer)
+        self._gate(artifact, viewer, http_request, reader=reader)
         entry = self._load(run_key)
         principal, _budget = self._principal(artifact, viewer)
         if (
@@ -863,7 +863,7 @@ class FilteredRuns:
         item["detail"] = self.live.evidence_detail(entry.get("evidence"), reader)
         return item
 
-    def action_result(self, artifact: dict, result_id: str, reader: dict | None) -> dict | None:
+    def action_result(self, artifact: dict, result_id: str, reader: dict | None, *, disclosed_to: Any) -> dict | None:
         run_key = self.index.get(result_id)
         entry = self._load(run_key) if run_key else None
         if (
@@ -883,7 +883,7 @@ class FilteredRuns:
         try:
             if entry.get("kind") != "params":
                 require_governance()
-            self._gate(artifact, reader, reader=reader)
+            self._gate(artifact, reader, reader=disclosed_to)
             principal, _budget = self._principal(artifact, reader)
         except ArtifactError:
             return None

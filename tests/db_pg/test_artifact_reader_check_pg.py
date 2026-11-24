@@ -46,7 +46,13 @@ def _switch(on: bool) -> None:
     config = (yaml.safe_load(overlay.read_text()) if overlay.exists() else None) or {}
     features = config.setdefault("features", {})
     features["artifact_data_approvals"] = on
-    for name in ("artifact_knowledge_spaces", "artifact_viewer", "monitored_indicators", "report_actions"):
+    for name in (
+        "artifact_knowledge_spaces",
+        "artifact_viewer",
+        "monitored_indicators",
+        "report_actions_enabled",
+        "home_dashboard_enabled",
+    ):
         features[name] = True
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text(yaml.safe_dump(config))

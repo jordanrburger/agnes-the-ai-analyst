@@ -144,7 +144,8 @@ def get_data_status(
     try:
         out = reader_data_status.status_for(live, pub, version, caller, reader=user)
     except ArtifactError as exc:
-        raise HTTPException(status_code=exc.status, detail={"error": exc.code}) from exc
+        reason = {"reason": exc.extra["reason"]} if exc.extra.get("reason") else {}
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **reason}) from exc
     out["frame"] = reader_data_status.frame_state(
         frame,
         pub,
