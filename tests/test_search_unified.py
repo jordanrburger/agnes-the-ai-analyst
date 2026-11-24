@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from tests.helpers.read_scope import collection_scope
 
 TABLES = [
@@ -407,18 +409,22 @@ def test_an_installed_plugin_is_findable_by_name():
     assert plugins[0]["id"] == "acme/sales_proposal"
 
 
-def test_a_table_is_findable_by_a_cyrillic_word():
+@pytest.mark.parametrize(
+    ("description", "query"),
+    [("Где продают лучший квас", "квас"), ("Monthly churn¹ based on cancellations", "churn")],
+)
+def test_a_table_is_findable_by_a_word_in_any_script_next_to_a_marker(description, query):
     from src.search.unified import unified_search
 
     tables = [
-        {"id": "t_kvas", "name": "kvas", "description": "Где продают лучший квас", "columns_json": None},
+        {"id": "t_kvas", "name": "kvas", "description": description, "columns_json": None},
         *TABLES,
     ]
     with (
         patch("src.search.unified._chunk_search", lambda *a, **k: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
-        hits = unified_search("квас", scope=collection_scope([]), tables=tables, k=8)
+        hits = unified_search(query, scope=collection_scope([]), tables=tables, k=8)
 
     assert [h["table_id"] for h in hits if h["type"] == "table"] == ["t_kvas"]
 

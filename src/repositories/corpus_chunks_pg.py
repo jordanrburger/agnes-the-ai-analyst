@@ -85,13 +85,7 @@ def _without_stop_words(terms: list[str]) -> list[str]:
 
 
 def _fts_terms(query: str) -> list[str]:
-    """Distinct word tokens of ``query``, order-preserving, bounded.
-
-    Uses the same word rule as ``src.ingest.retrieval._tokenize``
-    deliberately: these tokens are handed to ``plainto_tsquery`` one at a
-    time, so a token that the Python ranker would never score is a term this
-    pass should not spend an index scan on either.
-    """
+    """Distinct word tokens of ``query``, order-preserving, bounded."""
     seen: set[str] = set()
     out: list[str] = []
     for tok in words(query):
