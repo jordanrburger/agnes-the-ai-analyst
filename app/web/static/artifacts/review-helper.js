@@ -116,10 +116,7 @@
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") { continue; }
       var value = node.nodeValue || "";
       if (!value) { continue; }
-      parts.push({
-        node: node, start: text.length, end: text.length + value.length,
-        meta: inSvg(node.parentNode) && !svgTextHolder(node.parentNode)
-      });
+      parts.push({ node: node, start: text.length, end: text.length + value.length });
       text += value;
     }
     return { text: text, parts: parts };
@@ -189,7 +186,8 @@
     }
     var hit = false;
     for (var i = low; i < parts.length && parts[i].start < end; i++) {
-      if (!parts[i].meta) { return false; }
+      var holder = parts[i].node.parentNode;
+      if (!inSvg(holder) || svgTextHolder(holder)) { return false; }
       hit = true;
     }
     return hit;
