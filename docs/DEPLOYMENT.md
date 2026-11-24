@@ -1541,13 +1541,14 @@ to spare. Separate replicas let Caddy choose a process per request.
   for the first, and repeat for every alias. Then set
   `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
   (one line of plain `host:port` addresses, no backticks) on the `caddy`
-  service of the overlay, not in `.env`, which the startup script of a
-  managed VM rewrites at boot, and recreate it. Every request to the MCP transport then
-  goes to the replica with the fewest MCP requests open, and every other
+  service in the source the overlay is rendered from (a managed VM rewrites
+  both `.env` and the rendered overlay at boot, so set and clear it there),
+  and recreate it. Every request to the MCP transport then
+  goes to the replica with the fewest requests open on the stream aliases, and every other
   request routed to `AGNES_API_UPSTREAM` to the replica with the fewest
   requests open on those addresses. A replica that has just restarted then
-  draws the MCP requests, long streams and short tool calls alike, until the
-  MCP counts even out, so how much load still lands on it depends on how many
+  draws the requests to this transport, long streams and short tool calls
+  alike, until the stream-alias counts even out, so how much load still lands on it depends on how many
   MCP tool calls the deployment serves. Unset or empty,
   `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
   `AGNES_API_UPSTREAM`, sharing its count as before.
@@ -2381,13 +2382,14 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. An optional third, `AGNES_API_STREAM_UPSTREAM`, moves the MCP transport
-(`/api/mcp/http`) to its own replica addresses (see the multi-replica
-section above); unset, it stays on `AGNES_API_UPSTREAM`. Agnes's own MCP tools call those paths without Caddy, so on a process
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call the gateway paths without Caddy, so on a process
 without the gateway role they go to `server.gateway_url`
 (`config/instance.mtier.yaml` sets `http://gateway:8000`); with it empty,
 only `agent_ask` leaves the process, through the public URL, which then
-has to be reachable from inside the instance. Slack webhooks that land on an api replica anyway
+has to be reachable from inside the instance. An optional third variable,
+`AGNES_API_STREAM_UPSTREAM`, moves the MCP transport (`/api/mcp/http`) to
+its own replica addresses (see the multi-replica section above); unset, it
+stays on `AGNES_API_UPSTREAM`. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the
