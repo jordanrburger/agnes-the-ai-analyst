@@ -614,6 +614,7 @@ def list_shared(reader_user_id: str, *, owner: str | None, session_id: str | Non
 
 
 def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tuple[list[tuple[float, dict]], str]:
+    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks
 
     candidates = _index().search_candidates(reader=view.reader, query=query, path_prefix=prefix)
@@ -637,7 +638,11 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
                     "section_path": rewriter.line(chunk["section_path"]) if chunk.get("section_path") else None,
                 }
             )
-    return rank_chunks(current, query, k=k) if current else ([], "low")
+    return (
+        rank_chunks(current, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        if current
+        else ([], "low")
+    )
 
 
 def _hit(view: _OwnerView, score: float, chunk: dict[str, Any], query: str, names: _Names) -> dict[str, Any]:
@@ -729,7 +734,7 @@ def search_shared(
         "source": "server",
         "scope": ORIGIN,
         "query": query,
-        "retrieval_mode": retrieval_mode(),
+        "retrieval_mode": retrieval_mode(builtin=True),
         "confidence": confidence,
         "index_pending": pending,
         "results": results,

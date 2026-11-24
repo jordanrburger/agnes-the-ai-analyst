@@ -6763,12 +6763,27 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "search.embeddings.builtin_model": {
+        "label": "Built-in search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "control": "radio",
+        "option_labels": {
+            "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
+            "bge-small": [
+                "BGE-small",
+                "English only, 384 numbers per text. For instances that already hold large embedded collections.",
+            ],
+        },
+    },
     "search.embeddings.url": {
         "label": "Embedding model address",
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",

@@ -360,7 +360,7 @@ def test_a_conversation_made_private_reaches_no_other_session_analysis_or_memory
 
     import app.api.admin_session_analysis as api
 
-    for gate in ("clustering_available", "embedding_capability"):
+    for gate in ("clustering_available", "builtin_capability"):
         monkeypatch.setattr(api, gate, lambda: True)
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)

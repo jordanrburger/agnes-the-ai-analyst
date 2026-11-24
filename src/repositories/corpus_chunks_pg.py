@@ -16,12 +16,11 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import embedding_dimension
 from src.db_pg import exceeded_statement_bound
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
-
-_EMBED_DIM = 384
 
 # Column-pruned SELECT list for the retrieval candidate-set fetch (#2151) —
 # mirrors src/repositories/corpus_chunks.py's ``_SELECT_NO_EMBED``. Never
@@ -32,10 +31,6 @@ _SELECT_NO_EMBED = "id, corpus_id, file_id, ordinal, text, section_path, page, b
 # also has ``id``/``corpus_id``/``created_at`` columns.
 _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 
-# Same 5s budget as src/repositories/graph_pg.py's ``_STATEMENT_TIMEOUT_MS``
-# (SET LOCAL statement_timeout idiom) — duplicated per-module like
-# ``_EMBED_DIM`` above rather than cross-imported from a sibling repo's
-# private constant.
 _STATEMENT_TIMEOUT_MS = 5_000
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
@@ -144,10 +139,11 @@ class CorpusChunksPgRepository:
         """
         if not chunks:
             return 0
+        dim = embedding_dimension()
         for chunk in chunks:
             embedding = chunk.get("embedding")
-            if embedding is not None and len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if embedding is not None and len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         with self._engine.begin() as conn:
             for chunk in chunks:
                 chunk_id = "ck_" + secrets.token_hex(8)
@@ -394,23 +390,28 @@ class CorpusChunksPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT id, text FROM corpus_chunks "
-                    "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > :after "
+                    "WHERE (embedding IS NULL OR cardinality(embedding) <> :dim) "
+                    "AND text IS NOT NULL AND text <> '' AND id > :after "
                     "ORDER BY id LIMIT :limit"
                 ),
-                {"after": after_id or "", "limit": limit},
+                {"after": after_id or "", "limit": limit, "dim": embedding_dimension()},
             ).all()
         return [{"id": r[0], "text": r[1]} for r in rows]
 
     def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        dim = embedding_dimension()
         for embedding in vectors.values():
-            if len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         updated = 0
         with self._engine.begin() as conn:
             for chunk_id, embedding in vectors.items():
                 result = conn.execute(
-                    sa.text("UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id AND embedding IS NULL"),
-                    {"id": chunk_id, "embedding": list(embedding)},
+                    sa.text(
+                        "UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id "
+                        "AND (embedding IS NULL OR cardinality(embedding) <> :dim)"
+                    ),
+                    {"id": chunk_id, "embedding": list(embedding), "dim": dim},
                 )
                 updated += result.rowcount or 0
         return updated

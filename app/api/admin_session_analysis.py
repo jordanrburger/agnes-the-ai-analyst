@@ -54,7 +54,7 @@ from app.instance_config import (
 )
 from app.worker.kinds_session_topics import FIT_IDEMPOTENCY_KEY, last_degradation_from_jobs
 from src.agent_runs import TASK_STILL_WAITING, end_reason, public_end_detail, yielded_to_wait
-from src.ingest.embeddings import embedding_capability, embedding_model_name
+from src.ingest.embeddings import builtin_capability, builtin_model_name
 from src.llm_pricing import call_cost_usd, known_model
 from src.repositories import (
     RequiresPostgresBackend,
@@ -1728,16 +1728,16 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     when a caller has a real clustering config in hand (as every gate test
     past the first one does), masking the other three gates entirely.
 
-    ``embedding_capability()`` returns False BOTH when the extra is absent
+    ``builtin_capability()`` returns False BOTH when the extra is absent
     and when a load/encode already failed — and this endpoint runs in the
     api process, which has no view of a worker process's cached model at
     all. Only the persisted signal (``last_degradation_from_jobs``) can tell
     the two apart, and telling them apart is the difference between
     "rebuild your image" and "restart your worker". Checked BEFORE
-    ``embedding_capability()`` for that reason.
+    ``builtin_capability()`` for that reason.
 
     ``clustering_available()`` (FIX 8, Devin review PR #2746) is a SEPARATE
-    check from ``embedding_capability()``, deliberately: the two guard two
+    check from ``builtin_capability()``, deliberately: the two guard two
     different packages (``sentence-transformers`` for the embedding model,
     ``scikit-learn`` for the fit — see ``src/session_analysis/fit.py``), and
     while ``agnes[embeddings]`` ships both together, a partial install (the
@@ -1745,7 +1745,7 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
     every ``session-topics-fit`` job silently skips (``_gate(needs_embedder=
     False)`` in ``app/worker/kinds_session_topics.py`` checks
     ``clustering_available()`` too) while this endpoint, checking only
-    ``embedding_capability()``, would have reported the feature operational.
+    ``builtin_capability()``, would have reported the feature operational.
     Worded differently from the embedding-model message on purpose, so an
     operator fixing one half doesn't stop at "rebuilt the image" while the
     other package is still missing.
@@ -1765,7 +1765,7 @@ def _clustering_availability(*, needs_embedder: bool = True) -> tuple[dict | Non
             return None, (
                 f"the embedding model degraded on a worker at {degraded['at']} — restart the worker to recover"
             )
-        if not embedding_capability():
+        if not builtin_capability():
             return (
                 None,
                 "clustering requires the agnes[embeddings] extra's embedding model, which the standard image ships",
@@ -1877,7 +1877,7 @@ def get_topics(_user: dict = Depends(require_transcript_access)) -> dict:
         # Reported SEPARATELY from drift, never folded into it: drift is
         # computed over rows that already have an assignment, so a growing
         # never-embedded backlog is invisible to it.
-        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, embedding_model_name()),
+        "pending_embeddings": embeddings_repo.pending_count(EMBEDDING_VERSION, builtin_model_name()),
     }
 
 

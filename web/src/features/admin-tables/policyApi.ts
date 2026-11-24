@@ -68,11 +68,11 @@ export function policyApi(api: ApiClient) {
           body: { ...(sql ? { sql } : {}), ...persona },
         }),
       ),
-    previewGroups: (table_id: string, sql: string | null) =>
+    previewGroups: (table_id: string, sql: string | null, groups?: string[]) =>
       unwrap(
         api.POST('/api/admin/registry/{table_id}/policy/preview-groups', {
           ...path(table_id),
-          body: sql ? { sql } : {},
+          body: { ...(sql ? { sql } : {}), ...(groups ? { groups } : {}) },
         }),
       ),
     activity: async (table_id: string, action_prefix: string) =>

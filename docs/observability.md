@@ -74,6 +74,7 @@ Retention, per trail:
 | Trail | Config key | Default | Scheduler job |
 |---|---|---|---|
 | `audit_log` | `audit.retention_days` | 365 days | daily `audit-prune` |
+| `chat_card_facts` | `audit.retention_days` | 365 days | daily `audit-prune` |
 | `sync_history` | `retention.sync_history_days` | 0 = forever | daily `retention-prune` |
 | `llm_usage` | `retention.llm_usage_days` | 0 = forever | daily `retention-prune` |
 | `llm_calls` | `retention.llm_calls_days` | 0 = forever | daily `retention-prune` |

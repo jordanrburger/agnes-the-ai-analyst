@@ -456,6 +456,35 @@ def test_a_shared_parameter_run_serves_every_reader_of_the_same_range_from_one_c
     assert mixed.value.code == "filters_not_allowed"
 
 
+@pytest.mark.parametrize("viewed", ["u2", "identity"])
+def test_a_view_as_request_leaves_a_shared_usage_result_for_everyone(svc, repos, runs, jobs, monkeypatch, viewed):
+    from app.auth import view_as
+
+    pub = _param_artifact(svc, repos, mode="shared")
+    monkeypatch.setattr(runs.live, "_query_table_ids", lambda query: ["agnes_sessions"])
+    monkeypatch.setattr(runs.live, "_query_tables", lambda sql: ["agnes_sessions"])
+    monkeypatch.setattr(runs.live, "_policy_fingerprint", None)
+    monkeypatch.setattr("app.auth.access._get_group_id_by_name", lambda name, conn=None: "grp-admin")
+    monkeypatch.setattr("app.auth.access._user_group_ids", lambda user_id, conn=None: {"grp-admin"})
+    monkeypatch.setattr("app.api.query.can_read_transcripts", lambda user_id, conn=None: False)
+    monkeypatch.setattr("app.api.query.reads_transcript_derived", lambda user, conn=None: False)
+    ask = {"viewer": VIEWER, "requested_by": "u2", "raw_params": RANGE}
+    runs.admit(pub, "orders_in_range", None, None, **ask)
+    runs.run_job(jobs.enqueued[0])
+    identity_id = str(runs.live._identity(pub)["id"])
+    ticket = view_as.ViewAsTicket(
+        "admin-1", "a@example.com", identity_id if viewed == "identity" else viewed, "t@example.com"
+    )
+    token = view_as.set_active_for_request(ticket)
+    try:
+        status, body, _plan = runs.admit(pub, "orders_in_range", None, None, **ask)
+    finally:
+        view_as.reset_for_request(token)
+    assert (status, body["status"]) == (200, "ready")
+    status, body, _plan = runs.admit(pub, "orders_in_range", None, None, **ask)
+    assert (status, body["status"], len(jobs.enqueued)) == (200, "ready", 1)
+
+
 def test_a_shared_run_queued_behind_a_full_refresh_keeps_its_running_entry_until_the_job_lands(
     svc, repos, runs, jobs, monkeypatch
 ):

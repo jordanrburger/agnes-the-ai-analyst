@@ -144,22 +144,34 @@ final class ArtifactLinkOpener {
   private(set) var resolving = false
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private let resolve: (ArtifactLink, AgnesAPI) async throws -> ArtifactRoute
 
-  func open(_ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void) {
+  init(
+    resolve: @escaping (ArtifactLink, AgnesAPI) async throws -> ArtifactRoute = {
+      try await ArtifactLinkResolver.route(for: $0, api: $1)
+    }
+  ) {
+    self.resolve = resolve
+  }
+
+  func open(
+    _ url: URL, app: AppModel, push: @escaping (ArtifactRoute) -> Void,
+    openOutside: @escaping @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+  ) {
     task?.cancel()
     generation += 1
     guard let (link, target) = app.linkTarget(for: url), let api = AppModel.api(for: target) else {
       resolving = false
-      UIApplication.shared.open(url)
+      openOutside(url)
       return
     }
     let current = generation
     let revision = app.loginRevision
     resolving = true
-    task = Task { @MainActor [weak self] in
+    task = Task { @MainActor [weak self, resolve] in
       let outcome: Result<ArtifactRoute, Error>
       do {
-        outcome = .success(try await ArtifactLinkResolver.route(for: link, api: api))
+        outcome = .success(try await resolve(link, api))
       } catch {
         outcome = .failure(error)
       }
@@ -177,7 +189,7 @@ final class ArtifactLinkOpener {
       case .failure(APIError.unauthorized):
         return
       case .failure:
-        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        openOutside(url)
       }
     }
   }
