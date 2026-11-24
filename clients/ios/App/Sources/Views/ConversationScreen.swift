@@ -22,7 +22,8 @@ struct ConversationScreen: View {
       if let model {
         ConversationView(
           model: model, wayForward: wayForward,
-          focusRequestID: model.sessionID == (route.threadID ?? mainSessionID) ? route.requestID : nil)
+          focusRequestID: model.sessionID == (route.threadID ?? mainSessionID) ? route.requestID : nil,
+          onFocusMissing: { app.sayCardUnavailable() })
           .id(model.sessionID)
           .environment(\.chat, ChatEnvironment(api: api, sessionID: model.sessionID))
       } else if let error {

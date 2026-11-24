@@ -77,6 +77,13 @@ final class SystemDeviceOwnerCheck: DeviceOwnerChecking {
 protocol PushInboxBackend: Sendable {
   func notification(id: String) async throws -> NeedsYouItem
   func reportPushOpened(deliveryID: String) async throws
+  func markNotificationRead(id: String) async throws
+}
+
+enum ReminderPlan: Equatable, Sendable {
+  case later(TimeInterval)
+  case keep
+  case expired
 }
 
 enum Reminder {
@@ -86,13 +93,15 @@ enum Reminder {
   static let carried = [
     "session_id", "chat_id", "request_id", "notification_id", "kind", "registration_id", "registration_generation",
     "delivery_id", "deadline",
+    "notification_generation",
   ]
 
-  static func delay(deadline: Date?, now: Date) -> TimeInterval? {
-    guard let deadline else { return delay }
+  static func plan(deadline: Date?, now: Date) -> ReminderPlan {
+    guard let deadline else { return .later(delay) }
     let remaining = deadline.timeIntervalSince(now)
-    guard remaining >= minimumRemaining else { return nil }
-    return remaining < 2 * delay ? remaining / 2 : delay
+    guard remaining > 0 else { return .expired }
+    guard remaining >= minimumRemaining else { return .keep }
+    return .later(remaining < 2 * delay ? remaining / 2 : delay)
   }
 
   static func identifier(_ payload: PushPayload) -> String {

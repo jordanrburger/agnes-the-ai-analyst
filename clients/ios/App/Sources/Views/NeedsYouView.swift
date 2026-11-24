@@ -41,6 +41,7 @@ struct NeedsYouView: View {
     .tint(Paper.action)
     .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     .onAppear { app.setNeedsYouListShowing(listShowing, revision: revision) }
+    .onChange(of: app.needsYouRequests) { _, _ in path = [] }
     .onChange(of: listShowing) { _, showing in
       app.setNeedsYouListShowing(showing, revision: revision)
       if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }

@@ -10,7 +10,9 @@ struct ConversationView: View {
   @Bindable var model: ConversationModel
   var wayForward: ReadOnlyWayForward?
   var focusRequestID: String? = nil
+  var onFocusMissing: () -> Void = {}
   @State private var focusedRequestID: String?
+  @State private var searchedRequestID: String?
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
   @State private var atBottom = true
@@ -142,6 +144,13 @@ struct ConversationView: View {
         }
         .onChange(of: focusBlockID, initial: true) { _, block in
           focusCard(block, proxy: proxy)
+        }
+        .task(id: focusRequestID) {
+          guard let focusRequestID, focusRequestID != searchedRequestID else { return }
+          let result = await model.locateCard(focusRequestID)
+          guard !Task.isCancelled else { return }
+          searchedRequestID = focusRequestID
+          if result == .missing { onFocusMissing() }
         }
         .onChange(of: model.sendCount) { _, _ in
           scrollToBottom(proxy: proxy)

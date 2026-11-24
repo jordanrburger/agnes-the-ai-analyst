@@ -71,6 +71,7 @@ enum PhoneText {
   static let deviceCheckTitle = "Not opened"
   static let deviceCheckRefused = "\(brand) could not confirm it is you, so it did not open what the notification is about."
   static let itemUnavailable = "That item is no longer available. Here is what needs you now."
+  static let cardUnavailable = "That request is no longer available in this conversation."
   static let itemHandled = "That was already handled. Here is what needs you now."
   static let notifications = "Notifications"
   static let alertEverything = "Everything"

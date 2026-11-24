@@ -249,6 +249,59 @@ final class ConversationModel {
       ]))
   }
 
+  enum CardSearch: Equatable, Sendable {
+    case found
+    case missing
+    case unknown
+  }
+
+  static let maxSearchPages = 10
+  static let searchTicks = 100
+  static let replayTicks = 15
+
+  func locateCard(
+    _ requestID: String,
+    tick: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 100_000_000) }
+  ) async -> CardSearch {
+    func present() -> Bool { items.card(requestID: requestID) != nil }
+    var waited = 0
+    while !present(), !(loaded && connection == .connected) {
+      guard waited < Self.searchTicks, !Task.isCancelled, !halted else { return .unknown }
+      waited += 1
+      await tick()
+    }
+    waited = 0
+    while !present(), waited < Self.replayTicks {
+      guard !Task.isCancelled else { return .unknown }
+      waited += 1
+      await tick()
+    }
+    let outcome = await Self.searchPages(
+      present: present, cursor: { self.nextCursor },
+      load: {
+        var waited = 0
+        while self.loadingEarlier, waited < Self.searchTicks {
+          waited += 1
+          await tick()
+        }
+        await self.loadEarlier()
+      })
+    return outcome == .missing && connection != .connected ? .unknown : outcome
+  }
+
+  static func searchPages(
+    present: () -> Bool, cursor: () -> String?, load: () async -> Void
+  ) async -> CardSearch {
+    var pages = 0
+    while !present(), let before = cursor(), pages < maxSearchPages {
+      guard !Task.isCancelled else { return .unknown }
+      await load()
+      pages += 1
+      if !present(), cursor() == before { return .unknown }
+    }
+    return present() ? .found : .missing
+  }
+
   func loadEarlier() async {
     guard let cursor = nextCursor, !loadingEarlier else { return }
     loadingEarlier = true

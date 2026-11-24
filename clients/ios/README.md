@@ -266,7 +266,7 @@ While signed in and allowed, every launch and foreground calls
 (`capabilities` is `["structured_v1"]`; a server that refuses the two new fields
 with `400` or `422` gets the plain body at once). `alert_level` is
 **Notifications** in the account menu, `everything` or `needs_you`, kept per
-server and forgotten on sign-out; the row shows only when the server's answer
+server and forgotten on sign-out and when another person signs in; the row shows only when the server's answer
 carries `alert_level`, a change registers again, and one that did not get
 through is sent on the next foreground. The answer's
 `{id, registration_generation}` is stored in the Keychain with the instance
@@ -394,10 +394,14 @@ always shows.
 
 A notification without a `session_id` carries a `notification_id`: the app asks
 the account of the binding for `GET /api/notifications/{id}` and opens the row
-like a row of the Needs you tab, a chat card at its exact request. A row that is
-gone, refused or already resolved, or a server without that call, opens Needs you
-with a message. The payload's `delivery_id` is reported once per tap with
-`POST /api/push/opened`, best effort.
+like a row of the Needs you tab, a chat card at its exact request. A row or
+conversation that is gone or refused, a row already resolved, or a server without
+that call, opens Needs you with a message. `inbox_summary` (no ids) opens Needs you
+without a check. The exact request is searched in the loaded and replayed items,
+then in up to ten older pages; when it is in none the app says so. Once something
+opened, the payload's `delivery_id` is reported once with `POST /api/push/opened`,
+and an update is marked read with `POST /api/notifications/{id}/read`, both best
+effort. A tap closes any sheet first.
 
 The app registers two categories. `AGNES_UPDATE` has no actions.
 `AGNES_NEEDS_YOU` has **Review** (foreground, the same as a tap) and **Remind me
@@ -415,15 +419,19 @@ replaced; the account is checked again after the check and after the lookup.
 **Remind me in 5 min** copies the alert into a local notification for the same
 binding and generation: after 5 minutes, or halfway to the payload's `deadline`
 when less than 10 minutes remain. With less than 60 seconds left nothing is
-scheduled and the notification is put back without a sound. While the Keychain is
-locked the binding is checked against the badge store. A reminder, waiting or
+scheduled and the notification is put back without a sound, as when scheduling
+fails; after the deadline it is dropped. Other copies of the same card are removed,
+and a card already retracted is not scheduled. While the Keychain is
+locked only a binding the badge store marks as signed out is refused, the rest is
+checked on the next foreground. A reminder, waiting or
 delivered, is removed by the same rules as the original: a retract, the
 foreground check, sign-out, a replaced sign-in or binding. Best effort: a phone
 that has not learnt of the resolution still shows it, and iOS may delay it.
 
 A card answered elsewhere, expired or cancelled is cleared best effort. A
 silent push (`content-available`) with `agnes_kind` or `kind` `"retract"` and a
-`notification_id` removes the notifications of that inbox row; with `request_id`
+`notification_id` removes the notifications of that inbox row whose
+`notification_generation` is not newer than its own (absent on either side: any); with `request_id`
 and `chat_id` it removes the delivered notifications whose `request_id` matches;
 if a notification of that conversation carries no `request_id`, it is removed
 when the conversation's turn has ended. On every foreground the app also
@@ -433,7 +441,8 @@ every conversation is reached) with `GET /api/chat/sessions/{id}/status` and rem
 them when its `state` is `idle` (a card only waits inside a running turn) or
 the conversation answers `404`. A notification of an inbox row is checked the
 same way (up to ten rows) with `GET /api/notifications/{id}` and removed when the
-row is resolved, read or gone; a server without that call removes nothing. iOS may delay or drop silent pushes, so a stale
+row is resolved, read or gone (`404 notification_not_found`; any other `404`
+removes nothing). A card that came back during the check stays. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.
 
 ### Needs you

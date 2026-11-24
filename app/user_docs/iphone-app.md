@@ -100,7 +100,8 @@ Tapping a notification about a chat opens the **Agents** tab on that conversatio
 or topic, at the card it is about; you answer there, never from the lock screen. A
 notification about something else, such as an artifact or a workflow, opens it the
 way it opens from **Needs you**; when it is no longer available or was already
-handled, the app shows **Needs you** and says so.
+handled, the app shows **Needs you** and says so. Opening an update this way marks
+it as read.
 
 Press and hold a notification about something that needs you for two choices:
 
@@ -120,7 +121,7 @@ passcode opens it directly, and other notifications open without the check.
 
 Under **Notifications** in the account menu choose, for each server, **Everything**
 or **Only what needs me**. The choice appears once the server supports it and
-returns to **Everything** when you sign out.
+returns to **Everything** when you sign out or someone else signs in to that server.
 
 A notification for a chat you started on the web, outside an agent, opens that
 chat in Safari. While

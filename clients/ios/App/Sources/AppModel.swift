@@ -13,6 +13,19 @@ struct AgentRoute: Hashable, Sendable {
   var requestID: String? = nil
 }
 
+@MainActor
+struct TapRoute {
+  let valid: () -> Bool
+  let opened: () -> Void
+}
+
+protocol ConversationLookup: Sendable {
+  func agentConversations() async throws -> [AgentConversationRow]
+  func turnState(sessionID: String) async throws -> String?
+}
+
+extension AgnesAPI: ConversationLookup {}
+
 enum MainTab: Hashable {
   case needsYou
   case agents
@@ -53,6 +66,7 @@ final class AppModel {
   private(set) var notice: String?
   private(set) var noticeKind: NoticeKind?
   private(set) var blockedTap: PendingTap?
+  private(set) var needsYouRequests = 0
   private(set) var visibleSessionID: String?
   private(set) var restored = false
   private(set) var loginRevision = 0
@@ -91,6 +105,8 @@ final class AppModel {
   @ObservationIgnored private var reportedDeliveries: Set<String> = []
   @ObservationIgnored private let deviceCheck: any DeviceOwnerChecking
   @ObservationIgnored private let pushInbox: (AgnesAPI) -> any PushInboxBackend
+  @ObservationIgnored private let dismissSheets: @MainActor () -> Void
+  @ObservationIgnored private let conversationLookup: (AgnesAPI) -> any ConversationLookup
   @ObservationIgnored private var routeSerial = 0
   @ObservationIgnored private var readerHosts: [String: Set<String>] = [:]
   @ObservationIgnored private var readerOrigins: [String: URL] = [:]
@@ -105,7 +121,8 @@ final class AppModel {
     needsYouBackend: ((AgnesAPI) -> any NeedsYouBackend)? = nil,
     readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil,
     pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil,
-    deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil
+    deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
+    dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
@@ -119,6 +136,8 @@ final class AppModel {
     self.now = now ?? Date.init
     self.deviceCheck = deviceCheck ?? SystemDeviceOwnerCheck()
     self.pushInbox = pushInbox ?? { $0 }
+    self.dismissSheets = dismissSheets ?? Self.dismissPresented
+    self.conversationLookup = conversationLookup ?? { $0 }
     typedInstance = UserDefaults.standard.string(forKey: Self.lastInstanceKey) ?? ""
     phase = .locked
     push.badgeSeed = { [weak self] origin in
@@ -126,6 +145,13 @@ final class AppModel {
     }
     start(store.load())
     push.onUnauthorized = { [weak self] origin, credential in self?.expire(origin: origin, credential: credential) }
+  }
+
+  private static func dismissPresented() {
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+      guard let root = scene.keyWindow?.rootViewController, root.presentedViewController != nil else { continue }
+      root.dismiss(animated: false)
+    }
   }
 
   private func start(_ loaded: AccountsLoad) {
@@ -730,7 +756,9 @@ final class AppModel {
 
   private func reconcileDelivered() async {
     if phase != .locked {
+      let time = now()
       await reconciler.dropReminders { [push] card in
+        if let deadline = card.deadline, deadline <= time { return true }
         guard let id = card.registrationID, let generation = card.generation else { return true }
         return push.target(registrationID: id, generation: generation) == nil
       }
@@ -749,8 +777,8 @@ final class AppModel {
       do {
         let item = try await backend.notification(id: id)
         return item.resolved || item.read
-      } catch APIError.server(404, _, let message) {
-        return message != "Not Found"
+      } catch APIError.server(404, let code, _) {
+        return code == Self.notificationGone
       } catch APIError.unauthorized {
         self?.expire(account)
         return false
@@ -760,8 +788,10 @@ final class AppModel {
     }
   }
 
-  func remind(_ payload: PushPayload, content: UNNotificationContent) async {
-    await reconciler.remind(payload, content: content, now: now()) { [weak self] in
+  nonisolated static let notificationGone = "notification_not_found"
+
+  func remind(_ payload: PushPayload, content: UNNotificationContent, deliveredAt: Date) async {
+    await reconciler.remind(payload, content: content, deliveredAt: deliveredAt) { [weak self] in
       self?.mayRemind(payload) ?? false
     }
   }
@@ -769,7 +799,7 @@ final class AppModel {
   private func mayRemind(_ payload: PushPayload) -> Bool {
     guard phase == .locked else { return push.target(for: payload).flatMap(account(for:)) != nil }
     let key = BadgeKey(registrationID: payload.registrationID, generation: payload.generation)
-    return push.badges?.activeRows()?.contains { $0.key == key } ?? false
+    return push.badges?.row(key)?.tombstoned != true
   }
 
   private func settledCheck(_ account: Account) -> NotificationReconciler.SettledCheck {
@@ -852,7 +882,8 @@ final class AppModel {
     guard let target = push.target(for: payload), let account = account(for: target),
       tap.credential == nil || tap.credential == target.credential
     else { return }
-    reportOpened(payload, account: account)
+    addingServer = false
+    dismissSheets()
     if payload.needsYou {
       let outcome = await deviceCheck.check(reason: PhoneText.deviceCheckReason)
       guard serial == tapSerial, isCurrent(account), holds(target, for: payload) else { return }
@@ -863,7 +894,17 @@ final class AppModel {
     }
     if account.origin != session?.origin { show(account) }
     if let sessionID = payload.sessionID {
-      await openConversation(sessionID: sessionID, requestID: payload.requestID, tap: serial)
+      await openConversation(
+        sessionID: sessionID, requestID: payload.requestID,
+        tap: TapRoute(
+          valid: { [weak self] in
+            guard let self else { return false }
+            return serial == self.tapSerial && self.isCurrent(account) && self.holds(target, for: payload)
+          },
+          opened: { [weak self] in self?.reportOpened(payload, account: account) }))
+    } else if payload.isSummary {
+      openNeedsYou()
+      reportOpened(payload, account: account)
     } else if let notificationID = payload.notificationID {
       await openNotification(notificationID, payload: payload, account: account, target: target, serial: serial)
     }
@@ -887,12 +928,18 @@ final class AppModel {
   ) async {
     guard let api = Self.api(for: account) else { return }
     let revision = loginRevision
+    let backend = pushInbox(api)
+    func opened(_ item: NeedsYouItem) {
+      reportOpened(payload, account: account)
+      guard !payload.needsYou, !item.waiting, !item.read else { return }
+      Task { try? await backend.markNotificationRead(id: id) }
+    }
     func stillCurrent() -> Bool {
       serial == tapSerial && revision == loginRevision && isCurrent(account) && holds(target, for: payload)
     }
     let outcome: Result<NeedsYouItem, Error>
     do {
-      outcome = .success(try await pushInbox(api).notification(id: id))
+      outcome = .success(try await backend.notification(id: id))
     } catch {
       outcome = .failure(error)
     }
@@ -921,19 +968,23 @@ final class AppModel {
         guard stillCurrent() else { return }
         clearNotice()
         showArtifact(route, in: linked)
+        opened(item)
       } catch APIError.unauthorized {
         expire(linked)
       } catch {
         guard stillCurrent() else { return }
         clearNotice()
         openExternal(url)
+        opened(item)
       }
     case .web(let url):
       clearNotice()
       openExternal(url)
+      opened(item)
     case .conversation(let sessionID, let requestID):
       await openConversation(
-        sessionID: sessionID, requestID: requestID, webURL: item.url.flatMap(api.resolve), tap: serial)
+        sessionID: sessionID, requestID: requestID, webURL: item.url.flatMap(api.resolve),
+        tap: TapRoute(valid: stillCurrent, opened: { opened(item) }))
     case .unavailable:
       showNeedsYou(PhoneText.itemUnavailable)
     }
@@ -948,8 +999,17 @@ final class AppModel {
   }
 
   private func showNeedsYou(_ message: String) {
-    tab = .needsYou
+    openNeedsYou()
     say(message)
+  }
+
+  func sayCardUnavailable() {
+    say(PhoneText.cardUnavailable)
+  }
+
+  private func openNeedsYou() {
+    tab = .needsYou
+    needsYouRequests += 1
     Task { await refreshNeedsYou() }
   }
 
@@ -959,15 +1019,19 @@ final class AppModel {
   }
 
   func openConversation(
-    sessionID: String, requestID: String? = nil, webURL: URL? = nil, tap: Int? = nil
+    sessionID: String, requestID: String? = nil, webURL: URL? = nil, tap: TapRoute? = nil
   ) async {
     guard let api else { return }
+    let lookup = conversationLookup(api)
     let login = loginRevision
-    func stillCurrent() -> Bool { login == loginRevision && (tap == nil || tap == tapSerial) }
+    func stillCurrent() -> Bool { login == loginRevision && tap?.valid() != false }
+    func fail(_ message: String) {
+      if tap == nil { say(message) } else { showNeedsYou(message) }
+    }
     do {
       let rows: [AgentConversationRow]
       do {
-        rows = try await api.agentConversations()
+        rows = try await lookup.agentConversations()
       } catch let apiError as APIError where PushRouting.lookupUnavailable(apiError) {
         rows = []
       }
@@ -978,25 +1042,27 @@ final class AppModel {
         notice = nil
         noticeKind = nil
         open(route)
+        tap?.opened()
         return
       }
-      _ = try await api.turnState(sessionID: sessionID)
+      _ = try await lookup.turnState(sessionID: sessionID)
       guard stillCurrent() else { return }
       if let url = webURL ?? PushRouting.webChatURL(sessionID: sessionID, origin: api.origin) {
         notice = nil
         noticeKind = nil
         openExternal(url)
+        tap?.opened()
       } else {
-        say(PhoneText.notificationUnavailable)
+        fail(PhoneText.notificationUnavailable)
       }
     } catch APIError.server(let status, _, _) where status == 403 || status == 404 {
       guard stillCurrent() else { return }
-      say(PhoneText.notificationUnavailable)
+      fail(PhoneText.notificationUnavailable)
     } catch APIError.unauthorized {
       expire(rejecting: api)
     } catch let apiError as APIError {
       guard stillCurrent() else { return }
-      say(apiError.userMessage)
+      fail(apiError.userMessage)
     } catch {
       return
     }

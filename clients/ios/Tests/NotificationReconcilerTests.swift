@@ -22,12 +22,15 @@ final class FakeTray: NotificationTray {
   var whileScheduling: (() async -> Void)?
 
   func scheduled() async -> [DeliveredCard] { pending }
-  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async {
+  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async -> Bool {
     await whileScheduling?()
+    if failsTimed, delay != nil { return false }
     schedules.append((identifier, content, delay))
     let card = DeliveredCard(identifier: identifier, userInfo: content.userInfo)
     if delay == nil { cards.append(card) } else { pending.append(card) }
+    return true
   }
+  var failsTimed = false
   func cancel(_ identifiers: [String]) { pending.removeAll { identifiers.contains($0.identifier) } }
 }
 

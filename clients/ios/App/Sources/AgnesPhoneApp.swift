@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
       let payload = PushPayload(userInfo: content.userInfo)
     else { return }
     if action == .remind {
-      await model.remind(payload, content: content)
+      await model.remind(payload, content: content, deliveredAt: response.notification.date)
     } else {
       Task { await model.handleTap(payload, action: action) }
     }

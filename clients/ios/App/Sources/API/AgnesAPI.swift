@@ -436,6 +436,10 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     return item
   }
 
+  func markNotificationRead(id: String) async throws {
+    _ = try await send("POST", "/api/notifications/\(Self.segment(id))/read")
+  }
+
   func reportPushOpened(deliveryID: String) async throws {
     _ = try await send("POST", "/api/push/opened", body: .object(["delivery_id": .string(deliveryID)]))
   }

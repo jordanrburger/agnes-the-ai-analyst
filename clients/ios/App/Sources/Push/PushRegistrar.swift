@@ -34,6 +34,7 @@ final class PushRegistrar {
   static let defaultRetryAfterSeconds: UInt64 = 60
   static let explainedKey = "pushExplained"
   static let alertLevelPrefix = "pushAlertLevel."
+  static let alertOwnerPrefix = "pushAlertOwner."
   static let reassertInterval: TimeInterval = 3600
 
   private(set) var explainerVisible = false
@@ -103,6 +104,9 @@ final class PushRegistrar {
     stop(origin)
     epoch += 1
     contexts[origin] = Context(session: account.session, credential: account.credential)
+    let owner = Self.alertOwner(account.session)
+    if defaults.string(forKey: Self.alertOwnerPrefix + origin) != owner { forgetAlertLevel(origin) }
+    defaults.set(owner, forKey: Self.alertOwnerPrefix + origin)
     alertLevels[origin] = storedAlertLevel(origin)
     alertLevelOrigins.remove(origin)
     unavailableOrigins.remove(origin)
@@ -123,6 +127,10 @@ final class PushRegistrar {
     scheduleRegistration(origin)
   }
 
+  private static func alertOwner(_ session: AuthSession) -> String {
+    session.email.isEmpty ? session.tokenID : session.email.lowercased()
+  }
+
   private func storedAlertLevel(_ origin: String) -> AlertLevel {
     defaults.string(forKey: Self.alertLevelPrefix + origin).flatMap(AlertLevel.init(rawValue:)) ?? .everything
   }
@@ -131,6 +139,7 @@ final class PushRegistrar {
     alertLevels[origin] = nil
     alertLevelOrigins.remove(origin)
     defaults.removeObject(forKey: Self.alertLevelPrefix + origin)
+    defaults.removeObject(forKey: Self.alertOwnerPrefix + origin)
   }
 
   func alertLevel(origin: String) -> AlertLevel {

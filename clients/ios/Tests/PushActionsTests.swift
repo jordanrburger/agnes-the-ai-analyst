@@ -34,10 +34,39 @@ actor FakePushInbox: PushInboxBackend {
   }
 
   func reportPushOpened(deliveryID: String) async throws { opened.append(deliveryID) }
+
+  private(set) var read: [String] = []
+  func markNotificationRead(id: String) async throws { read.append(id) }
+}
+
+final class FakeConversationLookup: ConversationLookup, @unchecked Sendable {
+  var rows: [AgentConversationRow] = []
+  var state: Result<String?, APIError> = .success("idle")
+  var during: (@MainActor () async -> Void)?
+
+  func agentConversations() async throws -> [AgentConversationRow] {
+    await during?()
+    return rows
+  }
+  func turnState(sessionID: String) async throws -> String? { try state.get() }
+}
+
+private final class RowBadgeStore: BadgeStoring, @unchecked Sendable {
+  var rows: [BadgeRow] = []
+  var available = true
+
+  func activate(_ key: BadgeKey, account: String, seed: BadgeSeed?, reactivate: Bool) -> Bool { available }
+  func tombstone(_ key: BadgeKey, account: String) -> Bool { available }
+  func tombstoneAll(except keep: Set<BadgeKey>) -> Bool { available }
+  func apply(_ key: BadgeKey, count: Int, asOf: Int64?) -> BadgeApplyResult { .failed }
+  func applyAccount(_ origin: String, count: Int, asOf: Int64?) -> BadgeApplyResult { .failed }
+  func activeRows() -> [BadgeRow]? { available ? rows.filter { !$0.tombstoned } : nil }
+  func row(_ key: BadgeKey) -> BadgeRow? { available ? rows.first { $0.key == key } : nil }
 }
 
 @MainActor
 final class PushActionsTests: XCTestCase {
+  private let deliveredAt = Date(timeIntervalSince1970: 1_799_999_000)
   private let originA = "https://a.invalid"
   private let originB = "https://b.invalid"
 
@@ -53,6 +82,13 @@ final class PushActionsTests: XCTestCase {
     let external: ExternalLog
     let backendA: FakePushBackend
     let backendB: FakePushBackend
+    let lookup: FakeConversationLookup
+    let sheets: SheetLog
+  }
+
+  @MainActor
+  final class SheetLog {
+    var dismissals = 0
   }
 
   @MainActor
@@ -64,7 +100,7 @@ final class PushActionsTests: XCTestCase {
     AuthSession(origin: origin, token: "secret-\(tokenID)", tokenID: tokenID, email: "a@example.com", expiresAt: nil)
   }
 
-  private func makeHarness(restored: Bool = true) async -> Harness {
+  private func makeHarness(restored: Bool = true, locked: Bool = false, badges: BadgeStoring? = nil) async -> Harness {
     let bindings = FakePushStore()
     bindings.saved = [
       originA: PushBinding(id: "dev-a", generation: 1, origin: originA, tokenID: "tok-a", environment: "sandbox"),
@@ -77,7 +113,12 @@ final class PushActionsTests: XCTestCase {
     let push = PushRegistrar(
       system: system, makeBackend: { [originA] in $0.origin == originA ? backendA : backendB }, store: bindings,
       environment: "sandbox", defaults: UserDefaults(suiteName: "PushActionsTests-\(UUID().uuidString)")!,
-      sleep: { _ in })
+      sleep: { _ in }, badges: badges)
+    let lookup = FakeConversationLookup()
+    let sheets = SheetLog()
+    let accounts = FakeAccountStore(
+      sessions: [session(originA, tokenID: "tok-a"), session(originB, tokenID: "tok-b")], selected: originA)
+    accounts.locked = locked
     let check = FakeDeviceCheck()
     let inboxA = FakePushInbox()
     let inboxB = FakePushInbox()
@@ -85,19 +126,18 @@ final class PushActionsTests: XCTestCase {
     let external = ExternalLog()
     let counts = FakeNeedsYouBackend(newCount: 0)
     let model = AppModel(
-      push: push, reconciler: NotificationReconciler(tray: tray),
-      accounts: FakeAccountStore(
-        sessions: [session(originA, tokenID: "tok-a"), session(originB, tokenID: "tok-b")], selected: originA),
+      push: push, reconciler: NotificationReconciler(tray: tray, now: { clock.date }), accounts: accounts,
       teardown: { _, _ in TeardownResult(confirmed: true) }, openExternal: { external.urls.append($0) },
       needsYouBackend: { _ in counts }, readerOrigin: { _ in .found(nil) }, pendingUnregisters: FakePendingStore(),
       now: { clock.date }, deviceCheck: check,
-      pushInbox: { [originA] api in api.origin.absoluteString == originA ? inboxA : inboxB })
+      pushInbox: { [originA] api in api.origin.absoluteString == originA ? inboxA : inboxB },
+      dismissSheets: { sheets.dismissals += 1 }, conversationLookup: { _ in lookup })
     model.sceneActive = true
     model.tab = .agents
     if restored { await model.restore() }
     return Harness(
       model: model, push: push, tray: tray, system: system, check: check, inboxA: inboxA, inboxB: inboxB, clock: clock,
-      external: external, backendA: backendA, backendB: backendB)
+      external: external, backendA: backendA, backendB: backendB, lookup: lookup, sheets: sheets)
   }
 
   private func workflow(_ id: String, url: String = "/workflows/approvals/x", resolved: Bool = false) -> NeedsYouItem {
@@ -126,6 +166,7 @@ final class PushActionsTests: XCTestCase {
       "kind": payload.kind ?? "", "session_id": NSNull(),
     ]
     info["notification_id"] = payload.notificationID
+    info["notification_generation"] = payload.notificationGeneration
     info["deadline"] = payload.deadline?.timeIntervalSince1970
     content.userInfo = info
     return content
@@ -300,14 +341,24 @@ final class PushActionsTests: XCTestCase {
     XCTAssertEqual(generic?.needsYou, true)
     XCTAssertEqual(generic?.deadline, Date(timeIntervalSince1970: 1_800_000_600))
     XCTAssertNil(PushPayload(userInfo: ["registration_id": "dev-a", "registration_generation": 1]))
+    let summary = PushPayload(userInfo: [
+      "kind": "inbox_summary", "registration_id": "dev-a", "registration_generation": 1,
+      "aps": ["category": PushCategory.needsYou],
+    ])
+    XCTAssertEqual(summary?.needsYou, false)
   }
 
   func testAReminderIsNeverLaterThanHalfwayToACloseDeadline() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     func delay(_ seconds: TimeInterval) -> TimeInterval? {
-      Reminder.delay(deadline: now.addingTimeInterval(seconds), now: now)
+      guard case .later(let value) = Reminder.plan(deadline: now.addingTimeInterval(seconds), now: now) else {
+        return nil
+      }
+      return value
     }
-    XCTAssertEqual(Reminder.delay(deadline: nil, now: now), 300)
+    XCTAssertEqual(Reminder.plan(deadline: nil, now: now), .later(300))
+    XCTAssertEqual(Reminder.plan(deadline: now.addingTimeInterval(59), now: now), .keep)
+    XCTAssertEqual(Reminder.plan(deadline: now, now: now), .expired)
     XCTAssertEqual(delay(3600), 300)
     XCTAssertEqual(delay(600), 300)
     XCTAssertEqual(delay(400), 200)
@@ -319,7 +370,7 @@ final class PushActionsTests: XCTestCase {
   func testAReminderCopiesTheAlertWithoutItsBadgeOrNulls() async {
     let harness = await makeHarness()
     let payload = tap("n1")
-    await harness.model.remind(payload, content: content(payload))
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
 
     let scheduled = harness.tray.schedules.first
     XCTAssertEqual(scheduled?.delay, 300)
@@ -333,7 +384,7 @@ final class PushActionsTests: XCTestCase {
   func testARefusedReminderPutsTheOriginalBackQuietly() async {
     let harness = await makeHarness()
     let payload = tap("n1", deadline: harness.clock.date.addingTimeInterval(30))
-    await harness.model.remind(payload, content: content(payload))
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     XCTAssertEqual(harness.tray.pending, [])
     XCTAssertEqual(harness.tray.schedules.map(\.delay), [nil])
     XCTAssertNil(harness.tray.schedules.first?.content.sound)
@@ -343,7 +394,7 @@ final class PushActionsTests: XCTestCase {
   func testAReminderOfAnotherBindingOrGenerationIsNotScheduled() async {
     let harness = await makeHarness()
     for payload in [tap("n1", generation: 4), tap("n1", registration: "dev-x")] {
-      await harness.model.remind(payload, content: content(payload))
+      await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     }
     XCTAssertTrue(harness.tray.schedules.isEmpty)
   }
@@ -352,7 +403,7 @@ final class PushActionsTests: XCTestCase {
     let harness = await makeHarness()
     for id in ["n1", "n2"] {
       let payload = tap(id)
-      await harness.model.remind(payload, content: content(payload))
+      await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     }
     let retract = RetractPayload(userInfo: [
       "kind": "retract", "notification_id": "n1", "registration_id": "dev-b", "registration_generation": 5,
@@ -369,7 +420,7 @@ final class PushActionsTests: XCTestCase {
       await model.retract(RetractPayload(notificationID: "n1", registrationID: "dev-b", generation: 5))
     }
     let payload = tap("n1")
-    await model.remind(payload, content: content(payload))
+    await model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     XCTAssertEqual(harness.tray.pending, [])
   }
 
@@ -377,7 +428,7 @@ final class PushActionsTests: XCTestCase {
     let harness = await makeHarness()
     for id in ["n1", "n2"] {
       let payload = tap(id)
-      await harness.model.remind(payload, content: content(payload))
+      await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     }
     await harness.inboxB.put(workflow("n1", resolved: true))
     await harness.inboxB.put(workflow("n2"))
@@ -388,7 +439,7 @@ final class PushActionsTests: XCTestCase {
   func testAServerWithoutTheLookupKeepsTheReminder() async {
     let harness = await makeHarness()
     let payload = tap("n1")
-    await harness.model.remind(payload, content: content(payload))
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     await harness.model.didBecomeActive()
     XCTAssertEqual(harness.tray.pending.map(\.notificationID), ["n1"])
   }
@@ -397,8 +448,8 @@ final class PushActionsTests: XCTestCase {
     let harness = await makeHarness()
     let mine = tap("n1", registration: "dev-a", generation: 1)
     let theirs = tap("n2")
-    await harness.model.remind(mine, content: content(mine))
-    await harness.model.remind(theirs, content: content(theirs))
+    await harness.model.remind(mine, content: content(mine), deliveredAt: deliveredAt)
+    await harness.model.remind(theirs, content: content(theirs), deliveredAt: deliveredAt)
 
     await harness.model.signOut()
     while harness.tray.pending.count > 1 { await Task.yield() }
@@ -409,7 +460,7 @@ final class PushActionsTests: XCTestCase {
   func testAReplacedSignInCancelsItsReminders() async {
     let harness = await makeHarness()
     let payload = tap("n1")
-    await harness.model.remind(payload, content: content(payload))
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
     harness.model.adopt(session(originB, tokenID: "tok-b2"))
     while !harness.tray.pending.isEmpty { await Task.yield() }
     XCTAssertEqual(harness.tray.pending, [])
@@ -464,5 +515,261 @@ final class PushActionsTests: XCTestCase {
     XCTAssertTrue(harness.model.presentAlert(tap("n1", registration: "dev-a", generation: 1)))
     XCTAssertTrue(harness.model.presentAlert(tap("n1")))
     XCTAssertFalse(harness.model.presentAlert(tap("n1", generation: 4)))
+  }
+
+  func testATapClosesWhateverCoversTheApp() async {
+    let harness = await makeHarness()
+    harness.model.beginAddingServer()
+    harness.check.outcome = .refused
+    await harness.model.handleTap(tap("n1", registration: "dev-a", generation: 1))
+    XCTAssertFalse(harness.model.addingServer)
+    XCTAssertEqual(harness.sheets.dismissals, 1)
+    XCTAssertNotNil(harness.model.blockedTap)
+  }
+
+  func testARegistrationThatChangesDuringTheConversationLookupOpensNothing() async {
+    let harness = await makeHarness()
+    harness.lookup.rows = [AgentConversationRow(agentID: "a1", sessionID: "s1", agentSlug: "ana", agentName: "Ana")]
+    harness.backendA.results = [.success(PushRegistration(id: "dev-a", generation: 2))]
+    let push = harness.push
+    harness.lookup.during = {
+      push.receive(deviceToken: Data(repeating: 0xAB, count: 32))
+      await push.waitForRegistration()
+    }
+    await harness.model.handleTap(
+      PushPayload(sessionID: "s1", registrationID: "dev-a", generation: 1, deliveryID: "d1", kind: "answer"))
+    for _ in 0..<20 { await Task.yield() }
+    XCTAssertTrue(harness.model.path.isEmpty)
+    let opened = await harness.inboxA.opened
+    XCTAssertEqual(opened, [])
+  }
+
+  func testAChatCardOpensAtItsRequestAndAGoneChatShowsNeedsYou() async {
+    let harness = await makeHarness()
+    harness.lookup.rows = [AgentConversationRow(agentID: "a1", sessionID: "s1", agentSlug: "ana", agentName: "Ana")]
+    await harness.model.handleTap(
+      PushPayload(
+        sessionID: "s1", registrationID: "dev-a", generation: 1, requestID: "r1", deliveryID: "d1", kind: "approval"))
+    guard case .agent(let route) = harness.model.path.first else { return XCTFail("expected the conversation") }
+    XCTAssertEqual(route.requestID, "r1")
+    XCTAssertEqual(harness.model.tab, .agents)
+
+    harness.lookup.rows = []
+    harness.lookup.state = .failure(.server(status: 404, code: nil, message: nil))
+    await harness.model.handleTap(
+      PushPayload(sessionID: "s9", registrationID: "dev-a", generation: 1, deliveryID: "d2", kind: "answer"))
+    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.model.notice, PhoneText.notificationUnavailable)
+    for _ in 0..<20 { await Task.yield() }
+    let opened = await harness.inboxA.opened
+    XCTAssertEqual(opened, ["d1"])
+  }
+
+  func testOpenedIsReportedOnlyAfterTheCardOpened() async {
+    let harness = await makeHarness()
+    harness.check.outcome = .refused
+    await harness.model.handleTap(tap("n1", delivery: "d1"))
+    harness.check.outcome = .allowed
+    await harness.model.handleTap(tap("n1", delivery: "d1"))
+    for _ in 0..<20 { await Task.yield() }
+    let before = await harness.inboxB.opened
+    XCTAssertEqual(before, [])
+
+    await harness.inboxB.put(workflow("n1"))
+    await harness.model.handleTap(tap("n1", delivery: "d1"))
+    for _ in 0..<20 { await Task.yield() }
+    let after = await harness.inboxB.opened
+    XCTAssertEqual(after, ["d1"])
+  }
+
+  func testOpeningAnUpdateMarksItReadAndOpeningWorkDoesNot() async {
+    let harness = await makeHarness()
+    var update = workflow("u1")
+    update = NeedsYouItem(
+      id: "u1", kind: "workflow_done", title: "t", body: nil, url: update.url, reason: nil, createdAt: nil,
+      waiting: false)
+    await harness.inboxB.put(update)
+    await harness.inboxB.put(workflow("n1"))
+    await harness.model.handleTap(tap("u1", category: PushCategory.update))
+    await harness.model.handleTap(tap("n1"))
+    for _ in 0..<20 { await Task.yield() }
+    let read = await harness.inboxB.read
+    XCTAssertEqual(read, ["u1"])
+  }
+
+  func testASummaryOpensNeedsYouOfItsServerWithoutACheck() async {
+    let harness = await makeHarness()
+    await harness.model.handleTap(
+      PushPayload(sessionID: nil, registrationID: "dev-b", generation: 5, kind: PushPayload.summaryKind))
+    XCTAssertEqual(harness.model.session?.origin, originB)
+    XCTAssertEqual(harness.model.tab, .needsYou)
+    XCTAssertEqual(harness.check.checks, 0)
+    XCTAssertNil(harness.model.notice)
+  }
+
+  func testForegroundChecksTheCardItselfWhenItsRowIsKnown() async {
+    let harness = await makeHarness()
+    harness.tray.cards = [
+      DeliveredCard(
+        identifier: "c1", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-b", generation: 5,
+        notificationID: "n1")
+    ]
+    await NotificationReconciler(tray: harness.tray).reconcile(
+      binding: harness.push.bindings[originB]!, settled: { _ in false }, notificationSettled: { $0 == "n1" })
+    XCTAssertEqual(harness.tray.removed, ["c1"])
+  }
+
+  func testACheckThatEndsAfterTheRowCameBackKeepsTheNewerAlert() async {
+    let tray = FakeTray()
+    func card(_ generation: Int) -> DeliveredCard {
+      DeliveredCard(
+        identifier: "inbox-1", sessionID: nil, requestID: nil, kind: "inbox", registrationID: "dev-b", generation: 5,
+        notificationID: "n1", notificationGeneration: generation)
+    }
+    tray.cards = [card(1)]
+    await NotificationReconciler(tray: tray).reconcile(
+      binding: PushBinding(id: "dev-b", generation: 5, origin: originB, tokenID: "tok-b", environment: "sandbox"),
+      settled: { _ in false },
+      notificationSettled: { _ in
+        tray.cards = [card(2)]
+        return true
+      })
+    XCTAssertEqual(tray.removed, [])
+  }
+
+  func testARetractBeforeTheRemindCallbackStopsIt() async {
+    let harness = await makeHarness()
+    let payload = tap("n1")
+    await harness.model.retract(RetractPayload(notificationID: "n1", registrationID: "dev-b", generation: 5))
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+    XCTAssertTrue(harness.tray.schedules.isEmpty)
+
+    await harness.model.remind(
+      payload, content: content(payload), deliveredAt: harness.clock.date.addingTimeInterval(1))
+    XCTAssertEqual(harness.tray.schedules.count, 1)
+  }
+
+  func testARetractOfAnotherRegistrationGenerationDoesNotCancelTheReminder() async {
+    let tray = FakeTray()
+    let reconciler = NotificationReconciler(tray: tray)
+    let payload = tap("n1")
+    tray.whileScheduling = {
+      await reconciler.retractDirectly(RetractPayload(notificationID: "n1", registrationID: "dev-b", generation: 4))
+    }
+    await reconciler.remind(payload, content: content(payload), deliveredAt: deliveredAt, allowed: { true })
+    XCTAssertEqual(tray.pending.map(\.notificationID), ["n1"])
+  }
+
+  func testARetractRemovesOnlyCopiesUpToItsGeneration() async {
+    let tray = FakeTray()
+    func card(_ id: String, _ generation: Int?) -> DeliveredCard {
+      DeliveredCard(
+        identifier: id, sessionID: nil, requestID: nil, kind: "inbox", registrationID: "dev-b", generation: 5,
+        notificationID: "n1", notificationGeneration: generation)
+    }
+    tray.cards = [card("old", 1), card("same", 2), card("new", 3), card("none", nil)]
+    let retract = RetractPayload(userInfo: [
+      "agnes_kind": "retract", "kind": "retract", "notification_id": "n1", "notification_generation": 2,
+      "registration_id": "dev-b", "registration_generation": 5,
+    ])!
+    let reconciler = NotificationReconciler(tray: tray)
+    await reconciler.retractDirectly(retract)
+    XCTAssertEqual(tray.cards.map(\.identifier), ["new"])
+
+    var newer = tap("n1")
+    newer.notificationGeneration = 3
+    await reconciler.remind(newer, content: content(newer), deliveredAt: deliveredAt, allowed: { true })
+    XCTAssertEqual(tray.pending.map(\.notificationGeneration), [3])
+  }
+
+  func testRemindReplacesEveryOtherCopyOfTheSameCard() async {
+    for deadline in [nil, Date(timeIntervalSince1970: 1_800_000_030)] {
+      let harness = await makeHarness()
+      let payload = tap("n1", deadline: deadline)
+      harness.tray.cards = ["x1", "x2"].map {
+        DeliveredCard(
+          identifier: $0, sessionID: nil, requestID: nil, kind: "inbox", registrationID: "dev-b", generation: 5,
+          notificationID: "n1")
+      }
+      await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+      XCTAssertEqual(Set(harness.tray.removed), ["x1", "x2"])
+      XCTAssertEqual(harness.tray.cards.count + harness.tray.pending.count, 1)
+    }
+  }
+
+  func testARemindAfterTheDeadlineDropsTheCard() async {
+    let harness = await makeHarness()
+    let payload = tap("n1", deadline: harness.clock.date)
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+    XCTAssertTrue(harness.tray.schedules.isEmpty)
+  }
+
+  func testAReminderThatCannotBeScheduledIsPutBackQuietly() async {
+    let harness = await makeHarness()
+    harness.tray.failsTimed = true
+    let payload = tap("n1")
+    await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+    XCTAssertEqual(harness.tray.cards.map(\.notificationID), ["n1"])
+  }
+
+  func testALockedPhoneWithoutABadgeStoreKeepsTheCardAndASignedOutBindingDoesNot() async {
+    let store = RowBadgeStore()
+    store.available = false
+    let locked = await makeHarness(restored: false, locked: true, badges: store)
+    let payload = tap("n1")
+    await locked.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+    XCTAssertEqual(locked.tray.pending.map(\.notificationID), ["n1"])
+
+    let gone = RowBadgeStore()
+    gone.rows = [
+      BadgeRow(
+        key: BadgeKey(registrationID: "dev-b", generation: 5), account: originB, count: nil, asOf: 0, tombstoned: true)
+    ]
+    let signedOut = await makeHarness(restored: false, locked: true, badges: gone)
+    await signedOut.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+    XCTAssertTrue(signedOut.tray.schedules.isEmpty)
+  }
+
+  func testOnlyTheServersOwnAnswerMeansTheRowIsGone() async {
+    for (code, kept) in [("Not Found", true), ("notification_not_found", false), ("proxy_error", true)] {
+      let harness = await makeHarness()
+      let payload = tap("n1")
+      await harness.model.remind(payload, content: content(payload), deliveredAt: deliveredAt)
+      await harness.inboxB.fail(.server(status: 404, code: code, message: code))
+      await harness.model.didBecomeActive()
+      XCTAssertEqual(harness.tray.pending.isEmpty, !kept, code)
+    }
+  }
+
+  func testTheAlertLevelIsResetForAnotherPersonAndKeptForTheSameOne() async {
+    let harness = await makeHarness()
+    harness.push.setAlertLevel(.needsYou, origin: originB)
+    harness.model.adopt(session(originB, tokenID: "tok-b2"))
+    XCTAssertEqual(harness.push.alertLevel(origin: originB), .needsYou)
+
+    harness.model.adopt(
+      AuthSession(origin: originB, token: "t", tokenID: "tok-b3", email: "other@example.com", expiresAt: nil))
+    XCTAssertEqual(harness.push.alertLevel(origin: originB), .everything)
+  }
+
+  func testTheCardIsSearchedInOlderPagesUntilFoundExhaustedOrBounded() async {
+    func search(foundAt: Int?, last: Int, stuck: Bool = false) async -> (ConversationModel.CardSearch, Int) {
+      var page = 0
+      let result = await ConversationModel.searchPages(
+        present: { foundAt.map { page >= $0 } ?? false },
+        cursor: { page < last ? "c\(page)" : nil },
+        load: { if !stuck { page += 1 } })
+      return (result, page)
+    }
+    let found = await search(foundAt: 3, last: 20)
+    XCTAssertEqual(found.0, .found)
+    XCTAssertEqual(found.1, 3)
+    let exhausted = await search(foundAt: nil, last: 4)
+    XCTAssertEqual(exhausted.0, .missing)
+    let bounded = await search(foundAt: 15, last: 20)
+    XCTAssertEqual(bounded.0, .missing)
+    XCTAssertEqual(bounded.1, ConversationModel.maxSearchPages)
+    let offline = await search(foundAt: nil, last: 4, stuck: true)
+    XCTAssertEqual(offline.0, .unknown)
   }
 }

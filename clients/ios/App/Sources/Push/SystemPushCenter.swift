@@ -47,10 +47,15 @@ final class SystemPushCenter: PushSystem, NotificationTray {
     }
   }
 
-  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async {
+  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async -> Bool {
     let trigger = delay.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0), repeats: false) }
-    try? await UNUserNotificationCenter.current().add(
-      UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+    do {
+      try await UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+      return true
+    } catch {
+      return false
+    }
   }
 
   func cancel(_ identifiers: [String]) {

@@ -6,7 +6,7 @@ protocol NotificationTray: AnyObject {
   func delivered() async -> [DeliveredCard]
   func remove(_ identifiers: [String])
   func scheduled() async -> [DeliveredCard]
-  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async
+  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async -> Bool
   func cancel(_ identifiers: [String])
   func setBadge(_ count: Int)
 }
@@ -19,15 +19,26 @@ final class NotificationReconciler {
   private var checkedAt: [String: [String: Int]] = [:]
   private var checkedNotificationsAt: [String: [String: Int]] = [:]
   private var serial = 0
-  private var retractSerial = 0
-  private var retractedAt: [String: Int] = [:]
+  private struct Retracted {
+    let at: Date
+    let generation: Int?
+  }
 
-  init(tray: NotificationTray) {
+  static let maxRetracted = 200
+  private let now: () -> Date
+  private var retracted: [String: Retracted] = [:]
+
+  init(tray: NotificationTray, now: @escaping () -> Date = Date.init) {
     self.tray = tray
+    self.now = now
   }
 
   private func shown() async -> [DeliveredCard] {
     await tray.delivered() + tray.scheduled()
+  }
+
+  private func unchanged(_ cards: [DeliveredCard]) async -> [DeliveredCard] {
+    await shown().filter(cards.contains)
   }
 
   private func drop(_ identifiers: [String]) {
@@ -36,22 +47,55 @@ final class NotificationReconciler {
     tray.remove(identifiers)
   }
 
+  private static func key(_ registrationID: String, _ generation: Int, _ card: String) -> String {
+    "\(registrationID):\(generation):\(card)"
+  }
+
   private func note(_ payload: RetractPayload) {
-    retractSerial += 1
-    if retractedAt.count >= 200 { retractedAt = [:] }
-    retractedAt["\(payload.registrationID):\(payload.cardKey)"] = retractSerial
+    let key = Self.key(payload.registrationID, payload.generation, payload.cardKey)
+    if retracted.count >= Self.maxRetracted, retracted[key] == nil,
+      let oldest = retracted.min(by: { $0.value.at < $1.value.at })?.key
+    {
+      retracted[oldest] = nil
+    }
+    retracted[key] = Retracted(at: now(), generation: payload.notificationGeneration)
+  }
+
+  private func wasRetracted(_ payload: PushPayload, deliveredAt: Date) -> Bool {
+    let key = Self.key(payload.registrationID, payload.generation, payload.cardKey)
+    guard let record = retracted[key] else { return false }
+    if let known = record.generation, let mine = payload.notificationGeneration { return mine <= known }
+    return deliveredAt <= record.at
   }
 
   func remind(
-    _ payload: PushPayload, content: UNNotificationContent, now: Date, allowed: @MainActor () -> Bool
+    _ payload: PushPayload, content: UNNotificationContent, deliveredAt: Date, allowed: @MainActor () -> Bool
   ) async {
-    guard allowed() else { return }
-    let started = retractSerial
+    guard allowed(), !wasRetracted(payload, deliveredAt: deliveredAt) else { return }
     let identifier = Reminder.identifier(payload)
-    let delay = Reminder.delay(deadline: payload.deadline, now: now)
-    await tray.schedule(identifier, content: Reminder.content(content, quiet: delay == nil), after: delay)
-    let retracted = retractedAt["\(payload.registrationID):\(payload.cardKey)"].map { $0 > started } ?? false
-    if retracted || !allowed() { drop([identifier]) }
+    let delay: TimeInterval?
+    switch Reminder.plan(deadline: payload.deadline, now: now()) {
+    case .later(let seconds): delay = seconds
+    case .keep: delay = nil
+    case .expired:
+      drop(await shown().filter { $0.copies(payload) }.map(\.identifier))
+      return
+    }
+    var kept = await tray.schedule(identifier, content: Reminder.content(content, quiet: delay == nil), after: delay)
+    var waits = delay != nil
+    if !kept {
+      waits = false
+      kept = await tray.schedule(identifier, content: Reminder.content(content, quiet: true), after: nil)
+    }
+    if wasRetracted(payload, deliveredAt: deliveredAt) || !allowed() {
+      drop([identifier])
+      return
+    }
+    guard kept else { return }
+    let delivered = await tray.delivered().filter { $0.copies(payload) && (waits || $0.identifier != identifier) }
+    if !delivered.isEmpty { tray.remove(delivered.map(\.identifier)) }
+    let pending = await tray.scheduled().filter { $0.copies(payload) && $0.identifier != identifier }
+    if !pending.isEmpty { tray.cancel(pending.map(\.identifier)) }
   }
 
   func dropReminders(where gone: @MainActor (DeliveredCard) -> Bool) async {
@@ -90,7 +134,7 @@ final class NotificationReconciler {
       if await settled(session) { done.insert(session) }
     }
     checkedAt[binding.id] = stamps
-    drop(Retraction.settled(sessions: done, in: delivered))
+    drop(Retraction.settled(sessions: done, in: await unchanged(delivered)))
     let notes = Retraction.notifications(in: delivered)
     var noteStamps = (checkedNotificationsAt[binding.id] ?? [:]).filter { notes.contains($0.key) }
     var doneNotes: Set<String> = []
@@ -100,7 +144,7 @@ final class NotificationReconciler {
       if await notificationSettled(note) { doneNotes.insert(note) }
     }
     checkedNotificationsAt[binding.id] = noteStamps
-    drop(Retraction.settled(notifications: doneNotes, in: delivered))
+    drop(Retraction.settled(notifications: doneNotes, in: await unchanged(delivered)))
   }
 
   func removeAll(predating binding: PushBinding) async {
