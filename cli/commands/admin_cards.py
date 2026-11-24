@@ -13,6 +13,9 @@ admin_cards_app = typer.Typer(
 )
 
 
+_PUSH_LABELS = {"inbox": "inbox item", "inbox_summary": "inbox summary"}
+
+
 def _seconds(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0f} s"
 
@@ -40,7 +43,8 @@ def _lines(data: dict[str, Any]) -> list[str]:
         f"Push notifications since {str(data['pushes_since'])[:16]} UTC, phones still registered (kept for 30 days):",
     ]
     for row in data["pushes"]:
-        lines.append(f"  {row['kind']}: {row['sent']} sent, {row['opened']} opened")
+        label = _PUSH_LABELS.get(row["kind"], row["kind"])
+        lines.append(f"  {label}: {row['sent']} sent, {row['opened']} opened")
     if not data["pushes"]:
         lines.append("  none")
     lines += ["", "source: server"]

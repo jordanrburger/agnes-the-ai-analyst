@@ -512,9 +512,9 @@ say that instead.
 
 
 def _cant_answer_rails() -> str:
-    from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return CANT_ANSWER_RAILS if switch_value("cant_answer_reports") else ""
+    return CANT_ANSWER_RAILS if use_pg() else ""
 
 
 #: File-delivery rails appended after :data:`DATA_ACCESS_RAILS`, ungated.

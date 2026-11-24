@@ -341,7 +341,6 @@ features:
   telemetry_health: true
   issue_triage: true
   agent_workflows: true
-  cant_answer_reports: true
   chat_channels_enabled: true
   agent_conversations_enabled: true
   metric_governance_enabled: true

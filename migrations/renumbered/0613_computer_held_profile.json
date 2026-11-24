@@ -28,7 +28,8 @@
     "0638_artifact_html_wcopies",
     "0639_artifact_wc_md_edits",
     "0640_drop_co_sessions",
-    "0641_chat_card_facts"
+    "0641_chat_card_facts",
+    "0642_inbox_push"
   ],
-  "stamp": "0642_computer_held_profile"
+  "stamp": "0643_computer_held_profile"
 }

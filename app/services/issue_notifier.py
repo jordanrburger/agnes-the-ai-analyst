@@ -77,7 +77,7 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     meta = [] if restricted else _meta_parts(row)
     if meta:
         lines.append("  ·  ".join(meta))
-    if row.get("screenshot_path") and not restricted:
+    if row.get("screenshot_path") and not restricted and base:
         lines.append(f"Screenshot: {base}/api/issues/{row['id']}/screenshot  (login required)")
     # Both routes on one line, so the message gains a link without gaining a
     # line: the operator reading this in Slack is one click from the queue,
@@ -103,7 +103,7 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     # module reaching into the web layer for one predicate is the wrong
     # direction; keep this in step with that gate if it ever changes shape.
     # The CLI command needs neither switch nor Postgres UI — it stays either way.
-    if _issue_reporting_page_available():
+    if base and _issue_reporting_page_available():
         lines.append(
             f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
         )
@@ -160,9 +160,9 @@ def build_google_chat_message(row: dict, *, public_base_url: str) -> dict:
     if meta:
         widgets.append(_paragraph("  ·  ".join(meta)))
     buttons = []
-    if _issue_reporting_page_available():
+    if base and _issue_reporting_page_available():
         buttons.append(_button("Open in Agnes (admin)", f"{base}/admin/issues?report={row['number']}"))
-    if row.get("screenshot_path") and not restricted:
+    if row.get("screenshot_path") and not restricted and base:
         buttons.append(_button("Screenshot", _screenshot_url(row, base)))
     if buttons:
         widgets.append({"buttonList": {"buttons": buttons}})
