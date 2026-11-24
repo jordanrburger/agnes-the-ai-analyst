@@ -89,3 +89,21 @@ def test_default_embedder_embeds_each_text_once_per_model(monkeypatch):
     monkeypatch.setattr(embeddings, "builtin_model_name", lambda: "m2")
     embedder(["aa"])
     assert calls == [["aa", "bbb"], ["c"], ["aa"]]
+
+
+def test_default_embedder_keeps_nothing_when_the_model_changes_while_encoding(monkeypatch):
+    from src.corporate_memory import retrieval
+    from src.ingest import embeddings
+
+    active = {"name": "m1"}
+
+    def embed(texts):
+        active["name"] = "m2"
+        return [[1.0, 0.0] for _ in texts]
+
+    monkeypatch.setattr(retrieval, "_embedding_cache", retrieval.OrderedDict())
+    monkeypatch.setattr(embeddings, "builtin_available", lambda: True)
+    monkeypatch.setattr(embeddings, "builtin_model_name", lambda: active["name"])
+    monkeypatch.setattr(embeddings, "embed_builtin_texts", embed)
+    assert retrieval.default_embedder()(["aa"]) is None
+    assert not retrieval._embedding_cache
