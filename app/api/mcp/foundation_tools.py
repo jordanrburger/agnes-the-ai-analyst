@@ -17350,8 +17350,8 @@ def register_foundation_tools(
         clear_writing_style: bool = False,
         parts: dict[str, Any] | None = None,
     ) -> dict:
-        """Publish a new version of an existing artifact (report, dashboard, document): fix or change its HTML or Markdown, charts, scripts; Editors also its live-data SQL queries.
-        Load the artifact-publisher skill first. Read the page with ``artifact_read(representation="html")`` (Markdown: ``"source"``) and the queries with ``artifact_data``; leave ``queries`` out to keep them, and never resend those of a pinned older version.
+        """Publish a new version of an existing artifact (report, dashboard): fix or change its HTML or Markdown, charts, scripts; Editors also its live-data SQL queries.
+        Load the artifact-publisher skill first. Editors read the page with ``artifact_read(representation="html")`` where the Space reader is on (Markdown: ``"source"``), queries with ``artifact_data``; leave ``queries`` out to keep them, and never resend those of a pinned older version.
         For an Editor, or an explicitly granted agent with current independent read access.
 
         A Sheet is written only through ``artifact_sheet_write`` and
