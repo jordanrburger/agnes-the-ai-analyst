@@ -3220,7 +3220,13 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(fixed
         monkeypatch.setattr(runner, "_relay", relay)
         queue = asyncio.Queue()
 
+        renewal_writing = asyncio.Event()
+        release_write = asyncio.Event()
+
         async def drain():
+            if len(frames) > 1:
+                renewal_writing.set()
+                await release_write.wait()
             await runner._dispatch_frame(frames[-1], queue)
 
         live.handle.stdin.drain = drain
@@ -3240,6 +3246,11 @@ def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(fixed
             other_expiry = chat_turns_repo().get_owner(other.id)["lease_expires_at"]
             await manager._renew_routing_leases()
             assert chat_turns_repo().get_owner(other.id)["lease_expires_at"] > other_expiry
+        await asyncio.wait_for(renewal_writing.wait(), timeout=3)
+        try:
+            await asyncio.wait_for(asyncio.to_thread(repo.set_pinned, session.id, True), timeout=2)
+        finally:
+            release_write.set()
         await asyncio.gather(*live.tasks)
         elapsed = timedelta(minutes=61)
         current = frames[-1]
@@ -3343,6 +3354,20 @@ def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(f
             owner_generation=1,
             new_protocol_version=0,
         )
+        stale = LiveSession(
+            session.id, session.user_email, SessionState.ACTIVE, initial_handle, datetime.now(UTC), datetime.now(UTC)
+        )
+        stale.owner_generation = 1
+        async with stale._stdin_lock:
+            stale_push = asyncio.create_task(manager._push_ticket_frame(stale))
+            await asyncio.sleep(0)
+            await manager._install_runner(stale, SimpleNamespace(**vars(initial_handle)))
+            replacement_ticket = ticket_repo().mint(session.id, "main")
+        with pytest.raises(manager_mod.SessionRuntimeUnavailable):
+            await stale_push
+        assert frames == []
+        assert ticket_repo().resolve(replacement_ticket)["scope"] == "main"
+
         await manager._push_ticket_frame(initial)
         assert not initial.fixed_credentials_ready.is_set()
         assert json.loads(frames[0])["main"] == json.loads(frames[0])["mcp"] == ""

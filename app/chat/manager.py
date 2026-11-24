@@ -8179,8 +8179,15 @@ class ChatManager:
 
     async def _push_ticket_frame(self, live: LiveSession) -> None:
         handle = live.handle
-        assert handle is not None
         generation = live.runner_generation
+        async with live._stdin_lock, live.runner_protocol_lock:
+            if handle is None or live.handle is not handle or live.runner_generation != generation or live.fenced:
+                raise SessionRuntimeUnavailable("The runner changed before it received its tickets")
+            await self._push_runner_ticket_frame(live, handle)
+
+    async def _push_runner_ticket_frame(self, live: LiveSession, handle: SandboxHandle) -> None:
+        from app.chat.critical_threads import critical_thread
+
         row = await asyncio.to_thread(self._repo.get_session, live.chat_id)
         if live.expected_runner_protocol == 5 or (row is not None and row.relay_protocol_version == 5):
             raise SessionRuntimeUnavailable("Historical Copilot gateway execution requires verified retirement")
@@ -8201,10 +8208,10 @@ class ChatManager:
             # /api/kai/tickets — the native scopes below would be live
             self._known_protocol_sessions.add(live.chat_id)
             return
-        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION, FAST_CONVERSATION_SCOPE
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
 
         contract = getattr(self, "_copilot_contracts", {}).get(live.chat_id)
-        expected = contract[2] if contract and contract[:2] == (live.handle.sandbox_id, live.handle.pid) else None
+        expected = contract[2] if contract and contract[:2] == (handle.sandbox_id, handle.pid) else None
         fixed = expected == FAST_CONVERSATION_PROTOCOL_VERSION or (
             row is not None and row.relay_protocol_version in (0, FAST_CONVERSATION_PROTOCOL_VERSION)
         )
@@ -8212,33 +8219,24 @@ class ChatManager:
             live.expected_runner_protocol = FAST_CONVERSATION_PROTOCOL_VERSION
             live.fixed_credentials_ready.clear()
             await self._copilot_live_policy(live, require_confirmed=False)
-            if row is None or row.relay_protocol_version != FAST_CONVERSATION_PROTOCOL_VERSION:
-                self._revoke_native_tickets(live.chat_id)
-                payload = (
-                    json.dumps(
-                        {
-                            "type": "ticket_push",
-                            "main": "",
-                            "mcp": "",
-                            "model": ticket_repo().mint(live.chat_id, FAST_CONVERSATION_SCOPE),
-                        }
-                    )
-                    + "\n"
-                )
-                async with live._stdin_lock:
-                    live.handle.stdin.write(payload.encode("utf-8"))
-                    await live.handle.stdin.drain()
-                return
-        frame = await asyncio.to_thread(self._mint_native_ticket_frame, live, fixed=fixed)
-        payload = json.dumps(frame) + "\n"
-        async with live._stdin_lock:
-            if live.handle is not handle or live.runner_generation != generation or live.fenced:
-                raise SessionRuntimeUnavailable("The runner changed before it received its tickets")
-            handle.stdin.write(payload.encode("utf-8"))
-            await handle.stdin.drain()
-            if fixed and "model" in frame:
-                live.ticket_refresh_at = time.monotonic() + _COPILOT_TICKET_REFRESH_SECONDS
-                live.fixed_credentials_ready.set()
+        if live.fenced:
+            raise SessionRuntimeUnavailable("The runner changed before it received its tickets")
+        pending = fixed and (row is None or row.relay_protocol_version != FAST_CONVERSATION_PROTOCOL_VERSION)
+        if pending:
+            frame = await critical_thread(self._mint_fixed_runner_tickets, live, handle, pending=True)
+            if frame is None:
+                raise SessionRuntimeUnavailable("The pending runner no longer owns its tickets")
+        else:
+            frame = await critical_thread(self._mint_native_ticket_frame, live, fixed=fixed)
+        if live.fenced:
+            raise SessionRuntimeUnavailable("The runner changed before it received its tickets")
+        handle.stdin.write((json.dumps(frame) + "\n").encode())
+        await handle.stdin.drain()
+        if pending:
+            return
+        if fixed and "model" in frame:
+            live.ticket_refresh_at = time.monotonic() + _COPILOT_TICKET_REFRESH_SECONDS
+            live.fixed_credentials_ready.set()
         self._known_protocol_sessions.add(live.chat_id)
 
     @staticmethod
@@ -8292,36 +8290,67 @@ class ChatManager:
         live.tasks.append(task)
         task.add_done_callback(live.tasks.remove)
 
+    def _mint_fixed_runner_tickets(
+        self, live: LiveSession, handle: SandboxHandle, *, pending: bool
+    ) -> dict[str, str] | None:
+        from app.chat.copilot_policy import (
+            FAST_CONVERSATION_PROTOCOL_VERSION,
+            FAST_CONVERSATION_SCOPE,
+            fast_conversation_allowed,
+        )
+
+        generation = live.owner_generation
+        if generation is None:
+            return None
+        claim = self._repo.hold_runner_owner(
+            live.chat_id,
+            owner_gateway=routing.this_gateway_id(),
+            owner_generation=generation,
+            lock_ref=(handle.sandbox_id, handle.pid, 0 if pending else FAST_CONVERSATION_PROTOCOL_VERSION),
+        )
+        if claim is None:
+            return None
+        try:
+            owner = chat_turns_repo().get_owner(live.chat_id)
+            if owner is None or owner["quiesce_generation"] is not None or not owner["lease_live"]:
+                return None
+            if not fast_conversation_allowed(self._repo.get_session(live.chat_id), config=self._config):
+                return None
+            if pending:
+                repo = ticket_repo()
+                repo.revoke_session(live.chat_id)
+                return {
+                    "type": "ticket_push",
+                    "main": "",
+                    "mcp": "",
+                    "model": repo.mint(live.chat_id, FAST_CONVERSATION_SCOPE),
+                }
+            return self._mint_native_ticket_frame(live, fixed=True)
+        finally:
+            claim.release()
+
     async def _refresh_copilot_tickets(self, live: LiveSession) -> None:
-        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
         from app.chat.critical_threads import critical_thread
 
         try:
-            async with asyncio.timeout(5), live._stdin_lock, live.runner_protocol_lock:
+            async with asyncio.timeout(_STDIN_DELIVERY_TIMEOUT_S), live._stdin_lock, live.runner_protocol_lock:
                 handle = live.handle
                 generation = live.owner_generation
                 if not self._can_refresh_copilot_tickets(live) or handle is None or generation is None:
                     return
-                claim = await critical_thread(
-                    self._repo.hold_runner_owner,
-                    live.chat_id,
-                    owner_gateway=routing.this_gateway_id(),
-                    owner_generation=generation,
-                    lock_ref=(handle.sandbox_id, handle.pid, FAST_CONVERSATION_PROTOCOL_VERSION),
-                    on_cancel=lambda held: held.release() if held is not None else None,
-                )
-                if claim is None:
+                frame = await critical_thread(self._mint_fixed_runner_tickets, live, handle, pending=False)
+                if frame is None:
                     return
-                try:
-                    await self._copilot_live_policy(live)
-                    frame = await critical_thread(self._mint_native_ticket_frame, live, fixed=True)
-                    if not self._can_refresh_copilot_tickets(live):
-                        return
-                    handle.stdin.write((json.dumps(frame) + "\n").encode())
-                    await handle.stdin.drain()
-                    live.ticket_refresh_at = time.monotonic() + _COPILOT_TICKET_REFRESH_SECONDS
-                finally:
-                    await critical_thread(claim.release)
+                await self._copilot_live_policy(live)
+                if (
+                    live.handle is not handle
+                    or live.owner_generation != generation
+                    or not self._can_refresh_copilot_tickets(live)
+                ):
+                    return
+                handle.stdin.write((json.dumps(frame) + "\n").encode())
+                await handle.stdin.drain()
+                live.ticket_refresh_at = time.monotonic() + _COPILOT_TICKET_REFRESH_SECONDS
         except Exception:
             logger.warning("Copilot ticket renewal failed for %s", live.chat_id, exc_info=True)
 
