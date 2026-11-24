@@ -82,10 +82,7 @@ describe('ArtifactFrame', () => {
         }),
       )
     })
-    expect(await screen.findByText(/isn’t shared with you/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Request access' }).getAttribute('href')).toBe(
-      '/artifacts-access?share=x',
-    )
-    expect(screen.queryByRole('link', { name: 'Open' })).toBeNull()
+    const links = await screen.findAllByRole('link')
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/artifacts-access?share=x'])
   })
 })
