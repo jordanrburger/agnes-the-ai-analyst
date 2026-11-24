@@ -112,7 +112,8 @@ description records the approval, and the copy follows this procedure:
 4. Reference the copy by tag and digest in code.
 
 An image built rather than copied, such as the pgvector Postgres a fleet platform
-names, replaces steps 1-3: pin the base by digest and the source it adds by
+names, replaces steps 1-3: pin by digest a base that carries the target
+version (for Postgres, the patch release the tag names) and the source it adds by
 commit, pass both to the build explicitly rather than relying on the recipe's
 defaults (`POSTGRES_IMAGE` and `PGVECTOR_COMMIT` for the pgvector recipe), build for the platform the image runs on (`linux/amd64` for the fleet's
 VMs), push under an explicit tag, and verify that
