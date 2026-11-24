@@ -531,8 +531,22 @@ def test_login_token_reads_but_cannot_change_a_computer(world):
     assert refused.json()["detail"]["code"] == "stack_surface_credential"
 
 
-@pytest.mark.parametrize("claims", [{}, {"scope": "general"}])
-def test_a_stack_surface_token_that_is_not_the_login_token_cannot_read_a_computer(world, claims):
+def test_the_token_password_login_saves_reads_a_computer(world):
+    row = make(world)
+    minted = world.http.post(
+        "/auth/tokens",
+        json={"name": "Agnes CLI (laptop)", "expires_in_days": 30, "surface": "stack"},
+        headers=world.owner,
+    )
+    assert minted.status_code == 201, minted.text
+    headers = {"Authorization": f"Bearer {minted.json()['token']}"}
+    listed = world.http.get("/api/v1/computers", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [c["id"] for c in listed.json()] == [row["id"]]
+
+
+@pytest.mark.parametrize("scope", [None, "mcp-headless", "cowork", "cowork-bundle"])
+def test_a_stack_surface_token_issued_to_a_connector_cannot_read_a_computer(world, scope):
     import hashlib
 
     from app.auth.jwt import create_access_token
@@ -541,7 +555,11 @@ def test_a_stack_surface_token_that_is_not_the_login_token_cannot_read_a_compute
     row = make(world)
     token_id = str(uuid.uuid4())
     token = create_access_token(
-        user_id=OWNER, email=f"{OWNER}@test.com", token_id=token_id, typ="pat", extra_claims=claims
+        user_id=OWNER,
+        email=f"{OWNER}@test.com",
+        token_id=token_id,
+        typ="pat",
+        extra_claims={"scope": scope} if scope else None,
     )
     access_token_repo().create(
         id=token_id,
