@@ -81,7 +81,20 @@ async def _delegation_reason(mgr: ChatManager, chat_id: str) -> str:
     )
 
 
-def test_a_message_delivered_mid_turn_does_not_grant_the_running_turn_a_second_delegation(tmp_path):
+def test_a_message_delivered_mid_turn_does_not_grant_the_running_turn_a_second_delegation(tmp_path, e2e_env):
+    from src.repositories import agents_repo
+
+    agents_repo().create(
+        id="ag_other",
+        owner_user_id="u1",
+        name="other-agent",
+        slug="other-agent",
+        tables_mode="all",
+        plugins_mode="all",
+        connections_mode="all",
+        memory_mode="all",
+        token_budget_monthly=0,
+    )
     repo, workdir_mgr, provider = _parts(tmp_path)
     mgr = _mgr(repo, workdir_mgr, provider)
 

@@ -60031,6 +60031,17 @@
       },
       "DelegateRequest": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -304080,7 +304091,7 @@
     },
     "/api/v1/agents/{slug}/delegate": {
       "post": {
-        "description": "Delegate the current turn's ``message`` to agent ``slug``.\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
+        "description": "Delegate the current turn's ``message`` to agent ``slug``, or to ``agent``\nfrom the body when given (a name may hold a ``/`` the path cannot carry).\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
         "operationId": "delegate_to_agent_api_v1_agents__slug__delegate_post",
         "parameters": [
           {

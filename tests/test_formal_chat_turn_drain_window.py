@@ -150,7 +150,20 @@ def test_a_turn_the_runner_finishes_during_the_drain_does_not_stay_the_executing
     assert done_labels[-1] == turn_2, f"turn 2's done was labelled {done_labels[-1]}, not {turn_2}"
 
 
-def test_a_turn_that_delegates_during_the_drain_does_not_get_a_second_delegation(tmp_path, monkeypatch):
+def test_a_turn_that_delegates_during_the_drain_does_not_get_a_second_delegation(tmp_path, monkeypatch, e2e_env):
+    from src.repositories import agents_repo
+
+    agents_repo().create(
+        id="ag_other",
+        owner_user_id="u1",
+        name="other-agent",
+        slug="other-agent",
+        tables_mode="all",
+        plugins_mode="all",
+        connections_mode="all",
+        memory_mode="all",
+        token_budget_monthly=0,
+    )
     mgr, provider = _manager(tmp_path, monkeypatch)
 
     async def _run():

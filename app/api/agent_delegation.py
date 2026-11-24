@@ -61,6 +61,7 @@ router = APIRouter(
 
 class DelegateRequest(BaseModel):
     message: str
+    agent: Optional[str] = None
 
     @field_validator("message")
     @classmethod
@@ -126,7 +127,8 @@ async def delegate_to_agent(
     body: DelegateRequest,
     principal: Tuple[str, str, str] = Depends(require_delegating_session),
 ) -> dict:
-    """Delegate the current turn's ``message`` to agent ``slug``.
+    """Delegate the current turn's ``message`` to agent ``slug``, or to ``agent``
+    from the body when given (a name may hold a ``/`` the path cannot carry).
 
     Returns ``ChatManager.handle_delegation``'s result dict verbatim —
     ``{"status": "ok"|"denied"|"degraded", "reason": str | None,
@@ -142,7 +144,7 @@ async def delegate_to_agent(
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
     return await manager.handle_delegation(
         session_id,
-        target_slug=slug,
+        target_slug=(body.agent or "").strip() or slug,
         message=body.message,
         caller_user_id=caller_user_id,
         caller_email=caller_email,
