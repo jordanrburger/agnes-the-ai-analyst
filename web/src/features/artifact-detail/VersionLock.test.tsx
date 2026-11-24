@@ -41,7 +41,9 @@ it('lists and unlocks a stored lock while the data status cannot be read', async
     saveDataSettings,
   }
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <DataSection client={client} artifactId="a1" panel={PANEL} pageAdmin={false} />
     </QueryClientProvider>,
   )
