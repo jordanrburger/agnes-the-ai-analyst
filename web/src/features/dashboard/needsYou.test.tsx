@@ -70,7 +70,7 @@ function show({
         isAdmin={isAdmin}
         doneShown={false}
         needs={{ ...group('agent', needs), inboxFailed }}
-        tasks={group('task', tasks)}
+        tasks={{ ...group('task', tasks), source: { id: 'linear', name: 'Linear' } }}
         now={now}
       >
         <WhatsNext />
@@ -96,16 +96,17 @@ describe('Waiting on you', () => {
     expect(screen.getByText('Nothing waits on you')).toBeInTheDocument()
   })
 
-  it('puts an overdue task under Waiting on you and leaves out Today without a calendar', () => {
+  it('lists an overdue Linear issue under From your connections, not Waiting on you, and leaves out Today without a calendar', () => {
     show({ tasks: [overdue('1')] })
-    expect(screen.getByRole('list', { name: 'Waiting on you' })).toHaveTextContent('Task 1')
+    expect(screen.getByRole('list', { name: 'Linear' })).toHaveTextContent('Task 1')
+    expect(screen.queryByRole('list', { name: 'Waiting on you' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /^Today/ })).not.toBeInTheDocument()
   })
 
   it('says so when decisions and requests did not load, instead of passing for complete', () => {
-    show({ tasks: [overdue('1')], inboxFailed: true })
+    show({ needs: [report('1')], inboxFailed: true })
     expect(screen.getByText(/Decisions and requests didn’t load/)).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'Waiting on you' })).toHaveTextContent('Task 1')
+    expect(screen.getByRole('list', { name: 'Waiting on you' })).toHaveTextContent('Report 1')
   })
 })
 

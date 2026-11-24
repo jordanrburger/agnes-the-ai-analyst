@@ -22,6 +22,7 @@ import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
 import { taskFact } from './rowFacts'
 import { LoadingRows, NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { McpIcon } from '../mcp-sources/McpIcon'
 import { TellSomeone, adminMessage } from './TellSomeone'
 import { lastShape, useRememberShape } from './lastShape'
 import { buildDigest, type DigestLine } from '../agent-fixes/digest'
@@ -38,7 +39,7 @@ export const UP_NEXT_ID = 'home-up-next'
 export const WAITING_ID = 'home-waiting'
 export const TODAY_ID = 'home-today'
 
-export type Tier = 'needs' | 'today' | 'workspace'
+export type Tier = 'needs' | 'today' | 'workspace' | 'tools'
 
 type InboxDay = Extract<DayItem, { kind: 'inbox' }>
 type AgentDay = Extract<DayItem, { kind: 'agent' }>
@@ -188,17 +189,15 @@ export function triage({
     (item) => !isFinding(item) && !forWorkspace(item, isAdmin) && !elsewhere(item),
   )
   return {
-    needs: [
-      ...mine.filter((item) => !adminOnly(item, isAdmin)),
-      ...ready(tasks).filter((item) => dueNow(item, now)),
-    ]
+    needs: mine
+      .filter((item) => !adminOnly(item, isAdmin))
       .map((item, index) => ({ item, index }))
-      .sort(
-        (a, b) =>
-          needRank(a.item, now) - needRank(b.item, now) ||
-          (needRank(a.item, now) === 0 ? askedAt(a.item) - askedAt(b.item) : 0) ||
-          a.index - b.index,
-      )
+      .sort((a, b) => askedAt(a.item) - askedAt(b.item) || a.index - b.index)
+      .map(({ item }) => item),
+    tools: ready(tasks)
+      .filter((item) => dueNow(item, now))
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => needRank(a.item, now) - needRank(b.item, now) || a.index - b.index)
       .map(({ item }) => item),
     adminWait: mine.filter((item) => adminOnly(item, isAdmin)),
     today: upcomingItems(ready(meetings), now),
@@ -272,8 +271,8 @@ function taskAsk(item: Extract<DayItem, { kind: 'task' }>, now: Date) {
   return {
     byline: (
       <>
-        {['Your task', item.key].filter(Boolean).join(' · ')}
-        {fact ? ' · ' : null}
+        {item.key}
+        {item.key && fact ? ' · ' : null}
         {fact && (late ? <span className="ask-row__old">{fact.label}</span> : fact.label)}
       </>
     ),
@@ -700,6 +699,7 @@ interface TriageState {
   asked: DayItem[]
   today: DayItem[]
   workspace: DayItem[]
+  tools: DayItem[]
   adminWait: AgentDay[]
   needsFailed: boolean
   todayFailed: boolean
@@ -781,6 +781,7 @@ export function Triage({
   const asked = live(tiers.needs)
   const today = live(tiers.today)
   const workspace = live(tiers.workspace)
+  const tools = live(tiers.tools)
   const adminWait = tiers.adminWait.filter((item): item is AgentDay => item.kind === 'agent')
   const open = (day: InboxDay) => {
     setDrawer(null)
@@ -820,6 +821,7 @@ export function Triage({
     asked,
     today,
     workspace,
+    tools,
     adminWait,
     needsFailed: needs.state === 'error' || !!needs.agentsFailed || !!needs.inboxFailed,
     todayFailed: meetings?.state === 'error',
@@ -857,6 +859,15 @@ export function Triage({
         from={from}
       >
         {rows(workspace, 'Everything that needs an admin', !opened)}
+      </Drawer>
+      <Drawer
+        open={drawer === 'tools'}
+        onClose={() => setDrawer(null)}
+        title={tasks?.source.name ?? 'From your connections'}
+        count={tools.length}
+        from={from}
+      >
+        {rows(tools, `Everything from ${tasks?.source.name ?? 'your connections'}`, !opened)}
       </Drawer>
       <Drawer
         open={drawer === 'today'}
@@ -958,9 +969,7 @@ export function WhatsNext({
     today,
     todayFailed,
     meetings,
-    tasks,
     onRetryMeetings,
-    onRetryTasks,
     agents,
     now,
     onAskAdmin,
@@ -988,11 +997,6 @@ export function WhatsNext({
       key: 'agents',
       title: 'Your agents couldn’t be loaded',
       retry: onRetryNeeds,
-    },
-    tasks?.state === 'error' && {
-      key: 'tasks',
-      title: 'Your tasks couldn’t be loaded',
-      retry: onRetryTasks,
     },
   ].filter(
     (failure): failure is { key: string; title: string; retry: (() => void) | undefined } =>
@@ -1103,7 +1107,97 @@ export function WhatsNext({
           </div>
         )}
       </div>
+      <YourTools />
     </div>
+  )
+}
+
+export const TOOLS_SHOWN = 5
+
+function ToolHead({ group, count }: { group: DayGroup; count?: number }) {
+  return (
+    <p className="workspace-area__head">
+      <span className="tools-group__name">
+        <McpIcon
+          slug={group.source.slug}
+          name={group.source.name}
+          hasIcon={group.source.hasIcon}
+          size={20}
+        />
+        {group.source.name}
+        {count ? <span className="workspace-area__count">{formatNumber(count)}</span> : null}
+      </span>
+      {group.state === 'ready' && group.more && (
+        <AppLink className="workspace-area__link" href={group.more} external>
+          Open in {group.source.name}
+        </AppLink>
+      )}
+    </p>
+  )
+}
+
+function ToolConnect({ group }: { group: DayGroup }) {
+  const pluginsOn = usePluginsDestination()
+  const href = group.source.connectHref ?? connectionsHref(pluginsOn)
+  const expired = group.state === 'expired'
+  return (
+    <p className="whats-next__quiet whats-next__connect">
+      {expired
+        ? `Sign in to ${group.source.name} again to see what’s overdue or due today here.`
+        : `Connect ${group.source.name} to see what’s overdue or due today here.`}{' '}
+      <Button asChild variant="secondary" size="small">
+        <AppLink href={href}>{expired ? 'Reconnect' : 'Connect'}</AppLink>
+      </Button>
+    </p>
+  )
+}
+
+function YourTools() {
+  const { tasks, tools, pending, rows, showDrawer, onPage, onRetryTasks } = useTriage()
+  useRememberShape('tools', pending ? undefined : Math.min(tools.length, TOOLS_SHOWN))
+  const remembered = lastShape('tools')
+  if (!tasks || tasks.state === 'not-offered') return null
+  const name = tasks.source.name
+  const connect = tasks.state === 'not-connected' || tasks.state === 'expired'
+  const body =
+    tasks.state === 'error' ? (
+      <SectionFailed title={`Your ${name} items couldn’t be loaded`} onRetry={onRetryTasks} />
+    ) : connect ? (
+      <ToolConnect group={tasks} />
+    ) : pending ? (
+      <LoadingRows count={Math.max(remembered ?? 1, 1)} />
+    ) : tasks.unreadable ? (
+      <p className="whats-next__quiet">
+        {name} is connected, but Agnes can’t read your items there yet.
+      </p>
+    ) : tools.length === 0 ? (
+      <p className="whats-next__quiet">Nothing overdue or due today in {name}.</p>
+    ) : (
+      <>
+        {rows(tools.slice(0, TOOLS_SHOWN), name, onPage)}
+        {tools.length > TOOLS_SHOWN && (
+          <Button
+            variant="invisible"
+            size="small"
+            className="up-next__more"
+            onClick={() => showDrawer('tools', TOOLS_SHOWN)}
+          >
+            Show {formatNumber(tools.length - TOOLS_SHOWN)} more
+          </Button>
+        )}
+      </>
+    )
+  return (
+    <LandingSection title="From your connections" count={pending ? undefined : tools.length}>
+      <div className="whats-next" data-triage="" data-layout="stack">
+        <div className="whats-next__lane" data-lane="tools">
+          <div className="workspace-area">
+            <ToolHead group={tasks} count={pending ? undefined : tools.length} />
+            {body}
+          </div>
+        </div>
+      </div>
+    </LandingSection>
   )
 }
 

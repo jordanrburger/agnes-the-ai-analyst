@@ -88,7 +88,7 @@ describe('Home triage', () => {
     expect(tiers.workspace).toEqual([])
   })
 
-  it('splits what waits on you, today’s meetings and the workspace, and leaves numbers to their cards', () => {
+  it('keeps Waiting on you to Agnes items, puts due Linear issues with your tools, and leaves numbers to their cards', () => {
     const tiers = triage({
       needs: group('agent', [
         inbox('decision', 'decision_request_routed'),
@@ -106,7 +106,8 @@ describe('Home triage', () => {
       ]),
       now,
     })
-    expect(tiers.needs.map((item) => item.id)).toEqual(['decision', 'overdue'])
+    expect(tiers.needs.map((item) => item.id)).toEqual(['decision'])
+    expect(tiers.tools.map((item) => item.id)).toEqual(['overdue'])
     expect(tiers.today.map((item) => item.id)).toEqual(['later'])
     expect(tiers.workspace.map((item) => item.id)).toEqual(['queue'])
   })
