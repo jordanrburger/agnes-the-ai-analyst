@@ -170,6 +170,11 @@ def enabled() -> bool:
     return all(bool(switch_value(name)) for name in (SWITCH, *REQUIRED_SWITCHES))
 
 
+def differs_from_start(copy: dict, revisions: list[dict]) -> bool:
+    shas = {row["revision"]: row["html_sha256"] for row in revisions}
+    return 0 not in shas or shas.get(int(copy["revision"])) != shas[0]
+
+
 def require_enabled() -> None:
     if not enabled():
         raise AgnesPanelDisabled("Working copies are turned off on this instance")
@@ -291,10 +296,10 @@ class HtmlWorkingCopies:
         self._artifact(actor, artifact_id)
         copy = self._copy(actor, artifact_id)
         view = self._view(copy, self._head(artifact_id))
-        view["revisions"] = [self._revision_view(row) for row in _repo().list_revisions(copy["id"])]
+        rows = _repo().list_revisions(copy["id"])
+        view["revisions"] = [self._revision_view(row) for row in rows]
         view["turns"] = self._undoable(copy, turn_spans(view["revisions"]))
-        shas = {r["revision"]: r["content_sha256"] for r in view["revisions"]}
-        view["has_changes"] = 0 not in shas or shas.get(int(copy["revision"])) != shas[0]
+        view["has_changes"] = differs_from_start(copy, rows)
         view["changes"] = self._counted(copy)
         if content:
             row = _repo().revision(copy["id"], copy["revision"] if revision is None else revision)

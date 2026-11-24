@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from src.inbox_roll_up import asks_person
 from src.push.config import (
     ENVIRONMENTS,
     apns_config,
@@ -117,7 +118,7 @@ def _drain_batch(ready: set[str]) -> tuple[int, list[dict[str, Any]]]:
         if not rows:
             return 0, []
         due = [row for row in rows if row["due"]] if ready else []
-        due.sort(key=lambda row: row["kind"] not in NEEDS_YOU_KINDS)
+        due.sort(key=lambda row: not asks_person(row, NEEDS_YOU_KINDS))
         by_user: dict[str, list[dict[str, Any]]] = defaultdict(list)
         if due:
             for device in devices.inbox_targets_on(conn, sorted({str(row["user_id"]) for row in due})):
@@ -127,7 +128,7 @@ def _drain_batch(ready: set[str]) -> tuple[int, list[dict[str, Any]]]:
         counts = deliveries.recent_inbox_counts_on(conn, [device["id"] for device in phones])
         now = datetime.now(UTC)
         for row in due:
-            asks = row["kind"] in NEEDS_YOU_KINDS
+            asks = asks_person(row, NEEDS_YOU_KINDS)
             for device in by_user[str(row["user_id"])]:
                 if device["alert_level"] == ALERT_NEEDS_YOU and not asks:
                     continue

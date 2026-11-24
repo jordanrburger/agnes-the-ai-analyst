@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import {
+  AppLink,
   FactList,
   ListRow,
   LongList,
@@ -21,6 +22,12 @@ export const DATA_REQUEST_STATE_WORDS: Record<DataRequest['state'], string> = {
   added: 'Added',
   duplicate: 'Duplicate',
   declined: 'Declined',
+}
+
+export function peopleText(request: DataRequest, long = false): string | number {
+  if (!request.found) return request.people
+  const found = long ? 'found by session analysis' : 'found'
+  return `${request.asked ?? 0} asked · ${request.found} ${found}`
 }
 
 export function openDataRequestColumns(
@@ -47,8 +54,8 @@ export function openDataRequestColumns(
     {
       id: 'people',
       header: 'People',
-      headTitle: 'How many people ran into it',
-      cell: (row) => row.people,
+      headTitle: 'How many people asked for it, and how many conversations session analysis found',
+      cell: (row) => peopleText(row),
     },
     { id: 'reports', header: 'Reports', cell: (row) => row.reports },
     {
@@ -69,7 +76,7 @@ export function resolvedDataRequestColumns(
       cell: (row) => <TitleCell href={openHref(row.id)} title={row.what} />,
     },
     { id: 'state', header: 'Resolution', cell: (row) => DATA_REQUEST_STATE_WORDS[row.state] },
-    { id: 'people', header: 'People', cell: (row) => row.people },
+    { id: 'people', header: 'People', cell: (row) => peopleText(row) },
     { id: 'reports', header: 'Reports', cell: (row) => row.reports },
     {
       id: 'resolved',
@@ -83,7 +90,7 @@ export function resolvedDataRequestColumns(
 function facts(request: DataRequest, others: DataRequest[]): Fact[] {
   const rows: Fact[] = [
     { label: 'State', value: DATA_REQUEST_STATE_WORDS[request.state] },
-    { label: 'People', value: request.people },
+    { label: 'People', value: peopleText(request, true) },
     { label: 'Reports', value: request.reports },
     { label: 'First asked', value: <Timestamp value={request.created_at} /> },
   ]
@@ -108,7 +115,9 @@ export function hintPlace(hint: SourceHint): string {
 }
 
 function reportNote(report: DataRequestReport): string {
-  const parts = [report.reporter ?? 'Unknown reporter']
+  const parts = report.found_by_session_analysis
+    ? ['Found by session analysis', ...(report.reporter ? [report.reporter] : [])]
+    : [report.reporter ?? 'Unknown reporter']
   if (report.table_ids.length > 0) parts.push(`Tables: ${report.table_ids.join(', ')}`)
   if (report.connector) parts.push(`Connector: ${report.connector}`)
   if (report.source_hint) parts.push(`Lives in: ${hintPlace(report.source_hint)}`)
@@ -155,7 +164,7 @@ function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' 
   return (
     <SidePanelSection
       title="Reports"
-      description="What agents reported when they could not answer."
+      description="What agents reported when they could not answer, and the conversations session analysis found stopped by the same missing data."
     >
       {detail === 'loading' ? (
         <StateView state="loading" message="Loading reports" />
@@ -176,6 +185,11 @@ function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' 
             sub={report.detail}
             note={reportNote(report)}
             meta={<Timestamp value={report.created_at} />}
+            action={
+              report.conversation_url ? (
+                <AppLink href={report.conversation_url}>Open conversation</AppLink>
+              ) : undefined
+            }
           />
         ))
       )}

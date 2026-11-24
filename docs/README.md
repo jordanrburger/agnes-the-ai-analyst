@@ -83,6 +83,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-group-sources.md`](auth-group-sources.md) — Okta and Microsoft Entra ID group sources: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md) — uploading files vs. registering a live source
+- [`admin/better-search-setup.md`](admin/better-search-setup.md) — set up better search on an instance: model server host, `search.*` settings, the API key, the switch, how to check it and turn it off
 - [`agents.md`](agents.md) — running agents unattended: inbound webhook triggers (GitHub, Linear, signed scripts)
 - [`agent-recipes/announcement-drafting-agent.md`](agent-recipes/announcement-drafting-agent.md) — recipe: a Slack-routed, CMS-drafting autonomous agent from Agnes primitives
 - [`agent-recipes/autonomous-coding-agent.md`](agent-recipes/autonomous-coding-agent.md) — recipe: a ticket-to-pull-request coding agent with its own credentials, signed tracker triggers, unattended approvals and an execution profile

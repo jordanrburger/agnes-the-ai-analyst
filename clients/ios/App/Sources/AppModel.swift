@@ -75,11 +75,15 @@ final class AppModel {
   var sceneActive = false
   var path: [ScreenRoute] = []
   @ObservationIgnored private(set) var drafts = DraftStore()
-  var tab: MainTab = .needsYou
+  var tab: MainTab = .needsYou {
+    didSet { if oldValue == .needsYou, tab != .needsYou { needsYou.clearSeenMarks() } }
+  }
+  private(set) var shownCounts: [String: Int] = [:]
   var typedInstance: String
   var addingServer = false
 
   let push: PushRegistrar
+  let commentDrafts: CommentDraftStore
   let reconciler: NotificationReconciler
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
@@ -105,6 +109,9 @@ final class AppModel {
   @ObservationIgnored private var reportedDeliveries: Set<String> = []
   @ObservationIgnored private let deviceCheck: any DeviceOwnerChecking
   @ObservationIgnored private let pushInbox: (AgnesAPI) -> any PushInboxBackend
+  @ObservationIgnored private let seenStore: NeedsYouSeenStore
+  @ObservationIgnored private var countStarted = 0
+  @ObservationIgnored private var countApplied: [String: Int] = [:]
   @ObservationIgnored private let dismissSheets: @MainActor () -> Void
   @ObservationIgnored private let conversationLookup: (AgnesAPI) -> any ConversationLookup
   @ObservationIgnored private var routeSerial = 0
@@ -122,10 +129,12 @@ final class AppModel {
     readerOrigin: ((AgnesAPI) async -> ReaderOriginOutcome)? = nil,
     pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil,
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
-    dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil
+    dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
+    commentDrafts: CommentDraftStore? = nil, defaults: UserDefaults = .standard
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
+    self.commentDrafts = commentDrafts ?? CommentDraftStore()
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.store = accounts ?? AccountStore()
     self.teardown = teardown ?? Self.networkTeardown
@@ -134,6 +143,7 @@ final class AppModel {
     self.fetchReaderOrigin = readerOrigin ?? Self.networkReaderOrigin
     self.pendingStore = pendingUnregisters ?? PendingUnregisterKeychain()
     self.now = now ?? Date.init
+    seenStore = NeedsYouSeenStore(defaults: defaults)
     self.deviceCheck = deviceCheck ?? SystemDeviceOwnerCheck()
     self.pushInbox = pushInbox ?? { $0 }
     self.dismissSheets = dismissSheets ?? Self.dismissPresented
@@ -302,7 +312,10 @@ final class AppModel {
     readerOrigins[account.origin] = nil
     accounts = AccountStore.ordered(accounts + [account])
     addingServer = false
+    commentDrafts.purge(origin: account.origin, keeping: account.session)
     push.begin(account)
+    countApplied[account.origin] = nil
+    refreshShownCounts()
     show(account)
     if let replaced, replaced.session.tokenID != account.session.tokenID {
       let pending = PendingUnregister(session: replaced.session, binding: replacedBinding)
@@ -363,6 +376,8 @@ final class AppModel {
     accounts.removeAll { $0.origin == account.origin }
     store.remove(origin: account.origin)
     if !accounts.isEmpty { reconciler.tray.setBadge(iconBadge) }
+    countApplied[account.origin] = nil
+    refreshShownCounts()
     if let binding { leave(binding) }
     return binding
   }
@@ -381,6 +396,7 @@ final class AppModel {
       return
     }
     unregistering.insert(pending.key)
+    commentDrafts.purge(origin: account.origin)
     let binding = removeLocally(account)
     let others = !accounts.isEmpty
     if let next = accounts.first {
@@ -408,13 +424,19 @@ final class AppModel {
   }
 
   func expire(rejecting api: AgnesAPI) {
-    guard let token = api.token,
-      let account = accounts.first(where: { account in
-        account.session.token == token
-          && account.session.originURL.map { RedirectGuard.sameOrigin($0, api.origin) } == true
-      })
-    else { return }
-    expire(account)
+    if let account = account(of: api) { expire(account) }
+  }
+
+  func commentDrafts(for api: AgnesAPI) -> CommentDraftScope? {
+    account(of: api).map { commentDrafts.scope(for: $0.session) }
+  }
+
+  private func account(of api: AgnesAPI) -> Account? {
+    guard let token = api.token else { return nil }
+    return accounts.first { account in
+      account.session.token == token
+        && account.session.originURL.map { RedirectGuard.sameOrigin($0, api.origin) } == true
+    }
   }
 
   private func expire(_ account: Account) {
@@ -584,6 +606,7 @@ final class AppModel {
     resumeIfLocked()
     await push.refresh()
     restored = true
+    refreshShownCounts()
     await resumePendingTap()
     await reconcileDelivered()
     await refreshOtherCounts()
@@ -598,6 +621,7 @@ final class AppModel {
     }
     await resumePendingTap()
     push.retainCurrentBadges()
+    refreshShownCounts()
     await push.refresh()
     await reconcileDelivered()
     await refreshNeedsYou()
@@ -660,24 +684,68 @@ final class AppModel {
     guard let account = selectedAccount, let api, revision == loginRevision, model === needsYou else { return }
     let backend = needsYouBackend(api)
     let expire: () -> Void = { [weak self] in self?.expire(account) }
+    let started = nextCountStart()
     let count =
       reload
       ? await model.reload(api: backend, onUnauthorized: expire)
       : await model.refreshCount(api: backend, onUnauthorized: expire)
-    guard let count, revision == loginRevision, model === needsYou else { return }
-    setCount(count, for: account)
-    guard reload, count.count > 0, needsYouOnScreen else { return }
+    guard let count else { return }
+    let current = setCount(count, for: account, started: started)
+    guard current, revision == loginRevision, model === needsYou else { return }
+    if reload { model.mark(count, lastSeen: seenStore.load(account.session)) }
+    guard reload, needsYouOnScreen else { return }
+    let listed = count.asOf.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) } ?? now()
+    guard count.hasUnseen else {
+      seenStore.save(listed, for: account.session)
+      return
+    }
     let seen = await model.markSeen(api: backend, onUnauthorized: expire)
-    guard seen, revision == loginRevision, model === needsYou else { return }
+    guard seen, isCurrent(account) else { return }
+    seenStore.save(listed, for: account.session)
+    model.marksWereSeen()
+    let startedAfter = nextCountStart()
     let after = await model.refreshCount(api: backend, onUnauthorized: expire)
-    guard let after, revision == loginRevision, model === needsYou else { return }
-    setCount(after, for: account)
+    guard let after else { return }
+    setCount(after, for: account, started: startedAfter)
   }
 
-  private func setCount(_ reading: NeedsYouCountReading, for account: Account) {
-    guard isCurrent(account) else { return }
+  private func nextCountStart() -> Int {
+    countStarted += 1
+    return countStarted
+  }
+
+  private func refreshShownCounts() {
+    let stored = push.badges?.activeRows()
+    var next: [String: Int] = [:]
+    for account in accounts {
+      var keys: [String: BadgeKey] = [:]
+      keys[account.origin] = push.activeBadgeKey(origin: account.origin)
+      next[account.origin] = BadgeTotal.icon(stored: stored, keys: keys, counts: counts, accounts: [account.origin])
+    }
+    shownCounts = next
+  }
+
+  var otherServersWithNew: [(account: Account, count: Int)] {
+    let selected = session?.origin
+    return accounts.compactMap { account in
+      guard account.origin != selected, let count = shownCounts[account.origin], count > 0 else { return nil }
+      return (account, count)
+    }
+  }
+
+  private func supersedes(_ reading: NeedsYouCountReading, origin: String, started: Int) -> Bool {
+    if let mine = reading.asOf, let known = readings[origin]?.asOf { return mine >= known }
+    return started >= (countApplied[origin] ?? 0)
+  }
+
+  @discardableResult
+  private func setCount(_ reading: NeedsYouCountReading, for account: Account, started: Int) -> Bool {
+    guard isCurrent(account), supersedes(reading, origin: account.origin, started: started) else { return false }
+    defer { refreshShownCounts() }
+    countApplied[account.origin] = started
     counts[account.origin] = max(0, reading.count)
     readings[account.origin] = reading
+    if selectedAccount == account { needsYou.accept(reading) }
     let bound = push.activeBadgeKey(origin: account.origin).flatMap { key in
       push.badges?.apply(key, count: reading.count, asOf: reading.asOf)
     }
@@ -685,6 +753,7 @@ final class AppModel {
       push.applyAccountBadge(origin: account.origin, reading: BadgeSeed(count: reading.count, asOf: reading.asOf))
     }
     reconciler.tray.setBadge(iconBadge)
+    return true
   }
 
   func refreshOtherCounts() async {
@@ -700,28 +769,28 @@ final class AppModel {
 
   private func refreshCounts(of targets: [Account]) async {
     var pending = targets.compactMap { account in
-      Self.api(for: account).map { (account, needsYouBackend($0)) }
+      Self.api(for: account).map { (account, nextCountStart(), needsYouBackend($0)) }
     }[...]
     guard !pending.isEmpty else { return }
-    await withTaskGroup(of: (Account, CountOutcome).self) { group in
+    await withTaskGroup(of: (Account, Int, CountOutcome).self) { group in
       func launch() {
-        guard let (account, backend) = pending.popFirst() else { return }
+        guard let (account, started, backend) = pending.popFirst() else { return }
         group.addTask {
           do {
-            guard let count = try await backend.needsYouNewCountReading() else { return (account, .unknown) }
-            return (account, .count(count))
+            guard let count = try await backend.needsYouNewCountReading() else { return (account, started, .unknown) }
+            return (account, started, .count(count))
           } catch APIError.unauthorized {
-            return (account, .unauthorized)
+            return (account, started, .unauthorized)
           } catch {
-            return (account, .unknown)
+            return (account, started, .unknown)
           }
         }
       }
       for _ in 0..<Self.countConcurrency { launch() }
-      while let (account, outcome) = await group.next() {
+      while let (account, started, outcome) = await group.next() {
         switch outcome {
         case .count(let count) where account.origin != session?.origin:
-          setCount(count, for: account)
+          setCount(count, for: account, started: started)
         case .unauthorized:
           expire(account)
         default:

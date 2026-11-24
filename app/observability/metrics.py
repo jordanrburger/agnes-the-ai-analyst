@@ -887,6 +887,49 @@ def record_preview_recycle(reason: str) -> None:
         logger.exception("metrics: failed to record an artifact preview recycle")
 
 
+artifact_searches_total = Counter(
+    "agnes_artifact_searches_total",
+    "Artifact searches ranked by relevance, by how they were answered.",
+    ["mode", "partial", "role", "replica"],
+    registry=REGISTRY,
+)
+
+search_model_calls_total = Counter(
+    "agnes_search_model_calls_total",
+    "Search-time calls to the embedding and re-ranking models, by result.",
+    ["endpoint", "result", "role", "replica"],
+    registry=REGISTRY,
+)
+
+_SEARCH_MODES = ("semantic", "degraded")
+_SEARCH_MODEL_ENDPOINTS = ("embeddings", "reranker")
+_SEARCH_MODEL_RESULTS = ("ok", "error", "timeout", "paused")
+
+
+def record_artifact_search(mode: str, partial: bool) -> None:
+    try:
+        artifact_searches_total.labels(
+            mode=mode if mode in _SEARCH_MODES else "other",
+            partial="true" if partial else "false",
+            role=role_label(),
+            replica=_REPLICA_ID,
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record an artifact search")
+
+
+def record_search_model_call(endpoint: str, result: str) -> None:
+    try:
+        search_model_calls_total.labels(
+            endpoint=endpoint if endpoint in _SEARCH_MODEL_ENDPOINTS else "other",
+            result=result if result in _SEARCH_MODEL_RESULTS else "other",
+            role=role_label(),
+            replica=_REPLICA_ID,
+        ).inc()
+    except Exception:
+        logger.exception("metrics: failed to record a search model call")
+
+
 class _ArtifactPreviewQueueCollector:
     def collect(self):
         try:

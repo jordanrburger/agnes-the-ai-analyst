@@ -8,12 +8,14 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.inbox_roll_up import backlog_roll_up_sql, queue_roll_up_sql, roll_up_sql
 from src.push.inbox_signal import CLOSED, PENDING, request_drain, request_drain_on_commit
 from src.push.statuses import (
     CAPABILITY_STRUCTURED,
     INBOX_EXCLUDED_KINDS,
     INBOX_PUSH_DONE,
     INBOX_PUSH_PENDING,
+    INBOX_QUIET_HOURS,
 )
 
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by, expires_at"
@@ -507,15 +509,19 @@ class NotificationsInboxPgRepository:
         rows = (
             conn.execute(
                 sa.text(
-                    "SELECT id, user_id, kind, push_generation, expires_at, "
+                    "SELECT id, user_id, kind, event_key, target_type, target_id, push_generation, expires_at, "
                     f"(read_at IS NULL AND resolved_at IS NULL AND ({_OFF_INBOX}) "
                     "AND GREATEST(created_at, COALESCE(visible_after, created_at)) "
-                    "> now() - make_interval(mins => :age)) AS due "
+                    "> now() - make_interval(mins => :age) "
+                    f"AND NOT ({roll_up_sql()} AND EXISTS (SELECT 1 FROM push_deliveries d "
+                    "WHERE d.notification_id = notifications.id AND d.kind = 'inbox' "
+                    "AND d.status IN ('queued', 'retry', 'sending', 'sent', 'suppressed_burst') "
+                    "AND d.created_at > now() - make_interval(hours => :quiet)))) AS due "
                     f"FROM notifications WHERE push_state = '{INBOX_PUSH_PENDING}' "
                     "AND (visible_after IS NULL OR visible_after <= now()) "
                     "ORDER BY created_at, id LIMIT :limit FOR UPDATE OF notifications SKIP LOCKED"
                 ),
-                {"limit": limit, "age": max_age_minutes},
+                {"limit": limit, "age": max_age_minutes, "quiet": INBOX_QUIET_HOURS},
             )
             .mappings()
             .all()
@@ -562,14 +568,17 @@ class NotificationsInboxPgRepository:
         self, user_id: str, needs_you_kinds: Sequence[str], rolled_up_queues: Sequence[str] = ()
     ) -> dict[str, int]:
         weight = (
-            "CASE WHEN kind = 'admin_queue' AND target_type = ANY(CAST(:rolled AS text[])) "
-            "AND event_key = 'admin_queue:' || target_type "
+            f"CASE WHEN {queue_roll_up_sql()} AND target_type = ANY(CAST(:rolled AS text[])) "
             "THEN GREATEST(1, (SELECT s.last_count FROM admin_queue_notification_state s "
             "WHERE s.queue_key = notifications.target_type)) "
-            "WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
+            f"WHEN {backlog_roll_up_sql()} "
             "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "
             "ELSE COALESCE((SELECT GREATEST(1, rc.last_count) FROM rolling_notification_counts rc "
             "WHERE rc.user_id = notifications.user_id AND rc.event_key = notifications.event_key), 1) END"
+        )
+        fresh = (
+            f"{_NEEDS_YOU} AND COALESCE(visible_after, created_at) > "
+            "COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)"
         )
         with self._engine.connect() as conn:
             row = (
@@ -578,9 +587,8 @@ class NotificationsInboxPgRepository:
                         f"SELECT "
                         f"count(*) FILTER (WHERE read_at IS NULL AND resolved_at IS NULL) AS unread, "
                         f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU}), 0) AS needs_you, "
-                        f"COALESCE(sum({weight}) FILTER (WHERE {_NEEDS_YOU} AND COALESCE(visible_after, created_at) > "
-                        f"COALESCE((SELECT seen_at FROM notification_inbox_seen WHERE user_id = :uid), 'epoch'::timestamptz)), 0) "
-                        f"AS needs_you_new, "
+                        f"count(*) FILTER (WHERE {fresh}) AS needs_you_new, "
+                        f"count(*) FILTER (WHERE {fresh} AND NOT {roll_up_sql()}) AS needs_you_badge, "
                         f"count(*) FILTER (WHERE NOT ({_NEEDS_YOU}) AND read_at IS NULL AND resolved_at IS NULL) "
                         f"AS updates_unread, "
                         f"CAST(floor(extract(epoch FROM statement_timestamp()) * 1000) AS bigint) "
@@ -594,7 +602,14 @@ class NotificationsInboxPgRepository:
             )
         return {
             key: int(row[key] or 0)
-            for key in ("unread", "needs_you", "needs_you_new", "updates_unread", "needs_you_new_as_of")
+            for key in (
+                "unread",
+                "needs_you",
+                "needs_you_new",
+                "needs_you_badge",
+                "updates_unread",
+                "needs_you_new_as_of",
+            )
         }
 
     def mark_read(self, user_id: str, notification_id: str) -> bool:

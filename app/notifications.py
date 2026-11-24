@@ -172,7 +172,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
-_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 

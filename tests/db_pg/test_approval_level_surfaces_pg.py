@@ -12,7 +12,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    flags = {"approval_levels": True, "agent_surface_parity": True}
+    flags = {"approval_levels": True, "agent_surface_parity": True, "approval_level_limit": "everything"}
     monkeypatch.setattr(switches, "switch_value", lambda name: flags[name] if name in flags else real(name))
     client = seeded_app_both["client"]
     session = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
@@ -49,11 +49,29 @@ def test_a_full_surface_personal_token_only_lowers_the_level_and_the_connector_r
 
     raised = client.put(LEVEL, headers=full, json={"level": "everything"})
     assert raised.status_code == 403 and raised.json()["detail"]["code"] == "interactive_session_required"
-    assert client.put(LEVEL, headers=session, json={"level": "everything"}).json() == {"level": "everything"}
-    assert client.put(LEVEL, headers=full, json={"level": "except_critical"}).json() == {"level": "except_critical"}
+    assert client.put(LEVEL, headers=session, json={"level": "everything"}).json()["level"] == "everything"
+    assert client.put(LEVEL, headers=full, json={"level": "except_critical"}).json()["level"] == "except_critical"
     assert client.put(LEVEL, headers=full, json={"level": "except_critical"}).status_code == 200
-    assert client.get(LEVEL, headers=_connector()).json() == {"level": "except_critical"}
-    assert client.get(LEVEL, headers=pat("stack")).json() == {"level": "except_critical"}
+    assert client.get(LEVEL, headers=_connector()).json()["level"] == "except_critical"
+    assert client.get(LEVEL, headers=pat("stack")).json()["level"] == "except_critical"
+
+
+def test_the_instance_limit_holds_a_stored_level_and_refuses_a_higher_one(world, seeded_app_both):
+    client, flags, _pat = world
+    session = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    assert client.put(LEVEL, headers=session, json={"level": "everything"}).status_code == 200
+    flags["approval_level_limit"] = "except_critical"
+
+    assert client.get(LEVEL, headers=session).json() == {
+        "level": "everything",
+        "limit": "except_critical",
+        "effective": "except_critical",
+    }
+    refused = client.put(LEVEL, headers=session, json={"level": "everything"})
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["error"] == "approval_level_above_instance_limit"
+    flags["approval_level_limit"] = "everything"
+    assert client.get(LEVEL, headers=session).json()["effective"] == "everything"
 
 
 def test_no_stack_token_connector_or_agent_run_raises_the_level(world):
