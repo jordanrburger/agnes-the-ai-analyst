@@ -72,6 +72,7 @@ final class CommentsPanel {
   func move(to container: CommentsContainer) {
     guard self.container != container else { return }
     model?.flushDrafts()
+    link = nil
     self.container = container
     sheetChanged()
   }

@@ -102,21 +102,23 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
-  func testAnUnfinishedPhraseAndAnOpenLinkQuestionSurviveAFoldAndEndWithTheirScreen() throws {
+  func testAnUnfinishedPhraseSurvivesAFoldAndALinkQuestionEndsWithIt() throws {
     let panel = openPanel([])
     panel.askingPhrase = true
     panel.phrase = "monthly revenue"
     panel.link = try XCTUnwrap(URL(string: "https://example.com"))
     panel.refusal = "busy"
     panel.move(to: .sheet)
+    XCTAssertNil(panel.link)
     panel.move(to: .column)
     XCTAssertTrue(panel.askingPhrase)
     XCTAssertEqual(panel.phrase, "monthly revenue")
-    XCTAssertNotNil(panel.link)
+    panel.link = try XCTUnwrap(URL(string: "https://example.com"))
     XCTAssertNotNil(panel.refusal)
     XCTAssertTrue(panel.notFound("missing", turn: panel.turn))
     panel.move(to: .sheet)
     XCTAssertEqual(panel.phraseMessage, "missing")
+    panel.link = URL(string: "https://example.com")
     let old = panel.turn
     panel.setPath([.thread("t1")], from: .sheet)
     XCTAssertFalse(panel.askingPhrase)
