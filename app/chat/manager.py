@@ -285,6 +285,9 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # row for a short moment — 120s is far beyond that window while still reaping
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
+_UNOWNED_SESSION_SIGHTINGS = 2
+_COMPUTER_SANDBOX_PREFIX = "computer:"
+_UNOWNED_SESSION_SWEEP_EVERY_TICKS = 10
 COMPUTER_SANDBOX_PREFIX = "computer:"
 
 
@@ -4037,6 +4040,89 @@ class ChatManager:
                 logger.warning(
                     "computer %s: conversation %s could not be released", computer_id, chat_id, exc_info=True
                 )
+        if agent_id is None:
+
+            def load() -> dict | None:
+                from src.repositories import computers_repo
+
+                return computers_repo().get(computer_id)
+
+            try:
+                computer = await asyncio.to_thread(load)
+                if computer is not None:
+                    await self.pause_unowned_on_computer(computer)
+            except Exception:
+                logger.warning("computer %s: unowned sessions could not be paused", computer_id, exc_info=True)
+
+    async def pause_unowned_on_computer(self, computer: dict, *, sightings: int = 1) -> list[str]:
+        from app.chat import routing
+
+        provider = getattr(self, "_computer_provider", None)
+        if provider is None or computer.get("status") != "running":
+            return []
+        name = str(computer["incus_name"])
+        seen: dict[tuple[str, str], int] = self.__dict__.setdefault("_unowned_computer_sessions", {})
+        running = await provider.running_session_ids(name)
+        for key in [key for key in seen if key[0] == computer["id"] and key[1] not in running]:
+            del seen[key]
+        paused: list[str] = []
+        for session_id in running:
+            key = (str(computer["id"]), session_id)
+            if session_id in self._live or self.starting_on_computer(session_id):
+                seen.pop(key, None)
+                continue
+            owner = await asyncio.to_thread(routing.owner_state, session_id)
+            if not owner.resolved or owner.owner is not None:
+                seen.pop(key, None)
+                continue
+            count = seen.get(key, 0) + 1
+            if count < sightings:
+                seen[key] = count
+                continue
+            seen.pop(key, None)
+            if await self._pause_unowned_session(provider, name, session_id):
+                paused.append(session_id)
+        if paused:
+            logger.info("computer %s: paused %d session(s) no gateway holds: %s", computer["id"], len(paused), paused)
+        return paused
+
+    async def _pause_unowned_session(self, provider: Any, name: str, session_id: str) -> bool:
+        from app.chat import routing
+
+        gateway_id = routing.this_gateway_id()
+        async with self._get_session_lock(session_id):
+            if session_id in self._live or self.starting_on_computer(session_id):
+                return False
+            if not await asyncio.to_thread(
+                routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC
+            ):
+                return False
+            try:
+                await provider.stop_session(name, session_id)
+                try:
+                    await asyncio.to_thread(self._repo.set_sandbox_paused_at, session_id, datetime.now(UTC))
+                except Exception:
+                    logger.warning("computer session %s: pause time not recorded", session_id, exc_info=True)
+            finally:
+                await asyncio.to_thread(routing.release_session, session_id, gateway_id)
+        return True
+
+    async def _pause_unowned_computer_sessions(self) -> None:
+        if getattr(self, "_computer_provider", None) is None:
+            return
+
+        def running_computers() -> list[dict]:
+            from src.repositories import computers_repo
+
+            return [row for row in computers_repo().list_all() if row.get("status") == "running"]
+
+        for computer in await asyncio.to_thread(running_computers):
+            try:
+                await self.pause_unowned_on_computer(computer, sightings=_UNOWNED_SESSION_SIGHTINGS)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.warning("computer %s: unowned session sweep failed", computer.get("id"), exc_info=True)
 
     def starting_on_computer(self, chat_id: str) -> bool:
         return chat_id in self.__dict__.get("_computer_spawns", ())
@@ -4667,6 +4753,12 @@ class ChatManager:
         if session is None:
             raise SessionNotFound(chat_id)
         if session.sandbox_id is not None and session.runner_pid is not None:
+            if session.sandbox_id.startswith(_COMPUTER_SANDBOX_PREFIX) and not await asyncio.to_thread(
+                routing.claim_session, chat_id, this_gw, ttl_s=_ROUTING_LEASE_TTL_SEC
+            ):
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != this_gw:
+                    return await self._takeover_foreign_session(chat_id, owner)
             live = await self._resume_from_row(session)
             if live is not None:
                 return live
@@ -14860,6 +14952,8 @@ class ChatManager:
         claimed = await asyncio.to_thread(routing.claim_session, chat_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC)
         if not claimed:
             owner = await asyncio.to_thread(routing.owner_of, chat_id)
+            if owner == gateway_id:
+                return
             logger.warning(
                 "routing lease for %s not claimed (held by %s) — serving it locally anyway "
                 "(narrow same-tick race; see the cross-gateway takeover path in attach()/"
@@ -15230,6 +15324,12 @@ class ChatManager:
             raise
         except Exception:
             logger.exception("startup orphan sandbox sweep failed; continuing")
+        try:
+            await self._pause_unowned_computer_sessions()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("startup unowned computer session sweep failed; continuing")
         while True:
             await asyncio.sleep(60)
             # #867: never let a single failed sweep kill the reaper task. Before
@@ -15443,6 +15543,13 @@ class ChatManager:
                     await self.reap_orphan_sandboxes()
                 except Exception:
                     logger.exception("reaper: orphan sandbox sweep failed; continuing")
+                ticks = self.__dict__.get("_unowned_session_sweep_ticks", 0) + 1
+                self.__dict__["_unowned_session_sweep_ticks"] = ticks % _UNOWNED_SESSION_SWEEP_EVERY_TICKS
+                if ticks == _UNOWNED_SESSION_SWEEP_EVERY_TICKS:
+                    try:
+                        await self._pause_unowned_computer_sessions()
+                    except Exception:
+                        logger.exception("reaper: unowned computer session sweep failed; continuing")
                 paused_cutoff = now - timedelta(seconds=self._config.paused_ttl_seconds)
                 # #867: a failing list_paused_sessions (DB hiccup) must skip
                 # this cycle's sweep, not propagate out and kill the reaper.
