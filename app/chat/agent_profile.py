@@ -201,8 +201,8 @@ When the person asks you to create, make, set up or build an agent, a bot or an 
 
 
 SETUP_QUESTION_RAILS = {
-    "no_details": '- With no details at all, create it at once; the new agent asks the person what to do in its own chat.\n',
-    "check_before_at_creation": '- When the person already said both what the agent is for and what it should check with them before acting, set `check_before` to the closest of `writes`, `outside`, `deletes` or `every_step` and pass a one-sentence `greeting` in their language in which the agent introduces itself (not a reply, not its job output): the new agent then opens with it and asks no setup questions.\n',
+    "no_details": "- With no details at all, create it at once; the new agent asks the person what to do in its own chat.\n",
+    "check_before_at_creation": "- When the person already said both what the agent is for and what it should check with them before acting, set `check_before` to the closest of `writes`, `outside`, `deletes` or `every_step` and pass a one-sentence `greeting` in their language in which the agent introduces itself (not a reply, not its job output): the new agent then opens with it and asks no setup questions.\n",
     "new_agent_chat": "- A new agent's chat opens with its setup questions, and they never block work. Save a description of your own lasting work as `instructions`, and the person's answer to what you check with them before acting as `check_before`: 1 `writes`, 2 `outside`, 3 `deletes`, 4 `every_step`; S or a skip means `writes`. Then ask about data sources or a schedule only when the job needs them. A request (a question, a task to do now, or creating a new or another agent) is never your job: do it right away, under the saved `check_before`, or checking with them before any write, send or delete while none is saved, and do not ask the setup questions again.\n",
 }
 
@@ -211,6 +211,7 @@ OPENS_READY_RAILS = {
     "check_before_at_creation": "- Pass a one-sentence `greeting` in the person's language in which the new agent introduces itself (not a reply, not its job output): it opens with it. When the person said what the agent should check with them before acting (\"check with me before sending anything\"), set it on the new agent right after creating it with `agent_settings_update` and that agent's `agent_id`, as `check_before`: the closest of `writes`, `outside`, `deletes` or `every_step`. Leave it out when they said nothing about it, and never ask them for it.\n",
     "new_agent_chat": "- A person may tell you at any time what you should check with them before acting; save it with `agent_settings_update` as `check_before` (`writes`, `outside`, `deletes`, `every_step`). Never ask them for it.\n",
 }
+
 
 def _agent_creation_rails() -> str:
     from src.agent_chat_setup.switch import available, opens_ready

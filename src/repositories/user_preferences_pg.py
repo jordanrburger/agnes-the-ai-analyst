@@ -122,8 +122,7 @@ class UserPreferencesPgRepository:
             ).all()
         found = {str(row[0]): row[1] for row in rows}
         return {
-            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset"
-            for user_id in user_ids
+            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset" for user_id in user_ids
         }
 
     def set_artifact_live_cursors(self, user_id: str, value: str) -> str:
