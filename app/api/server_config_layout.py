@@ -6818,6 +6818,14 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.bge_m3_default": {
+        "label": "BGE-M3 as the default search model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Off: an instance that sets no built-in search model keeps BGE-small and embeds no stored text again. On: it moves to BGE-M3 and embeds its stored texts again in the background. Off by default.",
+        "control": "toggle",
+    },
     "search.embeddings.builtin_model": {
         "label": "Built-in search model",
         "area": "integrations",
@@ -6826,12 +6834,24 @@ FIELDS: dict[str, _Field] = {
         "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
-            "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
             "bge-small": [
                 "BGE-small",
-                "English only, 384 numbers per text. For instances that already hold large embedded collections.",
+                "English only, 384 numbers per text. Used while the switch bge_m3_default is off.",
+            ],
+            "bge-m3": [
+                "BGE-M3",
+                "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
             ],
         },
+    },
+    "search.embeddings.background_cpu_percent": {
+        "label": "Background embedding CPU share",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How much of a CPU the built-in model may use to embed stored texts in the background. A smaller number leaves more room for the app and takes longer. Not used with a model address below.",
+        "unit": "percent",
+        "control": "number",
     },
     "search.embeddings.url": {
         "label": "Embedding model address",
