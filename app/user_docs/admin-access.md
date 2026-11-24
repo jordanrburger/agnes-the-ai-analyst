@@ -317,6 +317,39 @@ ID or an email), attach an access policy to the table.
   who manage this package." A query that touches such a table tells the agent to
   say it is restricted, not that there is no data.
 
+- **Request access.** Set `access_requests.destination` in [Instance
+  settings](/admin/server-config) (it needs the `package_access_requests` switch
+  too; Postgres app-state only):
+  - `off` (default): no **Request access** button; the Not shared with you yet
+    page keeps Copy request for your admin.
+  - `url`: the button opens `access_requests.url_template` in a new tab. It must
+    be an https address; `{package}`, `{package_id}`, `{table}`, `{user_email}`
+    and `{reason}` are filled in, URL-encoded, and the host cannot contain one.
+    The reader's table shows **Request opened**.
+  - `webhook`: {{ brand }} POSTs JSON `{package_id, tables, user, reason,
+    requested_at}` to `access_requests.webhook_url` (https only, under the same
+    egress rules as agent webhooks, up to three attempts, every attempt audited
+    as `package_access_request.deliver`). The body is signed: the
+    `x-agnes-signature` header is `sha256=` and the hex HMAC-SHA256 of the raw
+    body with the secret you store with `agnes admin access-requests
+    webhook-secret-set` (or `PUT /api/admin/access-requests/webhook-secret`; it
+    is never shown again). Answer 2xx with `{"request_id": "...", "status_url":
+    "https://..."}`; the reader sees the id and, if it is https, the link. Any
+    other answer, a refused address or a timeout shows the reader an error and
+    lets them try again.
+  - One open request per reader, package and table. The reason is plain text of
+    at most 500 characters.
+- **Reporting a decision.** `POST /api/admin/data-packages/access-requests/decision`
+  with `{"request_id": "<the id you answered>", "decision": "approved" |
+  "declined", "note": "..."}` closes the request. A declined request shows to the
+  reader as **Declined** with the note (plain text, up to 500 characters). It
+  never grants access: add the person to a group yourself, and the request
+  clears on their next visit. Call it with an admin token, or give a service
+  account only this: put it in a group and grant that group **Data package
+  access decisions** on Access (`agnes admin grant create <group>
+  data_package_access_decision data_package_access_decision`). The right cannot
+  be given to Everyone, and the token needs the default scope.
+
 A policy protects future reads. It does not recall copies. If a table was
 copied to laptops before you attached a policy, those copies are removed at
 each person's next `agnes pull`. Snapshots and exports already taken stay

@@ -28,6 +28,7 @@ import {
   formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { RequestStateLine } from '../package-access/RequestStateLine'
 import { qualityFact, tableQuality, tableQualityMark } from './quality'
 import { StateView } from '../../patterns/StateView'
 import { formatBytes, formatRows } from '../catalog-common/format'
@@ -100,7 +101,33 @@ function tablesMeta(tables: DataPackageDetailTable[]): string | undefined {
   return restricted > 0 ? `${base} · ${formatNumber(restricted)} restricted for you` : base
 }
 
-function TableName({ table }: { table: DataPackageDetailTable }) {
+export function canRequestAccess(table: DataPackageDetailTable): boolean {
+  return table.access != null && table.access_request == null
+}
+
+function RequestPart({
+  table,
+  onRequest,
+}: {
+  table: DataPackageDetailTable
+  onRequest?: (tableId: string) => void
+}) {
+  if (table.access_request) return <RequestStateLine request={table.access_request} />
+  if (!onRequest || !canRequestAccess(table)) return null
+  return (
+    <span data-row-activate-ignore>
+      <ButtonInline onClick={() => onRequest(table.id)}>Request access</ButtonInline>
+    </span>
+  )
+}
+
+function TableName({
+  table,
+  onRequest,
+}: {
+  table: DataPackageDetailTable
+  onRequest?: (tableId: string) => void
+}) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
@@ -115,6 +142,7 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
         {restrictionMark(table)}
       </span>
       {table.access && <AccessNotice access={table.access} />}
+      <RequestPart table={table} onRequest={onRequest} />
       {table.description && (
         <span
           className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
@@ -164,10 +192,12 @@ function PackageTables({
   canChat,
   term,
   quality,
+  onRequest,
 }: {
   tables: DataPackageDetailTable[]
   canChat: boolean
   term: string
+  onRequest?: (tableId: string) => void
   quality: {
     label: string
     of: (tableId: string) => string | null
@@ -178,7 +208,11 @@ function PackageTables({
   const [openId, setOpenId] = useState<string | null>(null)
   const open = tables.find((t) => t.id === openId) ?? null
   const columns: Column<DataPackageDetailTable>[] = [
-    { id: 'name', header: 'Table', cell: (t) => <TableName table={t} /> },
+    {
+      id: 'name',
+      header: 'Table',
+      cell: (t) => <TableName table={t} onRequest={onRequest} />,
+    },
     {
       id: 'rows',
       header: 'Rows',
@@ -242,7 +276,7 @@ function PackageTables({
             onRowActivate={(t) => setOpenId(t.id)}
             card={(t) => (
               <div className="tw:flex tw:flex-col tw:gap-2">
-                <TableName table={t} />
+                <TableName table={t} onRequest={onRequest} />
                 <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
                   <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
                     {cardMeta(t, quality?.of(t.id) ?? null)}
@@ -313,6 +347,7 @@ export function mainSections(
   pkg: DataPackageDetail,
   canChat: boolean,
   search: ListSearchState,
+  requestAccess?: (tableId?: string) => void,
 ): DetailSection[] {
   const sections: DetailSection[] = []
 
@@ -376,19 +411,29 @@ export function mainSections(
     title: 'Tables in this package',
     meta: tablesMeta(pkg.tables),
     actions:
-      pkg.tables.length > 10 ? (
-        <ListSearch
-          count={pkg.tables.length}
-          noun={TABLES_NOUN}
-          value={search.term}
-          onChange={search.setTerm}
-        />
+      pkg.tables.length > 10 || (requestAccess && pkg.tables.some(canRequestAccess)) ? (
+        <>
+          {pkg.tables.length > 10 && (
+            <ListSearch
+              count={pkg.tables.length}
+              noun={TABLES_NOUN}
+              value={search.term}
+              onChange={search.setTerm}
+            />
+          )}
+          {requestAccess && pkg.tables.some(canRequestAccess) && (
+            <Button variant="secondary" size="small" onClick={() => requestAccess()}>
+              Request access
+            </Button>
+          )}
+        </>
       ) : undefined,
     body: (
       <PackageTables
         tables={pkg.tables}
         canChat={canChat}
         term={search.term}
+        onRequest={requestAccess}
         quality={
           pkg.quality_report && (pkg.quality_report.tables ?? []).length > 0
             ? {

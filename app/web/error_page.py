@@ -100,12 +100,22 @@ def _package_bridge(path: str, user: dict) -> dict[str, str] | None:
     return {"href": f"/catalog/p/{package['slug']}", "name": package.get("name") or package["slug"]}
 
 
+def _request_destination() -> dict[str, str]:
+    from app.services.package_access_requests import OFF, destination
+
+    mode = destination()
+    return {} if mode == OFF else {"request_destination": mode}
+
+
 def _reason(path: str, user: dict | None, code: int, detail: str) -> dict[str, str] | None:
     from app.auth.view_as import active_ticket
 
     if detail.startswith("not_shared:") and len(detail.split(":", 2)) == 3:
         _, kind, name = detail.split(":", 2)
-        return {"kind": "not_shared", "object_kind": kind, "name": name}
+        reason = {"kind": "not_shared", "object_kind": kind, "name": name}
+        if kind == "data package":
+            reason.update(_request_destination())
+        return reason
     artifact = _ARTIFACT_PATH.match(path) if code == 404 and detail == "artifact_not_found" else None
     if artifact and user:
         return {"kind": "artifact_unavailable", "share": artifact.group(1)}

@@ -545,6 +545,7 @@ apiNotify -> apiPushDevices "enqueue_push entry point for push notifications" "i
 apiNotify -> wkPush "Requests a push-inbox-drain job after an Inbox change" "job queue"
 apiNotify -> coordination "Publishes notify:{user}" "in-process or Redis"
 apiNotify -> webhookReceivers "Sync-failure and issue-report posts to operator webhooks" "HTTPS"
+apiStackApi -> webhookReceivers "HMAC-signed access request POST to the operator's webhook, IP pinned after a public-address check" "HTTPS"
 apiNotify -> supportTracker "Files reports and comments with a shared secret" "HTTPS"
 apiNotify -> appState "Inbox rows and delivery markers" "SQL"
 apiNotify -> stateDisk "Reads report files to send; stores attachments fetched from the tracker" "File"

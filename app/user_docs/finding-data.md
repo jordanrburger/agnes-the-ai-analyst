@@ -83,6 +83,14 @@ A table read with your own permissions in the source shows "This table runs on y
 
 When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. A refusal by the data source itself is reported the same way.
 
+### Requesting access
+
+When your admin has set up a place for requests, a package page shows **Request access** above its tables and on each restricted table, and a table that runs on your own source access offers it too. The dialog lists the restricted tables you don't have yet; pick the ones you need and add a reason if you like (up to 500 characters, plain text). {{ brand }} sends the request to your organization's own approval process. It never grants access itself.
+
+After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form. A request that was turned down shows **Declined** with the note your organization left. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
+
+In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button.
+
 ## Table detail pages
 
 To open a table, open its data package in the Library and select the table's name. On a phone the package lists each table as a card; **Details** on a card shows the table's notes and example questions. A table page shows:
