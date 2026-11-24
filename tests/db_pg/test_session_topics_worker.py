@@ -213,11 +213,25 @@ def test_assign_embeds_in_slices_and_leaves_the_rest_when_the_run_budget_is_spen
     monkeypatch.setattr(worker, "EMBED_SECONDS_PER_RUN", 0.0)
     seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
 
-    first = worker.run_assign({})
-    assert (first["embedded"], len(fake_embedder)) == (1, 1)
+    embedded = []
+    for _ in range(3):
+        embedded.append(worker.run_assign({})["embedded"])
+    assert embedded == [1, 1, 1]
+    assert sorted(text for call in fake_embedder for text in call) == ["alpha", "beta", "gamma"]
 
-    second = worker.run_assign({})
-    assert (second["embedded"], len(fake_embedder)) == (1, 2)
+    fake_embedder.clear()
+    assert worker.run_assign({})["embedded"] == 0
+    assert fake_embedder == []
+
+
+def test_assign_embeds_every_slice_while_the_run_budget_lasts(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    monkeypatch.setattr(worker, "EMBED_SLICE", 1)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+
+    assert worker.run_assign({})["embedded"] == 3
+    assert [len(call) for call in fake_embedder] == [1, 1, 1]
 
 
 def test_embedding_version_bump_re_embeds_unchanged_text(

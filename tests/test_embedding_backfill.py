@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from src.ingest import embedding_backfill
@@ -70,7 +72,14 @@ def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_e
     result = embedding_backfill.backfill_missing_embeddings(time_budget_seconds=25, clock=lambda: next(ticks))
 
     assert sizes == [batch, batch]
-    assert (result["rest_seconds"] > 0) is rests
+    assert result["rest_seconds"] == (120.0 if rests else 0.0)
+    before = datetime.now(UTC)
     assert embedding_backfill.continue_backfill(result) is True
     (job,) = jobs_repo().list(kind="corpus-chunks-embed", limit=10)
-    assert (job.get("run_after") is not None) is rests
+    if rests:
+        delay = (job["run_after"].replace(tzinfo=None) - before.replace(tzinfo=None)).total_seconds()
+        assert 110 <= delay <= 130
+    else:
+        assert job.get("run_after") is None or job["run_after"].replace(tzinfo=None) <= datetime.now(UTC).replace(
+            tzinfo=None
+        )
