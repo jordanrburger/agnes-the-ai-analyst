@@ -433,7 +433,38 @@ export function useSiteRegistrarChoice(
   return { connections: query.data, failed: query.isError, retry: query.refetch }
 }
 
-function kindItems(accountsV2: boolean, siteRegistration: boolean) {
+export interface DirectorySourceChoice {
+  sources: string[] | undefined
+  failed: boolean
+}
+
+export function useDirectorySourceChoice(
+  load: () => Promise<string[]>,
+  open: boolean,
+  enabled: boolean,
+): DirectorySourceChoice | undefined {
+  const query = useQuery({
+    queryKey: ['service-accounts', 'directory-sources'],
+    queryFn: load,
+    enabled: enabled && open,
+    retry: false,
+  })
+  if (!enabled) return undefined
+  return { sources: query.data, failed: query.isError }
+}
+
+const DIRECTORY_SOURCE_MAX = 64
+
+function directorySourceProblem(source: string): string | null {
+  if (!source) return 'Pick the directory source the job refreshes, or type a new one.'
+  if (source.length > DIRECTORY_SOURCE_MAX || source.includes('/'))
+    return `A source name has 1 to ${DIRECTORY_SOURCE_MAX} characters and no slash.`
+  if (source === 'admin' || source.startsWith('sync:'))
+    return 'Agnes keeps “admin” and names starting with “sync:” for itself.'
+  return null
+}
+
+function kindItems(accountsV2: boolean, siteRegistration: boolean, directoryImport: boolean) {
   return [
     { value: 'general', label: accountsV2 ? 'General' : 'General (expires in 90 days)' },
     {
@@ -448,7 +479,48 @@ function kindItems(accountsV2: boolean, siteRegistration: boolean) {
           },
         ]
       : []),
+    ...(directoryImport ? [{ value: 'directory_import', label: 'Directory import' }] : []),
   ]
+}
+
+function DirectorySourceField({
+  choice,
+  value,
+  onChange,
+  problem,
+}: {
+  choice: DirectorySourceChoice
+  value: string
+  onChange: (source: string) => void
+  problem: string | null
+}) {
+  const sources = choice.sources ?? []
+  return (
+    <FormGroup state={problem ? 'error' : undefined}>
+      <Label htmlFor="mint-source">Directory source</Label>
+      <Combobox<string>
+        id="mint-source"
+        items={sources}
+        value={value || null}
+        isLoading={choice.sources === undefined && !choice.failed}
+        state={problem ? 'error' : 'default'}
+        allowCreate
+        canCreate={(query) => query.trim() !== '' && !sources.includes(query.trim())}
+        queryToCreateLabel={(query) => `New source “${query.trim()}”`}
+        queryToCreateValue={(query) => query.trim()}
+        filter={(option, query) => matchesAllTerms(option, query)}
+        itemToStringLabel={(option) => option}
+        empty="No imported source matches. Type its name to use a new one."
+        onValueChange={(next) => onChange(next ?? '')}
+      />
+      <FormGroup.Help>
+        {choice.failed
+          ? 'Couldn’t load the directory’s sources. Type the name the job imports under.'
+          : 'The token replaces the people and absences of this one source and can do nothing else. A new name becomes a source with its first import.'}
+      </FormGroup.Help>
+      {problem && <FormGroup.Error>{problem}</FormGroup.Error>}
+    </FormGroup>
+  )
 }
 
 function SiteConnectionField({
@@ -548,6 +620,7 @@ export function MintTokenDialog({
   minted,
   accountsV2,
   siteRegistration,
+  directorySources,
   onCancel,
   onSubmit,
 }: {
@@ -557,6 +630,7 @@ export function MintTokenDialog({
   minted: { token: CreatedToken; kind: TokenKind } | null
   accountsV2: boolean
   siteRegistration?: SiteRegistrarChoice
+  directorySources?: DirectorySourceChoice
   onCancel: () => void
   onSubmit: (request: MintRequest) => void
 }) {
@@ -567,6 +641,7 @@ export function MintTokenDialog({
   const [days, setDays] = useState('')
   const [readOnly, setReadOnly] = useState(true)
   const [connectionId, setConnectionId] = useState('')
+  const [source, setSource] = useState('')
   const [tried, setTried] = useState(false)
   useEffect(() => {
     if (accountId) {
@@ -575,6 +650,7 @@ export function MintTokenDialog({
       setDays('')
       setReadOnly(true)
       setConnectionId('')
+      setSource('')
       setTried(false)
     }
   }, [accountId])
@@ -605,10 +681,12 @@ export function MintTokenDialog({
     )
   }
   const forSites = kind === 'sharepoint_sites'
+  const forDirectory = kind === 'directory_import'
   const scoped = accountsV2 && kind === 'general'
-  const lifetime = scoped || forSites ? parseDays(days) : { days: null }
+  const lifetime = scoped || forSites || forDirectory ? parseDays(days) : { days: null }
   const nameMissing = tried && !forSites && !name.trim()
   const connectionMissing = tried && forSites && !connectionId
+  const sourceProblem = forDirectory ? directorySourceProblem(source.trim()) : null
   const submit = () => {
     setTried(true)
     if ('problem' in lifetime) return
@@ -617,6 +695,11 @@ export function MintTokenDialog({
       return
     }
     if (!name.trim()) return
+    if (forDirectory) {
+      if (!sourceProblem)
+        onSubmit({ kind, name: name.trim(), source: source.trim(), expiresInDays: lifetime.days })
+      return
+    }
     onSubmit(
       kind === 'telemetry'
         ? { kind, name: name.trim() }
@@ -674,7 +757,11 @@ export function MintTokenDialog({
         <Label htmlFor="mint-kind">Kind</Label>
         <Select
           id="mint-kind"
-          items={kindItems(accountsV2, siteRegistration !== undefined)}
+          items={kindItems(
+            accountsV2,
+            siteRegistration !== undefined,
+            accountsV2 && directorySources !== undefined,
+          )}
           value={kind}
           onValueChange={(value) => {
             const next = value as TokenKind
@@ -705,6 +792,17 @@ export function MintTokenDialog({
             missing={connectionMissing}
           />
           {(siteRegistration.connections?.length ?? 0) > 0 && lifetimeField}
+        </>
+      )}
+      {forDirectory && directorySources && (
+        <>
+          <DirectorySourceField
+            choice={directorySources}
+            value={source}
+            onChange={setSource}
+            problem={tried ? sourceProblem : null}
+          />
+          {lifetimeField}
         </>
       )}
       <ErrorLine message={error} />

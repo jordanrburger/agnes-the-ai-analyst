@@ -23,7 +23,6 @@ export function useSyncPage(api: ApiClient) {
   const [jobError, setJobError] = useState<string | null>(null)
   const [triggering, setTriggering] = useState(false)
   const [downloadingIds, setDownloadingIds] = useState<readonly string[]>([])
-  const [cancelEnabled, setCancelEnabled] = useState(false)
   const [liveJob, setLiveJob] = useState<JobRecord | null>(null)
   const [cancelling, setCancelling] = useState(false)
 
@@ -101,8 +100,7 @@ export function useSyncPage(api: ApiClient) {
       const finished = wasSyncingRef.current && !status.locked
       wasSyncingRef.current = status.locked
       if (!mountedRef.current) return
-      setCancelEnabled(status.cancel_enabled)
-      const live = status.cancel_enabled ? await client.liveJob() : null
+      const live = await client.liveJob().catch(() => null)
       if (!mountedRef.current) return
       setLiveJob(live)
       const registryRefreshed = status.locked || finished || !registryLoadedRef.current
@@ -216,7 +214,6 @@ export function useSyncPage(api: ApiClient) {
     triggering,
     downloadingIds,
     trigger,
-    cancelEnabled,
     liveJob,
     cancelling,
     cancel,

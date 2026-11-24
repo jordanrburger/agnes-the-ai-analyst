@@ -231,6 +231,8 @@ tests/fixtures/eval/outfitters_wide_heldout/generated/
 tests/fixtures/eval/outfitters_wide_heldout/builds/
 tests/fixtures/eval/outfitters_wide_adversarial/generated/
 tests/fixtures/eval/outfitters_wide_adversarial/builds/
+tests/fixtures/eval/test_a/worlds/*/generated/
+tests/fixtures/eval/test_a/worlds/*/builds/
 .eval-cache/
 
 /desktop-dist/

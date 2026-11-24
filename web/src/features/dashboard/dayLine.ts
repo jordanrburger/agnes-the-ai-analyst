@@ -1,3 +1,4 @@
+import { formatNumber } from '../../patterns/numberFormat'
 import { daysFrom, toDate } from '../../patterns'
 import type { LineFact } from '../../patterns/FactLine'
 import type { HomePin } from './api'
@@ -60,9 +61,13 @@ export function biggestMove(pins: HomePin[]): NumberMove | null {
     const { movement, tone, text } = state.change
     if (movement === 'flat' || tone === 'neutral') return []
     const match = FIGURE.exec(state.change.short ?? text)
-    if (!match) return []
-    const amount = Number.parseFloat(match[1]!.replace(/,/g, ''))
-    const figure = `${match[1]}${match[2] === 'pt' ? ' pt' : '%'}`
+    const size = state.change.size
+    if (!match && !size) return []
+    const amount = match ? Number.parseFloat(match[1]!.replace(/,/g, '')) : size!.amount
+    const figure = match
+      ? `${match[1]}${match[2] === 'pt' ? ' pt' : '%'}`
+      : (state.change.short?.replace(/^[+−-]/, '') ??
+        `${formatNumber(size!.amount, { digits: size!.unit === 'pt' ? 1 : 0 })}${size!.unit === 'pt' ? ' pt' : '%'}`)
     const subject = subjectOf(tileLabel(pin.query_name, pin.query_description))
     const said = /target/i.test(text)
       ? `${subject} ${figure} ${movement === 'up' ? 'over' : 'under'} target`

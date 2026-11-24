@@ -1,0 +1,15 @@
+{
+  "path": "/people",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "People",
+    "chrome": "app",
+    "admin": false,
+    "guard": "people",
+    "sheet": true
+  },
+  "gate": {}
+}

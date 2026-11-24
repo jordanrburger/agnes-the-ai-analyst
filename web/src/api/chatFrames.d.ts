@@ -40,6 +40,7 @@ export interface components {
             allow_session?: boolean | null;
             attended?: boolean | null;
             command: string;
+            command_cut?: boolean | null;
             id?: string | null;
             plan?: string | null;
             preview?: {
@@ -284,6 +285,7 @@ export interface components {
             type: "question_resolved";
         };
         ReadyFrame: {
+            computer_starting?: boolean | null;
             heartbeat?: boolean | null;
             id?: string | null;
             seq?: number | null;
@@ -296,16 +298,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
-        SessionParticipant: {
-            email: string;
-        };
-        SessionParticipantsFrame: {
-            id?: string | null;
-            participants: components["schemas"]["SessionParticipant"][];
-            seq?: number | null;
-            type: "session_participants";
-        };
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
         SessionRenamedFrame: {
             chat_id: string;
             id?: string | null;
@@ -460,6 +453,7 @@ export interface components {
         };
         UserMessageNackFrame: {
             client_msg_id?: string | null;
+            message?: string | null;
             reason: string;
             type: "user_message_nack";
         };
@@ -474,7 +468,9 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
             text?: string;
+            timezone?: string | null;
             type: "user_msg";
+            working_copy?: components["schemas"]["WorkingCopy"] | null;
         };
         VoiceCallFrame: {
             agent_id?: string | null;
@@ -489,6 +485,12 @@ export interface components {
             type: "voice_call";
         } & {
             [key: string]: unknown;
+        };
+        WorkingCopy: {
+            artifact_id: string;
+            base_version: number;
+            selected_step?: string;
+            yaml: string;
         };
     };
     responses: never;
@@ -539,8 +541,6 @@ export type QuestionResolvedFrame = components['schemas']['QuestionResolvedFrame
 export type ReadyFrame = components['schemas']['ReadyFrame'];
 export type RunnerReadyFrame = components['schemas']['RunnerReadyFrame'];
 export type ServerFrame = components['schemas']['ServerFrame'];
-export type SessionParticipant = components['schemas']['SessionParticipant'];
-export type SessionParticipantsFrame = components['schemas']['SessionParticipantsFrame'];
 export type SessionRenamedFrame = components['schemas']['SessionRenamedFrame'];
 export type SessionStatusFrame = components['schemas']['SessionStatusFrame'];
 export type SourceClaim = components['schemas']['SourceClaim'];
@@ -561,5 +561,6 @@ export type UserMessageAckFrame = components['schemas']['UserMessageAckFrame'];
 export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame'];
 export type UserMsgFrame = components['schemas']['UserMsgFrame'];
 export type VoiceCallFrame = components['schemas']['VoiceCallFrame'];
+export type WorkingCopy = components['schemas']['WorkingCopy'];
 export type $defs = Record<string, never>;
 export type operations = Record<string, never>;

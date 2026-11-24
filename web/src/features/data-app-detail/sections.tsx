@@ -12,6 +12,7 @@ import {
   Trash2,
   BarChart3,
   Bell,
+  Code,
   Coins,
   Database,
   FileText,
@@ -25,6 +26,7 @@ import {
   Timer,
   Users,
 } from '@keboola/design/icons'
+import { CopyFromLiveNote } from '../data-app-code/CopyFromLiveDialog'
 import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
@@ -52,6 +54,8 @@ import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
 import { JobsSection } from './jobs'
+import { PushAccessSection } from './pushAccess'
+import { CodeSection } from '../data-app-code/CodeSection'
 import {
   FILES_CACHE_CUSTOM,
   FILES_CACHE_OPTIONS,
@@ -67,6 +71,7 @@ import { LabelsSection } from './LabelsSection'
 import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
+import { AgentAccessBlock } from './AgentAccess'
 import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -220,6 +225,8 @@ interface SectionsContext {
   form: FormSections
   canChat: boolean
   openShare?: () => void
+  codeOpen?: boolean | null
+  onCodeOpenChange?: (open: boolean) => void
 }
 
 interface AccessRow {
@@ -325,7 +332,16 @@ function IdentitySection({
           : identityNoteOwner(app.owner_email)}
     </p>
   )
-  if (!canEdit || (app.service_account && !isAdmin)) return note
+  const agentAccess = canEdit && app.my_role !== 'collaborator' && !app.is_draft && (
+    <AgentAccessBlock api={api} slug={app.slug} />
+  )
+  if (!canEdit || (app.service_account && !isAdmin))
+    return (
+      <>
+        {note}
+        {agentAccess}
+      </>
+    )
   return (
     <>
       {note}
@@ -344,6 +360,7 @@ function IdentitySection({
           </p>
         }
       />
+      {agentAccess}
     </>
   )
 }
@@ -460,6 +477,7 @@ function IdentityForm({
           id: 'identity',
           title: 'Data identity',
           disableSubmitUntilDirty: true,
+          inlineSubmit: true,
           intro,
           fields: [
             {
@@ -486,7 +504,7 @@ function IdentityForm({
                   <>
                     {copy.long}
                     {!viewer && app.visibility !== 'private' && (
-                      <strong style={{ display: 'block' }}>{OWNER_SHARED_WARNING}</strong>
+                      <strong className="tw:block">{OWNER_SHARED_WARNING}</strong>
                     )}
                   </>
                 )
@@ -579,9 +597,9 @@ function LogsSection({
     ? 'Failed to load logs: ' + errMessage(logs.error)
     : logs.data.logs || '(no logs yet)'
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2.5">
       {!failed && logs.data.logs && (
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="tw:flex tw:gap-2">
           <ClipboardButton text={logs.data.logs} tooltip="Copied" variant="secondary" size="small">
             Copy logs
           </ClipboardButton>
@@ -866,6 +884,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
+      <CopyFromLiveNote api={api} app={app} />
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Both reach the app as environment variables after its next deploy. A variable is stored in
         clear and visible to the owner and admins; a secret is encrypted and never shown again.
@@ -1203,7 +1222,7 @@ interface AsideContext {
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div className="tw:flex tw:flex-col tw:gap-1.5">
       <span
         style={{
           fontSize: 11,
@@ -1269,7 +1288,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
     { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
   )
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="tw:flex tw:flex-col tw:gap-3">
       <Block title="Who can open it" icon={<Users aria-hidden size={14} />}>
         <strong style={{ fontSize: 14 }}>{reachText(app, ctx.instanceName)}</strong>
         {ctx.canManage && ctx.openShare && (
@@ -1405,6 +1424,34 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
+  if (app.kind === 'hosted') {
+    const codeAtFirst =
+      !app.deployed_sha ||
+      Boolean(new URLSearchParams(window.location.search).get('file')) ||
+      window.location.hash === '#code'
+    const codeOpen = ctx.codeOpen ?? codeAtFirst
+    sections.push({
+      id: 'code',
+      icon: <Code aria-hidden size={16} />,
+      title: 'Code',
+      meta: 'Browse the app’s files and what changed in the draft',
+      collapsible: codeAtFirst ? 'open' : 'closed',
+      open: ctx.onCodeOpenChange ? codeOpen : undefined,
+      onOpenChange: ctx.onCodeOpenChange,
+      body: (
+        <CodeSection
+          api={ctx.api}
+          app={app}
+          active={codeOpen}
+          below={
+            ctx.canManage && !app.is_draft && app.repo_mode === 'internal' ? (
+              <PushAccessSection api={ctx.api} app={app} />
+            ) : undefined
+          }
+        />
+      ),
+    })
+  }
   if (ctx.canManage && app.kind === 'hosted') {
     sections.push({
       id: 'settings',
@@ -1414,16 +1461,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       collapsible: 'closed',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
-    if (!app.is_draft) {
-      sections.push({
-        id: 'environment',
-        icon: <KeyRound aria-hidden size={16} />,
-        title: 'Variables & secrets',
-        meta: 'Values the app reads; secrets are encrypted and write-only',
-        collapsible: 'closed',
-        body: <EnvironmentSection api={ctx.api} app={app} />,
-      })
-    }
+    sections.push({
+      id: 'environment',
+      icon: <KeyRound aria-hidden size={16} />,
+      title: 'Variables & secrets',
+      meta: 'Values the app reads; secrets are encrypted and write-only',
+      collapsible: 'closed',
+      body: <EnvironmentSection api={ctx.api} app={app} />,
+    })
     sections.push({
       id: 'deployments',
       icon: <History aria-hidden size={16} />,

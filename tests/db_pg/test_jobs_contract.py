@@ -602,6 +602,25 @@ def _finished_job(repo, kind: str, *, failed: bool = False) -> str:
     return claimed["id"]
 
 
+def test_latest_finished_by_kind_keeps_the_last_failure_beside_a_newer_success(repo, monkeypatch):
+    _stepping_clock(monkeypatch, repo)
+    failed = _finished_job(repo, "history_kind", failed=True)
+    repo.enqueue("history_kind", {})
+    claimed = repo.claim_next(kinds=["history_kind"], worker_id="w1")
+    repo.complete(claimed["id"], "w1", claimed["lease_token"], {"switched_off": "x"})
+    repo.enqueue("history_kind", {})
+
+    history = repo.latest_finished_by_kind(["history_kind", "quiet_kind"])
+
+    assert history["history_kind"]["last"]["id"] == claimed["id"]
+    assert history["history_kind"]["last"]["status"] == "done"
+    assert history["history_kind"]["last"]["result"] == {"switched_off": "x"}
+    assert history["history_kind"]["failed"]["id"] == failed
+    assert history["history_kind"]["failed"]["error"] == "boom"
+    assert history["quiet_kind"] == {"last": None, "failed": None}
+    assert repo.latest_finished_by_kind([]) == {}
+
+
 def test_prune_finished_deletes_only_finished_jobs_older_than_the_cutoff_in_batches(repo, monkeypatch):
     _stepping_clock(monkeypatch, repo)
     old_done = _finished_job(repo, "old_done")

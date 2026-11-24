@@ -83,7 +83,9 @@ class AccessTokenPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def list_all_with_user(self, limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
+    def list_all_with_user(
+        self, limit: int = 1000, offset: int = 0, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -91,10 +93,11 @@ class AccessTokenPgRepository:
                         """SELECT t.*, u.email AS user_email
                        FROM personal_access_tokens t
                        LEFT JOIN users u ON u.id = t.user_id
-                       ORDER BY t.created_at DESC
+                       WHERE CAST(:user_id AS TEXT) IS NULL OR t.user_id = :user_id
+                       ORDER BY t.created_at DESC, t.id DESC
                        LIMIT :limit OFFSET :offset"""
                     ),
-                    {"limit": limit, "offset": offset},
+                    {"limit": limit, "offset": offset, "user_id": user_id},
                 )
                 .mappings()
                 .all()

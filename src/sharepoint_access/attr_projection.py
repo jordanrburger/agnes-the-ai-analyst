@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 
-def attr_ctes(*, with_status: bool = False) -> list[str]:
+def attr_ctes(*, with_status: bool = False, with_claim_id: bool = False) -> list[str]:
     status_columns = ", cc.provisional" if with_status else ""
+    claim_column = "cc.claim_id, " if with_claim_id else ""
+    winning_claim = "ak.claim_id, " if with_claim_id else ""
     winning_columns = ", ak.provisional" if with_status else ""
     status_aggregates = ", bool_and(provisional) AS provisional" if with_status else ""
     candidates = "attr_pref" if with_status else "attr_kv"
@@ -17,7 +19,7 @@ def attr_ctes(*, with_status: bool = False) -> list[str]:
         )
     parts = [
         f"""attr_kv AS (
-            SELECT cc.subject_id, kv.key, kv.value, cc.document_date{status_columns}
+            SELECT {claim_column}cc.subject_id, kv.key, kv.value, cc.document_date{status_columns}
             FROM counted_claims cc
             CROSS JOIN LATERAL jsonb_each(cc.attrs) AS kv(key, value)
         )""",
@@ -40,7 +42,7 @@ def attr_ctes(*, with_status: bool = False) -> list[str]:
             GROUP BY subject_id, key
         )""",
         f"""winning AS (
-            SELECT ak.subject_id, ak.key, ak.value, ak.document_date{winning_columns}
+            SELECT {winning_claim}ak.subject_id, ak.key, ak.value, ak.document_date{winning_columns}
             FROM {candidates} ak
             LEFT JOIN key_maxdate kmd ON kmd.subject_id = ak.subject_id AND kmd.key = ak.key
             WHERE (kmd.max_dated IS NOT NULL AND ak.document_date = kmd.max_dated)

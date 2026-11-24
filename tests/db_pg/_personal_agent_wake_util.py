@@ -91,7 +91,9 @@ def install_runtime_client(monkeypatch, script, counted_tokens=500):
 
     def answer(request):
         if request.url.path.endswith("/count_tokens"):
-            return httpx2.Response(200, json={"input_tokens": counted_tokens})
+            body = json.loads(request.content)
+            tokens = counted_tokens(body) if callable(counted_tokens) else counted_tokens
+            return httpx2.Response(200, json={"input_tokens": tokens})
         requests.append(json.loads(request.content))
         return httpx2.Response(200, json=_wire_message(script.pop(0)))
 
@@ -152,11 +154,11 @@ def make_world(state_backend, pg_engine):
     return service()
 
 
-def make_artifact(svc, title="Travel policy"):
+def make_artifact(svc, title="Travel policy", body="Economy class for flights under 6 hours."):
     return svc.create(
         actor={"id": OWNER},
         title=title,
-        content={"markdown": f"# {title}\n\nEconomy class for flights under 6 hours.\n"},
+        content={"markdown": f"# {title}\n\n{body}\n"},
         visibility="instance",
         instance_audience="everyone",
         reader_menu=True,

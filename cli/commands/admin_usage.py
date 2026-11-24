@@ -177,6 +177,44 @@ def summary(
         typer.echo("  * not in the table registry (parsed from query SQL)")
 
 
+@app.command("mcp-clients", rich_help_panel=_SECTION_USAGE)
+def mcp_clients(
+    window: str = typer.Option("7d", "--window", help="7d|30d|all"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """MCP tool calls counted by client name (Claude Code, Cursor, …) over the window.
+
+    Counts only. A call recorded without a client name shows as `(unknown)`.
+    """
+    if window not in ("7d", "30d", "all"):
+        typer.echo(f"[err] window must be 7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/summary", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    _handle_error(resp, "mcp-clients")
+    data = resp.json()
+    rows = data.get("mcp_clients") or []
+
+    if json_out:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+
+    typer.echo(f"MCP tool calls by client — window {data.get('window', window)}")
+    if not rows:
+        typer.echo("  (no MCP tool calls in this window)")
+        return
+    typer.echo("")
+    typer.echo(f"  {'client':<32} {'tool calls':>10} {'failed':>7} {'users':>6}")
+    for row in rows:
+        label = str(row.get("client") or "(unknown)")[:31]
+        typer.echo(f"  {label:<32} {row.get('tool_calls', 0):>10} {row.get('failed', 0):>7} {row.get('users', 0):>6}")
+
+
 def _ms(value) -> str:
     """``1234`` → ``1.2s``; ``None`` (no timed completion) → ``n/a``."""
     if not isinstance(value, (int, float)):
@@ -1196,6 +1234,12 @@ def _identity_error(resp, context: str) -> None:
         if code == "identity_hints_disabled":
             typer.echo("[err] identity hints are not switched on on this server", err=True)
             raise typer.Exit(1)
+        if code == "identity_paging_disabled":
+            typer.echo(
+                "[err] identity paging is not switched on on this server (features.telemetry_identity_paging)",
+                err=True,
+            )
+            raise typer.Exit(1)
         if code == "identity_not_found":
             typer.echo(
                 "[err] identity not found — list ids with `agnes admin telemetry identities`",
@@ -1208,6 +1252,13 @@ def _identity_error(resp, context: str) -> None:
                 err=True,
             )
             raise typer.Exit(1)
+    if resp.status_code == 503 and _error_code(resp) == "identity_claims_timeout":
+        typer.echo(
+            "[err] reading this identity's stored telemetry timed out or was cancelled on the server; retry later "
+            "(limits: session_telemetry.claims_statement_timeout_s, session_telemetry.claims_read_timeout_s)",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code == 422:
         if _error_code(resp) == "user_not_assignable":
             typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
@@ -1505,28 +1556,58 @@ def worker_load(
 @app.command("identities", rich_help_panel=_SECTION_SESSIONS)
 def identities(
     unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
-    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
+    with_unassigned_sessions: bool = typer.Option(
+        False,
+        "--with-unassigned-sessions",
+        help="Only identities with unassigned sessions, most first (needs identity paging on the server).",
+    ),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Rows per page."),
+    cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed."),
+    follow: bool = typer.Option(False, "--all", help="Follow the cursor to the last page."),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
 ):
-    """List client identities seen through shared tokens."""
-    resp = api_get(_IDENTITIES_PATH, params={"unassigned": unassigned, "limit": limit})
-    _identity_error(resp, "telemetry identities")
-    rows = resp.json()["identities"]
+    """List client identities seen through shared tokens.
+
+    Client identities are server app-state and are never pulled locally, so
+    there is no --scope.
+    """
+    params: dict = {"unassigned": unassigned, "limit": limit}
+    if with_unassigned_sessions:
+        params["with_unassigned_sessions"] = True
+    if cursor:
+        params["cursor"] = cursor
+    rows: list[dict] = []
+    while True:
+        resp = api_get(_IDENTITIES_PATH, params=params)
+        _identity_error(resp, "telemetry identities")
+        body = resp.json()
+        if follow and body.get("total") is None:
+            typer.echo("[err] --all needs identity paging on the server (features.telemetry_identity_paging)", err=True)
+            raise typer.Exit(1)
+        rows += body["identities"]
+        if not (follow and body.get("next_cursor")):
+            break
+        params["cursor"] = body["next_cursor"]
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
-        return
-    for r in rows:
-        typer.echo(
-            f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
-            f"({r.get('sessions', 0)} sessions)"
-        )
-        hint = "  ".join(
-            f"{label} {r[field]}"
-            for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
-            if r.get(field)
-        )
-        if hint:
-            typer.echo(f"    hint: {hint}")
+    else:
+        for r in rows:
+            counts = f"{r.get('sessions', 0)} sessions"
+            if r.get("unassigned_sessions") is not None:
+                counts += f", {r['unassigned_sessions']} unassigned"
+            typer.echo(f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  ({counts})")
+            hint = "  ".join(
+                f"{label} {r[field]}"
+                for label, field in (("user.email", "hint_user_email"), ("agnes.user", "hint_agnes_user"))
+                if r.get(field)
+            )
+            if hint:
+                typer.echo(f"    hint: {hint}")
+    if body.get("total") is not None:
+        more = f"; next page: --cursor {body['next_cursor']}" if body.get("next_cursor") else ""
+        typer.echo(f"{len(rows)} shown, {body['total']} match{more}", err=as_json)
+    if not as_json:
+        typer.echo("source: server")
 
 
 @app.command("claims", rich_help_panel=_SECTION_SESSIONS)
@@ -1548,9 +1629,9 @@ def claims(
         typer.echo(json.dumps(data, indent=2, default=str))
         return
     if not data["batches"]:
-        state = "past retention" if data["past_retention"] else "none stored for it"
+        state = "past retention" if data["past_retention"] else "none found through its latest sessions"
         typer.echo(
-            f"no stored batches: this identity was last seen {data['last_seen_at']} and batches are kept "
+            f"no matching batches: this identity was last seen {data['last_seen_at']} and batches are kept "
             f"{data['retention_days']} days ({state})"
         )
         typer.echo("source: server")

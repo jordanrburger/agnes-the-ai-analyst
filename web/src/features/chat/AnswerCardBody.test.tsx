@@ -55,7 +55,7 @@ describe('AnswerCardBody', () => {
   it('opens the claim a bullet cites and drops a citation with no claim', async () => {
     const onOpen = renderBody(ANSWER, HEADLINE)
 
-    await userEvent.click(screen.getByRole('link', { name: 'crm_opportunities' }))
+    await userEvent.click(screen.getByRole('link', { name: 'CRM opportunities' }))
 
     expect(onOpen).toHaveBeenCalledWith(claims[0], expect.any(String))
     expect(screen.getByText('Wholesale fell')).toBeInTheDocument()

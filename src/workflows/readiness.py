@@ -19,7 +19,6 @@ from src.workflows import definition_view as view
 from src.workflows import form as form_rules
 from src.workflows import readiness_fix as fixes
 from src.workflows import rights, shared_agents, web_sources
-from src.workflows.rework import rework_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +168,7 @@ _SOURCE_WORDS = {
     "collection": "Data from the collection",
     "web": "Content from the web page",
     "email_reply": "Email replies from",
+    "connection": "Data read with a tool of the connection",
 }
 
 _DESTINATION_WORDS = {
@@ -178,6 +178,10 @@ _DESTINATION_WORDS = {
     "artifact": ("in the artifact", "Anyone who can open that artifact could read the shared data."),
     "email": ("by email to", "That recipient would receive the shared data."),
     "phone": ("in a phone call to", "Whoever answers that call could hear the shared data."),
+    "connection": (
+        "through a tool the workflow calls on the connection",
+        "Wherever that tool puts it, people with access there could see the shared data.",
+    ),
 }
 
 
@@ -200,9 +204,19 @@ def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -
         target_value = f"\u201c{destination_title}\u201d ({target_value})"
     lead = _SOURCE_WORDS.get(source["kind"])
     where = _DESTINATION_WORDS.get(destination["kind"])
+    if isinstance(destination.get("value"), str) and destination["value"].startswith("data:") and where is not None:
+        step = destination["value"][len("data:") :]
+        target_value = f"the people step {step} finds (up to its max per run, on a list a person approves each run)"
+        where = (where[0], "Everyone on that list would receive the shared data.")
     if lead is None or where is None:
         return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
     return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
+
+
+def _step_network_state() -> str:
+    from src.workflows import step_network
+
+    return step_network.sidecar_state()
 
 
 def _sandbox_config() -> Any | None:
@@ -223,8 +237,17 @@ class _Run:
         self.checks: list[Check] = []
         self.asked = 0
 
-    def ok(self, code: str, message: str, *, path: str = "", subject: str | None = None, kind: CheckKind = "local"):
-        self.checks.append(Check(code, "ok", kind, message, path, subject))
+    def ok(
+        self,
+        code: str,
+        message: str,
+        *,
+        path: str = "",
+        subject: str | None = None,
+        kind: CheckKind = "local",
+        fix: fixes.Fix | None = None,
+    ):
+        self.checks.append(Check(code, "ok", kind, message, path, subject, fix))
 
     def red(
         self,
@@ -301,6 +324,7 @@ def _readiness_state(report: ReadinessReport) -> ReadinessState:
         and report.authority_epoch is not None
         and int(active["authority_epoch"]) == report.authority_epoch
         and active.get("owner_user_id") == report.owner_user_id
+        and ((active.get("pins") or {}).get("tools") or {}) == (report.pins.get("tools") or {})
     ):
         recorded = {
             item["pair_id"]
@@ -361,7 +385,9 @@ def _evaluate(
     report.changes = _changes_against(run.artifact_id, active, version)
 
     if workflow["paused_at"] is not None:
-        run.red("workflow_paused", f"the workflow is paused ({workflow['paused_reason']})")
+        from src.workflows.errors import paused_message
+
+        run.red("workflow_paused", paused_message(workflow["paused_reason"]))
     else:
         run.ok("workflow_running", "the workflow is not paused")
     if owner is None or not rights.user_is_active(owner):
@@ -370,6 +396,7 @@ def _evaluate(
     run.ok("owner_active", "the owner's account is active")
 
     validated = _definition_checks(run, version, owner)
+    _steps_check(run, definition)
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
@@ -388,10 +415,13 @@ def _evaluate(
     report.pins["consents"] = consent_pins
     _email_checks(run, report, definition, owner, validated, probe)
     _phone_checks(run, definition, owner)
+    _job_grant_checks(run, definition, owner)
     report.pins["connections"] = {
         rights.norm_connection(name): source["id"] for (_who, name), source in connection_sources.items()
     }
     _mutation_checks(run, definition, owner)
+    _tool_checks(run, report, definition, owner)
+    _agent_contract_read_checks(run, definition, owner)
     _jira_checks(run, definition, owner, probe)
     _nested_checks(run, report, definition, owner, probe, prober, depth, visited | {run.artifact_id})
     _disclosure_checks(run, report, validated.disclosure, acknowledged, definition)
@@ -401,8 +431,7 @@ def _evaluate(
     report.execution_snapshot["agents"] = _snapshot_agents(definition, agents, owner)
     if validated.valid:
         _redo_budget_checks(run, definition, report.execution_snapshot["agents"])
-    if rework_enabled():
-        report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
+    report.execution_snapshot["approvers"] = _approver_checks(run, definition, owner, loans, loaned_agents)
     if probe:
         _probe_checks(run, report, connection_sources, prober)
 
@@ -444,6 +473,13 @@ def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
     else:
         run.ok("contracts_current", "every action contract is as it was when the version was saved")
     return result
+
+
+def _steps_check(run: _Run, definition: dict[str, Any]) -> None:
+    if definition.get("do"):
+        run.ok("has_steps", "the workflow has steps", path="do")
+    else:
+        run.red("no_steps", "the workflow has no steps yet: add one", path="do")
 
 
 def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
@@ -523,7 +559,7 @@ def _has_approval(item: Any) -> bool:
     )
 
 
-def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found: list[tuple[str, dict, Any]]) -> Any:
+def _rework_blocks(steps: list[Any], found: list[tuple[str, dict]]) -> None:
     for item in steps:
         if not isinstance(item, dict):
             continue
@@ -531,30 +567,24 @@ def _rework_blocks(steps: list[Any], bounds: dict[str, Any], prefix: Any, found:
             if not isinstance(body, dict):
                 continue
             if isinstance(body.get("rework"), dict):
-                found.append((name, body["rework"], prefix))
-            if "agent" in body:
-                prefix = None if prefix is None or name not in bounds else prefix + bounds[name]
+                found.append((name, body["rework"]))
             if isinstance(body.get("do"), list):
-                prefix = _rework_blocks(body["do"], bounds, prefix, found)
+                _rework_blocks(body["do"], found)
             for case in body.get("switch") or []:
                 if not isinstance(case, dict):
                     continue
                 for key in ("do", "default"):
                     if isinstance(case.get(key), list):
-                        _rework_blocks(case[key], bounds, prefix, found)
+                        _rework_blocks(case[key], found)
             for branch_name, branch in (body.get("fork") or {}).items():
                 if isinstance(branch, dict):
-                    _rework_blocks([{branch_name: branch}], bounds, prefix, found)
-    return prefix
+                    _rework_blocks([{branch_name: branch}], found)
 
 
 class _RoundScan:
-    def __init__(self, bounds: dict[str, Any]) -> None:
-        self.bounds = bounds
-        self.total: Any = 0
+    def __init__(self) -> None:
         self.first: str | None = None
         self.stopped = False
-        self.unresolved = False
 
     def walk(self, steps: list[Any]) -> None:
         for item in steps:
@@ -568,16 +598,9 @@ class _RoundScan:
                 if not isinstance(body, dict):
                     continue
                 if "agent" in body:
-                    if name not in self.bounds:
-                        self.unresolved = True
-                        self.stopped = True
-                        return
-                    self.first = self.first or name
-                    self.total += self.bounds[name]
-                    if _has_approval({name: {k: v for k, v in body.items() if k != "do"}}):
-                        self.stopped = True
-                        return
-                    continue
+                    self.first = name
+                    self.stopped = True
+                    return
                 if isinstance(body.get("do"), list):
                     self.walk(body["do"])
                     continue
@@ -594,39 +617,32 @@ def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[st
     except (InvalidOperation, ValueError):
         return
     bounds = _agent_bounds(definition, snapshot)
-    blocks: list[tuple[str, dict, Any]] = []
-    _rework_blocks(list(definition.get("do") or []), bounds, Decimal(0), blocks)
-    for block_name, block, prefix in blocks:
-        if prefix is None:
-            continue
-        scan = _RoundScan(bounds)
+    blocks: list[tuple[str, dict]] = []
+    _rework_blocks(list(definition.get("do") or []), blocks)
+    for block_name, block in blocks:
+        scan = _RoundScan()
         scan.walk(block.get("do") or [])
-        if scan.unresolved or scan.first is None:
-            continue
         first_agent = scan.first
-        needed = prefix + scan.total + bounds[first_agent]
-        if needed > cap:
+        if first_agent is None or first_agent not in bounds:
+            continue
+        bound = bounds[first_agent]
+        if cap <= bound:
             run.red(
                 "budget_redo_unfundable",
-                f"If you send the text back, the workflow cannot afford to rewrite it: each {first_agent} sets aside "
-                f"{bounds[first_agent]} USD and the budget is {cap} USD. The check counts the steps before the "
-                f"rework block, the first round and one more run of {first_agent}; it needs at least {needed} USD "
-                f"and ignores max_repeats and retries",
+                f"If you send the text back, the workflow cannot afford to rewrite it: {first_agent} can start only "
+                f"while its whole bound of {bound} USD still fits in the budget on top of what the run has already "
+                f"spent, the first round always spends something, and the budget is {cap} USD",
                 path=f"do.{block_name}.rework",
                 subject=first_agent,
-                fix=fixes.designer_fix(
-                    _redo_budget_fix(first_agent, cap, needed, bounds[first_agent]), workflow_id=run.artifact_id
-                ),
+                fix=fixes.designer_fix(_redo_budget_fix(first_agent, cap, bound), workflow_id=run.artifact_id),
             )
 
 
-def _redo_budget_fix(step: str, cap: Any, needed: Any, bound: Any) -> str:
-    raise_cap = f"raise the workflow budget to at least {_usd(needed)} USD"
-    step_max = (cap - needed + 2 * bound) / 2
-    if step_max <= 0:
-        return raise_cap
+def _redo_budget_fix(step: str, cap: Any, bound: Any) -> str:
+    half = cap / 2
     return (
-        f"set step {step}'s budget to at most {_usd(step_max)} USD (budget: {{usd: {_usd(step_max)}}}) or {raise_cap}"
+        f"set step {step}'s budget below the workflow budget, leaving room for what the steps before the rewrite "
+        f"spend (for example budget: {{usd: {_usd(half)}}}), or raise the workflow budget above {_usd(bound)} USD"
     )
 
 
@@ -655,6 +671,25 @@ def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
     return any(p == rights.norm_connection(ref) for p, _s in borrowed)
 
 
+def _role_check(run: _Run, owner: str, address: str, path: str) -> None:
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    if not people_enabled():
+        run.red(
+            "role_unresolved", f"{address}: role bindings need the People section, which is switched off", path=path
+        )
+        return
+    try:
+        found = roles.resolve(address, users_repo().get_by_id(owner) or {})
+    except roles.RoleRefused as refusal:
+        run.red("role_unresolved", f"{refusal.message} ({refusal.code})", path=path)
+        return
+    person = found["person"]
+    run.ok("binding_role", f"{address} is {person.get('name') or person['email']} today", path=path)
+
+
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
@@ -666,6 +701,8 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_person", f"{value} is not an active person", path=path)
             else:
                 run.ok("binding_person", f"{value} is an active person", path=path)
+        elif kind == "role":
+            _role_check(run, owner, value, path)
         elif kind == "artifact":
             result = rights.artifact_rights(owner, value, "manage")
             if result.ok:
@@ -733,12 +770,12 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
     from src.workflows import data_sources
     from src.workflows.actions.errors import ActionRefused
 
-    if not data_sources.enabled():
-        return
     tables: dict[str, list[str]] = {}
     for name, contract_name, call_input in view.call_steps(definition):
-        if contract_name != data_sources.QUERY:
+        if contract_name not in data_sources.SQL_CONTRACTS:
             continue
+        if contract_name == data_sources.RECIPIENTS:
+            _recipients_cap_check(run, name, call_input)
         where = f"do.{name}.input.sql"
         sql = call_input.get("sql") if isinstance(call_input, dict) else None
         problem = data_sources.static_sql_problem(sql)
@@ -782,15 +819,27 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
     report.pins["collections"] = collections
 
 
+def _recipients_cap_check(run: _Run, name: str, call_input: Any) -> None:
+    from src.workflows.actions.recipients import ceiling
+
+    limit = call_input.get("max") if isinstance(call_input, dict) else None
+    allowed = ceiling()
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > allowed:
+        run.red(
+            "recipients_over_ceiling",
+            f"step {name} may contact up to {limit} people per run, but this instance allows at most {allowed}: "
+            f"set max to {allowed} or less, or ask an admin to raise workflows.recipients_max_per_run",
+            path=f"do.{name}.input.max",
+            subject=name,
+        )
+
+
 def _web_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any]) -> None:
     domains: dict[str, list[str]] = {}
     for name, contract_name, call_input in view.call_steps(definition):
         if contract_name != web_sources.FETCH:
             continue
         where = f"do.{name}.input.domains"
-        if not web_sources.enabled():
-            run.red("web_reads_off", "web reads are switched off on this instance", path=where, subject=name)
-            continue
         scope: set[str] = set()
         for ref in (call_input.get("domains") if isinstance(call_input, dict) else None) or []:
             found = view.binding_entry(definition, ref) if isinstance(ref, str) else None
@@ -832,13 +881,6 @@ def _agent_checks(
             run.red("agent_owner", problem or "unknown agent owner", path=path, subject=step.slug)
             continue
         if agent_owner != owner:
-            if not shared_agents.enabled():
-                run.red(
-                    "agent_other_owner",
-                    "an agent that belongs to someone else cannot run in a workflow yet; use one of the owner's agents",
-                    path=path,
-                    subject=step.slug,
-                )
             continue
         result, agent = rights.agent_rights(owner, step.slug)
         if not result.ok or agent is None:
@@ -867,14 +909,6 @@ def _borrowed_checks(
     live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
     for req in requirements:
         path = f"bindings.{req.binding}"
-        if not shared_agents.enabled():
-            run.red(
-                "shared_agents_off",
-                "another person's agent is switched off on this server",
-                path=path,
-                subject=req.slug,
-            )
-            continue
         if req.person_user_id is None or not rights.user_is_active(req.person_user_id):
             run.red(
                 "agent_lender_unknown",
@@ -975,6 +1009,9 @@ def _approver_checks(
             if not slug or binding in pins:
                 continue
             path = f"do.{name}.approval"
+            lender = shared_agents.binding_owner(definition, binding) if binding else None
+            if binding not in loans and lender is not None and lender[1] != owner:
+                continue
             if binding in loans:
                 loan = loans[binding]
                 lent = next(v for v in loaned_agents.values() if v["agent_id"] == loan["agent_id"])
@@ -1037,15 +1074,19 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
             f"agent steps need the docker chat provider to confine the session; this instance runs {provider!r}",
             path=f"do.{steps[0].name}.agent",
         )
+    if provider == "docker":
+        state = _step_network_state()
+        if state != "ok":
+            from src.workflows import step_network
+
+            run.red(
+                "step_network_unavailable",
+                step_network.unavailable_message(state),
+                path=f"do.{steps[0].name}.agent",
+            )
     for step in steps:
         path = f"do.{step.name}"
         profile = step.profile or {}
-        if "egress_allow" in profile:
-            run.red(
-                "egress_not_enforced",
-                "per-step network allow-lists are not enforced by Agnes sandboxes yet; remove egress_allow",
-                path=f"{path}.profile.egress_allow",
-            )
         template = profile.get("sandbox_template")
         if template:
             mapped = getattr(cfg, "docker_images", {}) if cfg is not None else {}
@@ -1061,15 +1102,8 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
                         run.artifact_id,
                     ),
                 )
-        if (step.sandbox or {}).get("network") == "none" and getattr(cfg, "docker_egress_mode", "none") == "open":
-            run.red(
-                "network_not_enforced",
-                "sandbox.network none is not enforced while sandboxes have open internet access",
-                path=f"{path}.sandbox.network",
-            )
     if not any(
-        c.code in {"provider_cannot_confine", "egress_not_enforced", "template_unmapped", "network_not_enforced"}
-        for c in run.checks
+        c.code in {"provider_cannot_confine", "step_network_unavailable", "template_unmapped"} for c in run.checks
     ):
         run.ok("step_profiles_enforceable", "every step profile can be enforced")
 
@@ -1134,9 +1168,11 @@ def _connection_checks(run: _Run, definition: dict[str, Any], owner: str) -> dic
     return sources
 
 
-def _reactivate_fix(artifact_id: str, version: int | None, text: str, others: str) -> fixes.Fix:
+def _reactivate_fix(
+    artifact_id: str, version: int | None, text: str, others: str, steps: tuple[tuple[str, str], ...] = ()
+) -> fixes.Fix:
     link = f"/workflows/{quote(artifact_id, safe='')}?activate={version}" if version is not None else None
-    return fixes.Fix(text=text, actor="owner", link=link, owner_only=True, others_text=others)
+    return fixes.Fix(text=text, actor="owner", link=link, steps=steps, owner_only=True, others_text=others)
 
 
 def _rebind_fix(artifact_id: str, provider: str) -> fixes.Fix:
@@ -1323,11 +1359,12 @@ def _consent_checks(
                 "consent_id": match["id"],
             }
         )
+    called = {name for _step, name, _input in view.call_steps(definition)}
     for provider, used in view.used_operations_by_provider(definition).items():
         provider_pins = [p for p in pins if rights.norm_connection(p["connection"]) == provider]
         if not provider_pins:
             continue
-        for operation in sorted(used):
+        for operation in sorted(used & called):
             if not any(consent_rules_matches(p["operations"], operation) for p in provider_pins):
                 run.red(
                     "consent_operation_uncovered",
@@ -1346,15 +1383,11 @@ def _email_checks(
     probe: bool,
 ) -> None:
     from app.auth._common import smtp_configured
-    from app.switches import switch_value
     from src.repositories import workflow_authority_repo
     from src.workflows import sender_identity as si
 
     used = view.used_contracts(definition) & {si.SEND_CONTRACT, si.REPLIES_CONTRACT}
     if not used:
-        return
-    if not switch_value(contract_registry.EMAIL_SWITCH):
-        run.red("email_switched_off", "sending email from workflows is not turned on on this instance")
         return
     if si.SEND_CONTRACT in used:
         if smtp_configured():
@@ -1371,8 +1404,13 @@ def _email_checks(
         from src.workflows import reply_mailbox as routing
 
         if si.REPLIES_CONTRACT not in used:
-            problem = routing.routing_problem()
-            if problem:
+            if not routing.reply_address_template():
+                run.ok(
+                    "replies_not_received",
+                    "no reply address is set, so emails go out without one: replies reach only the sender and "
+                    "Agnes does not receive them",
+                )
+            elif problem := routing.routing_problem():
                 run.red("replies_template_invalid", problem)
             else:
                 run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
@@ -1394,13 +1432,17 @@ def _email_checks(
         live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
         row = si.live_sender_row(live, req)
         recipients = ", ".join(req.recipients)
+        replies = (
+            f"replies are received and processed by Agnes at {req.reply_domain}"
+            if req.reply_domain
+            else "replies are not received by Agnes"
+        )
         if row is None:
             run.red(
                 "sender_consent_missing",
                 f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
-                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
-                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
-                f"{req.disclosure_digest} of the data that can reach the email",
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that {replies} "
+                f"and the digest {req.disclosure_digest} of the data that can reach the email",
                 subject=email,
                 person=email,
             )
@@ -1422,12 +1464,9 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     if not steps:
         return
     if not switch_value(contract_registry.PHONE_SWITCH):
-        run.red("phone_switched_off", "phone calls from workflows are not turned on on this instance")
-        return
-    if not switch_value("voice_calls"):
         run.red("voice_switched_off", "voice calls are not turned on on this instance")
         return
-    run.ok("phone_switches_on", "phone calls and voice calls are turned on")
+    run.ok("phone_switches_on", "voice calls are turned on")
     if voice_credentials() is None:
         run.red("voice_gemini_missing", "the Gemini API key for voice calls is not set")
     else:
@@ -1470,6 +1509,80 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             run.ok("phone_agent_ready", f"agent {target} may call and has a number to ring from", subject=name)
 
 
+def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    from app.services.data_app_jobs import schedulable
+    from src.repositories import data_app_jobs_repo, data_apps_repo
+    from src.workflows import exposure, job_grants
+
+    steps = [
+        (name, call_input)
+        for name, contract, call_input in view.call_steps(definition)
+        if contract == contract_registry.APP_JOB_CONTRACT
+    ]
+    if not steps or not exposure.is_instance_owner(owner):
+        return
+    grant = job_grants.job_grant(run.artifact_id)
+    if grant is None:
+        run.red("job_not_granted", "no app job is granted to this workflow", subject=steps[0][0])
+        return
+    granted = f"job {grant['job_name']!r} of app {grant['app_slug']!r}"
+    for name, call_input in steps:
+        app = view.resolve_value(definition, (call_input or {}).get("app"))
+        job = view.resolve_value(definition, (call_input or {}).get("job"))
+        if isinstance(app, str) and isinstance(job, str) and (app, job) != (grant["app_slug"], grant["job_name"]):
+            run.red(
+                "job_not_granted",
+                f"the step starts job {job!r} of app {app!r}, but the workflow is granted {granted}",
+                subject=name,
+            )
+            continue
+        app_row = data_apps_repo().get(grant["app_id"])
+        runnable = app_row is not None and schedulable(app_row)
+        if not runnable:
+            run.red(
+                "app_not_runnable",
+                f"app {grant['app_slug']!r} is not deployed and running, so the {granted} cannot start",
+                subject=name,
+            )
+        job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
+        if job_row is None:
+            run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
+            continue
+        from src.workflows.param_schema import MISSING, literal_problems
+
+        missing = [
+            message
+            for _param, message, kind in literal_problems(job_row.get("params"), (call_input or {}).get("params"))
+            if kind == MISSING
+        ]
+        if missing:
+            run.red(
+                "job_params_invalid",
+                f"the step does not set every param the {granted} needs: {missing[0]}",
+                subject=name,
+            )
+            continue
+        problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"])
+        if problem == job_grants.JOB_HAS_SCHEDULE:
+            run.red(
+                "job_has_schedule",
+                f"the granted {granted} still starts on its own schedule, so it would run twice",
+                subject=name,
+            )
+        elif problem == job_grants.SERVICE_ACCOUNT_CHANGED:
+            run.red(
+                "service_account_changed",
+                "the app is no longer bound to the service account the job was granted with",
+                subject=name,
+            )
+        elif problem == job_grants.SERVICE_ACCOUNT_INACTIVE:
+            run.red("service_account_inactive", "the service account the job runs as is not active", subject=name)
+        elif problem is not None:
+            run.red("job_not_granted", f"the {granted} cannot be started by this workflow", subject=name)
+        elif runnable:
+            run.ok("job_granted", f"the workflow may start the {granted}", subject=name)
+
+
 def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
     from src.workflows import reply_mailbox as rm
 
@@ -1501,9 +1614,179 @@ def _reply_mailbox_checks(run: _Run, probe: bool) -> None:
         run.ok("replies_mailbox_reachable", "the reply mailbox accepts the login and opens read-only")
 
 
+def _tool_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.repositories import workflows_repo
+    from src.workflows.actions.tools import tool_pin
+    from src.workflows.consents import required_consents
+
+    pins: dict[str, dict[str, Any]] = {}
+    active = ((report.active_snapshot or {}).get("pins") or {}).get("tools") or {}
+    requirements = required_consents(definition)
+    for step, binding, tool, contract_name in view.tool_steps(definition):
+        where = f"do.{step}.input.tool"
+        steps = ((step, fixes.step_label(step)),)
+        source = rights.find_connection(view.connection_ref(definition, binding))
+        if source is None:
+            continue
+        who, whose = _credential_subject(requirements, binding, contract_name, owner) or (None, "")
+        with workflows_repo().engine.connect() as conn:
+            row, problem = rights.registered_tool(conn, str(source["id"]), tool)
+            if row is None:
+                run.red("tool_unavailable", problem or f"tool {tool} is not available", path=where, subject=step)
+                continue
+            read_gap = write_gap = None
+            if who is not None and contract_name == contract_registry.TOOL_READ:
+                read_gap = rights.read_tool_gap(conn, str(source["id"]), who, tool)
+            elif who is not None:
+                contract = view.effective_contract(definition, step, contract_registry.get_contract(contract_name))
+                write_gap = rights.mutating_tool_gap_detail(conn, str(source["id"]), who, contract)
+        if read_gap:
+            run.red("tool_not_readable", f"step {step}: {read_gap} (checked for {whose})", path=where, subject=step)
+            continue
+        if write_gap:
+            run.red(
+                "mutating_tool_not_granted",
+                f"Step '{step}' uses tool {tool}, which changes things outside: {write_gap.message} "
+                f"(missing for {whose})",
+                path=where,
+                subject=step,
+                fix=fixes.mutating_fix(write_gap, source, whose, steps),
+            )
+            continue
+        pin = tool_pin(str(source["id"]), tool, row)
+        pins[step] = pin
+        before = active.get(step)
+        if isinstance(before, dict) and before.get("tool") == tool and before != pin:
+            _tool_changed(
+                run,
+                report,
+                f"tool {tool} of step {step} changed since the active version was activated (its inputs or "
+                "whether it changes things), so runs of the active version stop before calling it",
+                where,
+                step,
+                steps,
+            )
+            continue
+        run.ok("tool_pinned", f"step {step} uses tool {tool}, pinned with its inputs", path=where, subject=step)
+    agent_of = {found.name: found for found in view.agent_steps(definition)}
+    reads = view.agent_tool_reads(definition)
+    borrowed = _borrowed_connections(definition) if reads else set()
+    for step, binding, tool in reads:
+        where = f"do.{step}.tools"
+        steps = ((step, fixes.step_label(step)),)
+        key = view.agent_tool_key(step, binding, tool)
+        ref = view.connection_ref(definition, binding)
+        source = rights.find_connection(ref)
+        if source is None:
+            continue
+        if _is_borrowed(binding, ref, borrowed) and not _agent_reads_as_owner(run, owner, step, ref, source):
+            continue
+        with workflows_repo().engine.connect() as conn:
+            row, problem = rights.registered_tool(conn, str(source["id"]), tool)
+            agent_gap = rights.read_tool_gap(conn, str(source["id"]), owner, tool) if row is not None else None
+        if row is None:
+            run.red("tool_unavailable", problem or f"tool {tool} is not available", path=where, subject=step)
+            continue
+        if agent_gap:
+            run.red("tool_not_readable", f"step {step}: {agent_gap}", path=where, subject=step)
+            continue
+        pin = tool_pin(str(source["id"]), tool, row)
+        pins[key] = pin
+        stepper = agent_of.get(step)
+        policy_gap = (
+            rights.agent_tool_gap(owner, stepper.slug, str(row["tool_id"]))
+            if stepper is not None and stepper.owner_ref is None
+            else None
+        )
+        if policy_gap:
+            run.red("agent_tool_not_allowed", f"step {step}: {policy_gap}", path=where, subject=step)
+            continue
+        before = active.get(key)
+        if isinstance(before, dict) and before != pin:
+            _tool_changed(
+                run,
+                report,
+                f"tool {tool} that step {step}'s agent may read changed since the active version was activated, "
+                "so runs of the active version stop before this step starts",
+                where,
+                step,
+                steps,
+            )
+            continue
+        run.ok("tool_pinned", f"step {step}'s agent may read with tool {tool}, pinned", path=where, subject=step)
+    report.pins["tools"] = pins
+
+
+def _agent_reads_as_owner(run: _Run, owner: str, step: str, ref: str, source: dict[str, Any]) -> bool:
+    access = rights.source_rights(owner, str(source["id"]), ref)
+    if access.ok:
+        return True
+    _connection_red(
+        run,
+        access,
+        ref,
+        ((step, fixes.step_label(step)),),
+        owner_id=owner,
+        message=f"step {step}'s agent reads {ref} with the owner's own login, never a lent one, so the owner needs "
+        f"their own access: {access.message}",
+        path=f"do.{step}.tools",
+        subject=step,
+    )
+    return False
+
+
+def _agent_contract_read_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    borrowed = _borrowed_connections(definition)
+    if not borrowed:
+        return
+    for agent in view.agent_steps(definition):
+        seen: set[str] = set()
+        for name in (view.step_body(definition, agent.name) or {}).get("tools") or []:
+            contract = contract_registry.get_contract(name) if isinstance(name, str) else None
+            if contract is None or contract.credential_source != "owner_connection" or contract.provider in seen:
+                continue
+            seen.add(contract.provider)
+            ref = view.connection_ref(definition, contract.provider)
+            source = rights.find_connection(ref)
+            if source is not None and _is_borrowed(contract.provider, ref, borrowed):
+                _agent_reads_as_owner(run, owner, agent.name, ref, source)
+
+
+def _tool_changed(
+    run: _Run, report: ReadinessReport, what: str, where: str, step: str, steps: tuple[tuple[str, str], ...]
+) -> None:
+    version = report.version_number
+    run.ok(
+        "tool_changed_since_activation",
+        f"{what}. This does not block activating version {version}, which pins the tool as it is now",
+        path=where,
+        subject=step,
+        fix=_reactivate_fix(
+            run.artifact_id,
+            version,
+            f"Check the step against the tool's current inputs, then activate version {version} to pin the tool as "
+            "it is now",
+            f"The owner has to activate version {version} to pin the tool as it is now",
+            steps,
+        ),
+    )
+
+
+def _credential_subject(requirements: list[Any], provider: str, operation: str, owner: str) -> tuple[str, str] | None:
+    from src.workflows.consents import operation_matches
+
+    lent = [r for r in requirements if r.connection == rights.norm_connection(provider)]
+    if not lent:
+        return owner, f"the owner {person_name(owner)}"
+    lender = next((r for r in lent if r.person_user_id and operation_matches(r.operations, operation)), None)
+    if lender is None or lender.person_user_id is None:
+        return None
+    return lender.person_user_id, f"the lender {lender.person_label}"
+
+
 def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
     from src.repositories import workflows_repo
-    from src.workflows.consents import operation_matches, required_consents
+    from src.workflows.consents import required_consents
 
     requirements = required_consents(definition)
     for provider, used in view.used_operations_by_provider(definition).items():
@@ -1512,22 +1795,16 @@ def _mutation_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
             continue
         for operation in sorted(used):
             contract = contract_registry.get_contract(operation)
-            if contract is None or contract.effect != "write":
+            if contract is None or contract.effect != "write" or contract.name in contract_registry.GENERIC_TOOLS:
                 continue
-            lender_req = next(
-                (
-                    r
-                    for r in requirements
-                    if r.connection == provider and r.person_user_id and operation_matches(r.operations, operation)
-                ),
-                None,
-            )
-            lender = lender_req.person_user_id if lender_req else None
+            subject = _credential_subject(requirements, provider, operation, owner)
+            if subject is None:
+                continue
+            who, whose = subject
             with workflows_repo().engine.connect() as conn:
-                gap = rights.mutating_tool_gap_detail(conn, source["id"], lender or owner, contract)
+                gap = rights.mutating_tool_gap_detail(conn, source["id"], who, contract)
             if gap:
                 steps = fixes.steps_calling(definition, operation)
-                whose = f"the lender {lender_req.person_label}" if lender_req else f"the owner {person_name(owner)}"
                 names = ", ".join(f"'{label}'" for _id, label in steps) or "A step"
                 run.red(
                     "mutating_tool_not_granted",

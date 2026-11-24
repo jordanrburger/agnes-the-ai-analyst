@@ -32,13 +32,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function namedProviders(data: SettingsResponse): NamedProvider[] {
-  if (valueOf(data, ROUTING_SWITCH) !== true) return []
+export function namedProviders(
+  data: SettingsResponse,
+  keep: readonly string[] = [],
+): NamedProvider[] {
+  const routing = valueOf(data, ROUTING_SWITCH) === true
+  if (!routing && keep.length === 0) return []
   const section = valueOf(data, 'ai.providers')
   if (!isRecord(section)) return []
   return Object.entries(section)
     .flatMap(([name, block]) =>
-      isRecord(block)
+      isRecord(block) && (routing || keep.includes(name))
         ? [
             {
               name,

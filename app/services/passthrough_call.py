@@ -71,8 +71,38 @@ class Attribution:
     version: Any = None
     run_id: str | None = None
 
+    @property
+    def reader_only(self) -> bool:
+        return True
+
+    @property
+    def subject(self) -> str:
+        return "an artifact"
+
+    @property
+    def budget_key(self) -> str:
+        return self.artifact_id
+
     def audit_params(self) -> dict[str, Any]:
         return {"artifact_id": self.artifact_id, "artifact_version": self.version, "run_id": self.run_id}
+
+
+@dataclass(frozen=True)
+class RunAttribution:
+    via: str
+    run_kind: str
+    subject: str
+
+    @property
+    def reader_only(self) -> bool:
+        return True
+
+    @property
+    def budget_key(self) -> str:
+        return self.via
+
+    def audit_params(self) -> dict[str, Any]:
+        return {"via": self.via, "run_kind": self.run_kind}
 
 
 @dataclass(frozen=True)
@@ -80,14 +110,14 @@ class PassthroughContext:
     authority: CallerAuthority
     agent_id: str | None = None
     reader_credential_only: bool = False
-    attribution: Attribution | None = None
+    attribution: Attribution | RunAttribution | None = None
     max_response_bytes: int | None = None
     executor: Any = None
     sessions: Any = None
 
     @property
     def reader_only(self) -> bool:
-        return self.attribution is not None
+        return self.attribution is not None and self.attribution.reader_only
 
 
 @dataclass(frozen=True)
@@ -116,10 +146,13 @@ class PassthroughOutcome:
 
 
 def reader_context(
-    principal: Any, attribution: Attribution, *, max_response_bytes: int | None = None
+    principal: Any, attribution: Attribution | RunAttribution, *, max_response_bytes: int | None = None
 ) -> PassthroughContext:
     user_id = principal.get("id") if isinstance(principal, dict) else None
-    authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
+    if isinstance(principal, CallerAuthority):
+        authority = principal
+    else:
+        authority = caller_authority({"id": str(user_id)}) if user_id else CallerAuthority(user_id=None)
     return PassthroughContext(
         authority=authority,
         reader_credential_only=True,
@@ -189,10 +222,13 @@ def _gate(
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         return PassthroughOutcome(UNAVAILABLE, "tool_not_found", "passthrough tool not found")
-    if ctx.reader_only and tool.get("mutating") is not False:
+    if ctx.reader_only and ctx.attribution is not None and tool.get("mutating") is not False:
         _deny(authority, tool_id, "mutating_tool")
         return PassthroughOutcome(
-            FORBIDDEN, "mutating_tool", "this tool can change data, so an artifact cannot call it", tool=tool
+            FORBIDDEN,
+            "mutating_tool",
+            f"this tool can change data, so {ctx.attribution.subject} cannot call it",
+            tool=tool,
         )
 
     try:

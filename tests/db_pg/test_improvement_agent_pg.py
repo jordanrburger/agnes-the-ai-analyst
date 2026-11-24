@@ -73,9 +73,11 @@ class Scripted:
     def __init__(self, *replies):
         self.replies = list(replies)
         self.calls = 0
+        self.schemas = []
 
     def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
         self.calls += 1
+        self.schemas.append(schema_name)
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -92,6 +94,10 @@ def _create(statement="Bench means the is_bench flag."):
         "domain_ids": ["md_finance"],
         "reason": "new",
     }
+
+
+def _no_merge():
+    return {"proposal_id": "", "title": "", "statement": "", "reason": "different task"}
 
 
 def _run(extractor, **kw):
@@ -341,7 +347,7 @@ def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
     _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
     first = _run(Scripted(_create(), LLMRateLimitError("slow down")))
     assert first["created"] == 1 and first["stopped_early"] is True
-    second = _run(Scripted(_create("The fiscal year starts in July.")))
+    second = _run(Scripted(_create("The fiscal year starts in July."), _no_merge()))
     assert second["created"] == 1 and second["skipped"] == 1
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
@@ -359,9 +365,9 @@ def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store
         rows=[_signal(0), _signal(1, statement="The fiscal year starts in July.")],
     )
     assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
-    extractor = Scripted(_create("The fiscal year starts in July."))
+    extractor = Scripted(_create("The fiscal year starts in July."), _no_merge())
     stats = _run(extractor)
-    assert extractor.calls == 1
+    assert extractor.schemas == ["memory_improvement", "memory_proposal_combine"]
     assert (stats["created"], stats["skipped"], stats["attached"]) == (1, 1, 0)
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
@@ -634,9 +640,9 @@ def test_a_same_end_recapture_of_a_consumed_conversation_sends_only_the_new_less
     assert _run(Scripted(_create()))["created"] == 1
     assert _unconsumed(signals) == []
     _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
-    extractor = Scripted(_create("The fiscal year starts in July."))
+    extractor = Scripted(_create("The fiscal year starts in July."), _no_merge())
     stats = _run(extractor)
-    assert extractor.calls == 1
+    assert extractor.schemas == ["memory_improvement", "memory_proposal_combine"]
     assert (stats["created"], stats["skipped"]) == (1, 1)
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
     assert _unconsumed(signals) == []
@@ -763,13 +769,10 @@ def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_
 
 @pytest.fixture
 def two_groups(store, monkeypatch):
-    from app import instance_config, switches
+    from app import instance_config
     from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    real_switch, real_value = switches.switch_value, instance_config.get_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: name == "memory_group_scoped_knowledge" or real_switch(name)
-    )
+    real_value = instance_config.get_value
 
     def value(*keys, **kwargs):
         if keys == ("corporate_memory_v2", "knowledge_groups"):
@@ -1124,24 +1127,6 @@ def test_team_support_does_not_count_toward_automatically_approving_an_org_wide_
     on = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and on(name))
     assert counted_support({**lesson, "support_distinct_users": 3}) == 3
-
-
-def test_a_team_lesson_counts_only_listed_groups_while_group_scoping_is_off(store, team_groups, monkeypatch):
-    from app import instance_config
-
-    real = instance_config.get_value
-
-    def value(*keys, **kw):
-        if keys == ("corporate_memory_v2", "knowledge_groups"):
-            return ["Support", "Missing"]
-        return real(*keys, **kw)
-
-    monkeypatch.setattr(instance_config, "get_value", value)
-    signals, proposals, _ = store
-    _capture(signals, "c1", [_team(0, "Escalations go to the duty lead.", "multi_user")])
-    _run(Scripted(_create("Escalations go to the duty lead.")))
-    payload = _lessons(proposals)["Escalations go to the duty lead."]["payload"]
-    assert payload["scope"] == f"group:{team_groups['Support']}" and "scope_held" not in payload
 
 
 def test_listed_knowledge_groups_decide_a_team_lesson(store, two_groups, monkeypatch):

@@ -7,7 +7,7 @@ from typing import Any
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
-from src.agent_tool_preflight import failed_snapshot, run_start_toolset
+from src.agent_tool_preflight import connections_scope, failed_snapshot, run_start_toolset
 
 logger = logging.getLogger(__name__)
 
@@ -68,5 +68,5 @@ def snapshot_for_session(session: Any, agent: dict[str, Any] | None) -> dict[str
         caller_id = str(caller["id"]) if caller else None
     except Exception:
         logger.warning("tool snapshot: could not resolve %s to a user", session.user_email, exc_info=True)
-        return failed_snapshot(toolset_surface(session.surface))
+        return failed_snapshot(toolset_surface(session.surface), connections_scope(agent))
     return snapshot_for_chat(session.id, agent, caller_id, session.surface)

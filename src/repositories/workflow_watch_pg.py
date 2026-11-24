@@ -159,9 +159,10 @@ class WorkflowWatchPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT w.owner_user_id, w.paused_at, w.paused_reason, w.failure_streak_reset_at, "
-                        "a.title, a.status, (SELECT MAX(x.activated_at) FROM workflow_activations x "
-                        "WHERE x.artifact_id = w.artifact_id AND x.state = 'active') AS activated_at "
-                        "FROM workflows w JOIN artifacts a ON a.id = w.artifact_id WHERE w.artifact_id = :id"
+                        "a.title, a.status, x.id AS activation_id, x.activated_at FROM workflows w "
+                        "JOIN artifacts a ON a.id = w.artifact_id LEFT JOIN LATERAL (SELECT y.id, y.activated_at "
+                        "FROM workflow_activations y WHERE y.artifact_id = w.artifact_id AND y.state = 'active' "
+                        "ORDER BY y.activated_at DESC LIMIT 1) x ON TRUE WHERE w.artifact_id = :id"
                     ),
                     {"id": artifact_id},
                 )
@@ -178,7 +179,8 @@ class WorkflowWatchPgRepository:
             latest = (
                 conn.execute(
                     sa.text(
-                        "SELECT id, state, error, error_code, error_at FROM workflow_runs WHERE artifact_id = :id "
+                        "SELECT id, state, error, error_code, error_at, activation_id FROM workflow_runs "
+                        "WHERE artifact_id = :id "
                         "AND parent_run_id IS NULL AND mode = 'live' AND error_at IS NOT NULL "
                         "AND state IN ('failed', 'blocked', 'outcome_unknown') ORDER BY error_at DESC LIMIT 1"
                     ),
@@ -204,7 +206,11 @@ class WorkflowWatchPgRepository:
             reset = workflow["failure_streak_reset_at"]
             if succeeded_at is not None and (latest is None or succeeded_at > latest["error_at"]):
                 return {**state, "event": "success"}
-            if latest is None or (reset is not None and latest["error_at"] <= reset):
+            if (
+                latest is None
+                or (reset is not None and latest["error_at"] <= reset)
+                or (latest["state"] != "outcome_unknown" and latest["activation_id"] != workflow["activation_id"])
+            ):
                 return state
             state.update(event=latest["state"], code=latest["error_code"], error=latest["error"], run_id=latest["id"])
             if latest["state"] != "outcome_unknown" and workflow["paused_at"] is None and pauses(latest["error_code"]):

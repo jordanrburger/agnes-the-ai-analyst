@@ -331,6 +331,53 @@ def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
     _refuse(SUPER_ADMIN_REQUIRED)
 
 
+PROTECTED_RIGHTS: frozenset[str] = frozenset(right.value for right in (*INTERNAL_DATA_RIGHTS, *EVIDENCE_RIGHTS))
+UNIT_GROUP_PROTECTED_RIGHT = "unit_group_protected_right"
+
+
+def _right_label(resource_type: str) -> str:
+    from app.resource_types import RESOURCE_TYPES
+
+    spec = RESOURCE_TYPES.get(ResourceType(resource_type))
+    return spec.display_name.lower() if spec else resource_type
+
+
+def unit_group_protected_right_refusal(message: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"error": UNIT_GROUP_PROTECTED_RIGHT, "message": message},
+    )
+
+
+def refuse_protected_right_on_unit_group(group_id: str, resource_type: str) -> None:
+    if resource_type not in PROTECTED_RIGHTS:
+        return
+    from src.directory.unit_groups import definitions
+
+    if group_id in definitions():
+        raise unit_group_protected_right_refusal(
+            f"A unit group follows the directory, so it can't hold {_right_label(resource_type)}. "
+            "Grant it to a group whose members you choose."
+        )
+
+
+def refuse_unit_group_holding_protected_right(group_id: str) -> None:
+    from src.repositories import resource_grants_repo
+
+    held = sorted(
+        {
+            grant["resource_type"]
+            for grant in resource_grants_repo().list_for_groups([group_id], include_everyone=False)
+            if grant["resource_type"] in PROTECTED_RIGHTS
+        }
+    )
+    if held:
+        raise unit_group_protected_right_refusal(
+            f"This group holds {_right_label(held[0])}, which a group that follows the directory can't hold. "
+            "Revoke that grant, or grant it to a group whose members you choose."
+        )
+
+
 def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None:
     if resource_type in {right.value for right in EVIDENCE_RIGHTS}:
         if super_admin_mode() and not _actor_is_super_admin(actor, conn):

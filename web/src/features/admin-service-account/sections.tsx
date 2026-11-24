@@ -23,6 +23,7 @@ import { jobRunMark } from '../data-app-detail/present'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
+  DIRECTORY_IMPORT_SCOPE_PREFIX,
   READ_DATA_SCOPE,
   SHAREPOINT_SITES_SCOPE,
   type AccountAppJob,
@@ -44,6 +45,8 @@ export function boundAppHref(slug: string): string {
 export function scopeWords(scope: string): string {
   if (scope === READ_DATA_SCOPE) return 'Read data'
   if (scope.startsWith(SHAREPOINT_SITES_SCOPE)) return 'Register SharePoint sites'
+  if (scope.startsWith(DIRECTORY_IMPORT_SCOPE_PREFIX))
+    return `Refresh the directory source ${scope.slice(DIRECTORY_IMPORT_SCOPE_PREFIX.length)}`
   return scope
 }
 

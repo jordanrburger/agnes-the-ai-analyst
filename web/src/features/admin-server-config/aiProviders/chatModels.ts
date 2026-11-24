@@ -53,17 +53,9 @@ export const CHAT_SETTINGS: Record<string, Placement> = {
       { label: `Automatic: ${TIER_NAME[tier]}`, help: TIER_HELP[tier] },
     ]),
   ),
-  'features.copilot_model_choice': {
-    label: 'Model choice in chat',
-    help: 'Lets people pick a model for a conversation from “Models people can choose”. An agent set to its own model keeps it. Off by default.',
-  },
   [CHOICE]: {
     label: 'Models people can choose',
     help: 'The models a person can pick for a conversation, next to Automatic. With none ticked, people get no choice.',
-  },
-  'features.copilot_model_providers': {
-    label: 'Chat on models from other providers',
-    help: 'Lets chat run on models from your other providers: as the model for chat, as a tier model and as a model people can choose. Needs “Route AI calls by task” on. Off by default.',
   },
   'chat.copilot.conversation.reasoning_effort': {
     label: 'Reasoning effort: chat',

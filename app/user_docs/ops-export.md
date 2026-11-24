@@ -7,8 +7,7 @@ requires: ops_export
 ---
 
 The ops export is turned on for this instance. Once a day {{ brand }} computes
-the same operating numbers the operator can read through maintainer access and
-writes them to one Keboola Storage bucket that the operator chose, so the people
+operating numbers about the instance and writes them to one Keboola Storage bucket that the operator chose, so the people
 who run the instance can see how it is doing: LLM spend and errors, sessions,
 tool and action counts, extraction runs, issue counts, counts of people, and the
 health of the company-memory loop. For everything else {{ brand }} keeps about
@@ -19,7 +18,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **Totals per day** for the last days (a week on a normal run and on the first
   run, up to 90 days after a gap), for example calls, tokens, cost, sessions,
   tool calls and errors. An administrator sends older days on purpose with
-  `agnes admin ops-export run --days`.
+  `agnes admin ops-export run --days`. Among them, while Brain definitions are measured,
+  how many analysed conversations got a Brain definition that applied and how
+  many of those used it and were accepted, by kind of definition; never which
+  definition or whose conversation.
 - **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
   calls and errors, sessions, audit errors, signals, proposals, memory items and
   checks. Also the newest 2,000 chat turns (start, end, duration, how each ended,
@@ -42,15 +44,18 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   format-check failures and of successful calls on the current cascade model.
 - **The size of the knowledge graph**, one row per day: the totals of nodes, edges and
   claims, the number of documents that gave a claim, and whether the graph is on (the
-  counts are zero while it is off). No type names.
+  counts are zero while it is off), and whether the instance has an ontology: the number
+  of ontology models, of entity types and of relationship types, and a 16-character
+  fingerprint of the rendered ontology with the extraction prompt, which changes when
+  either changes. No name, type name or description.
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,
   and the number of people who searched, as a count. It covers searches made through the
   web app, the CLI, the REST API and an AI client over MCP, and only those that recorded
   their result count (since about 2 November 2026 for the first three, since the release
   that added MCP recording for the last). No query text and no filter.
-- **Product events**, only while `ops_export.include_product_events` is on (it is off
-  unless the operator's provisioning turned it on), product events are on and no receiver endpoint is
+- **Product events**, unless `ops_export.include_product_events` is turned off (it is on
+  by default), only while product events are on and no receiver endpoint is
   set: one row per event, with its time, name, client, tool name, outcome and the
   kind of actor, to the table `agnes_event`. A person appears only as a one-way
   hash of their e-mail address plus the e-mail domain, and `product_events.include_person`

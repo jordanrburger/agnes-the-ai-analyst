@@ -142,7 +142,7 @@ refusal instead of doing nothing silently. The `reason` (also in the
 | `admin_only` | Only an admin can add or remove this row. `remove` on an optional grant to your group answers this reason, with the label `Granted to your group`: you cannot drop it, but it is not required. |
 | `required_by_admin` | An admin grant makes this row required; it cannot be dropped by you. Only a required grant answers this reason, with the label `Required by your admin`. |
 | `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` or a `data_app_table` — a hosted app and its tables have no membership action — or on an `mcp_source`, which an admin grants and nobody adds; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`admin_only`/`required_by_admin`, never this one). |
-| `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run, a co-drive session) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
+| `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
 
 ## `agnes library upload <path>`
 

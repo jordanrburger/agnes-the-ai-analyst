@@ -7,9 +7,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
+from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.corporate_memory.brain_links import definitions_for_record
 from src.repositories import (
     client_sessions_repo,
     session_facets_repo,
@@ -18,7 +19,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import is_system_identity
-from src.session_analysis.extract import rendered_prompt_hash
+from src.session_analysis.extract import MIN_CALL_BUDGET_S, rendered_prompt_hash
 from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -77,11 +78,13 @@ def _analyse_store(
     processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
 ) -> tuple[ProcessorResult, str, bool]:
     record = record_from_store(session, store.events(session["id"]))
+    brain_definitions = definitions_for_record(record)
     text = rendered_prompt_hash(
         record,
         knowledge_signals=processor.knowledge_signals,
         model=processor.model,
         owner_source=session.get("owner_source"),
+        brain_definitions=brain_definitions,
     )
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()
@@ -103,7 +106,10 @@ def _analyse_store(
                 expected_extracted_at=stored["extracted_at"],
             )
         return ProcessorResult(items_count=0, free=True), analysed_as, True
-    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as, False
+    result = processor.analyse(
+        record, force=True, capture_memory=feeds_memory(session), brain_definitions=brain_definitions
+    )
+    return result, analysed_as, False
 
 
 def feeds_memory(session: Mapping[str, Any]) -> bool:
@@ -134,7 +140,7 @@ def run_store_sessions(
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - index
             break
-        if deadline is not None and time.monotonic() > deadline:
+        if deadline is not None and deadline - time.monotonic() < MIN_CALL_BUDGET_S:
             stats["capped"] = len(candidates) - index
             break
         key = session["legacy_key"]
@@ -153,6 +159,10 @@ def run_store_sessions(
             token = TICK_DEADLINE.set(deadline)
             try:
                 result, fingerprint, unchanged = _analyse_store(processor, session, store, fingerprint)
+            except SessionNotSettled:
+                attempts -= 1
+                stats["skipped"] += 1
+                continue
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1

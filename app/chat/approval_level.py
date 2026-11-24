@@ -8,6 +8,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SWITCH = "approval_levels"
+LIMIT_SWITCH = "approval_level_limit"
 ASK = "ask"
 EXCEPT_CRITICAL = "except_critical"
 EVERYTHING = "everything"
@@ -44,6 +45,7 @@ _NARROW_SHARE_TOOLS = frozenset(
     {
         "artifact_share",
         "artifact_unshare",
+        "artifact_share_check",
         "artifact_share_get",
         "data_app_share",
         "data_app_share_get",
@@ -55,6 +57,23 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def instance_limit() -> str:
+    from app.switches import switch_value
+
+    value = switch_value(LIMIT_SWITCH)
+    return value if value in LEVELS else EXCEPT_CRITICAL
+
+
+def within_limit(level: str | None) -> bool:
+    return level in LEVELS and _rank(level) <= _rank(instance_limit())
+
+
+def capped(level: str | None) -> str:
+    if level not in LEVELS:
+        return ASK
+    return LEVELS[min(_rank(level), _rank(instance_limit()))]
 
 
 def bare_name(tool: Any) -> str:
@@ -84,6 +103,10 @@ def _everyone_names() -> set[str]:
     if group and group.get("id"):
         names.add(str(group["id"]).casefold())
     return names
+
+
+def is_everyone_target(ref: Any) -> bool:
+    return isinstance(ref, str) and ref.strip().casefold() in _everyone_names()
 
 
 def _truthy(value: Any) -> bool:
@@ -235,7 +258,7 @@ def effective_level(user_email: str | None, agent_id: str | None) -> str:
         if not isinstance(exc, RequiresPostgresBackend):
             logger.warning("approval level lookup failed for %s; asking", user_email, exc_info=True)
         return ASK
-    return level if level in LEVELS else ASK
+    return capped(level)
 
 
 def raises(before: str | None, after: str | None) -> bool:
@@ -290,16 +313,21 @@ __all__ = [
     "FILE_SCAN_LIMIT",
     "FIRST_PARTY_SERVERS",
     "LEVELS",
+    "LIMIT_SWITCH",
     "SWITCH",
     "bare_name",
+    "capped",
     "effective_level",
     "enabled",
     "first_party_name",
     "frame_arguments",
+    "instance_limit",
     "is_critical",
+    "is_everyone_target",
     "is_human_turn",
     "raises",
     "opens_sharing",
     "owns_agent",
     "skips_card",
+    "within_limit",
 ]

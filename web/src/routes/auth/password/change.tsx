@@ -34,7 +34,7 @@ function PasswordChangeRoute() {
         label: 'New password',
         state: 'unset',
         placeholder: 'Create a strong password',
-        help: 'At least 8 characters.',
+        help: 'At least 8 characters, not counting spaces at the start or end.',
       },
       {
         kind: 'secret',

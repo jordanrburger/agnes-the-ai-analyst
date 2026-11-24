@@ -17,7 +17,7 @@ from tests.db_pg.test_workflows_pg import OWNER, _artifacts_env, _running_run, s
 
 pytestmark = pytest.mark.pg_only
 
-ON = {"agent_workflows", "workflow_data_reads"}
+ON = {"agent_workflows"}
 ATTEMPT = AttemptRef("inv", "att", 1, False)
 
 
@@ -235,12 +235,12 @@ def test_a_query_the_gate_refuses_after_access_was_revoked_is_rejected_with_its_
     assert result.outcome == "rejected" and "403" in result.error and "table_not_granted" in result.error
 
 
-def test_the_switch_turned_off_between_plan_and_send_stops_the_query(running, ran, state):
+def test_workflows_turned_off_between_plan_and_send_stops_the_query(running, ran, state):
     run, _ = running
     executor = data_reads.AgnesQuery()
     ctx = _query_ctx(run)
     plan = executor.plan(ctx)
-    state["on"].discard("workflow_data_reads")
+    state["on"].discard("agent_workflows")
     with pytest.raises(ActionBlocked) as blocked:
         executor.send(ctx, plan, ATTEMPT)
     assert blocked.value.code == "feature_disabled" and ran == []

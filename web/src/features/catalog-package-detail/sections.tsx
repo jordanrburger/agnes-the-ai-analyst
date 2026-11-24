@@ -27,6 +27,7 @@ import {
   formatTimestamp,
 } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
+import { qualityFact, tableQuality, tableQualityMark } from './quality'
 import { StateView } from '../../patterns/StateView'
 import { formatBytes, formatRows } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
@@ -103,13 +104,14 @@ function Updated({ table }: { table: DataPackageDetailTable }) {
   )
 }
 
-function cardMeta(table: DataPackageDetailTable): string {
-  if (!table.last_sync) return 'Not synced yet'
+function cardMeta(table: DataPackageDetailTable, quality: string | null): string {
+  if (!table.last_sync) return quality ? `Not synced yet · ${quality}` : 'Not synced yet'
   const rows = formatRows(table.rows)
   const parts = [
     rows && `${rows} rows`,
     formatBytes(table.size_bytes),
     `Updated ${formatTimestamp(table.last_sync)}`,
+    quality,
   ]
   return parts.filter(Boolean).join(' · ')
 }
@@ -128,10 +130,16 @@ function PackageTables({
   tables,
   canChat,
   term,
+  quality,
 }: {
   tables: DataPackageDetailTable[]
   canChat: boolean
   term: string
+  quality: {
+    label: string
+    of: (tableId: string) => string | null
+    mark: (tableId: string) => ReactNode
+  } | null
 }) {
   const narrow = useNarrow(CARDS_QUERY)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -153,6 +161,17 @@ function PackageTables({
       cell: (t) => <span className="tw:whitespace-nowrap">{formatBytes(t.size_bytes) ?? '—'}</span>,
     },
     { id: 'updated', header: 'Updated', cell: (t) => <Updated table={t} /> },
+    ...(quality
+      ? [
+          {
+            id: 'quality',
+            header: quality.label,
+            cell: (t: DataPackageDetailTable) => (
+              <span className="tw:whitespace-nowrap">{quality.mark(t.id) ?? '—'}</span>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'open',
       header: <span className="tw:sr-only">Details</span>,
@@ -192,7 +211,9 @@ function PackageTables({
               <div className="tw:flex tw:flex-col tw:gap-2">
                 <TableName table={t} />
                 <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">{cardMeta(t)}</p>
+                  <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
+                    {cardMeta(t, quality?.of(t.id) ?? null)}
+                  </p>
                   <OpenDetails table={t} onOpen={() => setOpenId(t.id)} />
                 </div>
               </div>
@@ -330,7 +351,22 @@ export function mainSections(
           onChange={search.setTerm}
         />
       ) : undefined,
-    body: <PackageTables tables={pkg.tables} canChat={canChat} term={search.term} />,
+    body: (
+      <PackageTables
+        tables={pkg.tables}
+        canChat={canChat}
+        term={search.term}
+        quality={
+          pkg.quality_report && (pkg.quality_report.tables ?? []).length > 0
+            ? {
+                label: pkg.quality_report.source.name,
+                of: (id) => tableQuality(pkg, id),
+                mark: (id) => tableQualityMark(pkg, id),
+              }
+            : null
+        }
+      />
+    ),
   })
 
   if (pkg.example_questions.length > 0) {
@@ -405,7 +441,8 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
   const totalSize = formatBytes(pkg.total_size_bytes)
   const lastUpdated = latestSync(pkg.tables)
   const modes = queryModes(pkg.tables)
-  return [
+  const quality = qualityFact(pkg)
+  const facts: PageHeaderFact[] = [
     ...(pkg.tables.length > 0 ? [{ label: 'Tables', value: String(pkg.tables.length) }] : []),
     ...(totalSize ? [{ label: 'Size', value: totalSize }] : []),
     ...(lastUpdated
@@ -417,10 +454,15 @@ export function headerFacts(pkg: DataPackageDetail): PageHeaderFact[] {
           },
         ]
       : []),
+    ...(quality ? [quality] : []),
     ...(pkg.owner_name
       ? [{ label: 'Owner', value: pkg.owner_name, hint: pkg.owner_team ?? undefined }]
       : []),
     ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
     ...(modes.length > 0 ? [{ label: 'Query modes', value: modes.join(' · ') }] : []),
   ]
+  if (quality && facts.length === 1) {
+    return [{ label: 'Tables', value: formatNumber(pkg.tables.length) }, ...facts]
+  }
+  return facts
 }

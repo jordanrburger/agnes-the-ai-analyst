@@ -142,6 +142,7 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
     if not rights.user_is_active(owner):
         gate.refuse("owner_inactive", "the workflow's owner is not an active account")
     _check_contract(gate, contract, activation)
+    contract = view.effective_contract(definition, op.step, contract)
     _check_instance(gate, contract, owner)
 
     if op.operation not in (None, contract.name):
@@ -211,10 +212,11 @@ def _authorize(op: Operation, now: datetime) -> AuthorityDecision:
 
 def _check_activation(gate: _Gate, activation: dict[str, Any], workflow: dict[str, Any], run: dict[str, Any]) -> None:
     from src.repositories import workflow_activations_repo
+    from src.workflows.locks import activation_runs
 
-    if activation["state"] != "active":
+    if not activation_runs(activation["state"], run.get("mode")):
         gate.refuse("activation_inactive", "the activation is no longer the active one")
-    else:
+    elif activation["state"] == "active":
         current = workflow_activations_repo().get_active(activation["artifact_id"])
         if current is None or current["id"] != activation["id"]:
             gate.refuse("activation_inactive", "the activation is no longer the active one")
@@ -235,7 +237,7 @@ def _check_instance(gate: _Gate, contract: Any, owner: str | None) -> None:
 
     if exposure.is_instance_owner(owner) and contract.name not in INSTANCE_ACTIONS:
         gate.refuse(
-            "instance_action_refused", f"an instance workflow may only start its granted job, not {contract.name}"
+            "instance_action_refused", f"a service workflow may only start its granted job, not {contract.name}"
         )
 
 
@@ -243,7 +245,7 @@ def _check_contract(gate: _Gate, contract: Any, activation: dict[str, Any]) -> N
     pinned = ((activation["pins"] or {}).get("contracts") or {}).get(contract.name)
     if pinned is None:
         gate.refuse("contract_not_pinned", f"{contract.name} was not part of the activation")
-    elif pinned != contract.fingerprint():
+    elif not contract.pin_matches(pinned):
         gate.refuse("contract_drift", f"the contract of {contract.name} changed since the activation")
 
 
@@ -272,6 +274,10 @@ def _check_subject(
 
                 with workflows_repo().engine.connect() as probe:
                     gap = rights.mutating_tool_gap(probe, pinned, subject, contract)
+                    if contract.name == contract_registry.TOOL_READ and contract.mcp_tool:
+                        read_gap = rights.read_tool_gap(probe, pinned, subject, contract.mcp_tool)
+                        if read_gap:
+                            gate.refuse("tool_not_readable", read_gap)
                 if gap:
                     gate.refuse("mutating_tool_not_granted", gap)
     if contract.audience_kind == "artifact" and contract.effect == "write":
@@ -390,6 +396,21 @@ def _permitted(pins: dict[str, Any], contract: Any, owner: str) -> tuple[str, di
     return pin["person_user_id"], pin
 
 
+def _step_of(conn: Any, inv: Any) -> str | None:
+    step_run_id = inv.get("step_run_id") if hasattr(inv, "get") else None
+    if not step_run_id:
+        return None
+    if conn is not None:
+        from sqlalchemy import text
+
+        return conn.execute(
+            text("SELECT step_path FROM workflow_step_runs WHERE id = :id"), {"id": step_run_id}
+        ).scalar()
+    from src.repositories import workflow_engine_repo
+
+    return (workflow_engine_repo().get_step(step_run_id) or {}).get("step_path")
+
+
 def claim_precheck(inv: Any) -> None:
     from src.repositories import workflow_activations_repo, workflow_runs_repo, workflows_repo
     from src.workflows.errors import AuthorityRevoked
@@ -405,6 +426,7 @@ def claim_precheck(inv: Any) -> None:
     )
     if activation is None or workflow is None or version is None:
         raise AuthorityRevoked("the run's activation is gone")
+    contract = view.effective_contract(version["definition"] or {}, _step_of(None, inv), contract)
     subject, _pin = _permitted(activation["pins"] or {}, contract, workflow["owner_user_id"])
     if contract.credential_source == "owner_service":
         return
@@ -420,10 +442,9 @@ def _check_approver_pins(conn: Any, inv: dict[str, Any], head: Any) -> None:
     from sqlalchemy import text
 
     from src.workflows.errors import AuthorityRevoked
-    from src.workflows.rework import rework_enabled
 
     pinned = (head["execution_snapshot"] or {}).get("approvers") or {}
-    if not pinned or not rework_enabled():
+    if not pinned:
         return
     by_agent = {pin.get("agent_id"): pin for pin in pinned.values() if isinstance(pin, dict)}
     rows = conn.execute(
@@ -492,10 +513,11 @@ def claim_check(conn: Any, inv: Any) -> None:
     pins = head["pins"] or {}
     _check_approvers_runnable(conn, inv)
     _check_approver_pins(conn, inv, head)
-    if (pins.get("contracts") or {}).get(contract.name) != contract.fingerprint():
+    if not contract.pin_matches((pins.get("contracts") or {}).get(contract.name)):
         raise AuthorityRevoked(f"{contract.name} is not part of the activation as it is now")
     if contract.switch is not None and not contract_registry.switch_on(contract):
         raise AuthorityRevoked(f"{contract.name} is turned off on this instance")
+    contract = view.effective_contract(head["definition"] or {}, _step_of(conn, inv), contract)
     if contract.name == "email.send":
         from src.workflows import sender_identity
 
@@ -550,14 +572,11 @@ def claim_check(conn: Any, inv: Any) -> None:
         )
         if source is None or source["enabled"] is False:
             raise AuthorityRevoked("the connection is gone or turned off")
-        if (
-            str(source["scope"] or "shared") == "per_user"
-            and not conn.execute(
-                text("SELECT 1 FROM mcp_user_oauth_tokens WHERE source_id = :s AND user_id = :u"),
-                {"s": source_id, "u": subject},
-            ).first()
-        ):
-            raise AuthorityRevoked("the person disconnected their account")
+        if str(source["scope"] or "shared") == "per_user":
+            from src.repositories import mcp_sources_repo
+
+            if not rights.person_connected(mcp_sources_repo().get(source_id) or dict(source), subject):
+                raise AuthorityRevoked("the person disconnected their account")
         visible = conn.execute(
             text(
                 "SELECT NOT EXISTS (SELECT 1 FROM resource_grants WHERE resource_type = 'mcp_source' "

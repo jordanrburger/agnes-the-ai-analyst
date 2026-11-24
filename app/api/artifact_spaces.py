@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.api.artifacts import _require_knowledge_spaces, _translate
+from app.api.artifacts_models import ArtifactThumb
 from app.artifacts.access import require_artifact_level, require_artifacts_enabled
 from src.artifacts import spaces
 from src.artifacts.errors import ArtifactError
@@ -157,7 +158,8 @@ class SpaceIndexItem(BaseModel):
     url: str | None = None
     summary: str | None = None
     cover_url: str | None = None
-    cover_source: Literal["author", "extracted", "generated"] | None = None
+    cover_source: Literal["author", "extracted", "rendered", "generated"] | None = None
+    thumb: ArtifactThumb | None = None
     updated_at: datetime | None = None
     group_label: str | None = None
     locked: bool = False

@@ -4,18 +4,24 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from copy import copy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic_ai import (
     Agent,
     FunctionToolset,
+    ModelMessage,
     ModelMessagesTypeAdapter,
+    ModelRequest,
     ModelRequestContext,
+    ModelRequestPart,
     ModelResponse,
     RunContext,
     Tool,
     ToolCallPart,
+    ToolReturnPart,
 )
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 
@@ -24,7 +30,7 @@ from src.personal_agent import prompt as wake_prompt
 from src.personal_agent import spend
 from src.personal_agent.batches import BUDGET_RETRY, Deferral, RunSummary, live_reason
 from src.personal_agent.settings import setting
-from src.personal_agent.wake import _as_json, _Context, _dispatch, _Stop
+from src.personal_agent.wake import FIT_ROUNDS, _as_json, _Context, _dispatch, _Stop, shrunk
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +71,22 @@ async def _input_bound(request_context: ModelRequestContext, system: str) -> int
         log.warning("personal agent: token count unavailable, bounding by characters", exc_info=True)
     messages = ModelMessagesTypeAdapter.dump_json(request_context.messages)
     return len(system) + len(messages) + len(json.dumps(wake_prompt.TOOLS))
+
+
+def _returns_tools(message: ModelMessage) -> bool:
+    return isinstance(message, ModelRequest) and any(isinstance(part, ToolReturnPart) for part in message.parts)
+
+
+def _shrunk_part(part: ModelRequestPart, rounds: int) -> ModelRequestPart:
+    if not isinstance(part, ToolReturnPart) or not isinstance(part.content, str):
+        return part
+    cut = copy(part)
+    cut.content = shrunk(part.content, rounds)
+    return cut
+
+
+def _shrunk_request(message: ModelRequest, rounds: int) -> ModelRequest:
+    return replace(message, parts=[_shrunk_part(part, rounds) for part in message.parts])
 
 
 class WakeGuard(AbstractCapability[None]):
@@ -122,6 +144,14 @@ class WakeGuard(AbstractCapability[None]):
 
         self._check_before_call()
         bound = await _input_bound(request_context, self.system)
+        latest = request_context.messages[-1] if request_context.messages else None
+        rounds = 0
+        while (
+            bound > self.max_in and isinstance(latest, ModelRequest) and _returns_tools(latest) and rounds < FIT_ROUNDS
+        ):
+            rounds += 1
+            request_context.messages[-1] = _shrunk_request(latest, rounds)
+            bound = await _input_bound(request_context, self.system)
         if bound > self.max_in:
             raise WakeHalt(_Stop(None))
         attempt = spend.reserve(self.ctx.user_id, self.ctx.batch_id, self.model, bound, self.max_out)

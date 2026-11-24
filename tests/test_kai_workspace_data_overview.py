@@ -16,7 +16,6 @@ def _session(**kw):
     base = {
         "id": "s1",
         "user_email": "analyst@example.com",
-        "is_co_session": False,
         "agent_id": None,
         "started_at": STARTED,
     }
@@ -61,7 +60,6 @@ def test_the_switch_off_ships_nothing(overview_on, monkeypatch):
     "session",
     [
         None,
-        _session(is_co_session=True),
         _session(user_email=""),
         _session(started_at=None),
     ],
@@ -277,3 +275,13 @@ def test_the_overview_replaces_only_the_template_model_directories_it_packed():
     members = {ARCNAME: b"x", "semantic/finance/_brief.md": b"y"}
     kept = kai_mod._paths_without_replaced_semantic(paths, members)
     assert sorted(kept) == ["CLAUDE.md", "semantic/internal-guide/_brief.md"]
+
+
+def test_the_built_archive_teaches_views_only_with_the_chat_views_switch(seeded_app, monkeypatch):
+    from app import switches
+
+    session = _real_session()
+    assert b"## Interactive views" not in _archive_members(session)["CLAUDE.md"]
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "chat_views" or real(name))
+    assert _archive_members(session)["CLAUDE.md"].count(b"## Interactive views") == 1

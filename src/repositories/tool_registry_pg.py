@@ -50,6 +50,7 @@ class ToolRegistryPgRepository:
         enabled: bool = True,
         projection_map: Optional[Dict[str, str]] = None,
         read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
@@ -62,11 +63,12 @@ class ToolRegistryPgRepository:
                     """INSERT INTO tool_registry
                        (tool_id, source_id, original_name, exposed_name, mode, table_id,
                         input_schema, description, mutating, pii_fields, rate_limit_pm,
-                        schedule, enabled, projection_map, read_only_hint, created_at, updated_at)
+                        schedule, enabled, projection_map, read_only_hint, admin_read_only,
+                        created_at, updated_at)
                        VALUES (:tool_id, :source_id, :original_name, :exposed_name,
                                :mode, :table_id, :input_schema, :description, :mutating,
                                :pii_fields, :rate_limit_pm, :schedule, :enabled,
-                               CAST(:projection_map AS JSONB), :read_only_hint, :now, :now)
+                               CAST(:projection_map AS JSONB), :read_only_hint, :admin_read_only, :now, :now)
                        ON CONFLICT (tool_id) DO UPDATE SET
                            source_id     = EXCLUDED.source_id,
                            original_name = EXCLUDED.original_name,
@@ -86,6 +88,7 @@ class ToolRegistryPgRepository:
                            -- column names.
                            projection_map = COALESCE(EXCLUDED.projection_map, tool_registry.projection_map),
                            read_only_hint = EXCLUDED.read_only_hint,
+                           admin_read_only = COALESCE(EXCLUDED.admin_read_only, tool_registry.admin_read_only),
                            updated_at    = EXCLUDED.updated_at"""
                 ),
                 {
@@ -104,6 +107,7 @@ class ToolRegistryPgRepository:
                     "enabled": enabled,
                     "projection_map": json.dumps(projection_map) if projection_map is not None else None,
                     "read_only_hint": read_only_hint,
+                    "admin_read_only": admin_read_only,
                     "now": now,
                 },
             )
@@ -324,3 +328,16 @@ class ToolRegistryPgRepository:
                 params,
             ).first()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT tool_id FROM tool_grants WHERE group_id = ANY(:gids) "
+                    "AND COALESCE(allow_mutating, FALSE) = TRUE"
+                ),
+                {"gids": list(group_ids)},
+            ).all()
+        return {r[0] for r in rows}

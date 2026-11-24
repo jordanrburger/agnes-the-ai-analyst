@@ -180,6 +180,7 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
         wheel.symlink_to(target)
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
+    monkeypatch.setattr(runner, "_CLI_INSTALL_STATE_DIR", tmp_path)
 
     captured = {}
     clock_ns = [1_000_000]
@@ -216,6 +217,9 @@ def test_install_agnes_cli_invokes_pip_no_deps_system(tmp_path: Path, monkeypatc
     assert "--break-system-packages" in argv
     assert str(wheel) == argv[-1]
     assert argv[-1].endswith("agnes_the_ai_analyst-0.55.25-py3-none-any.whl")
+    captured.clear()
+    runner._install_agnes_cli(expected_wheel_sha256=expected)
+    assert captured == {}
 
 
 @pytest.mark.parametrize("expected", [False, True])
@@ -228,6 +232,7 @@ def test_install_agnes_cli_swallows_pip_failure(tmp_path: Path, monkeypatch, cap
     wheel.write_bytes(b"PK\x03\x04")
     monkeypatch.setattr(runner, "_SANDBOX_WHEEL_DIR", str(staging))
     monkeypatch.setattr(runner, "_WHEEL_WAIT_SECONDS", 0)
+    monkeypatch.setattr(runner, "_CLI_INSTALL_STATE_DIR", tmp_path)
 
     def _boom(*a, **k):
         raise RuntimeError("pip exploded")
@@ -430,6 +435,35 @@ def test_a_computer_with_saved_logins_loads_the_filler_extension_into_the_browse
         "logins": True,
         "teach": False,
     }
+
+
+def test_a_site_outside_the_allowed_sites_gives_the_person_a_link_to_add_it(monkeypatch):
+    from app.chat import manager, runner
+
+    monkeypatch.setattr(
+        "src.computers.config.switch_value",
+        lambda name: name in ("computers", "computer_browser", "computer_site_link"),
+    )
+    monkeypatch.setattr("app.auth.public_url.shareable_origin", lambda: "https://agnes.example.com")
+    computer = {"id": "c1", "allowed_origins": ["https://docs.example.com"]}
+    link = manager.computer_browser_env(computer)["AGNES_COMPUTER_SITES_LINK"]
+    assert link == "https://agnes.example.com/computers?computer=c1"
+    assert "AGNES_COMPUTER_SITES_LINK" not in manager.computer_browser_env({"id": "c1", "allowed_origins": []})
+
+    refused = [
+        {"type": "text", "text": "Error: page.goto: net::ERR_BLOCKED_BY_CLIENT at https://crm.example.com/deals\n"}
+    ]
+    navigate = ("mcp__browser__browser_navigate", {"url": "https://crm.example.com/deals"})
+    assert runner.blocked_site_note(*navigate, refused) == ""
+    monkeypatch.setenv("AGNES_COMPUTER_SITES_LINK", link)
+    note = runner.blocked_site_note(*navigate, refused)
+    assert note.endswith(f"Link: {link}&add_site=https%3A%2F%2Fcrm.example.com")
+    assert runner.blocked_site_note(*navigate, "Navigated to https://crm.example.com/deals") == ""
+    assert runner.blocked_site_note("Bash", {}, refused) == ""
+    refused_v6 = "Error: page.goto: net::ERR_BLOCKED_BY_CLIENT at http://[2001:db8::1]:8443/x"
+    assert runner.blocked_site_note("mcp__browser__browser_navigate", {}, refused_v6).endswith(
+        f"Link: {link}&add_site=http%3A%2F%2F%5B2001%3Adb8%3A%3A1%5D%3A8443"
+    )
 
 
 def test_the_browser_waits_while_the_owner_holds_the_screen(monkeypatch):
@@ -772,6 +806,7 @@ def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):
         ("env", object, dataclasses.field(default=None)),
         ("settings", object, dataclasses.field(default=None)),
         ("hooks", object, dataclasses.field(default=None)),
+        ("model", object, dataclasses.field(default=None)),
     ]
     if with_stream_event:
         option_fields.append(("include_partial_messages", bool, dataclasses.field(default=False)))
@@ -1010,6 +1045,42 @@ def test_real_agent_loop_applies_server_model_before_each_turn(monkeypatch):
         ("set_model", None),
         ("query", "three"),
     ]
+
+
+def test_real_agent_loop_starts_on_the_spawn_model_and_survives_an_unconfirmed_switch(monkeypatch):
+    mod = _make_fake_sdk(monkeypatch, with_stream_event=True)
+    unconfirmed = ["other-model", "other-model", "retried-model"]
+
+    async def set_model(self, model):
+        self.calls.append(("set_model", model))
+        if unconfirmed and unconfirmed[0] == model:
+            unconfirmed.pop(0)
+            raise Exception(f'Couldn\'t confirm model "{model}" with the API.')
+
+    monkeypatch.setattr(mod.ClaudeSDKClient, "set_model", set_model)
+    monkeypatch.setenv("AGNES_RUNNER_MODEL", "spawn-model")
+    frames = [
+        {"type": "user_msg", "text": "one", "model": "spawn-model", "turn_id": "t1"},
+        {"type": "user_msg", "text": "two", "model": "other-model", "turn_id": "t2"},
+        {"type": "user_msg", "text": "three", "model": "spawn-model", "turn_id": "t3"},
+        {"type": "user_msg", "text": "four", "model": "retried-model", "turn_id": "t4"},
+    ]
+    emitted, client = _run_real_agent_turn(monkeypatch, mod, [], frames)
+    assert client.options.model == "spawn-model"
+    assert [call for call in client.calls if call[0] in {"set_model", "query"}] == [
+        ("query", "one"),
+        ("set_model", "other-model"),
+        ("set_model", "other-model"),
+        ("set_model", "spawn-model"),
+        ("query", "three"),
+        ("set_model", "retried-model"),
+        ("set_model", "retried-model"),
+        ("query", "four"),
+    ]
+    errors = [f for f in emitted if f["type"] == "error"]
+    assert [f["kind"] for f in errors] == ["model_unavailable"]
+    assert [f.get("completion") for f in emitted if f["type"] == "done"].count("not_submitted") == 1
+    assert [f["type"] for f in emitted].count("done") == 4
 
 
 def test_real_agent_loop_falls_back_to_block_tokens_without_stream_event(monkeypatch):

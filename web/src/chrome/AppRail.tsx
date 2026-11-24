@@ -1,4 +1,4 @@
-import { useLocation } from '@tanstack/react-router'
+import { useLocation, useRouteContext } from '@tanstack/react-router'
 import {
   useCallback,
   useEffect,
@@ -9,6 +9,7 @@ import {
 } from 'react'
 import type { Nav } from '../bootstrap'
 import { useRailBell } from '../features/notifications/railBadge'
+import { useNavPins } from '../features/nav-pins/useNavPins'
 import { QuickSearch } from '../features/quick-search/QuickSearch'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
@@ -17,6 +18,7 @@ import { railPlaceOf } from './history/model'
 import { RailHistory } from './history/RailHistory'
 import { attention, useStatusVersion } from './history/sessionStatus'
 import { RailAccount } from './RailAccount'
+import { RailPinned } from './RailPinned'
 import { RailFootCards, useRailCards, usePopover } from './RailCards'
 import {
   activeRows,
@@ -138,6 +140,11 @@ export function AppRail({ nav }: { nav: Nav }) {
   const knowledge = can.knowledge_enabled === true
   const bell = useRailBell(nav.bell)
   useRailUnread(can.can_notifications === true)
+  const navPinsOn = useRouteContext({
+    from: '__root__',
+    select: (context) => context.bootstrap?.switches?.agent_data_app_access === true,
+  })
+  const navPins = useNavPins(navPinsOn)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
   const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
@@ -335,13 +342,13 @@ export function AppRail({ nav }: { nav: Nav }) {
       label="Workflows"
     />
   ) : null
-  const computersRow = can.can_computers ? (
+  const peopleRow = can.can_people ? (
     <Row
-      id="nav-computers"
-      href="/computers"
-      on={is('computers')}
-      icon={<Glyphs.computers />}
-      label="Computers"
+      id="nav-people"
+      href="/people"
+      on={is('people')}
+      icon={icon('group', is('people'))}
+      label="People"
       extra={tucked ? { role: 'menuitem' } : undefined}
     />
   ) : null
@@ -596,7 +603,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {lookNext ? inboxRow : null}
               {!tucked && (named || !lookNext || sectioned) ? chatsRow : null}
               {!tucked && named && can.can_agent_profiles && !sectioned ? agentsRow : null}
-              {!tucked && named && !sectioned ? computersRow : null}
+              {!tucked && named && !sectioned ? peopleRow : null}
             </div>
             <div
               className={
@@ -608,7 +615,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && can.can_agent_profiles && (sectioned || (lookNext && !named))
                 ? agentsRow
                 : null}
-              {!tucked && (sectioned || (lookNext && !named)) ? computersRow : null}
+              {!tucked && (sectioned || (lookNext && !named)) ? peopleRow : null}
               {can.can_artifacts ? (
                 <Row
                   id="nav-artifacts"
@@ -658,7 +665,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {!tucked && !lookNext && can.can_agent_profiles && !named && !sectioned
                 ? agentsRow
                 : null}
-              {!tucked && !lookNext && !named && !sectioned ? computersRow : null}
+              {!tucked && !lookNext && !named && !sectioned ? peopleRow : null}
               {named ? (
                 <>
                   <Row
@@ -765,6 +772,13 @@ export function AppRail({ nav }: { nav: Nav }) {
                 </>
               ) : null}
             </div>
+            {navPinsOn && !adminMode ? (
+              <RailPinned
+                pins={navPins.data?.pins ?? []}
+                pathname={pathname}
+                searchStr={searchStr}
+              />
+            ) : null}
             {history ? (
               <RailHistory
                 nav={nav}
@@ -847,7 +861,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               <>
                 {chatsRow}
                 {can.can_agent_profiles ? agentsRow : null}
-                {computersRow}
+                {peopleRow}
               </>
             ) : null}
           </div>

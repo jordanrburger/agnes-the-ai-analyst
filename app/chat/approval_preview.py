@@ -25,7 +25,7 @@ What the server vouches for is the artifact's identity: the title, the
 reader link and the version numbers come from the registry, resolved for
 the session's EFFECTIVE identity — :func:`lookup_principal`, through the
 same ``content_principal`` the delivered content and the broker's tool calls
-resolve for, so a co-session or a scoped agent sees its intersection and
+resolve for, so a scoped agent sees its intersection and
 never the owner's whole authority — and gated by the predicate the write
 route itself applies (``require_artifact_level("read")`` =
 :func:`app.artifacts.access.effective_level`; NOT the public-link rule the
@@ -286,10 +286,10 @@ def _resolve_artifact(ref: Any, user: Any) -> tuple[dict | None, str | None]:
         return None, None
     try:
         from app.artifacts import access
-        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+        from src.artifacts.refs import ArtifactRefError
 
         try:
-            _kind, token = parse_artifact_ref(ref)
+            token = access.ref_token(ref, user)
         except ArtifactRefError:
             return None, None
         artifact = access.resolve_agent_artifact(token)
@@ -1242,7 +1242,7 @@ def arguments_of(frame: dict) -> dict | None:
 def lookup_principal(session: Any, user_email: str | None) -> Any:
     """The identity the preview resolves the artifact for: the session's
     EFFECTIVE principal — the owner row for a solo session, a restricted
-    ``SessionPrincipal`` / ``AgentPrincipal`` for a co-session or a
+    ``AgentPrincipal`` for a
     narrowing agent session — through the same resolver the delivered
     content and the broker's tool calls use
     (:func:`app.chat.session_identity.content_principal`), so a card can

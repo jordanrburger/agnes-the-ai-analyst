@@ -65,6 +65,12 @@ function CopyShownValue({
   )
 }
 
+class ObtainCancelled extends Error {}
+
+export function obtainCancelled(): Error {
+  return new ObtainCancelled('cancelled')
+}
+
 type ObtainState = 'idle' | 'pending' | 'copied' | 'obtain_failed' | 'copy_failed'
 
 function CopyObtainedValue({
@@ -127,7 +133,8 @@ function CopyObtainedValue({
     }
     const written = copyObtained(obtained, { copied: null, failed: null })
     void Promise.allSettled([obtained, written]).then(([got, wrote]) => {
-      if (got.status === 'rejected') settle('obtain_failed')
+      if (got.status === 'rejected')
+        settle(got.reason instanceof ObtainCancelled ? 'idle' : 'obtain_failed')
       else settle(wrote.status === 'fulfilled' && wrote.value ? 'copied' : 'copy_failed')
     })
   }

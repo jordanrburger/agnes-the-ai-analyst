@@ -31,6 +31,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import anyio
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
@@ -282,6 +283,7 @@ class SemanticSourceProjectionReport(BaseModel):
     name_collisions: int = 0
     skipped: list[dict] = []
     warehouse_only: list[dict] = []
+    definition_only: list[dict] = []
 
 
 class SemanticSourceSyncReport(BaseModel):
@@ -842,6 +844,9 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     were left over after this tick's batch. ``unreadable`` counts uncovered
     tables the semantic-drafter identity cannot read: they are never drafted,
     since every ``schema``/``query`` call of such a session is refused.
+    On a process with no chat manager the sweep returns before selecting
+    any table, so every counter, ``remaining`` and ``unreadable`` included,
+    is 0.
 
     A3 PG-first ratchet: the dedup flag this sweep relies on
     (``table_registry.mark_semantic_draft_pending`` /
@@ -858,21 +863,23 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
     from app.chat.headless import run_one_shot
     from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
+    from src.audit_helpers import log_safe
     from src.rbac import can_access_table
     from src.repositories import authoring_suggestions_repo, table_registry_repo
     from src.semantic_autodraft import build_trigger_prompt, draftable
     from src.semantic_coverage import tables_without_semantic_coverage
 
-    drafter = ensure_semantic_drafter_user()
-    uncovered = draftable(tables_without_semantic_coverage())
-    readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
-    unreadable = len(uncovered) - len(readable)
-    candidates = _sweep_candidates(readable)
+    def _log_sweep(result: dict) -> None:
+        log_safe(
+            user_id=user.get("id"),
+            client_kind=client_kind_from_user(user),
+            action="semantic_auto_draft_sweep",
+            resource="job:semantic-auto-draft-sweep",
+            params=result,
+        )
 
     manager = get_current_chat_manager()
     if manager is None:
-        # Chat disabled instance-wide — nothing this tick can do. Leave
-        # every candidate untouched (no pending stamp) for a later tick.
         result = {
             "triggered": 0,
             "applied": 0,
@@ -880,17 +887,19 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             "timed_out": 0,
             "skipped_cap": 0,
             "errored": 0,
-            "remaining": len(candidates),
-            "unreadable": unreadable,
+            "remaining": 0,
+            "unreadable": 0,
         }
-        audit_repo().log(
-            user_id=user.get("id"),
-            client_kind=client_kind_from_user(user),
-            action="semantic_auto_draft_sweep",
-            resource="job:semantic-auto-draft-sweep",
-            params=result,
-        )
+        await run_in_threadpool(_log_sweep, result)
         return result
+
+    def _select_candidates() -> tuple[list[dict], int]:
+        drafter = ensure_semantic_drafter_user()
+        uncovered = draftable(tables_without_semantic_coverage())
+        readable = [table for table in uncovered if can_access_table(drafter, table["id"])]
+        return _sweep_candidates(readable), len(uncovered) - len(readable)
+
+    candidates, unreadable = await run_in_threadpool(_select_candidates)
 
     batch = candidates[:_SWEEP_BATCH_SIZE]
     remaining = len(candidates) - len(batch)
@@ -908,6 +917,14 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             )
         )
 
+    async def _clear_pending(table_id: str) -> None:
+        with anyio.CancelScope(shield=True):
+            await run_in_threadpool(registry.clear_semantic_draft_pending, table_id)
+
+    def _stamp_and_count(table_id: str) -> int:
+        registry.mark_semantic_draft_pending(table_id)
+        return _pending_count()
+
     triggered = 0
     applied = 0
     no_apply_call = 0
@@ -916,8 +933,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
     errored = 0
 
     for table in batch:
-        registry.mark_semantic_draft_pending(table["id"])
-        before = _pending_count()
+        before = await run_in_threadpool(_stamp_and_count, table["id"])
         try:
             outcome = await run_one_shot(
                 manager,
@@ -937,7 +953,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
             # without an admin clearing the flag by hand. Clear it here so
             # the table simply falls back into the pool for a later tick
             # once the cap has room.
-            registry.clear_semantic_draft_pending(table["id"])
+            await _clear_pending(table["id"])
             skipped_cap += 1
             continue
         except Exception:
@@ -956,11 +972,11 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
                 "clearing its pending flag so a later tick can retry it",
                 table["id"],
             )
-            registry.clear_semantic_draft_pending(table["id"])
+            await _clear_pending(table["id"])
             errored += 1
             continue
         triggered += 1
-        if _pending_count() > before:
+        if await run_in_threadpool(_pending_count) > before:
             # Filing happens mid-turn, so this is checked before the timeout
             # branch: a session can land its suggestion and STILL have its
             # wait time out afterwards. Either way an admin resolution is
@@ -1005,13 +1021,7 @@ async def semantic_auto_draft_sweep(user: dict = Depends(require_admin)):
         "remaining": remaining,
         "unreadable": unreadable,
     }
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="semantic_auto_draft_sweep",
-        resource="job:semantic-auto-draft-sweep",
-        params=result,
-    )
+    await run_in_threadpool(_log_sweep, result)
     return result
 
 
@@ -1582,10 +1592,13 @@ async def sync_semantic_source(source_id: str, user: dict = Depends(require_admi
 
     from dataclasses import asdict
 
+    from src.semantic.adapters import AdapterFeatureDisabled
     from src.semantic.transports import import_source
 
     try:
         report = import_source(source_id)
+    except AdapterFeatureDisabled as exc:
+        raise HTTPException(status_code=409, detail={"error": "feature_disabled", "hint": str(exc)}) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"sync failed: {exc}") from exc
     return asdict(report)

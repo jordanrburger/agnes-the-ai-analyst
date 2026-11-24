@@ -483,13 +483,13 @@ def test_inside_a_tick_the_call_gets_what_is_left_of_it(tmp_path):
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    token = TICK_DEADLINE.set(time.monotonic() + 30.0)
+    token = TICK_DEADLINE.set(time.monotonic() + 90.0)
     try:
         proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)
     finally:
         TICK_DEADLINE.reset(token)
     assert len(extractor.timeouts) == 1
-    assert 25.0 < extractor.timeouts[0] <= 30.0, extractor.timeouts
+    assert 85.0 < extractor.timeouts[0] <= 90.0, extractor.timeouts
 
 
 def test_a_nearly_spent_tick_does_not_start_the_call(tmp_path):
@@ -504,7 +504,7 @@ def test_a_nearly_spent_tick_does_not_start_the_call(tmp_path):
     repo = FakeRepo()
     extractor = FakeExtractor()
     proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
-    token = TICK_DEADLINE.set(time.monotonic() + 2.0)
+    token = TICK_DEADLINE.set(time.monotonic() + 20.0)
     try:
         with pytest.raises(LLMTimeoutError, match="retried next tick"):
             proc.process_session(_write_session(tmp_path), "alice", "sess.jsonl", conn=None)

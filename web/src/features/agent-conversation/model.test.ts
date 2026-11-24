@@ -3,7 +3,7 @@ import type { AgentIndexRow } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { rowStatus } from '../agents-list/model'
 import { TASK_WAITING_END } from '../../patterns/statusWords'
-import { panelConversationOf, statusLine, waitingOnHandoff } from './model'
+import { statusLine, waitingOnHandoff } from './model'
 
 const agent = (over: Partial<AgentIndexRow> = {}): AgentIndexRow =>
   ({
@@ -64,23 +64,5 @@ describe('conversation header status line', () => {
       ownership: { kind: 'shared', owner_name: 'Finn Okafor', owner_active: true } as never,
     })
     expect(statusLine(shared, [])).toBe('Shared by Finn Okafor · works when you ask')
-  })
-})
-
-describe('panelConversationOf', () => {
-  it('drops malformed artifact rows from the chat frame', () => {
-    const got = panelConversationOf({
-      sessionId: 's1',
-      beside: true,
-      artifacts: [{ artifact_id: 'a', roles: [] }, { artifact_id: 3 }, null, 'x'],
-      saves: [
-        { path: 'p', stamp: 's', state: { status: 'saving' } },
-        { path: 'p', stamp: 's', state: { status: 'saved' } },
-      ],
-    })
-    expect(got.saves).toHaveLength(1)
-    expect(got.sessionId).toBe('s1')
-    expect(got.beside).toBe(true)
-    expect(got.artifacts).toHaveLength(1)
   })
 })

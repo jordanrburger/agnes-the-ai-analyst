@@ -181,7 +181,7 @@ settings:
 
 ## Teams chat
 
-With the `teams_bot` switch on and the bot set up (`/documentation/admin-teams`),
+With the bot set up (`/documentation/admin-teams`),
 a linked Teams user writes to the bot in their personal chat and `/api/teams/messages`
 runs it like a Slack DM: the same chat access check, message limits and audit
 (`teams.message`). A person has one active `teams_dm` session; sending `new` kills
@@ -311,7 +311,13 @@ sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
 conversation that has finished its turn, or is waiting on a question card, does
 not hold a slot (TEAG-214 / #2833) — it need not wait for
 `chat.idle_ttl_seconds` or a tab disconnect to stop counting, only a card
-waiting on a write-tool approval still does. Reaching the cap refuses the NEXT
+waiting on a write-tool approval still does. A queued (`pending`) durable turn
+holds its slot from admission until a gateway claims it or it is settled. A
+claimed turn holds its slot only
+while a gateway holds its conversation's owner lease at the turn's generation:
+a turn left `delivered` by a restart or a replaced sandbox stops counting once
+that lease expires, even though it is only settled when the conversation is
+next resumed. Reaching the cap refuses the NEXT
 new conversation with `429 concurrency_cap` and never cuts a running one short. A
 value below 1 is ignored with a warning and refused by the panel — turning chat
 off is `chat.enabled: false`. Raising it also raises how many of one person's
@@ -837,7 +843,7 @@ does, checked against that CLI rather than its docs (`app/chat/plugin_commands.p
 - substitution is one pass, so a `$1` inside the person's own text stays text.
 
 The chat history keeps the message as the person typed it. The command runs
-for the identity the session's plugins were delivered for (a co-session or an
+for the identity the session's plugins were delivered for (an
 agent session narrows it) and only when the session's marketplace is current,
 so the menu, the delivered tree and the expansion name the same commands. The
 token, a winning skill of the same name and two plugins shipping one token
@@ -1015,11 +1021,9 @@ whatever template it comes from, override mode included (TEAG-375, #3613):
 An operator template whose `settings.json` is not a JSON object is shipped
 untouched, as for plugin hooks, and gets neither rail.
 
-Delivery is gated by `chat.bootstrap_marketplace` (the
-`chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
-removes marketplace entries from the slash menu — the menu never offers what
-nothing delivers, which is the bug this replaced: it listed skills while nothing
-installed them, so picking one answered `Unknown command: /<skill>`. The earlier
+Delivery is always on, and the slash menu offers exactly what is delivered. It
+replaced a menu that listed skills while nothing installed them, so picking one
+answered `Unknown command: /<skill>`. The earlier
 attempt ran `agnes refresh-marketplace --bootstrap` *inside* the sandbox to
 clone the marketplace, which cannot work from there — the git endpoint is
 PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
@@ -1049,10 +1053,7 @@ identically on both surfaces.
 | `kai-agent` | packed into the workspace tarball as `.claude/rules/km_*.md` (`app/api/kai.py`) — this provider mounts no workspace |
 
 The namespace is server-managed on both: each run prunes the `km_*.md` it did
-not write, so a revoked item leaves the sandbox. Co-drive sessions get none
-(they link no personal workspace, and the caller's granted memory has no single
-answer for a session several people drive) and reach the library through the
-intersection-gated `knowledge_search`. Before #2293 neither provider delivered
+not write, so a revoked item leaves the sandbox. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
 never to run it.
 
@@ -1093,7 +1094,7 @@ middle of a conversation leaves the files already in that sandbox until its
 next respawn, while every tool call is refused live — the same lag the
 memory rules have.
 
-A co-session, an agent that narrows its caller and a profiled session get
+An agent that narrows its caller and a profiled session get
 neither. The prompt's rule text switches from "always re-discover" to "plan
 from the overview" only when the file is in the archive
 (`data_overview.shipped` in the render context); with the switch off the
@@ -1112,7 +1113,7 @@ user's active notes within the personal part of the session's memory budget,
 one per line with its id and the date it was observed, with `&`, `<` and `>`
 written as entities, inside a fence the header names as saved data. A
 Private Conversation has the user as its only reader, origin `session`,
-`user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
+`user_pat` or `slack_dm`, no channel or Slack thread, no
 authoring profile, and was not started without memory, and a delegated child is one only when every
 conversation above it is one, on agents the user owns; a conversation later
 shared or driven by someone else stops receiving the notes at its next spawn,
@@ -1126,7 +1127,7 @@ bytes.
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
 token `/api/kai/mcp` forwards. The token must resolve to an active user who
-is its subject, the session must be a plain solo one (no co-session, no
+is its subject, the session must be a plain solo one (no
 authoring profile) of that user's own default agent, the user must still
 hold the chat grant, and the conversation must not have been started
 without memory. The write then goes through the function the REST route
@@ -1200,8 +1201,8 @@ mid-conversation, the replacement is too new for that conversation and the
 retired note is gone at its next sandbox start, so until a new conversation it
 sees neither.
 
-Everything else is unchanged: a configured agent, a scoped agent, a
-co-session and a profiled session keep their overlay, and with the switch
+Everything else is unchanged: a configured agent, a scoped agent
+and a profiled session keep their overlay, and with the switch
 off the archive and the tool listing are what they were.
 
 ### Open knowledge questions offered under an answer
@@ -1263,8 +1264,6 @@ and a pre-warm can do it before Agnes holds a handle for the chat at all — so
 the side that builds the payload records what it carried (coordination KV,
 shared across api and gateway roles) and the turn reads it back. With no
 record, nothing is claimed undeliverable.
-Co-drive sessions deliver no uploads on either provider — they link no
-personal workspace, and the owner's files are not the co-drivers' to read.
 
 Before #2589 the engine provider had neither channel: the upload succeeded,
 the toast was reassuring, and the agent truthfully reported that `uploads/`
@@ -1336,8 +1335,7 @@ the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
 card that asks the request as a question, with an outcome-named allow
-button and a decline button (no session-wide approval); co-drive participants may
-answer too), and resolves to allow or deny from the user's
+button and a decline button (no session-wide approval)), and resolves to allow or deny from the user's
 `approval_decision`. Two artifact writes are answered `allow` by the manager
 without drawing a card (`app/chat/approval_policy.py`): `artifact_create`
 when the artifact stays instance-only, and `artifact_update` on an
@@ -1347,7 +1345,21 @@ result inline with Open and Undo. Before each user message reaches the
 runner, the manager checks the artifacts this conversation created or
 updated (`app/chat/artifact_state_notes.py`) and prepends a one-time note
 when one was moved to the trash or restored since the agent was last told;
-the note is not persisted and not shown in the transcript. Artifact conversations, agent-API runs and
+the note is not persisted and not shown in the transcript. The same check covers
+the memory notes the agent saved in this conversation with `remember`
+(`app/chat/memory_state_notes.py`): when the person undid, edited, saved,
+declined or suggested one on the line under the answer or on their notes page,
+the next message carries a one-time note saying so. Both read what the agent
+was told from the transcript and the current state from the database, so a
+runner respawn between the change and the next message loses nothing (the note
+is then repeated once). Hosted data-app drafts get a third note
+(`app/chat/data_app_edit_notes.py`): every commit made in the sandbox is
+authored as `Agnes <agent@agnes.invalid>` (the runner sets the git identity),
+and after a push through the broker lands, the head of each draft branch it
+moved is recorded for the conversation in the coordination store
+(`chat-app-heads:<chat_id>`, 7 days). The next message then lists what a
+person saved to those drafts since, from the Code tab or their own clone, and
+the recorded head moves only once that message reached the runner. Artifact conversations, agent-API runs and
 narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
@@ -1477,6 +1489,47 @@ connection scope are still enforced where the call is forwarded. On the
 DuckDB app-state backend the table does not exist, and the lookup quietly
 finds nothing.
 
+**Tools an admin marked read-only.** The runner gate treats every
+connected-service (passthrough) tool as a write, so each call raises a card.
+With the rollout switch `chat_passthrough_read_only_autoallow` on, the
+manager answers such a request `allow` without a card when its name maps to
+exactly one enabled tool of an enabled source whose registry row has
+`mutating = false` and `admin_read_only = true` — the row an admin set
+read-only by hand on `PUT /api/admin/mcp-tools/{tool_id}`, the same rule
+workflows use (`marked_read_only`). The admin sets the mark with
+`admin_read_only: true` or `mutating: false` and takes it back with
+`admin_read_only: false`, which leaves the tool non-mutating
+(`agnes admin mcp tool update <tool_id> --read-only` / `--no-read-only`, or
+**Mark read-only** / **Remove read-only mark** in the tool's ⋯ menu in the source's
+**Registered tools for this source** in the admin UI); the
+next request for that tool on these two harnesses shows a card again unless
+another grant covers it (the kai engine follows `mutating` only). A row registered read-only from the
+upstream server's own `readOnlyHint` keeps asking until an admin confirms it.
+`admin_read_only` is stored only on the Postgres app-state backend; on the
+legacy DuckDB backend no row is ever marked, so every tool keeps asking.
+The check is one more grant source in `ChatManager._allow_without_prompt`
+(`tool_approvals.read_only_tool_for_frame`), so it applies with a person
+present and in unattended agent-API runs alike, and it audits
+`chat.approval_auto_allowed` with grant key `read_only_tool:<tool_id>`. It
+reads `mcp__agnes__<source>.<tool>` and `mcp__agnes-foundation__<tool>`; a
+foundation-surface name two sources expose matches nothing, and a tool on
+any other MCP server never matches. Action mode, shadowed approvals, plan
+cards, artifact conversations and a critical call (`approval_level.is_critical`)
+keep the card. The registry is read on every request, so an admin's change
+applies to the next call. The runner gate and the kai engine are unchanged;
+the kai engine already skips the card for a tool with `mutating = false`.
+Only the card is skipped: grants, the agent's connection scope, per-user
+sign-in and `check_mutating` still apply where the call is forwarded.
+
+**Reporting that the agent is stuck.** `report_cant_answer` is not read-only
+(it files a report), but the runner gate lets it through without a card, like
+the posting tools in `_POSTING_TOOLS` (`app/chat/runner.py`), so an agent in a
+run without a person can still tell its people it could not answer. The kai engine answers its approval request `allow` silently through its
+own `_POSTING_TOOLS` in `app/chat/kai_engine_provider.py`. Its fields
+are short and the route has its own rate limit. `report_issue` keeps asking: it
+takes a long body and a screenshot and forwards them to people who may not see
+the conversation.
+
 **Question gate (AskUserQuestion).** The agent's AskUserQuestion tool —
 Claude Code's built-in multiple-choice clarifying-question tool — reaches
 the runner through the SDK's `can_use_tool` control channel: the tool's
@@ -1487,8 +1540,7 @@ tool call died, so questions never reached any UI. The runner now
 registers a callback (`QuestionGate` in `app/chat/runner.py`): a call
 suspends on a `question_request` frame (web chat renders the questions
 with their options as an interactive card — multi-select and an
-"Other…" free-text answer included; co-drive participants may answer
-too), and the user's `question_answer` resolves it. An answer is
+"Other…" free-text answer included), and the user's `question_answer` resolves it. An answer is
 returned to the SDK as the tool input's `answers` map — the same shape
 the CLI's own interactive UI produces — so the model sees the canonical
 "Your questions have been answered" tool result. A dismissal or a Stop
@@ -1708,8 +1760,6 @@ all deliberate:
   symlinks are mounted (`snapshots` read-write, `scripts`/`scaffolds`/
   `CLAUDE.local.md` read-only), preserving the isolation a
   session-dir-only delivery would provide structurally.
-- **Co-drive sessions mount only their ephemeral directory** — no personal
-  workspace is mounted at all, so "never persist back" holds structurally.
 
 ### Pause / resume
 
@@ -1721,6 +1771,44 @@ all deliberate:
   container, so the order is forced. On any resume failure the manager
   falls back to a fresh sandbox seeded with restore-context.
 - **`chat.max_session_seconds` applies as configured** (default 4 h).
+- **Plugins changed while the conversation was paused.** Each sandbox records the
+  marketplace fingerprint it was launched with (`native_runtime/<chat_id>.json`).
+  When a resume (a paused live session, or the row after a gateway restart,
+  including a runner a gateway left running when it exited) finds the record
+  missing, bound to another sandbox, or behind the person's current fingerprint
+  (a nightly marketplace sync or a release changes it), the old sandbox is
+  asked to stop (the same provider `destroy` the old-protocol branch uses) and its
+  broker tickets revoked, and a fresh one starts with the
+  current plugins and the restored transcript; the conversation stays writable.
+  A Computer's `HOME`, where `claude plugin install --scope user` records installs,
+  survives a respawn, and one Computer is shared by all of a person's agents. So
+  stale-plugin recovery writes `native_runtime/<chat_id>.clear-computer-plugins`
+  before the old runner is stopped, and the next spawn of that conversation on a
+  Computer (whichever Computer its agent works on then, wherever the old runner ran)
+  first clears that Computer's plugin installs
+  (`ComputerSandboxProvider.clear_plugin_installs`, run as the `agent` user: it
+  removes every `@agnes` install and the `agnes` marketplace from
+  `~/.claude/plugins` (`installed_plugins.json`, `known_marketplaces.json`, the
+  `agnes` cache) and from `~/.claude/settings.json`, keeps plugins the person
+  installed from other marketplaces, then re-reads every file and prints a
+  confirmation), capped at half the ownership lease. Only a confirmed clearing lets
+  the runner start there and removes the marker; the runner then installs the current
+  set and records a new snapshot. When the clearing fails or prints no confirmation,
+  the turn fails with `ComputerStartFailed` (`computer_plugins_not_cleared`) and the
+  marker stays, so the next attempt, after a reattach, a restart or on another
+  gateway, clears again; there is no Docker fallback. A spawn on Docker leaves the
+  marker for a later Computer spawn, since a fresh Docker `HOME` holds no earlier
+  installs. Other conversations running on the same Computer lose those installs
+  until their next respawn; that is accepted.
+  The live verdict is taken after the companion check; the lease is
+  renewed before acting on it, refusal included. The restart verdict is taken on
+  the row left after ownership preparation, and the generation `prepare` returned is
+  renewed (`renew_prepared`) after every verdict, before any branch that stops the
+  old sandbox or raises a refusal; a released or taken-over claim raises
+  `ChatOwnedElsewhere`. A live runner
+  that has not paused is not replaced: a message to it is refused when its
+  snapshot is stale, as is any failure of the check itself (no marketplace
+  identity, an unreadable record, a stored fingerprint that is not a string).
 
 After a host reboot, the next attach to a paused session produces a *fresh*
 sandbox seeded with the restored-conversation transcript — the same path a
@@ -1884,6 +1972,12 @@ deployment; the second does not depend on the first:
   deployment's own infrastructure does. On a host without a metadata server
   (on-prem) the routes are harmless and nothing is refused.
 
+**Workflow agent steps** do not use the mode above at all: each step's sandbox gets its own `internal` network
+`<sandbox>-net` and a proxy container `<sandbox>-egress` the apps-runner starts
+from the sandbox image, which lets through only the hosts the step declares
+(ports 80 and 443) and the Agnes server. Both are removed with the sandbox.
+See [`workflows.md` → Step network](workflows.md#step-network).
+
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
 
@@ -2037,8 +2131,7 @@ docstring):
   always conserved), and a multi-model turn is recorded under its last
   model. Transcripts of turns from before this feature still show
   **Model: — / Tokens: —**.
-- **Agent profiles and memories DO reach the engine; co-drive workspaces do
-  not.** A session bound to an agent gets the agent overlay in its workspace
+- **Agent profiles and memories DO reach the engine.** A session bound to an agent gets the agent overlay in its workspace
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
   identity skill, and the active memories at `.claude/rules/agent_memory.md` —
   exactly what the native workdir seam materializes
@@ -2060,15 +2153,6 @@ docstring):
   unreachable from the engine sandbox, so `memory_write_mode` is effectively
   read-only there), and per-user-credential passthrough MCP tools fail
   closed for agent sessions, as they do for every restricted principal.
-  Co-drive is unchanged and fails **closed**: `POST /api/kai/mcp` answers a
-  co-session `403 mcp_not_available_to_co_session` rather than resolving it
-  to the owner, and `GET /api/kai/workspace` ships the unfiltered bundled
-  `CLAUDE.md` instead of the owner's RBAC-filtered Workspace Prompt (the
-  marketplace overlay it does ship is narrowed to the live participant
-  grant-intersection) — a collaborator's engine turn reaches **no** Agnes
-  tool surface. Co-drive on
-  this provider is therefore a conversation without host data access, not an
-  unscoped one.
 - **`chat.per_tool_call_seconds` and `chat.tool_calls_per_turn_budget` are
   inert** — the engine enforces its own tool policies.
 - **Single-gateway deployments only** (like the docker provider): the
@@ -2740,7 +2824,6 @@ agent loop and the sandbox live.
 | Workspace delivery | engine fetches a per-session tarball (`GET /api/kai/workspace`: rendered prompt + marketplace overlay + agent overlay, or the chat profile's persona and skill) | user's own workspace bind-mounted, writes persist |
 | Agent profiles / memories | persona, identity skill and memories ride the tarball; scoped tools enforced live; memory writes have no channel | fully supported (incl. memory writes) |
 | Agnes MCP tools | the HTTP foundation surface (`whoami`, …) through `/api/kai/mcp` (needs `KAI_BROKER_MCP_ENABLED`) | the same HTTP foundation surface as server `agnes-foundation` through the relay's `/agnes-foundation` prefix and the `foundation_mcp` ticket, beside the stdio `agnes mcp` server's local tools (server `agnes`); its credential carries no admin authority, so for an admin's chat `admin_*` tools answer `403 Admin access required` and the Admin group's god-mode over grants does not apply; an admin can turn it off with `chat.foundation_mcp_enabled` |
-| Co-drive workspaces | not materialized (fail closed — see limitations) | fully supported |
 | Token spend metering (`daily_anthropic_spend_usd`, `max_session_tokens`) | metered (broker-observed usage) | metered |
 | Per-tool knobs (`per_tool_call_seconds`, `tool_calls_per_turn_budget`) | inert (engine's own policies) | enforced |
 | Pause | bookkeeping (engine keeps transcript + sandbox) | `docker pause`; lost on daemon restart/reboot |
@@ -2755,7 +2838,7 @@ Rules of thumb: run the default `kai-agent` when the deployment already
 provisions the engine (the `customer-instance` module does) and you want
 nothing spawned on the Agnes host per session. Run `docker` when you need
 the native runner's full feature surface — per-user durable workspaces,
-co-drive with host data access, agent memory writes, Agnes-side token
+agent memory writes, Agnes-side token
 metering, operator-controlled egress — and are prepared to operate the
 daemon, sidecar and sandbox image yourself.
 
@@ -2848,9 +2931,9 @@ How it works:
   (`--name`), so the CLI never asks a model for a session title of its own;
   Agnes titles chats itself. Without a name, the CLI makes that call on its
   background model, which on Vertex is the latest Haiku unless
-  `chat.vertex_background_model` names another or `chat.vertex_background_default`
-  is off, where it is `claude-sonnet-4-5@20250929` and a project that has not
-  enabled that model refuses it twice on every turn.
+  `chat.vertex_background_model` names another; without that setting the CLI
+  would use `claude-sonnet-4-5@20250929`, which a project that has not enabled
+  that model refuses twice on every turn.
 
 Operator prerequisites:
 
@@ -2871,17 +2954,17 @@ Operator prerequisites:
 Model ids: operators may write either spelling of a dated snapshot —
 `claude-…-YYYYMMDD` (first-party) or `claude-…@YYYYMMDD` (Vertex) — in
 `agents.model` and `chat.agent_api_utility_models`; the broker compares them
-canonically. Cost note: `daily_anthropic_spend_usd` estimates spend with the
-price table in `src/llm_pricing.py`, at the most expensive general-purpose
-tier when a message carries no model — under Vertex this stays the same
-approximation it is on the first-party API.
+canonically. Cost note: `daily_anthropic_spend_usd` prices each turn with the
+price table in `src/llm_pricing.py` at the turn's own model, and at the most
+expensive general-purpose tier when a turn carries no model; under Vertex it
+uses the same table as on the first-party API.
 
 ## LLM provider: your own gateway
 
 `chat.llm.provider: gateway` forwards chat traffic to an Anthropic-compatible
 endpoint the instance's owner runs (a LiteLLM proxy, a corporate AI gateway)
-instead of Anthropic or Vertex. It is behind the `chat_llm_gateway` rollout
-switch and replaces `LLM_DISPATCHER_URL`:
+instead of Anthropic or Vertex. Selecting it is the opt-in, and it replaces
+`LLM_DISPATCHER_URL`:
 
 ```yaml
 chat:
@@ -2898,13 +2981,23 @@ chat:
   `chat/llm_gateway/api_key`, sent as `Authorization: Bearer` and `x-api-key`)
   and refuses every other path with `404 gateway_path_not_supported`. The
   sandbox never sees the key or the address.
-- **No fallback:** with the switch off, no key, or the host off
+- **No fallback:** with no key, or the host off
   `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the broker answers `503` with a code
   naming the cause, and nothing goes to Anthropic. Model pinning, budgets and
   the `llm_calls` ledger (upstream `gateway`) work as on the other upstreams.
 - **Also through the gateway:** auto-titles, **Test chat** on
   `/admin/server-config`, agent runs on the tools runtime, and the other
   server calls that use the chat credentials.
+- **One gateway, both formats:** a gateway that takes OpenAI-format and
+  Anthropic-format calls is one named provider. Declare it as an
+  `openai_compat` entry in `ai.providers` with `anthropic_base_url` (the
+  address before `/v1/messages`), then set `chat.llm.gateway.provider` to its
+  name next to `chat.llm.provider: gateway`. Chat's Claude calls go to that
+  address with the provider's key (`ai/providers/<name>/api_key`);
+  `chat.llm.gateway.base_url` and the chat gateway key are not used. The
+  provider list shows one row for it, used by "Chat's Claude calls", and no
+  separate chat row. Without `chat.llm.gateway.provider` the gateway works as
+  before.
 
 Setup, the save-time refusals and moving off `LLM_DISPATCHER_URL`:
 [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway).
@@ -2949,23 +3042,19 @@ chat:
   `agnes admin config apply` needs the `ai_settings_redesign` switch on
   (`422 chat_main_provider_switch_off`). With the switch off chat does not
   start on `main`: turning the switch off while `chat.llm.provider` is `main`
-  is refused with the same code (give chat its own provider first), and so is
-  turning it off while a saved change of `chat.llm.provider` still waits for a
-  restart, because chat may still be running on `main` until then. An instance
-  file that has `main` with the switch off does not start chat. The switch is
-  read when chat starts and at these saves, not on each call: where a restart
-  happened outside Agnes's own restart tracking, a chat that is already running
-  keeps the route it started with until its next restart. Unset still means
-  `anthropic` with the chat key; no default changed.
-- **Restart:** like every `chat.llm` change, choosing or leaving `main` applies
-  after Agnes restarts. While chat follows the main provider, a change of
-  `ai.provider` or `ai.vertex.*` reaches Agnes's own AI calls at once and chat
-  after the next restart; the main key itself is read per call. The server
-  calls that share chat's credential outside the broker (agent avatars, the
-  artifacts code review) use the route chat started with, so they change at
-  that restart too. Until that
-  restart the settings overview lists it under what needs attention
-  (`chat_main_restart`), and the save's confirmation says so.
+  is refused with the same code (give chat its own provider first). An
+  instance file that has `main` with the switch off does not start chat.
+  Unset still means `anthropic` with the chat key; no default changed.
+- **No restart:** `chat.llm` is read on every call, in every process, so
+  choosing or leaving `main`, and a change of `ai.provider` or `ai.vertex.*`
+  while chat follows the main provider, apply from chat's next call: the
+  broker, the sandbox started next, auto-titles, **Test chat**, the readiness
+  card and the server calls that share chat's credential all read it then. A
+  save that would leave chat unable to call its provider is refused (see
+  *A change of chat's provider* below). On the Claude Code engine a
+  conversation whose sandbox started in Vertex mode keeps sending Vertex-shaped
+  calls; after chat leaves Vertex they answer `409 chat_provider_changed` and
+  the person starts a new conversation.
 - **Everything that uses chat's credential follows it:** auto-titles, **Test
   chat**, the readiness card (`follows_main: true`, a `main_ai_key` entry
   instead of `anthropic_api_key`), and the server calls that use the chat
@@ -2980,18 +3069,40 @@ and **Give chat its own provider…** on the **Main provider** card switches it
 back to unset. The overview's `ai_chat_main` says whether chat follows the main
 provider and, when it can't, why.
 
+## A change of chat's provider
+
+`chat.llm` (`provider`, `auth`, `vertex.*`, `gateway.*`) is read on every
+call, so a saved change applies from chat's next call without a restart. What
+the server checks once at start still runs at start (chat does not start on a
+configuration it refuses there), and `POST /api/admin/server-config` refuses
+the same configurations before they are saved, so a running chat is never
+moved onto a provider it can't call:
+
+- an unknown `chat.llm.provider` (`422 chat_llm_provider_invalid`);
+- Vertex AI without `chat.llm.vertex.project_id` or `region`, or with a
+  malformed one (`422 chat_llm_vertex_unconfigured`), beside
+  `chat.llm.auth: workload_identity` or a set `LLM_DISPATCHER_URL`
+  (`422 chat_llm_vertex_conflict`), or on a server without Google Cloud
+  credentials (`422 chat_llm_vertex_no_credentials`);
+- Anthropic while chat needs Claude and has no Claude credential: no chat key,
+  or workload identity without its federation settings
+  (`422 chat_llm_no_credential`);
+- the gateway and the main provider keep their own checks (above).
+
+A save that changes nothing about chat's route is never refused by these
+checks. The settings say a change applies from the next message.
+
 ## LLM provider: a named provider's model (Copilot engine)
 
 On the Copilot engine (`chat.provider: docker`, `chat.harness: copilot`) a
 conversation can run on a model that is not Claude, with no translating
 gateway: an agent that pins such a model, or every conversation with no pinned
-model once the instance names one. It is behind the `copilot_model_providers`
-rollout switch and needs `llm_model_routing`, which manages named providers:
+model once the instance names one. It needs `llm_model_routing`, which manages
+named providers:
 
 ```yaml
 features:
   llm_model_routing_enabled: true
-  copilot_model_providers: true
 ai:
   providers:
     local:
@@ -3134,7 +3245,19 @@ chat:
   reports apart from its completion tokens, as Vertex AI does, are counted as
   output. The call counts in the turn's usage and the agent's budgets.
 - **Context window.** The Copilot runtime assumes 128,000 prompt tokens for a
-  model it does not know and compacts the conversation before that.
+  model it does not know and compacts the conversation before that. For a
+  Claude model whose window Agnes knows (`src/llm_context_windows.py`, the
+  table the LLM routing warnings use) the session's provider gets that window
+  as `max_prompt_tokens`; Copilot ignores a `ModelLimitsOverride` for a BYOK
+  provider, so the provider setting is the one that takes effect.
+- **A full context.** A Copilot turn ends with `context_exhausted` in its end
+  detail, and the chat gets an `error` frame of kind `context_exhausted`, when
+  the turn fails after Copilot reported a static context larger than the
+  budget (`session.warning` `compaction_static_context_blocked`), a prompt over
+  the budget (`session.usage_info` with `currentTokens` above `tokenLimit`) or
+  the provider's "prompt is too long" (`model.call_failure`). The Claude
+  harness sends the same frame for its own "prompt is too long" result, and
+  the web chat explains it without a Try again.
 - **Rollout.** The sandbox image must be of the same release as the server: an
   older image refuses the turn. With the switch off, a turn of an agent that
   pins a model that is not Claude fails to start (the agent API answers
@@ -3143,7 +3266,7 @@ chat:
 - **Saving the model for conversations with no pinned model.** A save is
   refused when it would leave `chat.copilot.conversation.model` or
   `chat.copilot.work.model` on a named provider's model that chat cannot use:
-  with `copilot_model_providers` or `llm_model_routing` off
+  with `llm_model_routing` off
   (`copilot_model_providers_required`), with `inprocess_llm_runtime` off
   while the model comes from an `openai` provider (the same code), on a model
   no provider lists, or with tiers that mix Claude and named providers'
@@ -3162,8 +3285,7 @@ list of AI providers: `chat.copilot.conversation.model` is **Model for chat**
 among the essentials, with *Automatic* as its first option (any Claude model,
 so automatic model tiers choose), and the rest sit in the **Chat models**
 group (**Model for agent runs**, the three tiers, the efforts,
-`chat.copilot.choice.models`, `copilot_model_providers`,
-`copilot_model_choice`). The options come from `chat_models` in
+`chat.copilot.choice.models`). The options come from `chat_models` in
 `app/api/server_config_ai_providers.py`, returned as `ai_chat` by
 `GET /api/admin/server-config/overview`: the Claude models the engine serves
 and each named provider's model, with a reason in place of the ones a save
@@ -3185,8 +3307,7 @@ Claude only when all of these hold:
 
 - the engine is Copilot (`chat.provider: docker`, `chat.harness: copilot`);
   `kai-agent` and `claude-code` always need Claude;
-- `ai_settings_redesign`, `copilot_model_providers` and `llm_model_routing`
-  are on;
+- `ai_settings_redesign` and `llm_model_routing` are on;
 - every model chat picks without a person choosing it is a named provider's
   model that can run now (`chat_model_block`, so an `openai` provider also
   needs `inprocess_llm_runtime`): `chat.copilot.conversation.model` and
@@ -3219,11 +3340,23 @@ What changes when that holds and no Claude credential exists:
   Claude, or the switch to turn on) and, when a named provider's model can
   serve chat now, opens that chat model setting in the AI area instead of the
   chat key card.
-- **Restart after the last model moves.** The start-up gate runs once, so a
-  process whose chat start was refused for the missing Claude credential
-  remembers it, and once chat needs no Claude the overview raises
-  `chat_start_restart` and shows the chat area as "On after restart". A
-  process that never ran chat's start-up gates (a split role) shows nothing.
+- **Restart after the last model moves.** The start-up gate runs once, so
+  each time it decides on the Claude credential it writes an audit row
+  (`chat.start.refused` or `chat.start.allowed`). The overview of every
+  process, a split role that never ran the gate included, reads the latest
+  row: when the last start was refused and chat now needs no Claude, it raises
+  `chat_start_restart` and shows the chat area as "On after restart". The next
+  start writes `chat.start.allowed`, which clears it. Audit retention removes
+  old rows, and an instance without a row reads as not refused.
+- **Saves that pin a Claude model.** **Models people can choose**
+  (`chat.copilot.choice.models`) refuses a Claude model added while chat has
+  no Claude provider, with `422 chat_no_claude_provider` on that field. An
+  agent create or a change of its `model` to a Claude model is refused with the
+  same code and reason; the agent builder has no model picker, so the refusal
+  is the only place this shows. `claude_model_refusal` in
+  `app/api/server_config_ai_providers.py` decides it.
+- **Provider list.** The AI provider list drops chat's own Anthropic row
+  ("Chat's Claude calls") while chat has no Claude credential and needs none.
 - **Claude calls that still arrive.** A model a person picked, an agent's
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty
@@ -3239,12 +3372,10 @@ off, start-up, saves and pickers behave as before.
 
 ## A person's model choice (Copilot engine)
 
-Behind the `copilot_model_choice` rollout switch a person holds one of their
-web conversations to a model an admin allowed:
+On the Copilot engine a person holds one of their web conversations to a model
+an admin allowed:
 
 ```yaml
-features:
-  copilot_model_choice: true
 chat:
   copilot:
     choice:
@@ -3276,15 +3407,15 @@ chat:
 - **What can be chosen is what can run.** A model of an `openai` named
   provider is offered only while `inprocess_llm_runtime` is on, and a save
   that lists one with that switch off, or any named provider's model with
-  `copilot_model_providers` or `llm_model_routing` off, is refused
+  `llm_model_routing` off, is refused
   (`copilot_model_providers_required`).
 - **Refusals.** Setting a model: `409 model_choice_unavailable` while the
-  switch is off, nothing is listed, or the conversation is not a web
+  Copilot engine is off, nothing is listed, or the conversation is not a web
   conversation with an agent; `422 model_not_allowed` for a model that is
   not listed. Clearing is accepted in all of those. A change and a clear
   both answer `409 turn_in_progress` while a reply is running, because the
   broker would refuse the rest of that reply.
-- **A stored choice that no longer applies** (the switch turned off, the
+- **A stored choice that no longer applies** (the Copilot engine turned off, the
   model taken off the list) is ignored, not refused: the conversation runs as
   if none were set, and the list reports `model: null`.
 - **The cache.** A provider keeps a conversation's prefix cached for a few
@@ -3978,7 +4109,7 @@ Both kinds of parent pass the same identity check
 (`background_parent_allowed`): a web conversation of the person who owns
 both the conversation and its agent, who runs the initiating turn, may use
 chat and may read the conversation. A fixed conversation adds its fast-only
-conditions on top. Shared chats (channel threads and co-sessions), delegated
+conditions on top. Shared chats (channel threads), delegated
 chats, authoring-profile and artifact-companion conversations, and agents
 the person does not own have no background runs: the worker is a fresh
 durable job that runs as the person and the agent, so it would lose a

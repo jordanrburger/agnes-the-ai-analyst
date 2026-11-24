@@ -754,14 +754,24 @@ revoke groups by accident, and the two also compose: a request can change
 both in one call. An email that is not an active human user answers `422
 unknown_user`; service accounts are refused. Adding a person the live-data
 audience does not cover is refused the same way an ungranted group is
-(`409 audience_exceeded`, naming the person). The audience rule judges only
+(`409 audience_exceeded`, naming the person), also with
+`artifact_data_approvals` on. The audience rule judges only
 what a request widens: a request that only narrows — removes groups or
 people, lowers a role, adds nothing — is never refused, even when stored
 sharing it leaves in place is already uncovered (the account's audience
 narrowed after it was written); a request that adds a group is checked
 against the full resulting audience; one that only adds or raises people
 is checked for those people alone. A group's role does not change who
-reaches the artifact, so raising it is not a widening. `group_ids` without
+reaches the artifact, so raising it is not a widening. With
+`skip_uncovered` the uncovered people are left out instead
+(`src/artifacts/share_plan.py` plans it, `POST
+/api/sharing/artifact/{id}/outcome` previews the same plan): a widening is an
+added person, a raised role, or an end that is extended, removed or
+reactivated, and the person keeps the stored role and end. The save plans
+again under the reach lock and writes only the effective part, so events,
+follows and notifications see no one who was left out; a save that leaves out
+everyone is audited as `artifact.share.left_out`, not as a change. An uncovered person is
+never granted access. `group_ids` without
 `levels` is the desired end state for groups too: a group it leaves out
 also loses its Commenter/Editor role, and a kept group keeps its role. Groups, group levels, direct
 grants and the data-token invalidation commit together in one transaction.
@@ -801,9 +811,9 @@ decider picks the role instead (`level`: Reader, Commenter or Editor, stored as
 There is no withdraw in this version.
 
 **Sharing from the email** (`artifact_quick_share`). The owner's request email
-carries **Share as Reader / Commenter / Editor** and **Decline** links to
-`/artifacts/access-requests/{id}?role=…` or `?decision=decline` on the main
-origin, plus **Open sharing settings**; the Inbox item and chat message link to
+carries **Share as Reader** and **Decline** buttons plus **Commenter** and
+**Editor** links, to `/artifacts/access-requests/{id}?role=…` or
+`?decision=decline` on the main origin; the Inbox item and chat message link to
 the same page. The page reads the request (`GET
 /api/artifacts/access-requests/{id}`, owner or Admin only, any status, `404`
 otherwise) and only a click on it decides, through the usual decision
@@ -1005,22 +1015,28 @@ version's query-manifest hash and the artifact's `share_generation`,
 carried on the injected `<script src="/_static/agnes-artifact.js">`. Every
 `/data*` call re-verifies it from scratch (artifact re-resolved,
 status/generation/head query hash compared, the reader's account required
-to exist and be active, level re-derived, the backing account's audience
-re-checked), so a rotated link, a changed sharing or visibility setting, a
+to exist and be active, level re-derived, the password gate applied — a
+password set or changed since the page was rendered answers `403
+password_required` unless the reader manages the artifact — and the backing
+account's audience re-checked), so a rotated link, a changed sharing or visibility setting, a
 revoked grant, a deactivated account or a new query set cuts data off on
 the very next call rather than when the token happens to expire — the
 document simply reloads for a fresh token. The token is also bound to the
 credential that opened the page (claim `bnd`): the reader session's
 issue time, expiry and the admin whose view-as governs it, or the PAT's id.
+Data is read with that credential's reach: a token whose page was opened with
+a PAT, directly or through a code or reader session the PAT minted, reads with
+the PAT's current `surface` (`stack` when its row cannot be read). A page
+opened while viewing as someone reads with `stack` too, so viewing as another
+admin never gives that admin's full access. A binding of any kind this code
+does not know also reads with `stack`.
 A view-as change, a logout / session revocation, a deactivation of the
 reader or of the admin behind a view-as session, or a revoked PAT ends it on
 the next call, and it never outlives its session cookie. A token without a
 binding is refused. A page left open keeps its data by **renewing** the
 token: at two thirds of its lifetime (the tag's `data-token-ttl`) the helper
 posts the still-valid token to `POST /p/{share_id}/data/token`, which re-runs
-every check above plus the password gate (a password set since the page was
-rendered refuses renewal unless the reader manages the artifact) and answers
-a fresh token with the same binding (`sub`, `art`, `ver`, `qh`, `gen`, `vas`,
+every check above and answers a fresh token with the same binding (`sub`, `art`, `ver`, `qh`, `gen`, `vas`,
 `bnd`). An expired token is never renewed, and a cookie-bound token's
 renewals stop at the reader session's own expiry. A renewal that fails
 without a verdict (network error, `429`, `5xx`) is retried with backoff
@@ -1131,9 +1147,7 @@ evidence bound to its effective filters and its own `result_id`;
 cached and says so once it expired, never substituting the unfiltered
 snapshot.
 
-**Reader parameters of SQL entries.** Behind the `artifact_reader_parameters`
-rollout switch (`features.artifact_reader_parameters`, off by default, read on
-every call). A `sql` entry may declare `parameters` in the certified query
+**Reader parameters of SQL entries.** A `sql` entry may declare `parameters` in the certified query
 format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 `default`, `min`/`max` or `allowed`) and use them as `$name` placeholders:
 
@@ -1157,12 +1171,11 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   SELECT-only guard and the remote-table refusal run on `dependency_sql` (the
   template with `NULL` in every placeholder), at publish and on every
   re-validation. The stored `queries.json` keeps the declaration as written, so
-  relative bounds move with the clock. With the switch off, publishing an entry
-  with `parameters` answers `422 feature_disabled`.
+  relative bounds move with the clock.
 - **Snapshot.** Refresh (both modes) and `Agnes.data` bind the defaults
   (`LiveDataService._resolve_executable`), so a published report shows the
   default range without a reader; table dependencies come from
-  `dependency_sql`. This holds with the switch off too.
+  `dependency_sql`.
 - **Reader runs.** `POST /p/{share}/data/{name}/runs` (and the authenticated
   `POST /api/artifacts/{id}/data/{name}/runs`, `agnes artifact query --param`,
   MCP `artifact_query(params=...)`) takes `{"params": {name: value}}`. Values
@@ -1180,16 +1193,15 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   grants and access policies apply; `shared` queues an `artifacts-filtered-run`
   job under the data identity), the same in-flight lease, hourly budgets,
   daily refresh cap, cache-size ledger and serve-time re-checks (data
-  generation, manifest hash, the switch, the identity's table grants and
+  generation, manifest hash, the identity's table grants and
   policy revisions, the viewer security hold). The cache key is made of the
   instance, artifact, query, manifest hash, data mode and generation, effective
   principal, the resolved typed values and the row and size caps; a `shared`
   result therefore serves every reader who picks the same range. The result
   echoes the resolved values as `filters.params` and is `unverified`
-  `sql_entry`: own SQL, never a Verified number. With the switch off a run
-  with `params` answers `404 feature_disabled`.
+  `sql_entry`: own SQL, never a Verified number.
 - **Manifest.** `GET /p/{share}/data` lists each such entry's `parameters` with
-  bounds and defaults resolved for today (omitted when the switch is off);
+  bounds and defaults resolved for today;
   `<agnes-time-filter>` reads them to bound its Custom From/To inputs and to
   decide which components take a period (a SQL entry with `from` and `to`, or a
   metric entry with `reader_time_range`). A preset "Last N days" is sent as
@@ -1198,11 +1210,7 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
   inclusive for a SQL entry and is sent as the next day to a metric entry,
   whose range is half-open. `scope="report"` drives every component on the
   page whose query takes a period and is applied to components connected
-  later. The reader-host manifest carries `reader_parameters` (the switch);
-  while it is off the time filter offers no Custom range, `scope="report"`
-  drives nothing and a metric entry's "Filtered by period" note keeps the
-  half-open end it showed before, so the switch gates every new reader-side
-  behaviour. A run with an empty `params` is refused (`422 no_filters`), as
+  later. A run with an empty `params` is refused (`422 no_filters`), as
   an empty metric filter is: the defaults alone are the published result.
 - **Artifacts or Apps.** A read-only report whose readers pick values the
   author declared (a period, a region from a fixed list) is an artifact with
@@ -1465,27 +1473,51 @@ An entry may also carry `"reader_filters": ["country"]` and
   "params": {...}, "max_rows"}` (exactly one of `sql`, `metric`,
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
-  `422 certified_query_not_certified`; the stored entry pins
-  `certification_id`, `definition_hash`, the reference owner and the tables
-  read, and carries the parameters resolved against the declared ones (typed,
-  allowed values, min/max) so a refresh binds exactly those values with the
-  certified-query binder. With `metric_governance` off, publishing such an
-  entry answers `422 feature_disabled` and existing entries are served
-  `unverified` `feature_disabled` (revoked or changed ones still withhold their
-  rows). The entry runs under the artifact's data identity.
-  It is `verified` only when all of these hold, on top of the provenance,
-  freshness, `result_id` and truncation checks above: the pinned
-  certification is current (revoked → `lapsed` `certification_revoked`; the
-  query or its owner changed → `lapsed` `definition_changed`; a newer
-  certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
-  is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
-  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`). The
-  execution identity is no longer compared with the certification's reference
-  owner: a different account is not a verification failure, and a run whose
-  access narrowed it is `verified_narrowed`. The ownership integrity checks
-  (`definition_changed`, `certification_superseded`) stay. `certification_revoked`
-  and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
-  26 hours after its `data_as_of` (no certification carries its own max age, so
+  `422 certified_query_not_certified`. The stored entry carries the parameters
+  resolved against the declared ones (typed, allowed values, min/max) and a
+  pin (`certified_query_id`, `certification_id`, `definition_hash`, the
+  reference owner and the tables read). The pin identifies the query and
+  records what was certified at publish; the entry is a **reference** and
+  always runs the query's newest active certification. With
+  `metric_governance` off, publishing such an entry answers `422
+  feature_disabled` and existing entries are served `unverified`
+  `feature_disabled` (rows that are withheld below stay withheld). While it is
+  off, an entry whose pin is not the newest certification runs nothing and
+  commits nothing it was computing: rows already stored for the current
+  definition stay while the certification they were computed with stands;
+  other rows are withheld, and so are all rows of such an entry with MCP inputs.
+- **Following the certification.** At every run Agnes binds the stored
+  parameters into the current definition and resolves the tables from that
+  SQL, so after the query is changed and certified again the entry runs the
+  new version with no republish: in `viewer` and `shared` artifacts, public
+  links included, also when tables or columns differ. `remote_allowed`, the
+  SQL rules and table access are checked on that SQL at each run, and grants
+  and policies at each serve; a `shared` run needs the data identity to read
+  the new tables. A stored result counts only for the certification it was
+  computed with: `certification_id` and `definition_hash` in its evidence must
+  equal the newest active ones, on every serve and inside the transaction that
+  commits a shared result (it locks the query's row, as certifying, editing and
+  revoking do). The rows are withheld, and never carried over a failed or
+  skipped run, when the entry is `lapsed`:
+  - `certification_revoked`: no active certification;
+  - `definition_changed`: the query or its owner changed and is not certified
+    again yet; nothing runs;
+  - `certification_superseded`: certified again, new version not computed yet.
+    Such a `shared` entry, and one whose last run failed, is refreshed on open whatever the query's
+    `refresh_on_open`, within the refresh interval and the daily cap; in
+    `viewer` mode the stored result is a miss (`409 refresh_required`);
+  - `parameters_incompatible`: the stored parameters no longer fit; nothing
+    runs and the error names the parameter;
+  - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
+    `shared`; nothing runs.
+- **Verification.** The entry is `verified` only when, on top of the
+  provenance, freshness, `result_id` and truncation checks above, its daily
+  check is healthy (no check yet → `unverified` `check_missing`; mismatch,
+  error or overdue → `lapsed` `check_mismatch`, `check_error`,
+  `check_overdue`; these show the rows). The execution identity is not
+  compared with the certification's reference owner, and a run whose access
+  narrowed it is `verified_narrowed`. A result is `lapsed` `data_too_old` 26
+  hours after its `data_as_of` (no certification carries its own max age, so
   the check's overdue window is used; a table synced less often than daily will
   show it). The projection adds `certified_query_slug`,
   `certified_query_title`, `certified_by_email` (signed-in readers only),
@@ -1493,7 +1525,44 @@ An entry may also carry `"reader_filters": ["country"]` and
   and the inspection page shows it. `artifact_certified_query_usage` lists the
   certified entries of the HEAD version of every artifact outside the bin,
   rewritten in the same transaction as `artifact_metric_usage`, and the first
-  publish enqueues the certification's first daily check.
+  publish, as well as certifying a query that artifacts use or that has inputs,
+  enqueues the certification's first check.
+- **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
+  a certified query that declares inputs can be an entry of a `viewer`
+  artifact. Each reader's run calls the inputs with that reader's own tool
+  grants and sign-in, never the owner's, and joins the rows with the tables the
+  SQL reads. Admission is that of the certified query run, so
+  `artifacts.mcp_fetch_tools` and `artifact_mcp_live_data` do not apply; calls
+  count against `max_fetch_calls_per_day` of the certified query, shared by every
+  artifact, reader, monitoring run and direct run of it. View-as sessions
+  and principals that are not a person are refused, and Ask Agnes reads only
+  what the reader's own refresh cached. Publishing with, pinning or switching
+  to `shared` answers `409 input_needs_viewer_mode` (a query that gains inputs
+  between that check and the write is caught at run and at serve); publishing while the
+  switch is off, an inherited bundle included, answers `422 feature_disabled`,
+  and existing entries are then `unverified` `feature_disabled` with no rows.
+  The result is kept for that reader only, without a `result_id`, under a
+  binding of the reader's credential, the source and tool revisions, the UTC
+  run date, the parameters and the certification. The binding is taken before
+  the call, compared after it, and compared with the reader's admission on
+  every serve, without calling the tool. Any failed, refused or incomplete
+  input leaves no rows, not even earlier ones (unlike a query over fetches),
+  with the refusal kinds of *Live data from MCP tools*; a failed entry is
+  retried after `min_refresh_interval_s`. In an artifact with such entries a
+  refresh runs only the groups that are due (catalog entries, queries over
+  fetches, and each entry with inputs on its own), so a failing entry never
+  re-runs a sibling before its interval. A result counts towards
+  `max_viewer_cache_bytes_per_reader`; its rows are kept apart from the
+  metadata, so freshness and status never read them. A run reports no progress
+  (`/fetch-progress` covers fetches only). When the stored inputs break an
+  instance limit the entry is `lapsed` `inputs_invalid`. Frozen copies of a
+  certified number, in a prepared or finished report action and in a stored
+  monitoring evaluation, are re-checked against the current certification and,
+  for inputs, the switch, the reader's sign-in and admission; a copy that
+  recorded none of these is withheld. Refreshes by monitoring call the inputs
+  as the person it evaluates for and count against the same per-query budget. `data_as_of` is the oldest of the tables and the inputs' fetch time.
+  The query engine refuses inputs together with internal tables or a remote
+  engine, whatever `remote_allowed` says; that error is shown.
 
 ### Report components
 
@@ -1918,6 +1987,47 @@ artifact is *already* shared too widely rather than that the change would
 widen it. The detail page shows that text in place of a generic error. The
 live-data refusals a reader's own data call gets stay generic.
 
+**Per-person decision (rollout switch `artifact_data_approvals`, default off).**
+Off, the rule above is the whole rule: one directly shared person the account
+does not cover stops the data for everyone. On, it splits into two:
+
+- *The artifact part* — account marked for artifacts, owner covered, no
+  uncovered group, `Everyone` or public link. Failing it stops the data for
+  everyone (`reason: "artifact"` in the refusal).
+- *The reader* — `require_audience(artifact, reader=...)`, where `reader` is
+  required. Every person the rows would reach must exist, be active and be
+  covered by their own groups (or the account's `Everyone`, or be an Admin);
+  otherwise only that call is refused (`reason: "reader"`, naming nobody).
+  `readers_of` names the people: a signed-in person or token is that person
+  (view-as: the subject); an agent is its caller, its owner and everyone
+  behind the conversation it runs in; a data app is its viewer and its owner
+  (and everyone behind the conversation the app is used from); a channel is
+  the sender and every member; monitoring is every member. A chat session
+  token counts everyone behind its conversation too. They are, resolved from
+  the stored session and never from an argument (`session_readers.py`): the
+  person of each session and the owner of each agent along `delegated_from`,
+  agent handoffs and open agent-to-agent questions, at most 12 sessions. A
+  missing session, person, agent or handoff, or a longer chain, is refused. A
+  report action adds the owner of the agent it opens, a selection in a chat
+  everyone behind that chat. A principal without a person is refused. `COMPUTE` (a refresh or filtered-run
+  job, whose output nobody sees) needs the artifact part only, `ANYONE` (the
+  anonymous snapshot and the preview renderer) keeps the strict rule.
+
+Cached and polled filtered runs check their own reader. Stored monitoring
+values need every member covered, and through an agent everyone behind it, or
+the set is not found. Numbers already in a transcript, an export or a frozen
+preview someone has opened are not recalled. The check runs when the request
+starts; a request already past it may finish. Preview pictures stay strict: no picture
+with numbers is drawn or served while any live direct grantee is uncovered.
+Writes: saving data settings, ownership transfers and offers stay strict, and
+an uncovered person can still not be added, raised or reactivated; adding a
+group, `Everyone` or a public link is judged by the artifact part, and people
+in the same request are always judged separately. On a refusal with a
+`reason`, the document helper drops its cached rows and rejects every
+`Agnes.data` and `Agnes.run` that started before it; copies the author's
+script already took stay. In a Slack thread the rule counts the person asking
+and the agent's owner, not the other members of the Slack channel.
+
 ### Live data from MCP tools (fetches)
 
 Behind the `artifact_mcp_live_data` switch (`features.artifact_mcp_live_data`,
@@ -1948,7 +2058,14 @@ always the object form of `queries.json` (`{"schema": 1, "fetches": [...],
 - **Checked at publish, at every run and at every serve.** At publish the
   arguments, after `$relative_date`/`$concat` resolution and with the first
   page's paging argument added, are validated against the tool's stored
-  input schema. Each run re-admits each fetch before its pages; each serve
+  input schema. The upstream wrote that schema, so it is evaluated in a
+  child process held to a CPU and memory bound (`src/schema_evaluation.py`),
+  never in the API process; a verdict is remembered for ten minutes per
+  schema and arguments. A check that is not remembered waits its turn on the
+  evaluator's shared pool (two at a time, sixteen running or waiting across
+  every caller), so many different schemas never start a child each; when
+  the pool is full the fetch is refused with `fetch_schema_check_unavailable`,
+  which is not remembered. Each run re-admits each fetch before its pages; each serve
   re-checks the switch, the allowlist, the tool and source rows, the
   reader's grants and their sign-in (see the revocation contract).
 - **SQL reads only the fetches.** A query over fetches may name only this
@@ -2013,13 +2130,14 @@ tool's own name (not the `<source>_<tool>` name a chat sees).
 | `name` | `^[a-z][a-z0-9_]{0,63}$`, unique among fetches and not a query name; the table name in SQL. |
 | `source`, `tool` | The MCP source name and the upstream tool name; together the `"<source>/<tool>"` an admin lists. |
 | `arguments` | A JSON object (at most 16 KiB, 16 levels). A value may be `{"$relative_date": "today"}`, `{"$relative_date": {"days_ago": N}}` (N 0 to 36500; `"format": "datetime"` gives `YYYY-MM-DDT00:00:00Z`, the default `YYYY-MM-DD`), or `{"$concat": [<string or $relative_date>, …]}` (1 to 16 parts, at most 2000 characters). Dates are UTC and resolved once per run. Any other `$` key is refused; the literal string `"today"` stays a string. |
-| `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. |
+| `rows_path` | Required. Dotted path to the list of rows in the parsed answer (`issues`, `items`, `data.nodes`). `[]` is a valid empty result; a non-list fails `fetch_not_tabular`. With `key_column` it is the path to an object instead. |
+| `key_column` | Optional, `^[a-z][a-z0-9_]{0,63}$`, not a declared column name, and the declared columns plus it at most 64. For tools that answer one entry per name, such as `{"2026-09": {...}, "2026-10": {...}}`: `rows_path` must resolve to a JSON object and each entry is one row, in the answer's order. The entry key lands in this column, first in the table, as a never-NULL `VARCHAR` (`required` does not apply to it); column paths resolve inside the entry value. `{}` is a valid empty result; a list, a scalar or an absent value fails `fetch_not_tabular` (with `missing_rows_are_empty`, an absent or null last key is zero rows); an entry value that is not an object fails `fetch_shape_changed` with its row index. Paging appends each page's entries, page paging ends on a page with fewer entries than the page size, and every entry counts as one row for `dedupe_on` (which may name this column) and `max_fetch_rows`. It joins the fetch digest and the manifest hash only when declared. Keys that contain a dot cannot be addressed. |
 | `missing_rows_are_empty` | Optional, `true` or `false` (default `false`). When `true`, an answer whose last key of `rows_path` is absent or null is zero rows with the declared columns, for tools that drop the list when nothing matches. On such an empty answer an absent `incomplete_path` flag means complete and an absent `has_more_path` ends paging, keeping earlier pages; a flag that is present still applies. A missing parent object or a value that is not a list still fails `fetch_not_tabular`, but a renamed last key is read as zero rows: that is the trade-off of opting in. |
-| `columns` | Required, 1 to 64 `{name, path, type, required?}`. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
+| `columns` | Required, 1 to 64 `{name, path, type, required?}`; `path` is dotted like every path field: up to 16 segments of 1 to 128 letters, digits, `_`, `-` or inner spaces (`movements.Net New.accounts`), none starting or ending with a space. `type` is `VARCHAR`, `BIGINT`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` or `JSON`. A missing path or an explicit null is NULL; a missing path on a `required` column fails `fetch_shape_changed`; a value that does not convert fails `fetch_type_error`. Only declared names become SQL identifiers; the table exists with these columns even with zero rows. |
 | `paging` | Optional. Cursor paging `{cursor_arg, next_cursor_path, has_more_path?}`: continue while `has_more_path` is true (or, without it, while the next cursor is non-empty); more announced without a cursor, or a repeated cursor, fails `fetch_paging_loop`. Page paging `{page_arg, per_page_arg, start?, total_path?}`: `per_page_arg` names a positive integer in `arguments`, `start` defaults to 1, and paging stops on a page shorter than that size or empty. The paging argument itself is set by Agnes and must not be in `arguments`. `total_path` is the dotted path to the total row count in the answer (GitHub search: `total_count`); when the first page is full, Agnes asks for the pages that count implies in parallel, at most `max_fetch_page_concurrency` at a time, and still keeps their rows in page order. It is only a hint: the first short or empty page in order ends the fetch and later pages are dropped, and when the implied pages are all full Agnes carries on page by page, so a stale count never cuts rows. A count that is present but not a non-negative whole number fails `fetch_shape_changed`; an absent one means page by page. It joins the manifest hash only when declared. |
 | `max_pages` | 1 to `max_fetch_pages`; required with paging, 1 without. Reaching it while more pages exist keeps the rows and marks the fetch incomplete (`page_cap`). |
 | `incomplete_path` | Optional dotted path to a true/false value the upstream sets when its answer is incomplete; true on any page marks the fetch incomplete (`upstream_incomplete`). |
-| `dedupe_on` | Optional declared column; keeps the first row per value of it (rows where it is NULL are all kept), applied before SQL. |
+| `dedupe_on` | Optional declared column or `key_column`; keeps the first row per value of it (rows where it is NULL are all kept), applied before SQL. |
 
 **Limits** (`artifacts.limits.*`, editable in `/admin/server-config`):
 
@@ -2159,6 +2277,8 @@ result expires: at most two refresh intervals.
 | `fetch_tool_unavailable` | 422 | no enabled passthrough tool by that name |
 | `fetch_tool_mutating` | 422 | the tool is not recorded read-only |
 | `fetch_tool_schema_unavailable` | 422 | no usable stored input schema |
+| `fetch_tool_schema_unevaluable` | 422 | the input schema cannot be checked within its bound: it ran past its CPU or memory allowance, or refers outside itself |
+| `fetch_schema_check_unavailable` | 503 at publish | the schema evaluator could not run or is full; try again |
 | `fetch_arguments_invalid` | 422 | the resolved arguments do not match the input schema |
 | `invalid_queries` | 422 | a malformed fetch or query over fetches (findings name the entry) |
 
@@ -2169,7 +2289,7 @@ Failures during a run surface as the result's `last_error` and
 (`sql_timeout`, `sql_resource_limit`, `sql_output_too_large`,
 `sql_isolation_unavailable`). The `artifact_data` answer lists the
 manifest's `fetches` (name, source, tool, rows_path, columns, paging,
-max_pages, and `missing_rows_are_empty` when set) while the switch is on; the Data panel lists each fetch with its source, tool, columns, `rows_path` and paging.
+max_pages, and `missing_rows_are_empty` and `key_column` when set) while the switch is on; the Data panel lists each fetch with its source, tool, columns, `rows_path`, `key_column` and paging.
 
 ### Ownership: handing over a deactivated person's artifacts
 
@@ -2205,7 +2325,9 @@ and the audit write loses that row.
 What moves and what does not:
 
 - **Moves:** `owner_user_id`; the new owner's own direct share is dropped
-  (ownership supersedes it); the expiry reminder agent is cleared;
+  (ownership supersedes it) together with its access end date, and a previous
+  owner who keeps Editor access keeps it without an end date; the expiry
+  reminder agent is cleared;
   `share_generation` is bumped so data tokens minted under the old owner stop.
 - **Never changes (ART-1, ART-2):** the data mode, the data identity and the
   versions. A move neither widens what the page reads under another person's
@@ -2219,8 +2341,9 @@ What moves and what does not:
 - **Workflows** are paused, their authority epoch advances, open approvals and
   tasks are voided, consents lapse, deputies are removed, and the event webhook
   and trigger configuration is dropped; the result of each moved artifact
-  carries what the lifecycle did as `workflow_handover`. Ordinary artifact
-  webhooks are not touched.
+  carries what the lifecycle did as `workflow_handover`, and a
+  `workflow.handover` audit row records it (`by`: `admin` for a single move,
+  `admin_bulk` here). Ordinary artifact webhooks are not touched.
 - **Agent content grants** the old owner gave become ineffective (they only
   apply while granted by the current owner); the new owner grants them again.
 - **Watches** stay tied to the person who set them up. **Spaces:** a member is
@@ -2339,7 +2462,7 @@ readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
 places the row last rather than revealing its rank. With the `open_counts`
 switch on, every artifact's opens are counted and every row carries them, for
-every caller who can list it (an agent or co-session acting for a person
+every caller who can list it (an agent acting for a person
 included), whatever the artifact's readership setting — see
 [Open counts for every artifact](#open-counts-for-every-artifact).
 
@@ -2386,15 +2509,70 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** When `search.embeddings.url` and `.model` are set,
+**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`, fingerprint address `builtin`),
 the `artifacts-index` job also splits
-the head version into heading sections and stores their embeddings in
-`artifact_search_sections` (one row per section, primary key `artifact_id, page_id,
-ordinal`; `page_id` `''` is the home document). A section is the text under a `#`,
-`##` or `###` heading of the retained Markdown source (an HTML-only version is one
-section of its text), prefixed with `title > heading path`; a section over 3,200
-characters is windowed with 400 overlap (`src/ingest/chunking.py`, the Collections
-windows), and the artifact's recorded decisions are one more section, `Decisions`.
+the head version into search windows and stores their embeddings in
+`artifact_search_sections` (one row per window, primary key `artifact_id, page_id,
+ordinal`; `page_id` `''` is the home document). Windows come from the revision's section
+map (the `artifact_revision_outlines` row, computed and stored by the job when it is
+missing or from an older parser, even with `artifact_knowledge_spaces` off): each section
+of any heading level contributes its own text (from the end of its heading to its first
+subsection or its end; a section with only a heading gets no window), prefixed with
+`title > heading path`, where the path is the plain heading text of the section and its
+ancestors. A window over 3,200 characters is windowed with 400 overlap
+(`src/ingest/chunking.py`, the Collections windows). When the revision has no usable map
+(no retained Markdown, more sections than `max_sections_per_revision`, or source bytes
+whose sha256 no longer matches the map), the job falls back to the older splitter: the
+text under each `#`, `##` or `###` heading of the retained Markdown (an HTML-only version
+is one window of its text). The artifact's recorded decisions follow the home windows as
+one more section, `Decisions`, within the same 200-window home ceiling. Each row records
+where it came from: `origin` (`section`, `fallback`, `decisions` or `page_description`),
+and for `section` rows the map's `section_id`, `section_sha256` (the whole section,
+subsections included) and `parser_version`; `page_version` is the revision the row was
+read from (the home version number for home rows, the Page head for Page rows).
+Candidate retrieval (both the pgvector query and the in-memory path) returns these fields
+with every window and can return up to eight windows per artifact; search asks for eight
+(`SECTION_WINDOWS` in `src/artifacts/semantic_search.py`, passed to both paths) and the
+artifact re-rank document still uses the first two. For the first five results of the
+requested page, one batched re-rank call scores up to eight windows of each artifact, at most
+`search.reranker.top_n` windows in all, filled from the first results in order (each cut to
+the reranker's `passage_chars`), and the top-scored window becomes that artifact's
+`best_section`; artifact order is unchanged. The call runs only while more than
+`HYDRATION_RESERVE_MS` of the deadline is left (otherwise vector order and `partial`), and
+its time is the `section_rerank` stage of `Server-Timing` (next to `candidates`, `score` on
+the in-memory path, where pgvector scores inside `candidates`, and `address`).
+
+**Result address (`src/artifacts/result_address.py`).** With `artifact_knowledge_spaces`
+on, `best_section` adds `section_id`, `revision` and `section_sha256`, or nulls and an
+`address_unavailable` reason. The check is batched per result page and reads stored maps only
+(`lookup_maps`; no map is parsed or written, though a stale result may queue an index job): the window's `origin` is `section`
+(`decisions` and `page_description` give `not_a_section`); the caller passes the batched
+disclosure predicate `may_address_many` with the real actor or restricted principal (home:
+manage level, Admin reach of a person, or the owner's content grant to that agent; Page:
+read level on a live Page of the artifact), else `no_source_access`; and the
+stored map of `(page or home_page_id, revision)` is effective `ok` at the current parser
+version and holds the id with the same sha256. Before any of that, a window whose
+revision is no longer the current head (home: the artifact head, both as hydrated and as
+re-read; Page: its head), for example a revision published between candidate retrieval and
+hydration, drops the whole `best_section`, so an older revision's text is never shown,
+and with the switch on queues a reindex. A missing, older or mismatched map gives `stale`.
+Reindex requests go out as `enqueue_index(artifact_id, strict=True)` once per artifact,
+for at most five artifacts per request, beyond which one sweep is queued instead; the
+first failed request stops the rest and sets `partial`; a map with no source gives
+`no_markdown`, one over the runtime limit `too_many_sections`; access failures queue
+nothing. A `fallback` window whose map is `ok` (the indexer fell back because the source
+bytes were missing or did not match) gives `unavailable` and queues nothing, since
+reindexing would fall back again. With the switch off the reason is `unavailable`. The
+stage runs under the remaining search deadline and never degrades the search. When it
+cannot finish (too little time left, a cut query, or any error, which it logs), nothing
+unverified is shown: every Page `best_section` is dropped (the row falls back to the word
+snippet), a home `best_section` survives only when its window revision equals the hydrated
+head and then carries `unavailable`, and `partial` is set when the deadline cut it. A Page that is
+trashed, gone or no longer the artifact's at projection time (or a Page window while the
+switch is off) drops the whole `best_section`, and the row falls back to the word snippet.
+The address is a locator for that revision: section read and replace authorize again, and
+replace still checks the hash and `base_version`.
+
 Each job takes a `generation` (a database clock read before it reads the artifact).
 A write and a clear both hold the artifact's advisory lock
 (`artifact_search_sections:<id>`) for their transaction. A write replaces all of the
@@ -2412,19 +2590,38 @@ endpoint address and the optional `search.embeddings.model_revision`), or carrie
 that differs from the one Postgres computes for its live Pages now (empty while
 `artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
 index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now
-2) therefore re-indexes every artifact indexed before, and turning the knowledge switch on
-re-indexes every artifact with Pages. An embedding failure clears the artifact's rows the
-same fenced way (a tombstone with the job's generation), so a title, decision or Page
-change that could not be embedded is not left looking fresh and the sweep retries it.
+3) therefore re-indexes every artifact indexed before, and turning the knowledge switch on
+re-indexes every artifact with Pages. A write is also refused when the stored home row
+carries a higher index format than the writer's, so an older process during a deploy
+cannot replace windows a newer one wrote. An embedding failure keeps the artifact's
+previous rows except the `decisions` windows (decision text it could not confirm is
+dropped) and the windows of an older index format, whose origin is unknown, clears the page digest from the stored stamp and records the failed job's
+generation on the home row (or writes a tombstone when there are no rows), so the change
+that could not be embedded is not left looking fresh, the sweep retries it, and an older job
+that finishes later cannot write over it; the cleared stamp keeps the stored index format,
+and rows written by a newer index format are never fenced. Any other failure after the job
+has taken its generation (a database error or an object-store error other than a missing
+object, while reading the artifact, its decisions, its Pages or a section map, or a failed
+write) does the same and is raised, so the sweep counts it as an error. A source object that no
+longer exists is permanent: a Page without one is left out, and a home without one is
+indexed from its HTML text. Only a map that is not usable (no retained Markdown, too many
+sections, a source that no longer matches the map, or a map from a newer parser) falls back
+to the older splitter. The job
+re-checks `better_search` inside the write, so turning the switch off during a run writes
+nothing.
 
 **Pages.** With `artifact_knowledge_spaces` on, the same job and the same write index the
-head Markdown (`source.md`) of each live, non-trashed Page: its sections carry `page_id`
-= the Page id and are prefixed `artifact title > page title > heading path`. One
+head Markdown (`source.md`) of each live, non-trashed Page: its windows carry `page_id`
+= the Page id and are prefixed `artifact title > page title > heading path`. A Page's
+summary and keywords are their own `page_description` window before its sections. One
 artifact's rows are its home document plus its Pages, replaced together under the fence
 above; a home document without sections keeps an empty `page_id = ''` row so the sweep
-sees it as indexed. The object-store reads are bounded: each Page is streamed and read
-only up to four bytes per remaining character of the budget, at most 400,000 characters
-of Page text and 200 Page sections per artifact, Pages in their navigation order. Publishing
+sees it as indexed. A Page's map is built from its whole source; the budget of 400,000
+characters of Page text and 200 Page windows per artifact limits how many windows are
+stored, Pages in their navigation order. The budget admits whole windows: a window is
+stored while budget remains and then charged, so the stored text may exceed the budget by
+at most one window. Only the fallback splitter still streams a Page
+up to four bytes per remaining character of the budget. Publishing
 a Page version and trashing or restoring a Page enqueue the artifact's index job (only
 with `better_search` on). The job compares the artifact's live Pages (id, head version,
 title) before and after its write and runs again when they changed, as it does for
@@ -2537,7 +2734,12 @@ process hop adds well under a millisecond to a call. The worker also sets an ala
 seconds and exits when its pipe closes, so it never outlives its caller. At most eight
 model calls run at once per process; a search that finds every slot taken does not wait: without an
 embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
-fused order with `reranked: false`. Every database statement of the search runs under a
+fused order with `reranked: false`. Per model address, a search that sees `search.breaker_failures` failed calls in a row
+(an answer other than 200, a connection error, invalid JSON, or a call that ran out its own timeout with at least
+200 ms to spend) stops calling that address for `search.breaker_pause_seconds`: embeddings answer `search_mode:
+degraded` and the re-ranker is skipped at once, with the last error in the log line and in `agnes admin search-models
+check`; after the pause one search call tries again and a success closes the pause. The check and indexing are never
+held back by it, and a successful check closes it. Every database statement of the search runs under a
 `statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share
 the one budget, and waiting for a free pooled connection is bounded by it too. When the
 deadline has passed before the word-matching fallback starts, the fallback still gets
@@ -2563,6 +2765,267 @@ this is the backfill of an instance that already holds artifacts. The daily
 stale rows, so a fresh upgrade becomes fully searchable within minutes
 without an operator step. Until a row exists, that artifact is still found by
 title, owner, tags, summary and keywords.
+
+### Nearby artifacts
+
+`GET /api/artifacts/{id}/nearby` (MCP `artifact_nearby`, CLI `agnes artifact nearby <id>
+[--page ID] [--heading PATH] [--limit N] [--json]`) answers which other artifacts cover a
+topic similar to an artifact, one of its Pages or one section, from the section index of
+semantic search above. It never calls a model: the source's vectors are its stored section
+rows. It needs the `better_search` switch (`404 better_search_disabled`, after the caller is
+authenticated, while it is off;
+the MCP tool is hidden then) and, for a Page or Page section as source and for Pages as
+results, `artifact_knowledge_spaces` (`404 artifact_knowledge_spaces_disabled` for
+`page_id`; the artifact level then compares home documents only and says so in
+`index.reason`). The caller needs Reader access to the source (the same `404` as
+`/links` otherwise), and the read is audited as `artifact.read`.
+
+**Levels.** No `page_id` or `heading`: the artifact (home sections first, then its Pages'
+sections, at most 32). `page_id`: that Page's sections (at most 32). `heading`: one section, by its
+heading path as stored (`Plan > Risks`; `""` is text without a heading, which differs from
+omitting `heading`), of that Page with `page_id` or of the home document without it; the
+windows of its first occurrence are the source. The heading is looked up as the exact
+stored path first (it includes the document's own `#` title, as in `Postmortem > Root
+cause`); otherwise the end of a path at a ` > ` boundary is enough (`Root cause`) when
+exactly one distinct path ends with it, and several such paths answer
+`409 ambiguous_heading` with the full paths in `candidates`. An empty `page_id` answers
+`422 invalid_page_id`, an unknown or trashed Page `404 page_not_found`, and a heading the
+indexed source does not have `404 section_not_found`. At the artifact and Page level a
+section whose text (without its title prefix) is under 200 characters is skipped, after
+template sections are dropped. When no remaining section reaches that length the answer is
+`not_indexable` with "Too little text to compare." (a source with no text at all keeps its
+own reason); a single section asked by its heading is compared at any length.
+
+**How it is computed.** Step one finds candidates: for every source section at once, the
+100 nearest sections of other artifacts (the source's own rows are left out before the limit
+on both paths: the HNSW index with `hnsw.ef_search` set, and with pgvector 0.8 or later (checked on each request)
+`hnsw.iterative_scan = relaxed_order` so the filtered scan keeps going until the limit is
+filled, one statement for all source sections; or, without the `vector` extension, one pass
+of the in-memory snapshot, eight source vectors at a time, keeping the 400 nearest once),
+then the caller's access predicate (`_list_view_where`,
+restricted agent and shared-session scope included, Admin rights never widening it), live
+head version and Page version, the current model fingerprint and non-trashed artifacts and
+Pages. Only a source section whose first list came back full (100 rows before the access
+and freshness checks) can be asked again, once, with 400; a shorter list means nothing more
+exists for it. When all accepted neighbours together come from fewer than 20 distinct
+candidates (artifacts, or `(artifact, Page)` pairs at the Page level), every such section is
+asked again, because a long source's lists can all point at the same few documents;
+otherwise only those left with fewer than 20 accepted neighbours are. There is no full
+scan. Without a valid
+HNSW index for the configured dimensions the answer is `pending`, never a scan; in-memory
+candidates are checked in SQL against the stored rows and their generation. The 60 best
+candidates (artifacts, or `(artifact, Page)` pairs at the Page level) go to step two, which
+compares every source section with every live section of each candidate exactly: `m_i` is
+the best cosine similarity of source section `i` (0 below `NEARBY_MIN_SIMILARITY`, 0.5), and
+`score` = sum of `w_i * m_i` / sum of `w_i`, `w_i` = min(section length, 3,200) / 3,200.
+`matched` counts the source sections with a close section. When source and candidate both
+have two or more sections, a candidate needs two pairs above the threshold with different
+source sections and different target sections that are not neighbouring windows of one
+heading (same Page and heading path, ordinals one apart); each source section's four best
+targets are enough to decide it. The pairs shown are picked one to one, best
+similarity first. At the section level results are sections, at most two per artifact.
+
+**At most 32 source sections.** When more sections qualify, the longest are taken, spread
+over the home document and the Pages in turn (the longest of each part first, then the
+second longest of each, and so on), and compared in document order.
+
+**Template sections.** Template text (a "Definition of done" pasted into every component
+page, the same "Impact" and "Timeline" sections in every postmortem) would make every
+document of one template look close. The `artifacts-index` job marks such sections itself:
+at the end of every completed sweep it flags every section
+(`artifact_search_sections.template`, migration `0634_artifact_section_templates`) that has
+a copy (cosine similarity at least `search.nearby_template_similarity`, 0.8 to 0.99,
+default 0.90; every section text starts with its document's title, so copies of the same
+template text in two documents rarely reach 0.95) in at least
+`search.nearby_template_min_artifacts` other artifacts (default 10, at least 2, read on
+every pass, so a change applies on the next sweep). With pgvector it asks the HNSW index
+for each section's nearest sections of other artifacts with the current model, first
+`max(4 × the minimum, the minimum + 10)` of them; when every one of those is a copy but
+they come from fewer than the minimum of artifacts, it asks again with twice as many, up to
+2,000, and decides on what it saw at that cap (the pass logs how many sections reached it).
+Without pgvector it scores the in-memory snapshot. Only one pass runs at a time on the
+instance (a Postgres advisory lock); a sweep that finds it taken skips detection, and the
+next sweep, which every indexing job enqueues, runs it. Rows a write replaces start
+unflagged and are marked again on the next pass. Nearby artifacts ignores flagged sections
+as sources and as targets, before the nearest-neighbour limit on both paths (the in-memory
+snapshot carries the flag), uses them anyway when every source section is flagged, and
+always uses a section asked for with `heading`. Search ranking does not use the flag.
+
+Whether a section counts as a template is decided over **all** artifacts of the instance,
+including ones the caller cannot read, on purpose: templates are text shared across the
+whole corpus. So a section, and with it a result, can be left out because the same text
+exists in documents the caller cannot see. No ids, text, flags or counts of those documents
+are ever returned.
+
+**Minimum score.** A result whose score is below `search.nearby_min_score` (instance
+configuration, 0 to 1, default 0.65, read on every request) is not returned; at the
+section level the section's similarity is compared. When nothing is left, the status is
+still `ok`, `data` is empty and `index.reason` is "Nothing close enough to show."
+The score is directional (how much of the source the result covers) and is not a
+probability that the two are duplicates. Results are ordered by score, then artifact id and
+Page id.
+
+**Response.** `{level, source: {artifact_id, page_id, heading}, index: {status, reason,
+partial}, data: [...], has_more: false, next_cursor: null}`; each item `{artifact_id, title,
+page_id, page_title, score, matched, already_linked, pairs, explanation}` with up to three pairs
+`{source_heading, source_page_id, heading, page_id, snippet, open}` (`page_id` null for
+the home document, `snippet` the section's plain text, 240 characters). `already_linked`
+says whether a reference or related link joins the two artifacts. `open` names the read
+call: `artifact_page_section_read` with the window's own `section_id` when the current
+outline of the scored Page version still holds that id with the same hash, or, for a window
+indexed before section ids were stored, the id found by rebuilding the heading path through
+the outline's parents (one match required), otherwise `artifact_page_read` for a Page or
+`artifact_read` for the home document. Nearby is read-only: it never fetches retained source
+or stores an outline. When the outline of a result Page's version is missing or stale (an
+older parser version, or `too_many` under a raised limit), the pair opens the whole Page and
+Nearby queues the artifact's index job once per request; the outline is rebuilt in the
+background or by the next section outline read. Right before answering, every target section
+a result's score, `matched` or eligibility rests on is checked again in one statement (still
+readable, same head, Page version and generation); a result with any section that fails is
+dropped. The source's index stamp and its rows are read in one repeatable-read transaction,
+so the source is always one consistent snapshot; during a concurrent edit that can be the
+version just before it, and the targets are still revalidated before the response.
+
+**Explanation.** Each item carries `explanation: {coverage_pct, top_pair: {source_heading,
+heading}, shared_terms, sentence}`, computed without a model and only for returned items.
+`coverage_pct` is `round(score * 100)` (at the section level the section's similarity).
+`top_pair` holds the last heading of each side of the best pair, after dropping every
+heading path part equal to that side's artifact title or Page title (compared after NFC,
+case-folding and collapsing whitespace, so an imported page whose top heading repeats its title
+does not name the whole document). When either side has no heading left, both are empty strings
+and the sentence leaves the strongest match out. `shared_terms` are up to six lower-case words and two-word phrases found in both
+the source and the target texts of every pair the result's score and eligibility rest on (each
+source section's best match, the two witness pairs and the pairs shown, so more than the three
+pairs listed): the full stored section texts (not the snippet), already loaded for the source and
+for the hydration check of those contributors, so no other text is read and only sections that
+passed the caller's read predicate count. Texts and the title, Page title and heading labels are
+normalized to Unicode NFC and case-folded before they are split into words, so a composed and a
+decomposed `příčina` are one word. Stopwords (a short built-in English and Czech list), tokens
+under three characters, pure numbers, link targets, HTML or XML markup (anything inside
+`<...>`, escaped tags included, since HTML entities are decoded before NFC and case-folding so
+`&#80;raha` is `praha`; and whitespace-separated chunks containing `=`, an attribute value in
+quotes included, which also break a two-word phrase) and any word of either side's title, Page
+title or heading path are left out. The text is split once into chunks, so tokenizing stays
+linear in its length. Terms common across the instance are left out too: a term (word or
+two-word phrase) found in more than 10% (`COMMON_TERM_SHARE`) of a random sample of up to 3,000
+live sections of the current model. The sample is drawn with `TABLESAMPLE SYSTEM` (a percentage
+sized from the table's row estimate to about four times the wanted rows) before the joins to
+artifacts and Pages that keep only live, current rows, in one query under a 30-second statement
+and lock bound. When that draw yields fewer than 50 sections, it is drawn once more without
+`TABLESAMPLE` (the same query ordered by `random()`, same bound). Each process keeps the set per
+database and model fingerprint, computes it in a daemon thread on first need and refreshes it at
+most every six hours; after a failed sample, or when both draws stay under 50 sections, it keeps
+the previous set and tries again in ten minutes. Until a set is ready nothing is filtered, and no
+request waits for it. The thread is not started under `TESTING`. Like the template flag, the sample spans
+every artifact of the instance, including ones the caller cannot read. That is a deliberate
+trade-off with one visible effect: a term missing from `shared_terms` can reveal that it is frequent
+in documents the caller cannot see. No text, ids or counts of those documents are ever returned.
+A term ranks by the smaller of its two counts, then
+alphabetically. A single word is left out when a shared two-word phrase that contains it has the
+same count, since the phrase already says it (`consumer lag` without `consumer` and `lag`); with
+a higher count of its own the word stays next to the phrase. `sentence` is one English sentence built
+only from those three fields (`Covers 62% of this document; strongest match: "Root cause" and
+"Downstream write pressure"; shared terms: warehouse, backfill.`; at the section level
+`Matches this section at 81%; ...`; without a strongest match `Covers 62% of this document;
+shared terms: ...`); agents read it, and a UI may render its own text from the
+fields.
+
+**Statuses.** `ok`; `not_configured` (no embedding model); `pending` (the source is not
+indexed at its current head, Pages and model, the vector index is not ready, or the
+in-memory vectors are still loading); `model_changed` (the source was indexed with another
+model); `not_indexable` (a trashed source, no indexed text, too little text, or a Page
+without a Markdown source); `deadline`; `unavailable` (the vectors exceed `search.memory_max_sections`, counted in SQL while
+the in-memory vectors are not loaded, or the
+dimensions exceed what the vector index supports). Any status but `ok` has empty `data`
+and a one-sentence `reason`. Freshness is the same stamp the sweep uses (the home row's
+`index_stamp` against the live Pages), so a Page the indexer's caps left out does not keep
+the source pending. `partial` is true when an artifact the caller may read was skipped for a
+stale or other-model row; it never reflects artifacts the caller cannot read. Rows the caller cannot read are filtered
+after the nearest-neighbour limit, so they can still take up neighbour slots and reduce
+recall (the source's own rows cannot); the widening to 400 limits that.
+
+**Time and load.** `search.deadline_ms` bounds the request from after authorization:
+every statement runs under the time left, scoring checks it between chunks, and when it
+runs out the answer is empty with `deadline`, never a partial list. In-memory scoring runs
+at most two at a time per process; a request that cannot get a slot within its deadline
+answers `deadline` rather than queuing.
+
+### Content review
+
+`GET /api/artifacts/review` (MCP `artifact_review`, CLI `agnes artifact review [TITLE]`) lists the
+artifacts the caller may read with the signals for a clean-up, and
+`POST /api/artifacts/review/trash` (MCP `artifact_review_trash`, CLI
+`agnes artifact review-trash`) moves up to 100 of them to the trash. Both need the
+`better_search` switch (`404 better_search_disabled`; the MCP tools are hidden then) and
+nothing else: the `origin` filter reads `artifacts.origin` directly, so it works while
+`confluence_import` is off. There is no schema change and no job; the request is one SQL
+statement, and the bulk move is a synchronous loop.
+
+**Scope.** The review covers the caller's own and reachable artifacts, the list's `all`
+view, not the whole instance: an admin sees no more rows here than in `view=all`, although
+the bulk route still lets an admin trash any artifact their `effective_level` reaches.
+
+**Evaluation order.** One statement with CTEs: the readable universe (live, not trashed,
+`import_state IS NULL`, the list's `all`-view visibility rule with the restricted-principal
+narrowing, no review filters) -> the base filters (`origin`, `space`, title-only `q`) -> the per-row
+signals, each relationship aggregated in its own subquery and then joined, so Spaces, links
+and reads never multiply one another -> the signal filters (`owner_inactive`,
+`older_than_days`, `max_inbound_links`) -> the summary over every filtered row -> sort and
+`limit`/`offset`. Links, related links, Spaces and same-title partners count against the
+readable universe, never against the filtered rows, so `origin=confluence` still counts a
+reference from a readable person-made artifact. A `space` the caller cannot read matches
+nothing, exactly like a missing id. Every sort ends on `p.id`.
+
+**Signals.** `last_edit_in_agnes` is `last_edited_at` for an import (null until a real
+publish here) and, for an artifact made in Agnes, the latest `finalized_at` of the home
+head and of the live heads of its untrashed Pages; `effective_updated_at` is
+`COALESCE(last_edit_in_agnes, original_updated_at, home head finalized_at)`, bucketed as
+under 90 days, 90-365 days, 1-3 years, over 3 years or unknown. `inbound_references` counts
+`artifact_links` of kind `reference`, which are extracted from home documents only: a link
+inside a Page is not counted, so zero is a hint, not proof. `opens_180d` is computed in SQL
+only where the caller may see readership: `open_counts` on, or `readership_enabled` and the
+caller's own Editor-or-better level, where an agent or shared-session credential has only its
+own level (it owns only what that agent published) and never its person's ownership or
+admin; the `opens` sort orders on that gated expression, so a hidden count sorts last and
+reveals nothing. `can_trash` is the same principal-aware manage level the bulk route checks.
+
+**Paging.** Each answer carries `has_more` and `next_cursor`, an opaque offset cursor from
+`app/cursor.py` that the caller passes back as `cursor`; `total`, `limit` and `offset` stay.
+The MCP tools and the CLI's `--json` add `source: "server"`, as the other server-only reads
+do.
+
+**Bulk trash.** Each id is read, its level computed with `effective_level` right before it
+moves, and the outcome is one of `trashed`, `would_trash`, `already_trashed`, `forbidden`,
+`not_found` or `error`. Missing and unreadable ids both answer `not_found` (existence
+hiding), and only after an id is readable does a dry run look up `linked_from`. The move
+calls `ArtifactsService.trash_result`, whose status update runs under the row lock and
+proceeds only when the locked row is not yet trashed. Its `authorize` callback runs first on
+the locked row and recomputes the caller's level with the same answer as the principal-aware
+`effective_level` (`app.artifacts.access.locked_level_reader`): the caller's live group memberships, the
+account row that decides whether everyone-scoped grants reach it, and the artifact's group,
+read and direct grants are read in one query on the transaction's own connection
+(`ArtifactsPgRepository.grant_facts_in`), so a membership removed while the request waited
+for the lock counts, and the check holds no second pool connection while the row is locked.
+Admin standing comes from the request's credential, as for `effective_level`. Usage telemetry
+emitted in the same locked block reads the actor's name and email on that connection too; a caller who lost Editor or all access since the first check raises
+`TrashRefused`, which rolls back and answers `forbidden` (still readable) or `not_found`, with
+no audit row. The single `DELETE /api/artifacts/{id}` passes the same callback and answers
+`403`/`404` then; `moved` is decided by that transaction
+committing and is set before any post-commit work, so it survives a later failure. The route
+answers `trashed` and writes `artifact.trash` exactly when `moved` is true, also when
+post-commit work (the page index enqueue, notices) failed; `already_trashed` with no audit
+row when the locked row was already trashed, for example by someone else between the access
+check and the call; and `error` when the call failed before its commit (`trash_failed`,
+`retryable: true`, or the artifact error's own code). The loop always goes on. The request itself writes one `artifact.review.trash` row with counts; a dry run writes
+that one row and no `artifact.trash` row. Every item runs inside its own guard: a failure
+while reading or checking one id answers `error` for it and the rest still run. A dry run's `linked_from` lookup is guarded too: when it fails, every
+`would_trash` item answers `linked_from: null` with `linked_from_error: true` and the batch
+row is still written. Same-title
+partners come from grouping the readable universe once by normalised title, so a common
+title costs one group, not every pair. The switch is checked before the artifacts store is
+resolved, so a disabled feature answers `404` even while the store is unavailable. Retrying is state-safe and answers by current visibility:
+the owner or an admin gets `already_trashed`, an Editor who is not the owner gets
+`not_found`, because a trashed artifact is visible to its owner and admins only.
 
 ### Links between artifacts
 
@@ -2729,7 +3192,8 @@ else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
 ## Cover images and link previews
 
-Every artifact has one **cover image**, always 1200x630. Resolution on every
+Every artifact has one **cover image**: 1200x630, or 1200x900 (4:3) when it is
+the rendered screenshot. Resolution on every
 read, in order:
 
 1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
@@ -2750,7 +3214,25 @@ read, in order:
    belongs to the version: the card follows the head version, a pinned head
    keeps its own, and a new head without one returns to the generated card,
    never to an older screenshot.
-3. **generated** - a card Agnes draws from the title, the head summary, the
+3. **rendered** - a screenshot the preview service took of the head version
+   when it has neither of the above
+   ([`architecture.md` → Preview service](architecture.md#preview-service)).
+   Never taken for `viewer` data, MCP fetches or an active password. It is
+   shown only while, on that request, the data mode is `none` or `shared`, no
+   password is active, the artifact is not trashed and the viewer passes the
+   data check: a signed-in reader the backing account's audience check, an
+   anonymous reader (the public cover route and `og:image`) also
+   `public_snapshot_allowed` for `shared` data; anyone else gets the generated
+   card. The data authority must still be the one the picture was taken under
+   (data generation, mode, backing account, public snapshot), and for `shared`
+   data every table the pictured version reads must still have the access rule
+   it had at capture, and none may have a time-dependent rule (one batched read
+   of the table rules per request; an error, a changed rule or a table that is
+   gone serves the generated card). While the head version's
+   row is queued or running the previous version's screenshot is shown, but only
+   when both versions have the same `queries_hash`; after `failed` none is. `GET
+   /api/artifacts/{id}/cover` serves it with `private, no-cache`.
+4. **generated** - a card Agnes draws from the title, the head summary, the
    owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
    It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
    input and the renderer version, so a changed input renders a new card and
@@ -2818,6 +3300,147 @@ cards of existing artifacts and treats the cover keys as referenced.
   origin, never the request `Host`; every value is HTML-escaped. A protected
   link gets no preview tags. A preview already copied by a chat or social
   network cannot be retracted by Agnes.
+
+**Card thumbnails (delivery copies).** With `artifact_static_previews` on,
+cards in the Artifacts grid and on a Space home load small WebP copies of the
+stored cover instead of resizing it on every view (`src/artifacts/thumbs.py`).
+
+- **What is stored.** `artifact_thumbs` (migration `0610_artifact_thumbs`,
+  Postgres-only; primary key `artifact_id, width`, rows cascade with the
+  artifact) holds one WebP per width in `render.previews.sizes` (default
+  `[720, 480, 240]`, each 64-1200, at most 4), quality 70, method 6, never upscaled,
+  with its sha256, the head version number, the cover source, the sha256 of the
+  cover it was made from and a 16 px blurred
+  WebP placeholder as a `data:` URL. Only stored covers get copies: `author`,
+  `extracted` and `rendered` (the system view of the screenshot: its fixed
+  rules and the data authority it was taken under); the generated card gets
+  none, and the card keeps its page sheet.
+- **When it is written.** `thumbs.refresh(artifact_id)` runs after a publish
+  that becomes the head, a head change, a cover set or clear, an import's
+  finalize, and after the preview service stores or deletes a screenshot
+  (`previews.after_change`); `thumbs.delete` after a purge. It reads the winning cover through
+  `covers.cover_source_of` and `ArtifactsService.cover_bytes`, checks the bytes
+  against the stored sha256, encodes every width, then replaces the artifact's
+  rows in one transaction under a per-artifact advisory lock, after checking
+  that the cover it encoded is still the winning one (a slower, older refresh
+  never overwrites a newer one). A failure is logged and never fails the
+  publish or the cover change. The `artifact-thumbs-fill` worker job (scheduler,
+  every 5 minutes, at most 20 artifacts a run) refreshes artifacts that have a
+  stored cover but lack a current copy for any configured width (existing data,
+  a changed `render.previews.sizes`, or a refresh that failed) and artifacts
+  whose rows no longer match their cover, including ones with no stored cover
+  left, whose rows it deletes; an artifact whose refresh failed is skipped for 24 hours by that
+  worker process.
+- **List rows.** `GET /api/artifacts` rows and the main-host Space index items
+  (`GET /api/artifacts/{id}/space-index`) carry `thumb: {widths, sha, placeholder}`
+  or `null`. It is set only when the copy's source, source digest and head
+  version match the row's current cover, and only when
+  `thumbs.viewer_may_see(user, artifact, source)` passes; for a `rendered` copy
+  that re-runs the screenshot's per-request data check
+  (`previews.rendered_visible`, member audience) on every list, bundle and
+  cover request. No image bytes are in the list.
+- **Bundles.** `GET /api/artifacts/thumbs?w=<width>&ids=<a,b,...>` returns
+  `{"<id>": {"sha", "webp"}}` (base64) for at most 50 ids, deduplicated and
+  sorted. It re-runs the read check per artifact (a list response is not
+  authorisation) and silently leaves out what the caller may not read or what
+  has no copy. It reads hashes first and image bytes only when a body is sent.
+  Headers: `Cache-Control: private, no-cache`, `Vary: Cookie` and a weak `ETag`
+  over the caller's identity, the canonical ids, the width and the returned
+  hashes; a matching `If-None-Match` answers `304` after the checks. Every
+  answered bundle (200 or 304) writes one `artifact.thumbs.read` audit row with
+  the width and how many ids were asked for and returned, never the ids or the
+  bytes. Only a copy whose source, source digest and head version still match
+  the artifact is counted, hashed into the ETag or sent. No session
+  answers `401` with `no-store`; `404` while artifacts or the switch are off;
+  `400` for a width not configured or more than 50 ids. The web app cuts each
+  list page's cards that have a copy into fixed chunks of 8 in list order, one
+  bundle per chunk and width (card width times the screen density: 480 for the
+  grid on a dense screen, 240 for small lists and a Space card's member
+  sheets), so the same cards always ask for the same URL. The Artifacts grid
+  asks for a chunk only once one of its cards has been on screen or within one
+  row (320 px) below it, so the first view loads only what it shows; a list
+  without `IntersectionObserver` asks for every chunk. It shows the
+  placeholder at once and the WebP when it arrives, and revalidates when a
+  hash in the list changes and on window focus. A Space card that has a
+  card copy (`thumb`) takes its own cover from these bundles and no longer
+  downloads it from the cover route; a Space without one still uses the cover
+  route. Its member sheets' pictures (`space_preview_items[].thumb`, set under
+  the same rules as a row's `thumb`) come only from the bundles. A reload revalidates each
+  bundle with `304` and downloads no image bytes; a hard reload or an emptied
+  browser cache downloads them again.
+- **Cover route.** `GET /api/artifacts/{id}/cover?w=<width>` serves the stored
+  WebP for a configured width when it is current, else falls back to resizing.
+
+## Readable links
+
+Every artifact with a published version has a readable link on the main host,
+`https://<main host>/a/<w1>-<w2>-<w3>-<w4>`, next to its reader link. The four
+words are drawn with `secrets.choice` from `src/artifacts/wordlist/words.txt`
+(EFF short wordlist 1, CC BY 4.0, with the words in `removed.txt` taken out;
+licence and attribution in `LICENSE.md` beside them, shipped in the image and
+the wheel, never downloaded). They are the artifact's key for a public link,
+about 40 bits, so they carry nothing from the title.
+
+- **Schema** (migration `0605_artifact_link_words`): `artifact_link_words`
+  (`words` primary key, `artifact_id`, `issued_at`, `retired_at`) reserves every
+  issued sequence for good and has no foreign key, so a purge leaves it;
+  `artifacts.link_words` (nullable, unique) names the active one. The migration
+  gives words to every artifact that already had a head version.
+- **When** (`ArtifactsPgRepository.recompute_head`): words are issued the first
+  time the artifact has a live head and kept after that; `share_url` is `null`
+  until then. Rotation (`rotate_share_id`) issues new words in the same
+  transaction and row lock as the new share id, `share_generation` and
+  `password_epoch`, retiring the old ones;
+  an artifact without a version gets none. Trash and restore keep the words, a
+  purge retires them, an ownership transfer keeps them and a ZIP import gets its
+  own when it brings a version.
+- **Input**: after URL decoding, ASCII lower-casing only; exactly four words of
+  `[a-z]+` joined by `-`, each in the list (`src/artifacts/link_words.py::normalize`).
+  Anything else, an unknown or retired sequence and a trashed artifact all get the
+  same 404 page. Nothing is repaired or suggested.
+- **`GET /a/{words}`** (main host only: the reader host rewrites every path to
+  `/_pub/...`, so it never reaches this route; `app/web/server_routes.py`,
+  `app/artifacts/readable_link.py`): a signed-in caller is redirected as
+  `/artifacts/open` redirects them (in-app viewer with `artifact_viewer` on and
+  read access, the reader link otherwise); an anonymous caller gets a 200 page
+  of preview tags with a `meta refresh` and a visible link to the reader link.
+  The tags name the artifact (title, summary, cover, `og:url` = the readable
+  link) only when `preview_tags` in `app/api/artifacts_reader.py` would show
+  them on the reader host (`_anonymous_may_read`); otherwise a generic card,
+  "<instance> · Artifact · Open in <instance>", whose image is
+  `GET /artifacts/link-card.png`, drawn by `covers.render_card` without a
+  title, summary or owner. Every response is `no-store`, `no-referrer`,
+  `noindex` and carries a CSP of `default-src 'none'`; every value is
+  HTML-escaped and every redirect target is built from `shareable_origin()` and
+  `artifacts_origin()`, never from the request. Without `artifacts.host`, or
+  with the feature off, the route answers 404 and rows carry no `share_url`.
+- **`GET /api/artifacts/by-code/{words}`**: the same input rules for a signed-in
+  caller who may read the artifact, `404 artifact_not_found` otherwise; what the
+  CLI and MCP tools call for an `/a/` link of the connected instance
+  (`src/artifacts/refs.py`, kind `words`).
+- **Slowdown** (`app/artifacts/link_throttle.py`): a token bucket for the
+  signed-in account (`human_id`, so an agent credential counts
+  as the person behind it) and for the client address (`trusted_client_ip`);
+  both routes draw from the same buckets and a miss costs a token. An empty
+  bucket waits for the next token, with one waiting request per key and a cap
+  per process; the rest get `429` with `Retry-After: 2`. The limits are the
+  `artifacts.readable_link` group of instance.yaml, editable in
+  `/admin/server-config` and read on every lookup: `burst` (100),
+  `refill_seconds` (2), `max_wait_seconds` (2), `max_waiters` (200) and
+  `idle_ttl_seconds` (600, after which an unused bucket is forgotten; it would
+  be full again by then). The buckets live on the coordination backend's
+  `bucket_take` (process memory, or Redis where `coordination.backend` is
+  `redis`), which is the storage the auth limiter selects; slowapi has no
+  waiting token bucket. A backend that cannot answer refuses the lookup with
+  the same `429`, never lets it through. The limiter's `enabled` switch turns
+  the slowdown off.
+- **Where it is offered**: `share_url` on every artifact row and on `by-share`
+  / `by-code`; share messages (email, Slack, Telegram, Google Chat), watch
+  digests and webhooks, the reader menu's Copy link on the home page head, the
+  CLI (`create`, `show`, `list`, `share`, `rotate-link`) and the MCP tools
+  `artifact_create`, `artifact_get`, `artifact_list` and `artifact_share`, which
+  add `share_markdown` = `[Title](share_url)`. Links to Pages, versions,
+  comments, passages, the Space map and tracking links keep the reader link.
 
 ## Access analytics (readership)
 
@@ -3185,13 +3808,19 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     two sentences what changed and whether it affects me."). Its short note
     reaches you where *Where your agent's answer goes* says (`deliver_to`):
     `agnes` — the bell icon (top right) and the agent's conversation history
-    (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
-    until Agnes can push to you there they are disabled with the next step —
+    (`/chats`), `telegram`, `slack` or `google_chat`. Telegram and Slack are
+    always listed, Google Chat while the `google_chat_notifications` switch is
+    on; until Agnes can push to you there they are disabled with the next step —
     *Connect Telegram in your profile* (`/settings/notifications`), *Connect
-    Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
-    the bot itself is missing (`surface_status` on `GET
+    Slack: run /agnes link in Slack*, *Turn on Google Chat messages in
+    Settings*, "can't reach you in Google Chat", or "isn't set up on this
+    instance" when the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
-    `not_configured`). Needs agent profiles turned on (`409
+    `not_reachable` / `not_configured`). A Google Chat answer that cannot be
+    sent is recorded as a failure naming Google Chat, like Telegram and Slack,
+    and is tried again a few times with growing waits; when Google Chat can
+    never reach the person (messages turned off, account inactive or not in
+    the Workspace directory) the channel pauses at once. Needs agent profiles turned on (`409
     agent_profiles_disabled` otherwise). No agent yet? The form offers
     *Create a watcher agent*: it opens the agent builder on a fresh agent in a
     new tab (`/agents?new=1` — the builder has no prefill, so the form shows
@@ -3251,7 +3880,10 @@ artifact, that you can still read it and that it is not in the trash; an
 artifact that fails is left out and recorded on its watch (`last_status:
 skipped`). If nothing readable is left the delivery is skipped. A skip is not
 a failure. Five failed deliveries in a row (`agent_api.webhook_max_failures`,
-the shared knob) pause the channel; resuming it clears the streak.
+the shared knob) pause the channel; resuming it clears the streak. A URL
+delivery counts only a 2xx answer and never follows a redirect; the channel's
+`last_error` names the receiver's status (`the receiver answered HTTP 302;
+redirects are not followed`).
 
 **URL body.**
 
@@ -3290,9 +3922,9 @@ Surfaces: the **Watch this artifact** section on a shared artifact's page
 and every watched artifact), REST (`/api/me/artifact-watch-channels` CRUD + `/test`,
 `/api/artifacts/{id}/watches`, `/api/me/artifact-watches`; see
 `docs/api-reference.md`), `agnes artifact channel add|list|update|remove|test`
-and `agnes artifact watch add|list|remove`, and the MCP tools
+and `agnes artifact watch add|list|update|remove`, and the MCP tools
 `artifact_watch_channel_add|list|update|remove|test` and
-`artifact_watch_add|list|remove`. An agent's own in-sandbox credential cannot
+`artifact_watch_add|list|update|remove`. An agent's own in-sandbox credential cannot
 create a channel or a watch (`403 watch_requires_user_credential`): a standing
 subscription is set up by a person. An admin may list every user's watches on
 an artifact (`GET /api/artifacts/{id}/watches?all=true`, audited) for support.
@@ -3503,10 +4135,13 @@ model pin, so a chat with it uses the instance default; a model the owner pins
 later applies to chat only and never blocks a wake. At most `max_model_calls`
 model calls, `max_tool_calls` tool calls and `wake_deadline_seconds` seconds;
 what is left over is `unfinished` and the batch is deferred with a `retry_at`.
+When a tool result would push the next request over `max_input_tokens`, the
+latest results are cut (halved up to four times, each request re-counted) with a
+note to read a smaller part, before the wake gives up on the cap.
 A wake that defers this way without deciding any further member is undecided
 (`undecided_wakes`, reset by a wake that decides something); the second
 consecutive undecided wake records what is still `unfinished` as `unimportant`
-and closes the batch, so one batch the model cannot decide never blocks newer
+(its agent run counts them as `not_judged`) and closes the batch, so one batch the model cannot decide never blocks newer
 events, and the person sees those changes counted in the digest, where a missed
 one can be reported. The prompt also lists the agent's own messages to the owner
 from the last seven days (at most ten, newest first: artifact title, text, event
@@ -3992,8 +4627,11 @@ handle (the review page's `Cross-Origin-Opener-Policy` severs the opener of a
 window opened from the sandboxed frame), and rejects with `error.code`
 `popup_blocked` only when no user gesture was active, `too_large`
 (the encoded answer would not fit in a URL), `not_enabled` or `invalid_body`
-(missing or blank `body`). The document learns nothing else: it never
-sees whether the reader pressed Save.
+(missing or blank `body`). In the guest chrome it resolves `{opened: true,
+ref}` and, once the server has saved that answer, fires
+`agnes:response-saved` on `document` with `detail.ref` (see *Sent answers*
+below); elsewhere the document learns nothing else and never sees whether the
+reader pressed Save.
 
 **A `<form>` with a submit button works too.** The sandbox has no
 `allow-forms`, and a browser refuses a sandboxed form submission *before* it
@@ -4066,6 +4704,281 @@ hourly comment counter, no writes on a trashed artifact; `final` still accepts t
 `artifact_comments(origin="form")`). Each person may answer more than once;
 that person's *latest non-withdrawn* `form` comment is their current answer
 and earlier ones are history. The form does not prefill a previous answer.
+
+**Answers kept in the guest chrome.** On the reader host's guest chrome
+(`/p/{share_id}` framing `/p/{share_id}/guest/frame?v=<shown>`, always with
+the version the chrome rendered), what a reader types into the document's
+form is kept in the chrome's own `localStorage`, never in the sandboxed
+document, and restored after a reload. It needs the guest switches on,
+`form_responses` on and a reader who may answer (a guest Commenter, or a
+member with commenting rights in that chrome); otherwise the chrome carries
+no draft version or page and stores nothing. A signed-in guest's
+**Sign out** form still carries `data-draft-reader` and loads
+`guest-drafts.js` whatever these settings are, so signing out always clears
+what an earlier visit kept.
+Anonymous readers keep nothing. The store is `guest-drafts.js`
+(`window.AgnesDrafts`), shared by the chrome and the review page.
+
+- *Capture.* The helper (only with `data-form-responses`) listens to `input`
+  and `change` in the capture phase on `input`, `textarea`, `select` and
+  contenteditable elements, also ones added later. It skips `password`,
+  `file`, `hidden` and button types and anything with `data-agnes-no-draft`
+  on itself or an ancestor, and fields inside a shadow root (open or
+  closed), which are not kept. The field key is `data-agnes-field`, else `name`
+  with `#<index>` among the same-name controls that are not radios (a radio
+  group is one key per form and name, as browsers group them), else `id`,
+  else the element's structural path. Values are strings: text as typed, a
+  checkbox `"true"`/`"false"`, a radio group `=` followed by the checked
+  value (`""` when none is checked, so an empty-valued option stays
+  distinct), a
+  multi-select a JSON array of values, contenteditable its `textContent`,
+  restored as text and never as HTML.
+- *Restore.* Once per document load, into fields the reader has not touched
+  since the load. The helper sets the value and dispatches `input` and
+  `change` (contenteditable too) so the document's own code sees it, and
+  does not send the restored value back as an edit. Once a value was
+  written into a connected element the field is done, even if the
+  document's handler then changes it. For five seconds after the restore
+  the helper retries on DOM changes a select or radio group that lacks the
+  wanted option yet, and a field the document re-renders into a new element
+  (a city list after the country), at most five times per field.
+  `Agnes.draft.set(key, value)` (a string, or `null` to clear) and
+  `Agnes.draft.get(key)` keep the document's own state with the answers;
+  `agnes:draft` fires on `document` once the restore has been applied.
+- *Protocol.* The server renders a random 32-hex load token into the
+  chrome (`data-draft-load`) and into the frame URL it renders (`dl=`); the
+  frame route puts a valid token on the helper's script tag and drops any
+  other value. The document sends `draft-hello` with that token and the
+  share id, version and page from its own script tag. The chrome answers
+  only a hello whose token, share, version and page equal what it loaded:
+  it opens a `MessageChannel` and transfers one port to the document with
+  `draft-bind`. Each hello also names a random document id the helper
+  makes once per document; the chrome binds only the first hello of a
+  document id (repeats get nothing), a new id closes the old port and
+  binds again, and the helper takes only a `draft-bind` that echoes its
+  own id. From then on every draft message in both directions
+  (`draft-restore`, `draft-set`, `draft-clear`, `draft-skip`,
+  `respond-opened`, `draft-state`, `response-saved`) travels only over that port; the chrome
+  ignores draft messages posted to its window. The port dies with the document, so a document the
+  frame navigates to afterwards, or before its first load, has neither the
+  port nor the token and gets nothing, whatever the order of `load` and
+  `guest-ready`. The reader, version and page in the key come from what
+  the chrome loaded, never from a message. Limit: the artifact's own code
+  could hand its token to a page it opens in the frame; that code already
+  sees everything typed into its form.
+- *Storage.* One key per reader, artifact, version and page:
+  `agnes.draft.v1:{share}:{version}:{page}:{reader}` (`g:<guest_id>` or
+  `u:<user_id>`), each field `{v, rev, at, deleted}`, plus `acked`
+  revisions only for fields that exist, and the refs of answers sent from
+  the page: `pending` (at most 5, waiting for the server to confirm them)
+  and `done` (the last 20 confirmed, so another tab does not bring one
+  back), and `sent`, the last sent hashes any tab wrote (`{map}`, only for
+  fields the record holds), used only before a tab's own first read and for
+  the sign-out prompt of other stored pages. Writes are debounced 300 ms
+  and flushed on `pagehide`. Each write re-reads the stored record and
+  merges it per field (later `at`, then higher `rev`, wins, the same order
+  the server uses; tombstones
+  count; a field's `acked` revision goes with the value that wins), and
+  every tab merges the record again on a `storage` event and
+  writes again when it holds a field storage lacks, so two tabs of the same
+  page converge on both sets of answers. Limits, in UTF-8 bytes
+  in both the helper and the chrome: 200 fields, 32 KB per value, 256 KB per
+  page, keys up to 256 characters, and the serialized record at most 384 KB
+  (oldest tombstones go first). A refused value, a storage quota error,
+  storage the browser does not allow at all, or an oversized record shows "Answers not kept on this device: …" in the chrome
+  instead of "Answers kept on this device", in the warning colour and on
+  its own row on a phone, and `draft-state` tells the document. "Answers
+  kept" appears only after a write succeeded; equal revisions and times
+  resolve the same way in every tab (a tombstone, then the greater value).
+  An explicit guest **Sign out**, from the chrome or the review page, asks
+  first when any stored record of that reader (any artifact, version or
+  page) holds unsent answers, then removes every key of that reader on the device and writes a
+  sign-out marker (`agnes.draft.signout.v1:{reader}`); any other open tab of
+  that reader drops its answers and stops writing when it sees the marker.
+- *Leaving.* While a non-empty field is not sent (below), or an answer
+  could not be kept at all, the chrome holds
+  a `beforeunload` warning, and its own navigation (a document link to
+  another version or page) asks first. Opening the confirmation window no
+  longer counts as sent. The answers themselves stay in the form and in the
+  kept copy after they were sent, so a reload still shows what was sent.
+- *Sent answers.* In the guest chrome each `Agnes.respond()` call makes a
+  `ref`, 32 lowercase hex characters from `crypto.getRandomValues`; the
+  respond window's retries reuse it, and a second call is a second answer.
+  A form sent through its submit button (the bridged `submit`) also carries
+  `fields`, `{key: hash}` for every kept field of that form (the drafts' own
+  keys, at most 200), where the hash is the first 32 hex characters of the
+  SHA-256 of the field's UTF-8 value; a direct `respond()` call carries no
+  fields. The ref, the version the page was rendered for, the page and the
+  fields travel in the respond window's fragment; when the window address
+  would pass its 60,000-character limit, `respond()` rejects with `too_large`
+  and opens nothing, so no answer is saved without its hashes. The respond
+  window sends them with `POST /p/{share_id}/responses` and the reader in
+  `X-Agnes-Draft-Reader`, which the window was rendered for; a window that
+  was rendered with no reader (the sign-in ended, or the guest switches went
+  off) shows that the reader must sign in again and sends nothing, rather
+  than an answer without its ref. The thread and
+  its receipt in `artifact_response_receipts` (Postgres only, one row per
+  artifact, reader and ref: version, page, thread, the field hashes and a
+  SHA-256 fingerprint of the body, title, version, page and fields) are
+  written in one transaction, which locks the artifact, the guest or user,
+  the version and then inserts the receipt with `ON CONFLICT DO NOTHING`;
+  of two requests with one ref, the one that finds the receipt taken rolls
+  back its thread and events and answers the other's thread. A request with
+  a ref first looks the receipt up: the same fingerprint answers `200` with
+  the saved thread and creates nothing; another fingerprint answers `409
+  ref_conflict`. Only then must the version (and page) be live, not
+  necessarily the latest, else `409 version_unavailable` and nothing is
+  created. A request without a ref behaves as before. A ref is a lookup key
+  and never authorization; a receipt answers for
+  `artifacts.limits.response_receipt_retention_days` (default 90), after
+  which a replayed ref creates a new answer. The helper posts `respond-opened
+  {ref}`; the chrome keeps the ref as pending and, while the tab is visible,
+  asks `GET /p/{share_id}/receipts/{ref}` for each pending ref younger than
+  10 minutes, one round every 2 seconds times the number of those refs (one
+  lookup per 2 seconds whatever the count); older refs are asked once each
+  time the tab gets focus or becomes visible again, and so are all of them
+  when the page loads. A network failure is retried on the next round; only
+  a refused sign-in (`401`, `403`, `409 reader_mismatch`) or `501` stops the
+  checks. A receipt makes the chrome read the sent hashes
+  again, drop the ref and post `response-saved {ref}` to the document, whose
+  helper fires `agnes:response-saved`; another tab that sees the ref settled
+  through `storage` reads the sent hashes from the server too. Within a tab
+  each read of the sent hashes gets the next number of a counter, and only a
+  higher number than the last one applied replaces them; a tab never lets
+  another tab's stored map replace one it read itself, so another tab picks
+  up a new save on its next read (page load, focus or visibility, a receipt,
+  or a ref settled elsewhere). A field is sent when the hash of its
+  current value equals the hash the reader's latest receipt holds for that
+  key on that version and page; the server derives it, so a closed tab or
+  another device sees the same. An edit after Save makes that field unsent
+  again; changing it back to exactly what was sent counts as sent. The bar
+  says "Answers sent" once every non-empty kept field is sent, whatever refs
+  are still pending; those refs stay pending and are still checked until
+  their receipt arrives, since a window left open can still save other
+  values. It says "Answers not confirmed as sent yet" only while a ref is
+  pending and not everything is sent. A receipt clears a field the browser could not keep only when it
+  holds the hash of that rejected value, so an edit too large to keep made
+  after the window opened still warns. Sign-out asks first only when a
+  stored page of the reader holds a non-empty field whose value is not in
+  that page's stored `sent` hashes.
+- *On the server.* The chrome also keeps the answers for the reader's account
+  in `artifact_reader_drafts` (Postgres only), one row per artifact, version,
+  page and reader (`g` + guest id or `u` + user id), `fields` holding the same
+  `{v, rev, at, deleted}` per field. The server copy is a backup in which the
+  latest edit of each field wins; it does not merge devices. Every 15 seconds, only
+  while the tab is visible and some field changed since the server last
+  confirmed it, the chrome sends those fields with `PUT
+  /p/{share_id}/drafts/{version}?page=`. The server stores each field sent in
+  place of the kept one when its edit is later (`at`, then `rev`, then a
+  tombstone, then the greater value), so an autosave that arrives after the
+  `pagehide` request with newer text does not undo it; an older edit is not
+  stored. The browser gives every new edit or clear an `at` above the
+  field's previous one, including one taken from the server or another tab,
+  so a clock that runs behind never makes a person's own later edit lose. Fields not sent are left alone (an empty value is stored as an
+  empty value; only a field sent with `deleted` is cleared). The server
+  answers `{"acked": {key: rev}}` with the revision of each field sent,
+  stored or not (when not, it already holds a newer edit, which the next load
+  takes), so the browser marks exactly what it sent as confirmed and a field
+  typed into again meanwhile stays waiting. A request resent unchanged changes nothing.
+  The write is one transaction that locks the artifact, the guest, the
+  version and then the row with one upsert (`INSERT … ON CONFLICT DO UPDATE …
+  RETURNING`), so a row deleted meanwhile by the retention cleanup is
+  recreated rather than missed, and a write that changes no row fails instead
+  of being confirmed (`409 draft_busy`). Every drafts request carries the
+  reader the page was rendered for in `X-Agnes-Draft-Reader`; the server
+  still takes the reader only from the signed-in principal and refuses a
+  missing or different header with `409 reader_mismatch`, so a tab left open
+  by one reader never saves into another reader's account after a different
+  person signs in on that browser. On load the chrome reads `GET
+  /p/{share_id}/drafts/{version}?page=`, waiting at most four seconds before
+  it restores the form, and again when the page comes back from the back and
+  forward cache. It first merges the stored record (another tab may have
+  written meanwhile) and does nothing when a sign-out happened since the
+  page loaded. Then, per field: a local change not yet confirmed stays and
+  is sent with the next sync; a field whose local or confirmed revision
+  changed while the request was out (a sync confirmed it meanwhile) is left
+  alone; otherwise the server value is taken and marked confirmed; a field
+  the browser holds as confirmed that the server no longer has (discarded
+  on another device, or expired) is removed locally. When that changes
+  something after the form was restored, the chrome sends
+  `draft-restore-late` with the values, a removed field as an empty value,
+  and the helper applies each one to the fields the person has not touched
+  since the load, clearing a removed one (and fires `agnes:draft` again). So
+  the answers come back on another device. Tabs on one device
+  still merge through `localStorage` as above. On `pagehide` the chrome sends
+  the unconfirmed fields once with `fetch(…, {keepalive: true})`, skipped
+  above 60 KB, and reads its answer like any other. The bar says "Answers
+  kept on this device and for your account" once nothing is waiting for the
+  server. Server limits are the chrome's (200 fields, 32 KB per value, 256 KB
+  per page, keys up to 256 characters, UTF-8 bytes, 200 tombstones, the
+  oldest pruned first, a 2 MiB request), refused with `413 draft_too_large`
+  before anything is stored, plus 60 requests a minute per reader and
+  artifact (`429`). Only a `403 access_ended` (the guest was revoked or the
+  account deactivated, checked inside the write's transaction) removes every
+  local copy of that reader in the browser, as a sign-out does. A `401` or a
+  `403 sign_in_required` is an expired session, not lost access: it stops
+  the sync for that page load and keeps the local copy, which is sent after
+  the reader signs in again. A `409 reader_mismatch` does the same. Any
+  other `403` (a trashed artifact, a guest made a Reader), any other `4xx`
+  except `429`, and a `501` (an instance without Postgres) also only stop
+  the sync.
+  Accepted loss: when one field is edited on two devices and one of them was
+  offline, its edit replaces the other device's text on the server when it
+  reconnects only if it was made later, by that device's clock.
+- *Returning to the version.* On load the chrome reads `GET
+  /p/{share_id}/drafts` and, when this reader has unsent answers on another
+  live version of the same page, shows "You have unsent answers on Version N"
+  with **Open Version N** and **Discard unsent answers** (`DELETE
+  /p/{share_id}/drafts/{version}?page=`, which deletes the row, and the
+  browser's copy of that version). A tab still open on that version can send
+  the fields it shows again and so bring them back; that is accepted. Values
+  from one version are never
+  put into another. Opening `/p/{share_id}` without a version, when the
+  reader's only unsent answers are on one older live version, serves that
+  version's chrome and frame with the notice "You're reading Version N, where
+  your unsent answers are". Its "Read the latest" link, like that link on any
+  older version, is `/p/{share_id}?latest=1`, which never returns to an older
+  version; the guest pill's **Switch** asks before leaving unsent answers and
+  goes to the same address.
+- *Routes.* All four are on the reader host, gated like `POST
+  /p/{share_id}/responses`: the guest switches and `form_responses` on, a
+  signed-in reader who may comment (a guest Commenter, or a member with a
+  browser session: a token is refused with `403 browser_session_required`),
+  not during view-as, and the host's own `Origin` on a write. The reader is
+  always the signed-in one, never a parameter. The version must be live (or,
+  with `page`, a live revision of that page), else `409 version_unavailable`.
+  `GET /p/{share_id}/drafts` answers `{"data": [{"version", "page",
+  "fields", "updated_at"}], "has_more", "next_cursor"}` with counts of the
+  non-empty fields that are not sent; `GET
+  /p/{share_id}/drafts/{version}` answers `{"version", "page", "fields",
+  "sent", "updated_at"}`, `sent` holding the latest saved hash per key; `PUT` answers `{"acked": {key: rev}}`;
+  `DELETE` answers `204`. A write re-checks in its transaction that the guest
+  is still live (or the user still active) and the artifact still takes
+  answers, so a revocation during a request stores nothing. The audit records
+  `artifact.reader_draft.save` (counts) and `artifact.reader_draft.discard`,
+  never the text. Nobody but that reader can read a row: no admin, owner,
+  export, CLI, MCP, webhook or search access. `GET
+  /p/{share_id}/receipts/{ref}` has the same gates and answers `{"ref",
+  "version", "page", "created_at"}` with `Cache-Control: no-store` only to
+  the reader who sent it; an unknown ref and another reader's ref get the
+  same `404`, a ref of another shape `422 invalid_ref`. It has its own
+  budget of 120 requests a minute per reader and artifact; a `POST` with a
+  ref does not spend it, and creating answers stays under the hourly comment
+  limit. A replayed answer is audited as `artifact.form_response.replay`.
+- *Retention.* A row goes when the guest is revoked (in the same
+  transaction), when the user is deactivated or deleted, when the artifact is
+  purged, when the reader discards it, and otherwise
+  `artifacts.limits.draft_retention_days` (default 30) after its last change,
+  in the daily `artifacts-reserved-expire` job, which skips this step on a
+  DuckDB-backed instance. A receipt goes with its reader's drafts (guest
+  revocation, user deactivation or deletion), with the artifact, and
+  `artifacts.limits.response_receipt_retention_days` (default 90, held to 1
+  to 3650, read on every run) after it was written, in the same job.
+
+Limits: copies stay in a browser after the guest's access ends until that
+guest signs out there or the server answers that browser `access_ended`; only the same
+reader can read them. A tab that is already open keeps answers locally after
+an admin turns form responses or guests off; the next load stops it.
 
 ### Mentions and comment links
 
@@ -4184,7 +5097,9 @@ link**; the created thread and reply carry `url`. A link grants no access.
   response and `referrerpolicy="no-referrer"` on the frames keep it out of
   any `Referer`). Only a live version is codeable. So the comparison works on any host pairing, same-site or not. A spent,
   expired or refused code gets the same small gate page a signed-out frame
-  gets, which tells the modal to show its hint; a password-protected
+  gets, which tells the modal to show its hint; a person the reader host
+  gives no level (an admin who is not a reader) gets a `404` with the reason
+  `no_access` instead, so the app says the artifact is not shared with them; a password-protected
   artifact still needs its unlock (or manage level) — the code proves who
   is asking, not the password. Without a code the embed behaves as before:
   the reader-host session if the browser sends one, else the gate.
@@ -4229,6 +5144,28 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page. A comparison frame (a plain code) records and measures nothing.
   When a password blocks a code, the gate says `password` rather than
   `sign_in`. Only `ask` is refused for a Page.
+  A signed-in browser open of `/artifacts/{id}` is answered with one `view`
+  code already in the page (`app/web/artifact_open.py`, through the same
+  `authorize_and_mint_embed_codes` as the endpoint, audited as
+  `artifact.embed_code.create` with `via: page_open`; the response is
+  `Cache-Control: no-store`), and the page starts the frame before its own
+  requests. It is minted only for a top-level `GET` navigation by the person's
+  own browser session with no query besides `lang`, `utm_*` and `return`, and never for a
+  prefetch or prerender, an `Authorization` header, a personal access token, an
+  agent or data-app credential, view-as, an embedded page, an active password,
+  an artifact that opens full page, a Space whose home is the index, a page that
+  opens under a notice (the draft bar, an end of validity that is close, an
+  ownership offer, the editor's unpublished changes), or an editor whose own
+  working copy opens instead. Anything else, and any failure,
+  opens as before. Minting records nothing; the read is recorded when the frame
+  spends the code, after the same checks. The viewer moves the running frame
+  into its canvas (`Element.moveBefore`; a browser without it spends the
+  prepared address once in its own frame). Until then the page keeps only that
+  the frame is ready, that its bridge answered and that its data changed; a
+  request to navigate, edit, copy, present or play sent earlier is dropped. The
+  page also carries whether Contents opens beside the document for this reader
+  (its Pages, its Space, or a Space it appears in that the reader can see), so
+  the frame starts beside it instead of moving when Contents opens.
   The viewer's chrome states live-data facts only from the main origin, never
   from the framed document: `GET /api/artifacts/{id}/data-status?version=N`
   answers, for the person in their own browser session, what the reader host
@@ -4320,7 +5257,7 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 |---|---|---|
 | *Remind before expiry* (`expiry_reminder_days`) | `1`-`365` days, `0` off, `null`/`default` the instance default | Editors and the owner; locked while `enforce` is on (`409 expiry_reminder_enforced`) |
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
-| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
+| *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
 The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`,
 `chat_suggested_questions`; `agnes artifact settings --chat/--no-chat
@@ -4462,7 +5399,8 @@ switch).
   new artifact row and only cleared by its completion; an existing visible
   artifact never becomes hidden, so a hidden artifact has no workflows,
   approvals, watch items or chat pins. Workflow routes
-  need no barrier because a hidden artifact cannot own workflow rows.
+  need no barrier because a hidden artifact cannot own workflow rows: creating
+  the workflow row refuses an artifact whose `import_state` is set.
 
 ## The reader menu
 
@@ -4697,9 +5635,28 @@ viewer half rides `artifact_viewer`.
   session and level, password epoch), so the answer is never more than a
   reload would show. It shows the same notice, or with `?refresh=auto`
   reloads the page when the head moves, and also when the token is refused
-  or expires so the page's own gates decide again. A guest's page carries no
-  watch. A signed-in reader opening the link in a tab is forwarded to the
-  viewer with `refresh=auto` kept.
+  or expires so the page's own gates decide again. A signed-in reader
+  opening the link in a tab is forwarded to the viewer with `refresh=auto`
+  kept.
+- **Guest chrome.** The guest chrome carries the same script only while it
+  shows the latest version of the artifact's main page: not on a page of
+  the artifact (pages version on their own) and not on an older version
+  (`/p/{share_id}/v/N`). It holds a guest watch token: kind `knd="g"`, an
+  empty subject, and the guest id, guest session id, invitation `generation`, guest epoch
+  and both end times, expiring no later than the guest session or the
+  invitation. `GET /p/{share_id}/head` checks such a token through the
+  guest's own gates (`live_principal`, `reader_session_ended`, both guest
+  switches, `external_access`), never as a member or a public-link reader,
+  and keeps the share generation and password epoch checks. The notice
+  reads "A newer version is available · Switch" and Switch loads the newest
+  version in the chrome; the guest page never reloads on its own and
+  `?refresh=auto` does not make it follow new versions. When the head
+  check refuses the token (the guest was removed or signed out, the session
+  ended, guests were switched off, the artifact went to the bin) or the
+  token's lifetime runs out, the script stops asking and removes the
+  notice, so Switch cannot be clicked any more; a refusal is seen at the
+  next check, every 30 seconds while the page is visible, the end of the
+  lifetime at once.
 - **Live data in screen mode.** The live-data helper re-reads the manifest
   every `refresh_min_interval_s` (the artifact's refresh interval, at least
   the instance's `min_refresh_interval_s`), reloads the results the page
@@ -4841,7 +5798,12 @@ guest chrome is the reader-host page around the document
 guest even where the artifact viewer is off: its header shows
 "<name> (guest)" (the full disclosure is the hover text), the byline says
 reads are recorded, and a Sign out button posts the guest sign-out
-directly with the page's CSRF token. The review page says the same in its
+directly with the page's CSRF token. While the latest version of the
+artifact's main page is open (not a page of the artifact, not an older
+version), the chrome says when a newer one is published ("A newer version is
+available · Switch"), and removes that notice once the guest is removed,
+signed out, past the session or invitation end, or guests are switched off
+(see *New versions while reading, and screen mode*). The review page says the same in its
 "who you are" block, with the same Sign out button.
 
 A guest Reader never comments or sends a form answer, even while "Anyone
@@ -4882,7 +5844,9 @@ carry `detail.author_guest_name` ("<name> (guest)"). Archive exports name
 guest authors of comments and replies as "<name> (guest)", never with their
 address or guest id. A guest's form helper (`agnes-artifact.js` with
 `data-form-responses`) is served only to a guest Commenter, never with a data
-token; the guest chrome's comments link opens the review page of the page and
+token, and the guest chrome keeps what the guest types there on the device and
+for the guest on the server, deleted when the guest is revoked
+(*Form responses* → *Answers kept in the guest chrome*); the guest chrome's comments link opens the review page of the page and
 version being read. The audit
 records `artifact.view` once per guest per window and every comment action
 with `guest_id` in `params` and `user_id` empty, form answers included.
@@ -5899,7 +6863,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary`, `artifact_set_cover` / `artifact_clear_cover` (the cover image shown in link previews and tiles) |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
-| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
+| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`), `artifact_share_check` (who would get the live data; `artifact_share(skip_uncovered=True)` saves the rest) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
@@ -5907,9 +6871,11 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
 | Knowledge map | `artifact_links`, `artifact_link_add`, `artifact_link_remove` |
+| Content review | `artifact_review` (`origin`, `space`, `owner_inactive`, `older_than_days`, `max_inbound_links`, `q`, `sort`, `limit`, `offset`, `cursor`) and `artifact_review_trash` (`ids`, `dry_run`; destructive), only with `better_search` — clean-up signals per readable artifact and a bulk move to the trash; see [Content review](#content-review) |
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
+| Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -6065,8 +7031,7 @@ never stored — computed on the live `assistant_message` frame and again by
 turn. A model-written `artifact:` line naming an artifact the viewer cannot
 resolve is dropped rather than shown as the model's id. The live frame goes
 to every sink and into the replay stream, so it resolves for the session's
-identity (`content_principal`: the participants' grant intersection for a
-co-drive session, a scoped agent's authority for an agent session, the owner
+identity (`content_principal`: a scoped agent's authority for an agent session, the owner
 only for a plain solo session); a reload resolves for the caller, and one
 resolver cache serves the whole request. A query chip carries the query's
 latest `refreshed_at` and no version (live data follows the head); the
@@ -6148,7 +7113,7 @@ current version, and the raw arguments behind a "Technical details"
 disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
-resolve for, so a co-session or a scoped agent sees its intersection, never
+resolve for, so a scoped agent sees its intersection, never
 the owner's whole authority (with `agent_artifact_reach` on, that intersection
 includes the artifacts its owner can reach, at `read`) — through `resolve_agent_artifact` and the write
 route's own predicate, `effective_level` (what `require_artifact_level("read")`
@@ -6388,7 +7353,7 @@ settings; while the instance switch is off every write answers `409
 artifact_chat_disabled`. `chat_agent_id` must name, by slug or id, a live
 agent the **setting** user owns — not one merely granted to them, and not the
 artifact owner's (`403 chat_agent_not_owned`, `422 invalid_chat_agent`); an
-agent, co-session or data-app principal can neither set nor clear it. A
+agent or data-app principal can neither set nor clear it. A
 pinned agent lends the companion **only its instructions** — every reader
 chats with their own access, never the agent owner's. Deleting the agent
 clears the pin on every artifact naming it (the agent-delete cascade; the
@@ -6552,8 +7517,7 @@ are gated by the owning gateway's consumer, and the agent-session API
 conversation. Legacy companion sessions are listed in the `/chat` rail like
 any other conversation (the page that used to find them again is gone), and
 stay excluded from
-the conversation-analysis corpus, and cannot be invited into a co-session
-(`409 companion_session`).
+the conversation-analysis corpus.
 
 **Deferred, tracked on the issue:** the server-side read-only tool allowlist
 (the companion is read-only by persona until then, and writes still go
@@ -6624,7 +7588,7 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
 - *Grounding.* The server never trusts the frame's claim
   (`app/chat/artifact_selection.py`, called from the WebSocket route before
   the message is persisted). The field is honoured only on an
-  `artifact-companion` session — on any other session, or from a co-driver,
+  `artifact-companion` session — on any other session,
   the whole frame is refused with a `user_message_nack` naming
   `selection_unsupported`, never silently stripped — and re-parsed under the
   caps (`exact` 1..2000, `prefix`/`suffix` ≤ 64, text only, no other key;
@@ -6896,7 +7860,7 @@ then the companion's fixed rules **minus** the read-only one, then a session
 context naming identifiers only. The pin lends instructions only: no
 memories are materialized (neither the pin owner's nor the reader's default
 agent's), no memory writes (`403 companion_memory_writes_disabled`), no
-delegation, no co-presence invite (`409 companion_session`), and the token
+delegation, and the token
 API answers `404 session_not_found` for it — the same privacy the
 companion has.
 
@@ -7108,17 +8072,35 @@ the artifact title and the page title. `navigation_pages(tree=True)` and the spa
 page through the same depth-first order and prepend the ancestors of the first row of a window; the
 map's page-to-artifact edge is unchanged.
 
-**Section editing.** A Markdown revision has an outline: `src/artifacts/sections.py` takes the
+**Section editing.** A revision with a retained Markdown source has an outline (the section map). The
+source resolver in `src/artifacts/section_edit.py` decides which Markdown that is and records it as
+`source_kind`: `markdown` (a Markdown home or Page), `html_companion` (the `markdown_source` of an HTML home
+or Page) or `composed_reading` (the reading Markdown of a composed artifact, passed by the composed publish
+and, for older versions, recognised from their version parts). A Report, a Sheet and HTML without a
+companion have no source, and text converted from HTML is never used. `src/artifacts/sections.py` takes the
 root-level `heading_open` tokens (with source line maps) of the same markdown-it configuration the
 builder renders with, so a fence, an HTML block, a BOM, CRLF, a setext or an empty heading behave as
-rendered. A section runs from its heading to the next heading of the same or a higher level, children
+rendered. The parser takes its settings (`{"math": bool}`, from `artifact_web_editor`) as an argument: a
+publish or a first lazy build captures them once and records them as `parser_settings`, and a section
+replace splices, validates and records with the settings of the map it edits. Each section row also carries
+`plain`, the heading as plain text from its inline tokens (emphasis and links dropped, entities resolved). A section runs from its heading to the next heading of the same or a higher level, children
 included; non-blank text before the first heading is the level 0 intro (front matter included). Offsets are
 Unicode code points of the strictly decoded UTF-8 source, `size` is bytes and `sha256` is over the exact
 UTF-8 bytes of the slice. The outline is one atomic row per revision in `artifact_revision_outlines`
-(`status` ok, `no_source` for an HTML page or non-UTF-8 source, `too_many` over
+(`status` ok, `no_source` for a revision without a Markdown source or with non-UTF-8 source, `too_many` over
 `artifacts.limits.max_sections_per_revision`), written in the finalize transaction next to the link rows and
-computed on first read for older revisions (insert on conflict do nothing, then re-read); a `too_many` row is
-recomputed once the limit allows it and a new `parser_version` recomputes every row. Section ids are opaque
+computed on first read for older revisions (`ensure_map`: insert on conflict do nothing, then re-read); a
+`too_many` row is recomputed once the limit allows it and a row of an older `parser_version` (now 2) is
+recomputed, which turns the old `no_source` rows of HTML and composed revisions into maps. A stored row is
+replaced only by a newer parser version, never by an older one. Readers that must not parse or write
+(`lookup_maps`) get only rows of the current parser version, with the runtime section limit applied (an `ok`
+row over the limit reads as `too_many`). Reading or replacing a section loads the source again and refuses
+with `503 storage_failed` when its sha256 differs from the map's `source_sha256`. Outline and read work for
+every source kind under the same access rule (`may_address_sections` in `src/artifacts/section_access.py`:
+the home needs Editor access or a content grant of the real principal, a Page needs read access to the live
+Page); only a `markdown` revision can be replaced, others answer `409 section_replace_unsupported` with a
+hint for their kind (`agnes artifact outline` and `agnes artifact edit` for an HTML or composed home, a new
+Page revision for an HTML Page). Section ids are opaque
 `sec_` values born with a revision and never derived from heading text. A publish reconciles the new
 sections with the base revision's outline: identical text first, then the same heading, level and matched
 parent, then identical content below a renamed heading, each only on a unique match; a section replace
@@ -7247,6 +8229,28 @@ any JSON and are checked by the server alone.
   another version answers `400 invalid_cursor` with `cursor_version`, so a publish between two pages cannot mix
   versions, and the CLI's continuation hint repeats `--version`. Without a version the CLI and the MCP tool list the
   head version (the answer's `version` says which). A composed outline adds `duplicates` and `occurrence` to its blocks.
+  With `artifact_knowledge_spaces` on, each span and block also carries `section_id`, the home section it belongs to
+  in the version's stored section map (`src/artifacts/span_sections.py`; the map is only looked up, never built or
+  written here, so a revision without a stored map, or a map that cannot be read, gives null). It is null unless the caller passes `may_address_sections` (manage level or an agent content
+  grant; Readers, guests and restricted agents without a grant always get null) and the mapping is reliable. The
+  mapping is computed over the whole document before paging. For a plain HTML version (map `source_kind`
+  `html_companion`) the page's `h1`..`h6` (their text nodes joined, whitespace collapsed) must line up one to one with
+  the map's level 1-6 sections: same count, same level and the same plain heading text in order; otherwise every
+  `section_id` is null, never a best guess. Every `h1`..`h6` start tag counts, including headings with no listed text
+  (empty, an image only, text only in a button). When the page has a heading the outline cannot count (inside a
+  button, `select`, `datalist` or another form control, a `template`, `svg` or `math`, or a `noscript`) or a heading
+  opened inside another heading, every `section_id` is null. The comparison is case-sensitive; the only folding maps what
+  the Markdown typographer produced back to its source spelling (curly quotes to straight ones, en dash to `--`, em
+  dash to `---`, ellipsis to `...`, `©` `®` `™` `±` to `(c)` `(r)` `(tm)` `+-`). Section boundaries are the heading
+  start tags: a heading's own text belongs to its section, other text to the section of the last heading start tag
+  before it (also when that heading has no text), text before the first heading to the level 0 intro section when the
+  map has one. For a composed version (map
+  `source_kind` `composed_reading`) the content's heading blocks are aligned the same way after removing the sections
+  the reading text generates, located from the generation inputs (`composed.generated_headings`): the title heading
+  added when the content has no `h1` and the trailing `Datasets` subtree when the version has datasets, never by their
+  words. A block whose text falls into more than one section (a container around two headings) gets null. The
+  alignment is structural evidence only: it does not prove that the companion says the same as the page, so reading
+  goes through the section read and edits still go through span and block ids.
 - **Receipt.** Every success, and every replay, answers with a server receipt: the published version, `from_version`,
   `base_version`, the hashes of the page and the companion before and after, `markup_unchanged` (the markup outside the
   text nodes compared after the re-scan), the number of text changes and the version readers still see when the head
@@ -7765,12 +8769,25 @@ opens `artifact_read`, does not open it.
   `latest_version` (the newest live version), head summary and keywords,
   design system, document type and writing style refs, `data_mode`,
   `updated_at`, reader link.
-- `outline` — the headings of the head version's agent text (the text
-  `artifact_read` returns), each with `level`, `text` and the character
-  `offset` it starts at, so the agent continues with
-  `artifact_read(offset=…)`. ATX headings (up to three spaces of indent) and
-  underlined (Setext) headings count; front matter and fenced code are
-  skipped. When the text cannot be read, `omitted` says so.
+- `outline` — the headings of the head revision's stored section map (the
+  same map the page outline and section tools use; looked up, built only when
+  the revision has none yet). `revision` names the revision, `status` is `ok`,
+  `no_source` (the revision keeps no Markdown source, such as an HTML page
+  without a companion: `headings` is empty, `artifact_read` still returns the
+  converted text), `too_many` (more sections than
+  `max_sections_per_revision`; `omitted` lists `outline.headings` with reason
+  `too_many` and the map's section count) or `unavailable` (`omitted` names the
+  reason: the error code, `map_unavailable` when the map cannot be read or
+  built, including a database error, `not_markdown` or `source_mismatch`). It
+  lists every section of the map, so a composed artifact's generated title and
+  `Datasets` sections are listed too. Each heading has `level`, `text` (plain heading
+  text, without Markdown markup) and `offset`, the character (not byte) offset
+  where the heading starts in the revision's Markdown source, which is the text
+  `artifact_read` returns, so the agent continues with `artifact_read(offset=…)`.
+  The level 0 intro and headings whose plain text is empty are not listed. `id` and `parent_id` are added only when the
+  caller may read the home source (`may_address_sections`: manage level or an
+  agent content grant; a restricted agent without a grant, guests and Readers
+  get none). When the text cannot be read, `omitted` says so.
 - `decisions` — current (not superseded) decisions, newest first, the
   statement cut at 500 characters, plus `superseded_count`.
 - `comments` — every open thread and the 20 most recent addressed or
@@ -7780,7 +8797,8 @@ opens `artifact_read`, does not open it.
 - `versions` — the latest 15 live versions with note, author and times.
 - `live_data` — `null` without live data; else the mode and each query's
   name, description and freshness (`error: audience_exceeded` when the
-  backing account no longer covers the audience).
+  backing account no longer covers the audience, or, with
+  `artifact_data_approvals` on, the caller).
 - `omitted` — what was cut: `{section, count, reason, mcp, cli}`, the reason
   being `budget`, `cap`, `truncated` or `superseded`, with the exact call
   that reads it.
@@ -7929,6 +8947,7 @@ agnes artifact channel add hook --url https://example.com/hook      # prints the
 agnes artifact channel list | update <name> [--inactive|--active] [--url URL] | test <name> | remove <name>
 agnes artifact watch add <id|link> --channel "Policy watcher" [--events version,comment,read,expiry]
 agnes artifact watch list [<id|link>]
+agnes artifact watch update <id|link> <watch_id> --events comment
 agnes artifact watch remove <id|link> <watch_id>
 
 agnes admin artifacts audience <service-account-id> [--groups <a>,<b> | --clear]   # no flag = show
@@ -7956,6 +8975,9 @@ agnes artifact sheet rebase <id>                           # after publish refus
 agnes artifact sheet reset <id> --to-version N [--yes]     # owners and managers: drop unpublished edits
 
 agnes admin artifacts usage [--json]
+agnes admin artifacts overview [--section attention|usage|exposure|live_data|reading|services] [--window 7|30|90] [--page N] [--query TEXT] [--json]
+agnes admin artifacts public-link-off <id> --reason "…"
+agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts deactivated-owners [--json]
 agnes admin artifacts owned-by <user> [--json]
@@ -8143,6 +9165,12 @@ in `src/artifacts/viewer_authors.py`.
   Space paths, the workflow authority check, the watch relay) applies the end
   date of that target on the database clock. *Check:*
   `tests/db_pg/test_artifact_access_ends_pg.py`.
+- **ART-9 — Link words are issued once and never again.** Every four-word
+  sequence ever issued keeps its `artifact_link_words` row for good, through
+  rotation and purge; only the sequence `artifacts.link_words` points at
+  resolves. Rotation issues new words, retires the old ones and moves the share
+  id, `share_generation` and `password_epoch` in one transaction, so the old
+  readable link dies with the old reader link. *Check:* `tests/db_pg/test_artifact_link_words_pg.py`.
 
 ## Security model
 
@@ -8503,12 +9531,13 @@ signed-in reader first and the password second.
 **Who sees what.** The detail page opens with one card, computed server-side
 (`app/artifacts/reach_summary.py`): *who can open it* (anyone with the link /
 everyone signed in / only people in the named groups / only the owner, plus
-who owns and who manages it), *live data* (none / the technical account the
+who owns and who manages it), *live data* (none / the service account the
 numbers are fetched as, and the groups it may serve / each reader's own
 access), and a *check* that is red when the sharing reaches a group the
 account may not serve — computed with `src.artifacts.audience.uncovered_groups`,
 the same comparison every data call enforces, so a failing check means the
-numbers are blocked for every reader — and amber when anonymous readers of a
+numbers are blocked for every reader; with `artifact_data_approvals` on, a
+person the account may not serve is a warning that only they do not see them — and amber when anonymous readers of a
 public link will never see live numbers. Plain readers see the first two
 lines only.
 
@@ -9138,6 +10167,8 @@ the table below except the form response cap, are set in
 | assets per artifact (`max_assets_per_artifact`) | 5000 |
 | asset uploads at once per process (`max_concurrent_asset_uploads`) | 8 |
 | days an unused asset is kept (`asset_delete_grace_days`) | 7 |
+| days a reader's unsent form answers are kept on the server (`draft_retention_days`) | 30 |
+| days the receipt of a saved form answer is kept (`response_receipt_retention_days`) | 90 |
 | sections outlined per Markdown revision (`max_sections_per_revision`) | 2000 |
 | inline media replaced by one conversion (`max_media_conversions_per_call`) | 200 |
 | inline media conversions at once per process (`max_concurrent_media_conversions`) | 2 |

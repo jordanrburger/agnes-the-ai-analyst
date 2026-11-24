@@ -314,3 +314,14 @@ def test_save_token_pair_stores_both_tokens_of_one_grant(repo):
     refresh = repo.get_refresh_token("ref-pair")
     assert (access["client_id"], access["subject"], access["resource"]) == ("c1", "u1", "https://mcp.example/")
     assert (refresh["client_id"], refresh["subject"], refresh["resource"]) == ("c1", "u1", "https://mcp.example/")
+
+
+def test_claim_refresh_token_reuse_never_ends_a_grant_inside_the_grace_period(repo):
+    repo.save_refresh_token(token="ref-old", client_id="c1", scopes=["read"], subject="u1")
+    assert _rotate(repo, "ref-old", "new") is True
+
+    assert repo.claim_refresh_token_reuse("ref-old", "c1", 60, True) is None
+    assert repo.claim_refresh_token_reuse("ref-new", "c1", 0, True) is None
+    assert repo.claim_refresh_token_reuse("ref-old", "other-client", 0, True) is None
+    assert repo.get_refresh_token("ref-new")["revoked_at"] is None
+    assert repo.get_access_token("acc-new")["revoked_at"] is None

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from fastapi.routing import APIRoute
 
 from src.corporate_memory.scope import MemoryReader
@@ -413,6 +414,7 @@ def _argument(name, world, conn):
         "before": datetime.now(UTC) + timedelta(days=1),
         "limit": 100,
         "waiting_reason": "budget_exhausted",
+        "exclude_reason": "budget_exhausted",
         "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
@@ -447,6 +449,9 @@ def _argument(name, world, conn):
         "k": "missing",
         "domain_id": None,
         "id": "n_personal",
+        "signal_id": conn.execute(
+            sa.text("SELECT id FROM memory_signals WHERE owner_user_id IS NOT NULL OR agent_id IS NOT NULL LIMIT 1")
+        ).scalar(),
         "session_ids": ["t-secret"],
         "filters": ItemFilter(),
     }
@@ -544,7 +549,7 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
     from app import switches
     from app.chat.session_memory import note_files, personal_notes_unbudgeted, searchable_notes, select_session_memory
     from app.chat.types import Surface
-    from src.repositories import chat_session_participants_repo, chat_session_repo, memory_notes_repo, users_repo
+    from src.repositories import chat_session_repo, memory_notes_repo, users_repo
 
     world = isolation_world
     capture = {"on": True}
@@ -586,14 +591,8 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
         claimed = sessions.get_session(private.id)
         assert claimed.private_since is not None and claimed.knowledge_repository_touched_at is not None
 
-    joined = open_session("analyst@test.com", world.agent["id"])
-    chat_session_participants_repo().add_session_participant(
-        session_id=joined.id, user_email="outsider@test.com", user_id="outsider1", role="participant"
-    )
-    shared = open_session("analyst@test.com", world.agent["id"])
-    assert sessions.mark_shared(shared.id, "shared", keep=())
+    shared = open_session("analyst@test.com", world.agent["id"], origin="shared")
     refused = {
-        "a second person in the conversation": (joined, owner),
         "a shared conversation": (shared, owner),
         "a Slack direct message": (
             open_session("analyst@test.com", world.agent["id"], origin="slack_dm", surface=Surface.SLACK_DM),

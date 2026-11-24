@@ -38,12 +38,9 @@ def _url(provider: str | None, chat_gateway: bool = False) -> str:
     return f"/api/admin/ai/providers/{quote(provider.strip(), safe='')}/key"
 
 
-def _check(resp, context: str, provider: str | None, ok: int, chat_gateway: bool = False) -> None:
+def _check(resp, context: str, provider: str | None, ok: int) -> None:
     if resp.status_code == ok:
         return
-    if chat_gateway and resp.status_code == 404:
-        typer.echo(f"[err] {context}: the chat LLM gateway needs the chat_llm_gateway switch on", err=True)
-        raise typer.Exit(1)
     if provider is not None and resp.status_code == 404:
         typer.echo(f"[err] {context}: named providers need the llm_model_routing switch on", err=True)
         raise typer.Exit(1)
@@ -71,7 +68,7 @@ def ai_key_status(provider: str | None = _PROVIDER, chat_gateway: bool = _CHAT_G
     Server-only: the key lives in the server's secrets vault, so there is no local copy and no --scope. Output ends with `source: server`.
     """
     resp = api_get(_url(provider, chat_gateway))
-    _check(resp, "ai-key status", provider, 200, chat_gateway)
+    _check(resp, "ai-key status", provider, 200)
     body = resp.json()
     if chat_gateway:
         typer.echo("Chat gateway key: " + ("Set" if body.get("set") else "Not set (chat on the gateway fails)"))
@@ -101,7 +98,7 @@ def ai_key_set(provider: str | None = _PROVIDER, chat_gateway: bool = _CHAT_GATE
         typer.echo("[err] no AI key provided", err=True)
         raise typer.Exit(2)
     resp = api_put(url, json={"value": value})
-    _check(resp, "ai-key set", provider, 204, chat_gateway)
+    _check(resp, "ai-key set", provider, 204)
     if chat_gateway:
         typer.echo("Chat gateway key stored. Chat uses it on its next call.")
     elif provider is not None:
@@ -119,7 +116,7 @@ def ai_key_clear(provider: str | None = _PROVIDER, chat_gateway: bool = _CHAT_GA
     gateway's key: chat on the gateway fails until a key is set again.
     """
     resp = api_delete(_url(provider, chat_gateway))
-    _check(resp, "ai-key clear", provider, 204, chat_gateway)
+    _check(resp, "ai-key clear", provider, 204)
     if chat_gateway:
         typer.echo("Chat gateway key cleared")
     else:

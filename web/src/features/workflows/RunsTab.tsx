@@ -26,6 +26,7 @@ import { RunDetail } from './RunDetail'
 import { useNow } from './useNow'
 import { useRuns, useRunsSummary } from './useRuns'
 import { useStartForm } from './useStartForm'
+import { useVersionTest } from './useVersionTest'
 import {
   defaultRange,
   filterKey,
@@ -39,7 +40,7 @@ import {
   type RunFilters,
 } from './runsFilter'
 import {
-  budgetText,
+  costText,
   modeLabel,
   runElapsed,
   runRowNote,
@@ -72,10 +73,12 @@ export function RunsTab({
   api,
   show,
   isOwner,
+  canStartRuns,
 }: {
   api: ApiClient
   show: WorkflowShow
   isOwner: boolean
+  canStartRuns: boolean
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -144,10 +147,16 @@ export function RunsTab({
     },
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
+  const mayTest = canStartRuns || show.can_test_versions
+  const latest = show.versions.reduce<number | null>(
+    (newest, v) => (newest === null || v.version_number > newest ? v.version_number : newest),
+    null,
+  )
+  const versionTest = useVersionTest(client, show)
   const { form, formError, checking, unknown } = useStartForm(
     client,
     show,
-    isOwner && show.active_version != null,
+    mayTest && show.active_version != null,
   )
   const hasNoForm = formError instanceof ApiError && formError.status === 404
   const start = useMutation({
@@ -177,6 +186,7 @@ export function RunsTab({
         show={show}
         runId={selected}
         isOwner={isOwner}
+        canStartRuns={canStartRuns}
         onBack={() => {
           void queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
           setSelected(null)
@@ -199,7 +209,11 @@ export function RunsTab({
   if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
   if (runs.isError) return <StateView state="failed" message={workflowError(runs.error)} />
 
-  const canStart = isOwner && show.active_version != null
+  const canStart = mayTest && show.active_version != null
+  const canReplay = isOwner && show.active_version != null
+  const latestToTest = show.active_version == null && show.can_test_versions ? latest : null
+  const latestRefusal =
+    show.versions.find((v) => v.version_number === latestToTest)?.test_refusal ?? undefined
   const newest = runs.data?.rows ?? []
   const schedule = runs.data?.schedule ?? null
   const known = new Set(newest.map((run) => run.id))
@@ -223,13 +237,13 @@ export function RunsTab({
       tone: mark.tone,
       title: modeLabel(run),
       context: startedBy(run),
-      detail: [runRowNote(run), runElapsed(run, now), budgetText(run.budget)]
+      detail: [runRowNote(run), runElapsed(run, now), costText(run.cost)]
         .filter(Boolean)
         .join(' · '),
       when: dateTime(run.started_at ?? run.created_at),
       outcome: mark.label,
       onOpen: () => setSelected(run.id),
-      ...(canStart && show.active_activation_id
+      ...(canReplay && show.active_activation_id
         ? {
             menu: [
               {
@@ -248,9 +262,9 @@ export function RunsTab({
     <SectionCard
       id="workflow-runs"
       title="Runs"
-      description={`Live runs act with the owner’s authority. A test run reads for real and only pretends to write.${
-        canStart ? ' A replay runs the active version over an earlier run’s input.' : ''
-      }`}
+      description={`${show.instance ? 'Live runs act as Agnes and may only start the granted job.' : 'Live runs act with the owner’s authority.'} A test run reads for real and only pretends to write.${
+        canReplay ? ' A replay runs the active version over an earlier run’s input.' : ''
+      }${show.can_test_versions ? ' To test another saved version, pick it in Definition.' : ''}`}
       actions={
         <>
           {!neverRan && (
@@ -285,6 +299,18 @@ export function RunsTab({
               {start.isPending ? 'Starting…' : 'Start test run'}
             </Button>
           )}
+          {latestToTest !== null && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabled={versionTest.isPending}
+              disabledReason={latestRefusal}
+              onClick={() => versionTest.mutate(latestToTest)}
+            >
+              {versionTest.isPending ? 'Starting…' : `Test version ${latestToTest}`}
+            </Button>
+          )}
         </>
       }
     >
@@ -304,7 +330,7 @@ export function RunsTab({
         <StateView
           state="empty"
           message={
-            canStart
+            canStart || latestToTest !== null
               ? 'This workflow has not run yet. Start a test run to see what it would do.'
               : 'This workflow has not run yet.'
           }

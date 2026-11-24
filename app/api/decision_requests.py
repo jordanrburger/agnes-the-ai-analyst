@@ -120,6 +120,12 @@ class DecisionRequestOut(BaseModel):
     can_decide: bool
     can_confirm: bool
     can_withdraw: bool
+    passed_by: str | None = Field(
+        None,
+        description="The curator who asked the domain's Decision Owners to decide this, with their reason in "
+        "`context`; such requests list first for the Decision Owners while business-owner routing is on.",
+    )
+    passed_at: datetime | None = None
 
 
 class DecisionRequestListOut(BaseModel):

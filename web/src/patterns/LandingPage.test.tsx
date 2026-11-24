@@ -223,7 +223,7 @@ describe('MetricTile card', () => {
     )
     expect(screen.getByRole('link', { name: 'Revenue' })).toHaveAttribute('href', '/artifacts/a1')
     expect(screen.queryByRole('button', { name: /actions/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /remove revenue/i }))
+    fireEvent.click(screen.getByRole('button', { name: /unpin revenue/i }))
     expect(onRemove).toHaveBeenCalledOnce()
   })
 
@@ -239,6 +239,6 @@ describe('MetricTile card', () => {
     )
     expect(screen.getByText('Couldn’t load')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ask why/ })).toBeNull()
-    expect(screen.getByRole('button', { name: /remove win rate/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /unpin win rate/i })).toBeInTheDocument()
   })
 })

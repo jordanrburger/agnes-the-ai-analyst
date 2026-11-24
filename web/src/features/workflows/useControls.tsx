@@ -13,7 +13,33 @@ import { CheckFix } from './ReadinessFix'
 import { checksNeedAttention, isBlocking } from './readiness'
 import type { Disclosure, WorkflowCheck, WorkflowReadiness, WorkflowShow } from './types'
 
-export type Role = 'owner' | 'deputy' | 'none'
+export type Role = 'owner' | 'deputy' | 'admin' | 'none'
+
+export type InstanceOperation =
+  | 'activate'
+  | 'deactivate'
+  | 'pause'
+  | 'resume'
+  | 'start_run'
+  | 'test_run'
+  | 'save_version'
+  | 'grant_job'
+
+export function roleOf(show: WorkflowShow | undefined, viewerId: string | null): Role {
+  if (show?.owner_user_id && show.owner_user_id === viewerId) return 'owner'
+  if (show?.deputy_view || show?.viewer_is_deputy) return 'deputy'
+  if (show?.instance && (show.instance_operations ?? []).length > 0) return 'admin'
+  return 'none'
+}
+
+export function mayOperate(
+  show: WorkflowShow | undefined,
+  role: Role,
+  operation: InstanceOperation,
+): boolean {
+  if (role === 'owner') return true
+  return role === 'admin' && (show?.instance_operations ?? []).includes(operation)
+}
 
 export function disclosuresOf(readiness: WorkflowReadiness | undefined): Disclosure[] {
   const required = (readiness?.disclosure as { acknowledgements_required?: unknown } | undefined)
@@ -96,7 +122,7 @@ export function useWorkflowControls(
   const readiness = useQuery({
     queryKey: READINESS_KEY(id, false, latest),
     queryFn: () => client.readiness(id, false, latest),
-    enabled: (activating || role === 'owner') && id !== '' && latest !== null,
+    enabled: (activating || mayOperate(show, role, 'activate')) && id !== '' && latest !== null,
   })
   const dialogReadiness = useQuery({
     queryKey: READINESS_KEY(id, false, target),
@@ -140,7 +166,7 @@ export function useWorkflowControls(
   const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
   const shownBlockers = refused.length > 0 ? refused : dialogBlocking
   const blockingCount = readiness.data?.blocking_count ?? 0
-  const watching = role === 'owner' && latest !== null
+  const watching = mayOperate(show, role, 'activate') && latest !== null
   const activateChecking = watching && readiness.isFetching
   const readinessFailed = watching && readiness.isError
   const activateBlockedReason = !watching
@@ -222,17 +248,19 @@ export function useWorkflowControls(
     onError: (error: unknown) => toast.error(workflowError(error)),
   })
 
-  const isOwner = role === 'owner'
   const paused = state.kind === 'paused'
   const hasVersion = latest !== null
   const canActivate =
-    isOwner &&
+    mayOperate(show, role, 'activate') &&
     hasVersion &&
     !paused &&
     (show?.active_version !== latest || show?.needs_reactivation === true)
-  const canDeactivate = isOwner && show?.active_version != null
-  const canPause = role !== 'none' && state.kind === 'active'
-  const canResumeNow = canResume(state, show?.paused ? show.paused.reason : null, role)
+  const canDeactivate = mayOperate(show, role, 'deactivate') && show?.active_version != null
+  const canPause = (role === 'deputy' || mayOperate(show, role, 'pause')) && state.kind === 'active'
+  const canResumeNow =
+    role === 'admin'
+      ? paused && mayOperate(show, role, 'resume')
+      : canResume(state, show?.paused ? show.paused.reason : null, role)
   const allAcknowledged = required.every((pair) => acknowledged.has(pair.pair_id))
   const noteText = note.trim()
   const noteChars = noteLength(noteText)
@@ -311,11 +339,9 @@ export function useWorkflowControls(
       <ConfirmAction
         open={activating}
         title={`${targetLabel}?`}
-        body={
-          returning
-            ? 'Newer versions stay saved. This earlier version will run with your rights.'
-            : 'This version will run with your rights. A later version has to be activated again.'
-        }
+        body={`${returning ? 'Newer versions stay saved. This earlier version' : 'This version'} will run ${
+          show?.instance ? 'as Agnes and may only start its granted job' : 'with your rights'
+        }.${returning ? '' : ' A later version has to be activated again.'}`}
         confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
@@ -477,8 +503,17 @@ export function useWorkflowControls(
   }
 }
 
+const INSTANCE_PAUSE_WORDS: Record<string, string> = {
+  owner_request: 'an admin paused it',
+  failure_threshold: 'a run failed with an error an admin has to fix',
+}
+
 export function pausedNote(show: WorkflowShow): string | null {
   if (!show.paused) return null
-  const why = pauseReasonText(show.paused.reason)
+  if (show.paused.deputy_name)
+    return `Paused because ${show.paused.deputy_name} paused it as a deputy.`
+  const why =
+    (show.instance ? INSTANCE_PAUSE_WORDS[show.paused.reason] : undefined) ??
+    pauseReasonText(show.paused.reason)
   return why ? `Paused because ${why}.` : 'Paused.'
 }

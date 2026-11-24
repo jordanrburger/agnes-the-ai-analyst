@@ -157,26 +157,27 @@ def load_candidates() -> list[Candidate]:
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES
 
     out = [
-        Candidate(
-            "item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]), str(i.get("scope") or ALL)
-        )
+        Candidate("item", i["id"], i["title"], i["statement"], tuple(i["domain_ids"]), str(i.get("scope") or ALL))
         for i in memory_items_repo().list_items(status="active", limit=None, reader=MemoryReader.organisation())
     ]
     for status in OPEN_STATUSES:
-        out.extend(_proposal_candidate(p) for p in improvement_proposals_repo().list(status=status, limit=None, reader=MemoryReader.organisation()))
+        out.extend(
+            _proposal_candidate(p)
+            for p in improvement_proposals_repo().list(status=status, limit=None, reader=MemoryReader.organisation())
+        )
     return out
 
 
-def load_rejected_candidates(
-    limit: int = REJECTED_CANDIDATE_LIMIT, *, target_kind: str = "memory"
-) -> list[Candidate]:
+def load_rejected_candidates(limit: int = REJECTED_CANDIDATE_LIMIT, *, target_kind: str = "memory") -> list[Candidate]:
     from src.repositories import improvement_proposals_repo
 
-    rows = improvement_proposals_repo().rejected_lessons(limit=limit, target_kind=target_kind, reader=MemoryReader.organisation())
+    rows = improvement_proposals_repo().rejected_lessons(
+        limit=limit, target_kind=target_kind, reader=MemoryReader.organisation()
+    )
     return [_proposal_candidate(p) for p in rows]
 
 
 def default_embedder() -> Embedder | None:
-    from src.ingest.embeddings import embed_texts, embedding_available
+    from src.ingest.embeddings import embed_builtin_texts, builtin_available
 
-    return embed_texts if embedding_available() else None
+    return embed_builtin_texts if builtin_available() else None

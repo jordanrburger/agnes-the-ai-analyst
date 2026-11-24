@@ -953,7 +953,13 @@ def test_pause_resume_rm_and_status(client):
 def test_status_absent_and_exit_code(client):
     c, fake, tmp = client
     r = c.get(f"/sandboxes/{NAME}/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
-    assert r.json() == {"container": "absent", "exit_code": None, "container_id": None, "metadata_guarded": False}
+    assert r.json() == {
+        "container": "absent",
+        "exit_code": None,
+        "container_id": None,
+        "metadata_guarded": False,
+        "step_network": True,
+    }
     _up(c, tmp)
     fake.by_name[NAME].status = "exited"
     fake.by_name[NAME].attrs = {"State": {"ExitCode": 3}}
@@ -963,6 +969,7 @@ def test_status_absent_and_exit_code(client):
         "exit_code": 3,
         "container_id": fake.by_name[NAME].id,
         "metadata_guarded": False,
+        "step_network": True,
     }
 
 

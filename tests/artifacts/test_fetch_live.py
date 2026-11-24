@@ -635,6 +635,18 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
     assert out["b"]["rows"] == [[2, 1800003]]
 
 
+def test_artifact_data_lists_a_fetch_key_column_only_when_declared():
+    from app.api.artifacts_models import ArtifactDataFetch
+    from src.artifacts.fetch_live import manifest_fetches
+    from src.artifacts.queries import parse_manifest
+
+    keyed = copy.deepcopy(BUNDLE)
+    keyed["fetches"][0]["key_column"] = "month"
+    plain, declared = manifest_fetches(parse_manifest(BUNDLE)), manifest_fetches(parse_manifest(keyed))
+    assert "key_column" not in plain[0]
+    assert ArtifactDataFetch.model_validate(declared[0]).key_column == "month"
+
+
 def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gates(
     live, real_pub, upstream, monkeypatch
 ):
@@ -643,7 +655,7 @@ def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gat
 
     _refresh(live, real_pub)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub, **kw: None)
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
 
     def entry(request=None):

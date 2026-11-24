@@ -20,6 +20,33 @@ def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
         return False
 
 
+def skips_working_copy_edit(arguments: dict | None, user: Any, bound_ref: str | None) -> bool:
+    if not isinstance(arguments, dict) or arguments.get("to") != "working_copy" or not bound_ref:
+        return False
+    try:
+        from app.artifacts import access
+        from src.artifacts import agnes_working_copy
+        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+        ref = arguments.get("artifact_id")
+        if not isinstance(ref, str) or not ref.strip():
+            return False
+        _kind, token = parse_artifact_ref(ref)
+        _bound_kind, bound_token = parse_artifact_ref(bound_ref)
+        artifact = access.resolve_agent_artifact(token)
+        bound = access.resolve_agent_artifact(bound_token)
+        if not artifact or not bound or artifact.get("id") != bound.get("id"):
+            return False
+        if artifact.get("status") == "trashed" or not agnes_working_copy.enabled(artifact):
+            return False
+        return access.at_least(access.effective_level(user, artifact), "manage")
+    except ArtifactRefError:
+        return False
+    except Exception:
+        logger.debug("working copy approval lookup failed; keeping the approval card", exc_info=True)
+        return False
+
+
 def _creates_private_artifact(arguments: dict) -> bool:
     from app.instance_config import artifacts_config
 
@@ -31,13 +58,13 @@ def _creates_private_artifact(arguments: dict) -> bool:
 
 def _updates_own_private_artifact(arguments: dict, user: dict) -> bool:
     from app.artifacts import access
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError
 
     ref = arguments.get("artifact_id")
     if not isinstance(ref, str) or not ref.strip():
         return False
     try:
-        _kind, token = parse_artifact_ref(ref)
+        token = access.ref_token(ref, user)
     except ArtifactRefError:
         return False
     artifact = access.resolve_agent_artifact(token)
@@ -59,4 +86,4 @@ def _shared_with_anyone(artifact_id: str) -> bool:
     return any(g.get("resource_id") == artifact_id for g in resource_grants_repo().list_all(resource_type="artifact"))
 
 
-__all__ = ["PROMPT_FREE_TOOLS", "skips_prompt"]
+__all__ = ["PROMPT_FREE_TOOLS", "skips_prompt", "skips_working_copy_edit"]

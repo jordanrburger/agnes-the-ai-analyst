@@ -24,6 +24,29 @@ def settings_world(schedule_world, monkeypatch):
     return schedule_world
 
 
+@pytest.fixture
+def more_computers(settings_world, monkeypatch):
+    import yaml
+
+    from app.instance_config import _overlay_file, reset_cache
+    from app.secrets import _state_dir
+
+    monkeypatch.delenv("STATE_DIR", raising=False)
+    overlay = _overlay_file(_state_dir())
+    before = overlay.read_text() if overlay.exists() else None
+    current = yaml.safe_load(before or "") or {}
+    current.setdefault("computers", {})["max_per_owner"] = 5
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text(yaml.safe_dump(current))
+    reset_cache()
+    yield settings_world
+    if before is None:
+        overlay.unlink()
+    else:
+        overlay.write_text(before)
+    reset_cache()
+
+
 def _chat(world, session, method, path, **kwargs):
     from app.api.broker import _mint_identity_jwt
 
@@ -211,6 +234,34 @@ def test_new_agent_conversation_opens_with_the_setup_questions(settings_world):
     assert "```setup_choices" in messages[0].content
 
 
+def test_setup_note_reaches_the_agent_only_while_its_setup_is_open(settings_world):
+    from app.api.broker import _mint_identity_jwt
+    from src.agent_chat_setup.check_before import with_check_before
+    from src.agent_chat_setup.opening import setup_turn_note
+    from src.repositories import agents_repo
+
+    world = settings_world
+    session = _live_turn(world)
+    created = world.client.post(
+        "/api/v1/conversational-agents",
+        headers=_auth(_mint_identity_jwt(session.id)),
+        json={"key": "setup-note", "name": "Setup Note"},
+    ).json()
+    agent_id, conversation = created["agent_id"], created["conversation_id"]
+
+    assert setup_turn_note(agent_id, conversation) != ""
+    assert setup_turn_note(agent_id, "another-conversation") == ""
+
+    world.flags["agent_chat_setup"] = False
+    assert setup_turn_note(agent_id, conversation) == ""
+    world.flags["agent_chat_setup"] = True
+
+    agents_repo().update(agent_id, system_prompt="Watch churn every week.")
+    assert setup_turn_note(agent_id, conversation) != ""
+    agents_repo().update(agent_id, system_prompt=with_check_before("Watch churn every week.", "writes"))
+    assert setup_turn_note(agent_id, conversation) == ""
+
+
 def test_new_agent_opens_in_its_owners_language(settings_world):
     from app.api.broker import _mint_identity_jwt
     from src.agent_chat_setup.opening import opening_text
@@ -390,7 +441,7 @@ def test_a_shared_agents_turn_only_proposes_a_change_to_the_persons_own_agent(se
     assert agents_repo().get_by_id(own)["role"] != "Set by Biller"
 
 
-def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, monkeypatch):
+def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, more_computers, monkeypatch):
     from src.computers import service
     from src.repositories import computers_repo
     from tests.test_computers_service import FakeClient
@@ -418,7 +469,9 @@ def test_assigning_a_computer_is_a_change_the_owner_can_undo(settings_world, mon
     assert [c["name"] for c in repo.list_for_owner("owner1")].count("Biller") == 1
 
 
-def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(settings_world, monkeypatch):
+def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(
+    settings_world, more_computers, monkeypatch
+):
     from src.computers import service
     from src.repositories import computers_repo
     from tests.test_computers_service import FakeClient
@@ -440,7 +493,7 @@ def test_own_with_a_rename_names_the_computer_and_undo_leaves_it_unassigned(sett
     assert repo.get(own["id"]) is not None
 
 
-def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, monkeypatch):
+def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, more_computers, monkeypatch):
     from src.computers import service
     from src.repositories import computers_repo
     from tests.test_computers_service import FakeClient
@@ -457,7 +510,7 @@ def test_undo_of_own_refuses_once_another_computer_was_assigned(settings_world, 
     assert repo.assignment(world.agent_id)["computer_id"] == later["id"]
 
 
-def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, monkeypatch):
+def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, more_computers, monkeypatch):
     from src.computers import service
     from src.repositories import agent_settings_changes_repo, computers_repo
     from tests.test_computers_service import FakeClient
@@ -473,3 +526,249 @@ def test_a_proposed_own_is_stored_as_the_computer_it_ended_on(settings_world, mo
     assigned = computers_repo().assignment(world.agent_id)["computer_id"]
     assert agent_settings_changes_repo().get(proposed["id"])["patch"]["values"]["computer"] == assigned
     assert [(c["before"], c["after"]) for c in confirmed.json()["changes"]] == [("None", "Biller")]
+
+
+SCHEDULE = {"name": "Morning", "schedule_local": "daily 09:00", "prompt": "Check invoices.", "enabled": True}
+
+
+def _at_level(world, level: str, limit: str = "everything"):
+    from src.repositories import user_preferences_repo
+
+    world.flags["approval_levels"] = True
+    world.flags["approval_level_limit"] = limit
+    world.flags["settings_follow_approval_level"] = True
+    user_preferences_repo().set_approval_level("owner1", level)
+
+
+@pytest.mark.parametrize(
+    ("level", "limit", "tone", "schedule"),
+    [
+        ("ask", "everything", "pending", "pending"),
+        ("except_critical", "everything", "applied", "pending"),
+        ("everything", "everything", "applied", "applied"),
+        ("everything", "except_critical", "applied", "pending"),
+        ("everything", "ask", "pending", "pending"),
+    ],
+)
+def test_a_change_in_the_owners_turn_follows_their_approval_level(settings_world, level, limit, tone, schedule):
+    world = settings_world
+    _at_level(world, level, limit)
+    toned = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"tone": "formal"}}).json()
+    routine = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}}).json()
+    assert (toned["status"], routine["status"]) == (tone, schedule)
+    assert routine["critical"] is True
+    assert (toned["reason"] is not None) == (tone == "pending")
+
+
+def test_some_changes_always_wait_for_the_owner_even_at_everything(settings_world):
+    world = settings_world
+    _at_level(world, "everything")
+    for patch in (
+        {"lifecycle": "delete"},
+        {"my_approval_level": "everything"},
+        {"unattended_tools": ["agnes:report_issue"]},
+    ):
+        body = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
+        assert body.get("status") == "pending", (patch, body)
+        assert body["reason"], patch
+        if "my_approval_level" in patch:
+            raised = body
+    assert _agent(world)["deleted_at"] is None
+    world.flags["approval_level_limit"] = "except_critical"
+    held = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner))
+    assert held.status_code == 400 and held.json()["detail"]["code"] == "approval_level_above_instance_limit"
+
+
+def test_the_always_ask_list_covers_sharing_with_everyone_and_removing_every_limit():
+    from app.api import agent_settings_level as level
+
+    held = {"action_policy": {"t": {}}, "sharing": ["g1"], "unattended_tools": ["a"], "my_approval_level": "ask"}
+    assert level.always_asks({"sharing": ["g1", "everyone"]}, held)
+    assert level.always_asks({"action_policy": {}}, held)
+    assert not level.always_asks({"action_policy": {}}, {**held, "action_policy": {}})
+    assert not level.always_asks({"sharing": []}, held)
+    assert not level.always_asks({"unattended_tools": []}, held)
+    assert not level.always_asks({"my_approval_level": "ask"}, {**held, "my_approval_level": "everything"})
+    assert level.waits({"triggers": {}}, held, "everything", True) == level.BROWSER_ONLY
+
+
+def test_changing_a_check_that_is_set_waits_for_the_owner(settings_world):
+    world = settings_world
+    _at_level(world, "except_critical")
+    first = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "deletes"}}).json()
+    assert first["status"] == "applied"
+    looser = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "outside"}}).json()
+    assert looser["status"] == "pending" and looser["critical"] is True
+    assert "deleting" in _agent(world)["system_prompt"]
+
+
+def test_turning_a_routine_off_applies_at_once_and_only_the_browser_confirms_a_new_one(settings_world):
+    world = settings_world
+    _at_level(world, "everything")
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [SCHEDULE]}})
+    _at_level(world, "except_critical")
+    paused = _chat(
+        world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [{**SCHEDULE, "enabled": False}]}}
+    )
+    assert paused.json()["status"] == "applied", paused.text
+    world.flags["agent_surface_parity"] = True
+    later = {**SCHEDULE, "schedule_local": "daily 10:00"}
+    proposed = _chat(world, _live_turn(world), "post", PATH, json={"patch": {"schedules": [later]}}).json()
+    assert proposed["status"] == "pending"
+    by_token = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_person_token(world, "all"))
+    assert by_token.status_code == 403 and by_token.json()["detail"]["code"] == "schedule_needs_browser"
+    confirmed = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "applied"
+
+
+def test_an_instant_share_from_chat_needs_the_persons_own_agent(settings_world):
+    from app.chat import share_request
+    from tests.db_pg.test_agent_schedule_proposals_pg import GRANTEE
+
+    world = settings_world
+    world.flags["chat_artifact_sharing"] = True
+    world.flags["settings_follow_approval_level"] = True
+    tool, args = "mcp__agnes__artifact_share", {"artifact_id": "a1", "users": ["pavel@example.com"]}
+    own = _live_turn(world)
+    shared = _live_turn(world, email=GRANTEE, user_id="grantee1")
+    assert share_request.grant(tool, args, OWNER, own.id, world.agent_id) == share_request.GRANT_KEY
+    assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) is None
+    world.flags["settings_follow_approval_level"] = False
+    assert share_request.grant(tool, args, GRANTEE, shared.id, world.agent_id) == share_request.GRANT_KEY
+
+
+def test_a_confirmed_own_setup_change_keeps_the_version_my_settings_undo_restores(settings_world):
+    from src.repositories import agent_settings_versions_repo, agents_repo
+
+    world = settings_world
+    agents_repo().update(world.agent_id, tone="friendly")
+    _at_level(world, "ask")
+    proposed = _chat(world, _live_turn(world), "patch", "/api/v1/own-settings", json={"tone": "formal"})
+    assert proposed.status_code == 202, proposed.text
+    confirmed = world.client.post(f"{PATH}/{proposed.json()['id']}/confirm", headers=_auth(world.owner))
+    assert confirmed.status_code == 200, confirmed.text
+    assert _agent(world)["tone"] == "formal"
+    assert agent_settings_versions_repo().get_latest(world.agent_id)["snapshot"]["tone"] == "friendly"
+
+
+def test_own_setup_keeps_the_check_line_and_a_routine_delete_follows_the_level(settings_world):
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    _chat(world, _live_turn(world), "post", PATH, json={"patch": {"check_before": "deletes", "schedules": [SCHEDULE]}})
+    _at_level(world, "except_critical")
+    rewritten = _chat(world, _live_turn(world), "patch", "/api/v1/own-settings", json={"instructions": "Be brief."})
+    assert rewritten.status_code == 200, rewritten.text
+    assert "deleting anything" in _agent(world)["system_prompt"]
+    _at_level(world, "ask")
+    deleting = _chat(world, _live_turn(world), "delete", "/api/v1/own-schedules/Morning")
+    assert deleting.status_code == 202 and deleting.json()["status"] == "pending"
+    assert [row["name"] for row in agent_schedules_repo().list_for_agent(world.agent_id)] == ["Morning"]
+
+
+@pytest.mark.parametrize("follow_level", [True, False])
+def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_world, follow_level):
+    from datetime import UTC, datetime
+
+    from src.agent_tasks.when import schedule_to_utc, zone_of
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = follow_level
+    repo = agent_schedules_repo()
+    repo.create(id="s-night", agent_id=world.agent_id, name="Nightly", schedule="daily 03:00", prompt="Sweep.")
+    repo.create(
+        id="s-stand",
+        agent_id=world.agent_id,
+        name="Standup",
+        schedule="daily 09:00",
+        prompt="Standup.",
+        timezone="America/New_York",
+    )
+    held = {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)}
+    patch = {
+        "timezone": "Europe/Prague",
+        "schedules": [
+            {"name": "Nightly", "schedule_local": "daily 03:00", "prompt": "Sweep."},
+            {"name": "Standup", "schedule_local": "daily 09:00", "prompt": "Standup, shorter."},
+            {"name": "Morning", "schedule_local": "daily 08:00", "prompt": "Brief me."},
+        ],
+    }
+    change = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
+    if change["status"] == "pending":
+        change = world.client.post(f"{PATH}/{change['id']}/confirm", headers=_auth(world.owner)).json()
+    assert change["status"] == "applied", change
+    stored = {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)}
+    morning = schedule_to_utc("daily 08:00", zone_of("Europe/Prague"), datetime.now(UTC))
+    assert stored == {**held, "Morning": (morning, None)}
+    undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
+    assert undone.status_code == 200, undone.text
+    assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
+
+
+@pytest.mark.parametrize(
+    ("switch_on", "own_zone", "named", "expected_zone"),
+    [
+        (True, None, None, "Europe/Prague"),
+        (True, "America/New_York", None, None),
+        (True, None, "America/New_York", "America/New_York"),
+        (False, None, None, None),
+    ],
+)
+def test_a_schedule_set_from_the_web_chat_reads_the_browser_zone_only_without_one_of_the_persons_own(
+    settings_world, switch_on, own_zone, named, expected_zone
+):
+    from datetime import UTC, datetime
+
+    from app.chat.browser_zone import remember_browser_zone
+    from src.agent_tasks.when import schedule_to_utc, user_timezone, zone_of
+    from src.repositories import agent_schedules_repo, personal_agent_settings_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = True
+    world.flags["chat_schedule_browser_timezone"] = switch_on
+    if own_zone:
+        personal_agent_settings_repo().update("owner1", timezone=own_zone)
+    session = _live_turn(world)
+    remember_browser_zone(session.id, OWNER, "Europe/Prague")
+    patch = {"schedules": [{"name": "Weekly", "schedule_local": "cron 0 9 * * 1", "prompt": "Report."}]}
+    if named:
+        patch["timezone"] = named
+    change = _chat(world, session, "post", PATH, json={"patch": patch}).json()
+    assert change["status"] == "applied", change
+    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
+    if expected_zone:
+        assert (row["schedule"], row["timezone"]) == ("cron 0 9 * * 1", expected_zone)
+        assert f"Mondays at 09:00 {expected_zone}" in change["changes"][0]["added"][0]
+    else:
+        owner_zone = zone_of(user_timezone("owner1"))
+        utc = schedule_to_utc("cron 0 9 * * 1", owner_zone, datetime.now(UTC))
+        assert (row["schedule"], row["timezone"]) == (utc, None)
+    assert personal_agent_settings_repo().get("owner1").get("timezone") == own_zone
+
+
+def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_moves_the_schedule(settings_world):
+    from datetime import UTC, datetime
+
+    from app.chat.browser_zone import remember_browser_zone
+    from src.agent_tasks.when import schedule_between, user_timezone, zone_of
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = True
+    world.flags["chat_schedule_browser_timezone"] = True
+    session = _live_turn(world)
+    remember_browser_zone(session.id, OWNER, "Europe/Prague")
+    first = {"schedules": [{"name": "Weekly", "schedule_local": "cron 0 9 * * 1", "prompt": "Report."}]}
+    assert _chat(world, session, "post", PATH, json={"patch": first}).json()["status"] == "applied"
+    prague, owner = zone_of("Europe/Prague"), zone_of(user_timezone("owner1"))
+    asked = schedule_between("cron 0 9 * * 1", prague, owner, datetime.now(UTC))
+    retimed = {"schedules": [{"name": "Weekly", "schedule_local": asked, "prompt": "Report."}]}
+    change = _chat(world, session, "post", PATH, json={"patch": retimed}).json()
+    assert change["status"] == "applied", change
+    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
+    assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")

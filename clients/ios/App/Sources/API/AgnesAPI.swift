@@ -30,12 +30,24 @@ struct HistoryPage: Equatable, Sendable {
   let nextCursor: String?
   let agentPostSeq: Int?
   var parts: [String: [JSONValue]] = [:]
+  var extras: [String: JSONValue] = [:]
+  var artifacts: JSONValue?
 
   static func decode(_ value: JSONValue) -> HistoryPage {
     var parts: [String: [JSONValue]] = [:]
+    var extras: [String: JSONValue] = [:]
+    var newestArtifacts: (createdAt: String, value: JSONValue)?
     let messages = (value["messages"]?.arrayValue ?? []).enumerated().map { index, message in
       let id = message["id"]?.stringValue ?? "history-\(index)"
       if let list = message["parts"]?.arrayValue { parts[id] = list }
+      var extra: [String: JSONValue] = [:]
+      if let sources = message["sources"], !sources.isNull { extra["sources"] = sources }
+      if let files = message["files"], !files.isNull { extra["files"] = files }
+      if !extra.isEmpty { extras[id] = .object(extra) }
+      if let list = message["artifacts"], list.arrayValue != nil {
+        let createdAt = message["created_at"]?.stringValue ?? ""
+        if newestArtifacts == nil || createdAt >= newestArtifacts!.createdAt { newestArtifacts = (createdAt, list) }
+      }
       return ChatHistoryMessage(
         id: id,
         role: message["role"]?.stringValue ?? "",
@@ -48,7 +60,9 @@ struct HistoryPage: Equatable, Sendable {
       messages: messages,
       nextCursor: value["next_cursor"]?.stringValue,
       agentPostSeq: value["agent_post_seq"]?.intValue,
-      parts: parts)
+      parts: parts,
+      extras: extras,
+      artifacts: newestArtifacts?.value)
   }
 }
 
@@ -67,11 +81,25 @@ struct ExchangeResult: Equatable, Sendable {
 struct PushRegistration: Equatable, Sendable {
   let id: String
   let generation: Int
+  var alertLevelSupported = false
 }
 
 protocol PushBackend: Sendable {
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration
+  func registerPushDevice(token: String, environment: String, alertLevel: AlertLevel) async throws -> PushRegistration
   func deletePushDevice(id: String) async throws
+}
+
+protocol NeedsYouBackend: Sendable {
+  func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage
+  func needsYouNewCount() async throws -> Int?
+  func markNeedsYouSeen() async throws
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading?
+}
+
+extension NeedsYouBackend {
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    try await needsYouNewCount().map { NeedsYouCountReading(count: $0) }
+  }
 }
 
 protocol ConversationBackend: Sendable {
@@ -81,7 +109,48 @@ protocol ConversationBackend: Sendable {
   func openSocket(url: URL) -> ChatSocket
 }
 
-struct AgnesAPI: ConversationBackend, PushBackend {
+final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+  static let shared = RedirectGuard()
+
+  static func redirected(_ request: URLRequest, from source: URL?) -> URLRequest? {
+    guard let target = request.url, target.scheme?.lowercased() == "https" else { return nil }
+    guard let source, sameOrigin(source, target) else {
+      var stripped = request
+      stripped.setValue(nil, forHTTPHeaderField: "Authorization")
+      return stripped
+    }
+    return request
+  }
+
+  static func sameOrigin(_ left: URL, _ right: URL) -> Bool {
+    left.scheme?.lowercased() == right.scheme?.lowercased()
+      && left.host?.lowercased() == right.host?.lowercased()
+      && effectivePort(left) == effectivePort(right)
+  }
+
+  private static func effectivePort(_ url: URL) -> Int? {
+    if let port = url.port { return port }
+    switch url.scheme?.lowercased() {
+    case "https": return 443
+    case "http": return 80
+    default: return nil
+    }
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    Self.redirected(request, from: response.url ?? task.currentRequest?.url)
+  }
+}
+
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend {
+  static let clientHeader = "X-Agnes-Client"
+  static let clientName = "iphone"
+  static let pushCapabilities = ["structured_v1"]
+
+
   let origin: URL
   let token: String?
   let session: URLSession
@@ -181,22 +250,292 @@ struct AgnesAPI: ConversationBackend, PushBackend {
       expiresAt: value["expires_at"]?.stringValue, tokenID: tokenID)
   }
 
+  func artifacts(scope: ListScope, query: String, offset: Int, limit: Int = 50) async throws -> ArtifactListPage {
+    var items = [
+      URLQueryItem(name: "view", value: scope.rawValue),
+      URLQueryItem(name: "include_trashed", value: "false"),
+      URLQueryItem(name: "limit", value: String(limit)),
+      URLQueryItem(name: "offset", value: String(offset)),
+    ]
+    let term = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    if term.isEmpty {
+      items.append(URLQueryItem(name: "sort", value: "updated"))
+    } else {
+      items.append(URLQueryItem(name: "q", value: term))
+      items.append(URLQueryItem(name: "sort", value: "relevance"))
+    }
+    return ArtifactListPage.decode(try await send("GET", "/api/artifacts", query: items))
+  }
+
+  func artifact(id: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(id))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactByShare(_ shareID: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-share/\(Self.segment(shareID))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactByWords(_ words: String) async throws -> ArtifactInfo {
+    let value = try await send("GET", "/api/artifacts/by-code/\(Self.segment(words))")
+    guard let info = ArtifactInfo.decode(value) else { throw APIError.invalidResponse }
+    return info
+  }
+
+  func artifactPageVersions(id: String, pageID: String) async throws -> [Int] {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/pages/\(Self.segment(pageID))/versions")
+    return (value["data"]?.arrayValue ?? []).compactMap { row in
+      guard row["state"]?.stringValue ?? "live" == "live" else { return nil }
+      return row["number"]?.intValue
+    }
+  }
+
+  func requireArtifactVersion(id: String, number: Int) async throws {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(id))/versions/\(number)")
+    guard value["state"]?.stringValue == "live" else {
+      throw APIError.server(status: 404, code: "version_not_found", message: nil)
+    }
+  }
+
+  func spaceHomeIsIndex(id: String) async throws -> Bool {
+    do {
+      let value = try await send(
+        "GET", "/api/artifacts/\(Self.segment(id))/space-index", query: [URLQueryItem(name: "limit", value: "1")])
+      return value["home_mode"]?.stringValue == "index"
+    } catch let error as APIError where Self.noSpaceIndex(error) {
+      return false
+    }
+  }
+
+  func spaceIndex(id: String, offset: Int, limit: Int = 50) async throws -> SpaceIndexPage {
+    let value = try await send(
+      "GET", "/api/artifacts/\(Self.segment(id))/space-index",
+      query: [
+        URLQueryItem(name: "limit", value: String(limit)),
+        URLQueryItem(name: "offset", value: String(offset)),
+        URLQueryItem(name: "include_locked", value: "true"),
+      ])
+    guard let page = SpaceIndexPage.decode(value) else { throw APIError.invalidResponse }
+    return page
+  }
+
+  static func noSpaceIndex(_ error: APIError) -> Bool {
+    guard case .server(404, let code, let message) = error else { return false }
+    switch code {
+    case "artifact_knowledge_spaces_disabled", "artifact_space_reader_disabled": return true
+    case "not_found": return message == "no such Space"
+    default: return false
+    }
+  }
+
+  func artifactPages(id: String) async throws -> [ArtifactPageInfo] {
+    ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
+  }
+
+  func embedCode(artifactID: String, version: Int, pageID: String?) async throws -> EmbedCode {
+    do {
+      return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .view)
+    } catch let error as APIError where Self.viewPurposeRefused(error) {
+      return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .embed)
+    }
+  }
+
+  static func viewPurposeRefused(_ error: APIError) -> Bool {
+    guard case .server(let status, let code, _) = error else { return false }
+    return status == 422 || (status == 409 && code == "artifact_viewer_disabled")
+  }
+
+  private func mintEmbedCode(
+    artifactID: String, version: Int, pageID: String?, purpose: EmbedPurpose
+  ) async throws -> EmbedCode {
+    var body: [String: JSONValue] = [
+      "versions": .array([.number(Double(version))]), "purpose": .string(purpose.rawValue),
+    ]
+    if let pageID { body["page_id"] = .string(pageID) }
+    let value = try await send(
+      "POST", "/api/artifacts/\(Self.segment(artifactID))/embed-codes", body: .object(body))
+    guard let code = value["codes"]?[String(version)]?.stringValue, !code.isEmpty else {
+      throw APIError.invalidResponse
+    }
+    return EmbedCode(code: code, purpose: purpose)
+  }
+
+  func comments(artifactID: String, pageID: String?) async throws -> CommentListing {
+    var query = [URLQueryItem(name: "origin", value: "comment")]
+    if let pageID { query.append(URLQueryItem(name: "page_id", value: pageID)) }
+    let value = try await send("GET", Self.commentsPath(artifactID), query: query)
+    guard let listing = CommentListing.decode(value) else { throw APIError.invalidResponse }
+    return listing
+  }
+
+  func comment(artifactID: String, threadID: String) async throws -> CommentThread {
+    let value = try await send("GET", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))")
+    guard let thread = CommentThread.decode(value) else { throw APIError.invalidResponse }
+    return thread
+  }
+
+  func postComment(_ target: CommentTarget, body: String, mentions: [String]) async throws {
+    var fields: [String: JSONValue] = [
+      "body": .string(body), "version": .number(Double(target.version)),
+    ]
+    if let pageID = target.pageID { fields["page_id"] = .string(pageID) }
+    if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
+    _ = try await send("POST", Self.commentsPath(target.artifactID), body: .object(fields))
+  }
+
+  func postReply(artifactID: String, threadID: String, body: String, mentions: [String]) async throws {
+    var fields: [String: JSONValue] = ["body": .string(body)]
+    if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
+    _ = try await send(
+      "POST", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))/replies", body: .object(fields))
+  }
+
+  func setCommentStatus(
+    artifactID: String, threadID: String, status: CommentStatus, addressedIn: Int?, note: String?
+  ) async throws {
+    var fields: [String: JSONValue] = ["status": .string(status.rawValue)]
+    if let addressedIn { fields["addressed_in_version"] = .number(Double(addressedIn)) }
+    if let note { fields["note"] = .string(note) }
+    _ = try await send(
+      "PATCH", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))", body: .object(fields))
+  }
+
+  func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] {
+    var items = [URLQueryItem(name: "q", value: query)]
+    if let threadID { items.append(URLQueryItem(name: "thread", value: threadID)) }
+    let value = try await send("GET", "\(Self.commentsPath(artifactID))/mentionable", query: items)
+    return (value["data"]?.arrayValue ?? []).compactMap(CommentPerson.decode)
+  }
+
+  func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int? {
+    guard let pageID else { return try await artifact(id: artifactID).headVersion }
+    return try await artifactPages(id: artifactID).first { $0.id == pageID }?.headVersion
+  }
+
+  func accountID() async throws -> String {
+    let value = try await send("GET", "/api/me")
+    guard let id = value["account_id"]?.stringValue, !id.isEmpty else { throw APIError.invalidResponse }
+    return id
+  }
+
+  private static func commentsPath(_ artifactID: String) -> String {
+    "/api/artifacts/\(segment(artifactID))/comments"
+  }
+
+  func dataApps(scope: ListScope, query: String) async throws -> [DataAppSummary] {
+    var items = [URLQueryItem(name: "view", value: scope.rawValue)]
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !term.isEmpty { items.append(URLQueryItem(name: "q", value: term)) }
+    let value = try await send("GET", "/api/data-apps", query: items)
+    return (value.arrayValue ?? []).compactMap(DataAppSummary.decode)
+  }
+
+  func isOnInstance(_ raw: String) -> Bool {
+    resolve(raw).map { RedirectGuard.sameOrigin($0, origin) } ?? false
+  }
+
+  func resolve(_ raw: String) -> URL? {
+    guard let url = URL(string: raw, relativeTo: origin)?.absoluteURL,
+      url.scheme?.lowercased() == "https", url.user == nil, url.password == nil
+    else { return nil }
+    return url
+  }
+
+  func imageData(_ raw: String) async throws -> Data {
+    guard let url = resolve(raw), RedirectGuard.sameOrigin(url, origin) else { throw APIError.invalidResponse }
+    var request = URLRequest(url: url)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
+    request.timeoutInterval = timeout
+    request.setValue("image/*", forHTTPHeaderField: "Accept")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let (data, response): (Data, URLResponse)
+    do {
+      (data, response) = try await session.data(for: request, delegate: RedirectGuard.shared)
+    } catch {
+      throw APIError.transport(error.localizedDescription)
+    }
+    guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+    guard (200..<300).contains(http.statusCode) else {
+      throw APIError.normalize(status: http.statusCode, body: Data(), retryAfter: nil)
+    }
+    return data
+  }
+
   func revokeToken(id: String) async throws {
     _ = try await send("DELETE", "/auth/tokens/\(Self.segment(id))")
   }
 
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration {
-    let value = try await send(
-      "PUT", "/api/v1/me/push-devices",
-      body: .object(["device_token": .string(token), "environment": .string(environment)]))
+  func registerPushDevice(token: String, environment: String, alertLevel: AlertLevel) async throws -> PushRegistration {
+    let legacy: [String: JSONValue] = ["device_token": .string(token), "environment": .string(environment)]
+    var body = legacy
+    body["capabilities"] = .array(Self.pushCapabilities.map(JSONValue.string))
+    body["alert_level"] = .string(alertLevel.rawValue)
+    let value: JSONValue
+    do {
+      value = try await send("PUT", "/api/v1/me/push-devices", body: .object(body))
+    } catch let error as APIError where Self.refusesFields(error) {
+      value = try await send("PUT", "/api/v1/me/push-devices", body: .object(legacy))
+    }
     guard let id = value["id"]?.stringValue, !id.isEmpty,
       let generation = value["registration_generation"]?.intValue
     else { throw APIError.invalidResponse }
-    return PushRegistration(id: id, generation: generation)
+    return PushRegistration(
+      id: id, generation: generation, alertLevelSupported: value["alert_level"]?.stringValue != nil)
+  }
+
+  static func refusesFields(_ error: APIError) -> Bool {
+    guard case .server(let status, _, _) = error else { return false }
+    return status == 400 || status == 422
+  }
+
+  func notification(id: String) async throws -> NeedsYouItem {
+    let value = try await send("GET", "/api/notifications/\(Self.segment(id))")
+    guard let item = NeedsYouItem.decode(value) else { throw APIError.invalidResponse }
+    return item
+  }
+
+  func markNotificationRead(id: String) async throws {
+    _ = try await send("POST", "/api/notifications/\(Self.segment(id))/read")
+  }
+
+  func reportPushOpened(deliveryID: String) async throws {
+    _ = try await send("POST", "/api/v1/me/push-deliveries/opened", body: .object(["delivery_id": .string(deliveryID)]))
   }
 
   func deletePushDevice(id: String) async throws {
     _ = try await send("DELETE", "/api/v1/me/push-devices/\(Self.segment(id))")
+  }
+
+  func turnState(sessionID: String) async throws -> String? {
+    let value = try await send("GET", "/api/chat/sessions/\(Self.segment(sessionID))/status")
+    return value["state"]?.stringValue
+  }
+
+  func needsYou(before cursor: String? = nil, limit: Int = 100) async throws -> NeedsYouPage {
+    var query = [URLQueryItem(name: "section", value: "needs_you"), URLQueryItem(name: "limit", value: String(limit))]
+    if let cursor { query.append(URLQueryItem(name: "before", value: cursor)) }
+    return NeedsYouPage.decode(try await send("GET", "/api/notifications", query: query))
+  }
+
+  func needsYouNewCount() async throws -> Int? {
+    try await needsYouNewCountReading()?.count
+  }
+
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    NeedsYouCount.reading(try await send("GET", "/api/notifications/unread-count"))
+  }
+
+  func markNeedsYouSeen() async throws {
+    _ = try await send("POST", "/api/notifications/seen")
+  }
+
+  func artifactsReaderOrigin() async throws -> URL? {
+    let value = try await send("GET", "/api/page-data/artifacts")
+    return ReaderOrigin.parse(value["origin"]?.stringValue)
   }
 
   static func socketURL(_ raw: String, origin: URL) -> URL? {
@@ -244,8 +583,10 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     }
     components.percentEncodedPath = path
     components.queryItems = query.isEmpty ? nil : query
+    components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
     request.httpMethod = method
     request.timeoutInterval = timeout
     request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -257,7 +598,7 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await session.data(for: request)
+      (data, response) = try await session.data(for: request, delegate: RedirectGuard.shared)
     } catch {
       throw APIError.transport(error.localizedDescription)
     }

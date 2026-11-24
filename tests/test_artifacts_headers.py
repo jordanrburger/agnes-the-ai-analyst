@@ -471,7 +471,7 @@ def two_versions(reader_state, monkeypatch):
     reader_state["repo"].versions.append(make_version(2))
     docs = {1: _V1, 2: _V2}
 
-    def _read_html(artifact_id, number=None):
+    def _read_html(artifact_id, number=None, *, version=None):
         yield docs[int(number)]
 
     monkeypatch.setattr(reader_state["service"], "read_html", _read_html, raising=False)
@@ -490,7 +490,7 @@ def _island(body: str) -> dict:
 def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
     docs = {1: _V1, 2: b"<p>a &lt;/script&gt;&lt;!-- b</p>"}
     monkeypatch.setattr(
-        two_versions["service"], "read_html", lambda artifact_id, number=None: iter([docs[int(number)]])
+        two_versions["service"], "read_html", lambda artifact_id, number=None, version=None: iter([docs[int(number)]])
     )
     body = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1").text
     raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
@@ -500,7 +500,7 @@ def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatc
 
 def test_embed_vs_marks_the_older_side(reader_client, two_versions):
     island = _island(reader_client.get(f"/p/{SHARE}/v/1/embed?vs=2").text)
-    assert island == {"side": "old", "keys": ["Old finding."]}
+    assert island == {"side": "old", "keys": ["Old finding."], "words": {"Old finding.": [[0, 3]]}}
 
 
 @pytest.mark.parametrize("vs", ["", "abc", "1", "0", "99"])

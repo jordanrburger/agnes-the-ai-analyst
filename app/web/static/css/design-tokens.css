@@ -41,6 +41,8 @@
        so a default-styled field with no explicit background doesn't stay
        white on a dark surface. */
     color-scheme: light;
+    --record-bar-height: 48px;
+    --rail-bar-rest-height: 89px;
 
     /* Brand surface — green/navy palette. Opted into via the
        `.home-mock` / `.advanced-mock` scopes. */
@@ -967,4 +969,16 @@
     --ds-ai-violet: #a07bff;
     --ds-ai-gradient: linear-gradient(95deg, #6f9bff 0%, #8a7bff 55%, #b98aff 100%);
     --ds-glow: 0 18px 56px -12px rgba(91, 140, 255, 0.45);
+}
+
+@media (max-width: 767px) {
+    :root {
+        --record-bar-height: 49px;
+    }
+}
+
+@media (max-width: 600px) {
+    :root {
+        --rail-bar-rest-height: 75px;
+    }
 }

@@ -1,8 +1,7 @@
 import { Badge, Tooltip, TooltipProvider } from '@keboola/design'
-import type { OverviewGroup } from './api'
-import { listOriginLabel, originLabel, ownedLabel } from './groups'
+import { listOriginLabel, originLabel, ownedLabel, type GroupOrigin } from './groups'
 
-export function OriginBadge({ group, full = false }: { group: OverviewGroup; full?: boolean }) {
+export function OriginBadge({ group, full = false }: { group: GroupOrigin; full?: boolean }) {
   const origin = full ? originLabel(group) : listOriginLabel(group)
   if (!origin) return null
   const owner = ownedLabel(group)

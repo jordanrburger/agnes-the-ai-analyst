@@ -345,6 +345,7 @@ def _clusters(
     *,
     initials: bool = True,
     claim_values: ClaimValues | None = None,
+    word_order: bool = False,
 ) -> _Clusters:
     index: dict[tuple[str, str, str], set[str]] = defaultdict(set)
     rules_by_key: dict[tuple[str, str, str], str] = {}
@@ -352,7 +353,9 @@ def _clusters(
     for fact_id in sorted(aliases_by_fact):
         type_ = type_by_fact[fact_id]
         for natural_key in sorted(aliases_by_fact[fact_id]):
-            keys = match_keys(natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_))
+            keys = match_keys(
+                natural_key, type_, attrs_by_fact.get(fact_id), identity.get(type_), word_order=word_order
+            )
             keys_by_alias[(type_, natural_key)] = keys
             for key in keys:
                 if key.automatic:
@@ -461,6 +464,17 @@ def _clusters(
     for first, rule_set in rules.items():
         component_rules[roots[first]] |= rule_set
     return _Clusters(roots, dict(component_rules), ambiguous_initials, keys_by_alias, frozenset(held_apart))
+
+
+def resolution_roots(
+    aliases_by_fact: Mapping[str, Sequence[str]],
+    type_by_fact: Mapping[str, str],
+    attrs_by_fact: Mapping[str, Mapping[str, Any]],
+    identity: Mapping[str, TypeIdentity],
+    *,
+    word_order: bool = False,
+) -> dict[str, str]:
+    return _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity, word_order=word_order).roots
 
 
 def _with_role(identity: TypeIdentity | None, role: str, attr: str) -> TypeIdentity:
@@ -648,6 +662,7 @@ def identity_suggestions(
     type_by_fact: Mapping[str, str],
     identity: Mapping[str, TypeIdentity],
     claim_values: ClaimValues | None = None,
+    word_order: bool = False,
 ) -> list[dict[str, Any]]:
     facts_by_type: dict[str, list[str]] = defaultdict(list)
     for fact_id in sorted(aliases_by_fact):
@@ -662,7 +677,7 @@ def identity_suggestions(
         attrs = {f: attrs_by_fact.get(f) or {} for f in facts}
         current = identity.get(type_) or TypeIdentity()
         flagged = current.identifiers | current.aliases | current.person_names
-        state = _clusters(aliases, types, attrs, {type_: current}, claim_values=claim_values)
+        state = _clusters(aliases, types, attrs, {type_: current}, claim_values=claim_values, word_order=word_order)
         candidates = _candidates(type_, facts, aliases, attrs, state, flagged)
         accepted: list[tuple[dict[str, Any], list[list[str]], _Clusters, _Clusters]] = []
         while candidates:
@@ -670,7 +685,12 @@ def identity_suggestions(
             for attr, candidate in sorted(candidates.items()):
                 tried = {
                     role: _clusters(
-                        aliases, types, attrs, {type_: _with_role(current, role, attr)}, claim_values=claim_values
+                        aliases,
+                        types,
+                        attrs,
+                        {type_: _with_role(current, role, attr)},
+                        claim_values=claim_values,
+                        word_order=word_order,
                     )
                     for role in candidate["roles"]
                 }
@@ -697,6 +717,7 @@ def identity_suggestions(
                     {type_: _with_role(current, role, attr)},
                     initials=False,
                     claim_values=claim_values,
+                    word_order=word_order,
                 )
                 entry["initial_only_joins"] = _initial_joins(_joined_groups(state, after), state, plain)
             accepted.append(
@@ -721,7 +742,7 @@ def identity_suggestions(
     return out
 
 
-def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[str, Any]:
+def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity], word_order: bool = False) -> dict[str, Any]:
     rows = conn.execute(sa.text("SELECT type, natural_key, fact_id FROM node_aliases")).mappings().all()
     attrs_by_fact, claim_values = _fact_attrs(conn)
     kept_apart = _keep_apart_groups(conn)
@@ -730,7 +751,9 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
     for row in rows:
         aliases_by_fact[row["fact_id"]].append(row["natural_key"])
         type_by_fact[row["fact_id"]] = row["type"]
-    clusters = _clusters(aliases_by_fact, type_by_fact, attrs_by_fact, identity, claim_values=claim_values)
+    clusters = _clusters(
+        aliases_by_fact, type_by_fact, attrs_by_fact, identity, claim_values=claim_values, word_order=word_order
+    )
     components: dict[str, list[str]] = defaultdict(list)
     for fact_id, root in clusters.roots.items():
         components[root].append(fact_id)
@@ -773,7 +796,7 @@ def build_resolution_plan(conn, *, identity: dict[str, TypeIdentity]) -> dict[st
         "ambiguous_initials": clusters.ambiguous_initials,
         "rules": dict(sorted(rule_counts.items())),
         "identity_suggestions": identity_suggestions(
-            aliases_by_fact, attrs_by_fact, type_by_fact, identity, claim_values=claim_values
+            aliases_by_fact, attrs_by_fact, type_by_fact, identity, claim_values=claim_values, word_order=word_order
         ),
         "keys": clusters.keys,
         "totals": {

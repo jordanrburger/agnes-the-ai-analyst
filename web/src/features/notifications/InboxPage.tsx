@@ -33,6 +33,7 @@ import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
 import { activityAt, cappedCount } from './format'
 import { InboxPane } from './InboxPane'
+import { takeHandled } from '../../handledNote'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { isBacklog, kindLabel } from './kinds'
@@ -47,7 +48,7 @@ import { InlineAnswer } from '../../patterns'
 import { agentFix } from '../agent-fixes/model'
 import { AgentsTodayLine } from '../agent-fixes/AgentsToday'
 import { holdRailBadgeRefresh, syncRailBadge } from './railBadge'
-import { LeadResolve, NotificationResolve } from './ResolveActions'
+import { LeadResolve, NotificationResolve, RequestNotice } from './ResolveActions'
 import { decidedOnlyHere, inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
@@ -458,7 +459,8 @@ export function InboxPage({
     if (!handled) return
     awaiting.current = null
     setPinned({ item: handled, index: waiting.index, at: waiting.at })
-    toast('Handled · moved to Updates', 'success')
+    const note = takeHandled()
+    toast('Handled · moved to Updates', 'success', note ? { description: note } : {})
   }, [needsRows, updateRows, openId, tab, pinned])
   const needsWithPinned = useMemo(() => {
     if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
@@ -826,7 +828,7 @@ export function InboxPage({
         leaving={resolve.leaving}
         rowAction={(item) =>
           (inboxNext || decidedOnlyHere(item)) && tab === 'needs_you' && inlineKind(item) ? (
-            <NotificationResolve item={item} resolve={resolve} />
+            <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : undefined
         }
         rowBelow={(item) =>
@@ -838,6 +840,12 @@ export function InboxPage({
                 onSend={(text) => resolve.answer(item, text)}
                 onCancel={() => resolve.setAnswering(null)}
               />
+            </div>
+          ) : (inboxNext || decidedOnlyHere(item)) &&
+            tab === 'needs_you' &&
+            inlineKind(item) === 'access' ? (
+            <div className="tw:ml-14 tw:pr-3 tw:pb-1">
+              <RequestNotice api={api} item={item} />
             </div>
           ) : null
         }
@@ -934,6 +942,7 @@ export function InboxPage({
       onClose={close}
       onOpenPage={(item, href) => openPage.mutate({ item, href })}
       onMarkRead={markReadNow}
+      onRemove={remove}
       onLeave={onLeave}
       onChanged={refreshNotifications}
     />

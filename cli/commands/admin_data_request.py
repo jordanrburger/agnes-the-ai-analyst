@@ -11,8 +11,8 @@ admin_data_request_app = typer.Typer(help="List and resolve Data Requests, the d
 
 def _fail(resp) -> None:
     detail = error_detail_object(resp)
-    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "cant_answer_reports_disabled":
-        typer.echo("Error: Can't-Answer Reports are turned off on this instance.", err=True)
+    if isinstance(detail, dict) and detail.get("code") == "data_request_source_hints_disabled":
+        typer.echo("Error: tracking data requests in progress is turned off on this instance.", err=True)
         raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
@@ -63,9 +63,19 @@ def show(
         _print(data)
         return
     typer.echo(f"{data['what']}  ({data['state']}, {data['people']} people, {data['reports']} reports)")
+    for hint in data.get("source_hints") or []:
+        place = " / ".join(part for part in (hint["system"], hint["location"]) if part)
+        used_by = f"  used by {hint['report']}" if hint["report"] else ""
+        typer.echo(f'Lives in: {place or "?"}{used_by}  "{hint["quote"]}"')
     for report in data["request_reports"]:
         tables = f"  tables: {', '.join(report['table_ids'])}" if report["table_ids"] else ""
-        typer.echo(f"- {report.get('reporter') or report['user_id']} via {report['surface']}: {report['question']}{tables}")
+        who = report.get("reporter") or report.get("user_id")
+        if report.get("found_by_session_analysis"):
+            typer.echo(f"- Found by session analysis{f' ({who})' if who else ''}: {report['question']}{tables}")
+        else:
+            typer.echo(f"- {who} via {report['surface']}: {report['question']}{tables}")
+        if report.get("conversation_url"):
+            typer.echo(f"  conversation: {report['conversation_url']}")
         if report["detail"]:
             typer.echo(f"  {report['detail']}")
 
@@ -84,6 +94,22 @@ def resolve(
     if duplicate_of:
         body["duplicate_of"] = duplicate_of
     resp = api_post(f"/api/admin/data-requests/{encode_segment(request_id)}/resolve", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        _print(data)
+        return
+    typer.echo(f"{request_id} is now {data['state']}.")
+
+
+@admin_data_request_app.command("start")
+def start(
+    request_id: str = typer.Argument(..., help="Data Request id"),
+    as_json: bool = typer.Option(False, "--json", help="Print the request as JSON"),
+):
+    """Mark a Data Request in progress; the people who asked see it."""
+    resp = api_post(f"/api/admin/data-requests/{encode_segment(request_id)}/start")
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

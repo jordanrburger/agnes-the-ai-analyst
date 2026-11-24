@@ -1,0 +1,14 @@
+{
+  "path": "/workflow-consents/{artifact_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Workflow consent",
+    "chrome": "app",
+    "guard": "agent_workflows",
+    "admin": false,
+    "entity": "workflow_consent_request"
+  }
+}

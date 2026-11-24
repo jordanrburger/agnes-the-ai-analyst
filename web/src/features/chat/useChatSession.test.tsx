@@ -31,13 +31,15 @@ const preparationSetup = ({
   deferAllHistory = false,
   initialChatId = null as string | null,
   initialNewestFirst = false as boolean | null,
+  historyOnly = false,
+  history = [] as HistoryMessage[],
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
   const archived: string[] = []
   const prepared: string[] = []
   const tickets: string[] = []
   const events: string[] = []
-  const messages: HistoryMessage[] = []
+  const messages: HistoryMessage[] = [...history]
   const historyReads: string[] = []
   const statusReads: string[] = []
   const finishHistory: (() => void)[] = []
@@ -121,6 +123,7 @@ const preparationSetup = ({
         embeddedAgent: null,
         conversationPrewarm: enabled,
         backgroundRuns,
+        historyOnly,
         journeys: createJourneys(async () => 200, false),
         onCreated,
         onLeave: vi.fn(),
@@ -168,6 +171,26 @@ const preparationSetup = ({
     cleanup,
   }
 }
+
+it('shows a history-only conversation without connecting to it or warming it up', async () => {
+  const t = preparationSetup({
+    initialChatId: 'c1',
+    historyOnly: true,
+    history: [{ id: 'm1', role: 'user', content: 'Add a step' }],
+  })
+  try {
+    await waitFor(() =>
+      expect(t.result.current.state.items.some((item) => item.kind === 'message')).toBe(true),
+    )
+    act(() => t.result.current.prewarm())
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(t.tickets).toEqual([])
+    expect(t.sockets).toEqual([])
+    expect(t.prepared).toEqual([])
+  } finally {
+    t.cleanup()
+  }
+})
 
 it('finishes opening a conversation when run cards reconcile before its first history arrives', async () => {
   const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferAllHistory: true })
@@ -290,6 +313,43 @@ it('settles a lost terminal answer while preserving the queued follow-up and its
     await waitFor(() => expect(t.statusReads).toContain('queued-turn'))
     expect(t.sockets[0]!.closed).toBe(false)
     expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2)
+  } finally {
+    t.cleanup()
+  }
+})
+
+it('sends an unanswered question again from its Not answered line', async () => {
+  const t = preparationSetup({ enabled: false, initialChatId: 'c1' })
+  try {
+    await waitFor(() => expect(t.sockets).toHaveLength(1))
+    t.frame(0, { type: 'admission_ready', protocol: 1 })
+    act(() =>
+      t.result.current.send(
+        'Which region grew most?',
+        { uploads: [], artifacts: [] },
+        { selection: null, run: { runId: 'run-7', headline: 'Weekly sales' }, about: null },
+      ),
+    )
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(1),
+    )
+    const first = t.sockets[0]!.sent.find((f) => f.type === 'user_msg')!
+    t.frame(0, {
+      type: 'user_message_ack',
+      client_msg_id: first.client_msg_id,
+      turn_id: 'unanswered',
+      state: 'queued',
+    })
+    t.frame(0, { type: 'turn_state', turn_id: 'unanswered', outcome: 'not_answered' })
+    expect(t.result.current.line?.text).toBe('Not answered')
+    act(() => t.result.current.line?.action?.run())
+    expect(t.result.current.line).toBeNull()
+    await waitFor(() =>
+      expect(t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')).toHaveLength(2),
+    )
+    const again = t.sockets[0]!.sent.filter((f) => f.type === 'user_msg')[1]!
+    expect(again.client_msg_id).not.toBe(first.client_msg_id)
+    expect({ ...again, client_msg_id: first.client_msg_id }).toEqual(first)
   } finally {
     t.cleanup()
   }

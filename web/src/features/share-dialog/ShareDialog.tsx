@@ -1,5 +1,5 @@
 import { Alert, AlertModal, Badge, Button, Combobox, Modal, Select } from '@keboola/design'
-import { Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
+import { Calendar, Link as LinkIcon, Lock, Search, User, Users, XIcon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   useCallback,
@@ -13,6 +13,7 @@ import {
 import type { ApiClient } from '../../api/client'
 import { agentsListApi } from '../agents-list/api'
 import { toast } from '../../patterns/toast'
+import { copyText, copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener, useDiscardGuard } from '../../patterns/DialogShell'
 import { IconButton, Note, PersonAvatar } from '../../patterns'
 import {
@@ -25,24 +26,23 @@ import {
   buildRows,
   changeSummary,
   clearedDeclines,
-  desiredGroupIds,
+  endChangeOf,
   endKey,
-  groupEndsBody,
   isEveryoneId,
   groupName,
-  groupsDirty,
   needsMarkReady,
   needsSharingSave,
   newModel,
   noteLines,
   notReadyToPublish,
-  peopleBody,
   withArrivals,
   removePerson,
   savedToast,
   setGroupEnds,
   setPersonEnds,
   setPersonLevel,
+  RELOAD_FAILED,
+  SAVE_UNCONFIRMED,
   sharingSaveError,
   type Act,
   type Model,
@@ -53,6 +53,24 @@ import {
   type ShareState,
   type Tone,
 } from './model'
+import {
+  checkBody,
+  CHECKING,
+  leftOutOf,
+  leftOutText,
+  outcomeLine,
+  partialToast,
+  personOutcomes,
+  savePreview,
+  saveRefusal,
+  shareBody,
+  withoutSkipped,
+  type LeftOut,
+  type OutcomeLine,
+  type PersonOutcome,
+} from './outcome'
+import { BlockedNote, CheckFailedNote, LeftOutNote } from './OutcomeNotes'
+import { postShareCheck, useShareCheck } from './useShareCheck'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
@@ -60,6 +78,7 @@ import { formatTimestamp } from '../../patterns/timeFormat'
 import { pluralWord } from '../../patterns/pluralize'
 import { AccessEndField } from '../artifact-detail/AccessEndField'
 import { addPersonProblem } from '../artifact-detail/access'
+import { endSavedText } from '../artifact-detail/accessEnds'
 import type { PersonMatch } from '../artifact-detail/api'
 import { PeopleRows } from '../artifact-detail/PeopleGrants'
 
@@ -95,6 +114,7 @@ const TILE: Record<Tone, { background: string; color: string }> = {
 export interface SavedResult {
   state: ShareState
   queued: boolean
+  leftOut?: boolean
 }
 
 export interface ExtraSave {
@@ -132,6 +152,7 @@ export interface ShareDialogProps {
   draftNote?: string
   findPeople?: (term: string) => Promise<PersonMatch[]>
   owner?: ShareOwner
+  ownership?: ShareOwnership
 }
 
 type SharePick =
@@ -149,6 +170,14 @@ export interface ShareOwner {
   you: boolean
 }
 
+export interface ShareOwnership {
+  offeredTo: string | null
+  offeredName?: string
+  cancelling?: boolean
+  onCancel?: () => void
+  onMakeOwner?: (person: SharePerson) => void
+}
+
 const MIN_PERSON_QUERY = 2
 
 export function ShareDialog({
@@ -164,6 +193,7 @@ export function ShareDialog({
   draftNote,
   findPeople,
   owner,
+  ownership,
 }: ShareDialogProps) {
   const queryClient = useQueryClient()
   const type = request.resourceType
@@ -216,6 +246,27 @@ export function ShareDialog({
     [refetchState],
   )
   const leadSaving = leadHolds > 0 || merged < mergeNeeded
+
+  const wanted = useMemo(() => (model?.artifact ? checkBody(model) : null), [model])
+  const check = useShareCheck({
+    id,
+    body: wanted,
+    revision: model?.generation ?? null,
+    post: (artifactId, body) => postShareCheck(api, artifactId, body),
+  })
+  const recheck = check.retry
+  const [leftOut, setLeftOut] = useState<LeftOut[]>([])
+  useEffect(() => {
+    if (!model) return
+    const touched = (key: string) => {
+      const now = model.people.find((p) => p.id === key)
+      const before = model.peopleAtOpen.find((p) => p.id === key)
+      return Boolean(now) && (now?.level !== before?.level || now?.endsAt !== before?.endsAt)
+    }
+    setLeftOut((current) =>
+      current.some((p) => touched(p.key)) ? current.filter((p) => !touched(p.key)) : current,
+    )
+  }, [model])
 
   const [query, setQuery] = useState('')
   const [dating, setDating] = useState<string | null>(null)
@@ -274,17 +325,29 @@ export function ShareDialog({
   const dirty = Boolean(summary?.dirty) || extraDirty
   const unsaved = dirty || Boolean(draftNote)
   useDiscardGuard({ open: true, dirty: unsaved })
+  const left = model && check.fresh ? leftOutText(check.data) : ''
+  const effective = model && left ? changeSummary(withoutSkipped(model, check.data)) : summary
+  const refusal = model?.artifact
+    ? saveRefusal(check, { changes: Boolean(effective?.dirty) || extraDirty })
+    : undefined
+  const refused = Boolean(refusal && check.data?.refused)
+  const summaryText = savePreview({
+    refused,
+    changes: Boolean(effective?.dirty),
+    text: effective?.text ?? '',
+    left,
+  })
   const footerText = summary?.dirty
-    ? extraDirty
-      ? `${summary.text} Link changes save too.`
-      : summary.text
+    ? extraDirty && !refused
+      ? `${summaryText} Link changes save too.`
+      : summaryText
     : extraDirty
       ? 'Changes not saved yet.'
       : draftNote
         ? draftNote
         : savedAll
           ? 'All changes saved.'
-          : (summary?.text ?? '')
+          : ''
   const options = model ? availableGroups(model, query) : []
   const sharedNames = sharedGroupNames(model?.groups ?? [])
   const groupLabel = (g: ShareGroup) =>
@@ -412,8 +475,17 @@ export function ShareDialog({
     return true
   }
 
+  const reload = async (): Promise<boolean> => {
+    const result = await refetchState()
+    if (!result.data || result.isError) return false
+    const saved = result.data
+    setModel((current) => (current ? withArrivals(current, saved) : current))
+    recheck()
+    return true
+  }
+
   const save = async (confirmBroadShare = false) => {
-    if (!model || leadSaving) return
+    if (!model || leadSaving || refusal) return
     if (!checkExtras()) return
     const hadExtras = extraDirty
     if (!needsSharingSave(model)) {
@@ -421,6 +493,7 @@ export function ShareDialog({
       setError(null)
       const cleared = clearedDeclines(model).length
       const ok = (await saveExtras()) && (await clearDeclines(model))
+      if (model.artifact && hadExtras) await reload()
       setBusy(false)
       if (!ok) return
       setSavedAll(true)
@@ -432,21 +505,10 @@ export function ShareDialog({
       if (!extra) onClose()
       return
     }
-    const ids = desiredGroupIds(model)
-    const users = model.editPeople ? peopleBody(model) : null
-    const groupEnds = groupEndsBody(model)
-    const sendGroups = !users || groupsDirty(model)
-    const levels =
-      model.levelOptions.length > 0
-        ? Object.fromEntries(
-            ids
-              .filter((g) => (model.levels[g] || 'read') !== 'read')
-              .map((g) => [g, model.levels[g] ?? 'read']),
-          )
-        : undefined
     setBusy(true)
     setError(null)
     setNotReady(false)
+    setLeftOut([])
     let justReadied = false
     const undoReady = async () => {
       if (!justReadied) return
@@ -479,28 +541,40 @@ export function ShareDialog({
       } = await api.PUT('/api/sharing/{resource_type}/{resource_id}', {
         params: { path: { resource_type: type, resource_id: id } },
         body: {
-          ...(sendGroups ? { group_ids: ids } : {}),
+          ...shareBody(model),
           confirm_broad_share: confirmBroadShare,
-          ...(sendGroups && levels ? { levels } : {}),
-          ...(users ? { users } : {}),
-          ...(groupEnds ? { group_ends_at: groupEnds } : {}),
+          ...(model.artifact ? { skip_uncovered: true } : {}),
+          ...(model.artifact && model.generation !== null
+            ? { expected_share_generation: model.generation }
+            : {}),
         },
       })
-      const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
-      const detail = data.detail as { error?: string; hint?: string } | undefined
+      const data = (ok ?? failed ?? {}) as {
+        detail?: unknown
+        outcomes?: PersonOutcome[] | null
+      } & ShareState
+      const detail = data.detail as { error?: string; hint?: string; message?: string } | undefined
       if (
         type === 'data_app' &&
         res.status === 409 &&
         detail &&
-        ['broad_share_needs_confirmation', 'recipient_missing_package_grant'].includes(
-          detail.error ?? '',
-        )
+        [
+          'broad_share_needs_confirmation',
+          'recipient_missing_package_grant',
+          'service_app_share_needs_confirmation',
+        ].includes(detail.error ?? '')
       ) {
-        setConfirmBroad({ hint: detail.hint || 'Resend with confirmation to proceed anyway.' })
+        setConfirmBroad({
+          hint: detail.message || detail.hint || 'Resend with confirmation to proceed anyway.',
+        })
         return
       }
       if (!res.ok) {
         await undoReady()
+        if (res.status === 409 && data.detail === 'share_changed_since' && !(await reload())) {
+          setError(RELOAD_FAILED)
+          return
+        }
         setError(sharingSaveError(res.status, data.detail, model.agent))
         return
       }
@@ -508,27 +582,37 @@ export function ShareDialog({
       const removed = model.granted.filter((g) => model.removed[g])
       const withdrawn = model.pending.filter((g) => model.removed[g])
       const nameOf = (g: string) => groupName(model, g) || 'this group'
+      const endChange = endChangeOf(model)
+      const left = leftOutOf(
+        data.outcomes,
+        (userId) => model.people.find((p) => p.id === userId)?.name ?? 'A person',
+      )
+      const unchanged =
+        left.length > 0 && model.generation !== null && data.share_generation === model.generation
       const extrasSaved = await saveExtras()
       if (!extrasSaved) {
         toast(
-          "People and groups saved, but the link or comment settings weren't. See the message in the dialog.",
+          "Access saved, but the link settings weren't. See the message in the dialog.",
           'error',
         )
+      } else if (left.length > 0) {
+        toast(partialToast(left, !unchanged || hadExtras), 'warning')
       } else {
         toast(
           extra
             ? res.status === 202
               ? 'Group share requested.'
-              : hadExtras
-                ? 'Changes saved.'
-                : model.editPeople
-                  ? 'People and groups saved.'
-                  : 'Group access saved.'
+              : endChange && !hadExtras
+                ? endSavedText(endChange.name, endChange.endsAt)
+                : hadExtras
+                  ? 'Changes saved.'
+                  : 'Access saved.'
             : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
           'success',
         )
         setSavedAll(true)
       }
+      if (left.length > 0) setSavedAll(false)
       if (!(await clearDeclines(model))) {
         toast("Shared, but the decline wasn't cleared. Open Share to clear it.", 'error')
       }
@@ -537,10 +621,14 @@ export function ShareDialog({
         const saved = newModel(request, current.groups, data)
         return { ...saved, declined: current.declined, cleared: current.cleared }
       })
-      onSaved({ state: data, queued: res.status === 202 })
+      setLeftOut(left)
+      if (left.length === 0 || !unchanged || hadExtras)
+        onSaved({ state: data, queued: res.status === 202, leftOut: left.length > 0 })
+      if (model.artifact && hadExtras) await reload()
     } catch {
       await undoReady()
-      setError("Sharing couldn't be saved. Try again.")
+      if (model.artifact) setError((await reload()) ? SAVE_UNCONFIRMED : RELOAD_FAILED)
+      else setError("Sharing couldn't be saved. Try again.")
     } finally {
       setBusy(false)
     }
@@ -556,6 +644,20 @@ export function ShareDialog({
     !r.removing &&
     (r.kind === 'granted' || r.kind === 'added') &&
     !(model && isEveryoneId(model, r.id) && model.audience === 'everyone')
+  const outcomeOf = personOutcomes(check.data)
+  const personLine = (personId: string): OutcomeLine | null => {
+    const isNew = !model?.peopleAtOpen.some((p) => p.id === personId)
+    const person = model?.people.find((p) => p.id === personId)
+    const outcome = person ? outcomeOf(person) : undefined
+    if (outcome) return outcomeLine(outcome, isNew)
+    return isNew && check.checking && check.data?.shared_data
+      ? { text: CHECKING, attention: false }
+      : null
+  }
+  const notesStyle =
+    leftOut.length > 0 || check.failed || (check.data?.blockers ?? []).length > 0
+      ? { marginBottom: 16 }
+      : undefined
   const editor: PeopleEditor = {
     people: model?.people ?? [],
     add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
@@ -624,7 +726,7 @@ export function ShareDialog({
               <div className="tw:flex tw:flex-col">
                 {typeof lead === 'function' ? lead(leadControls) : lead}
                 {lines.length > 0 && (
-                  <div className="tw:flex tw:flex-col tw:gap-2" style={{ marginBottom: 16 }}>
+                  <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
                     {lines.map((l) => (
                       <Alert key={l.text} variant={l.warn ? 'warning' : 'info'}>
                         {l.text}
@@ -632,6 +734,16 @@ export function ShareDialog({
                     ))}
                   </div>
                 )}
+                <div className="tw:flex tw:flex-col tw:gap-2" style={notesStyle}>
+                  <LeftOutNote
+                    people={leftOut}
+                    onDismiss={(key) =>
+                      setLeftOut((current) => current.filter((p) => p.key !== key))
+                    }
+                  />
+                  <BlockedNote check={check} linkPending={extraDirty} />
+                  <CheckFailedNote check={check} />
+                </div>
                 {(findPeople || !noGroups) && (
                   <label
                     htmlFor="share-dialog-search"
@@ -765,9 +877,38 @@ export function ShareDialog({
                       style={{ gridTemplateColumns: '32px minmax(0, 1fr) auto' }}
                     >
                       <PersonAvatar user={{ name: owner.name }} size={32} aria-hidden />
-                      <span className="tw:truncate tw:text-sm tw:font-semibold" title={owner.name}>
-                        {owner.name}
-                        {owner.you ? ' (you)' : ''}
+                      <span className="tw:flex tw:min-w-0 tw:flex-col">
+                        <span
+                          className="tw:truncate tw:text-sm tw:font-semibold"
+                          title={owner.name}
+                        >
+                          {owner.name}
+                          {owner.you ? ' (you)' : ''}
+                        </span>
+                        {ownership?.offeredTo &&
+                          !model.people.some((p) => p.id === ownership.offeredTo) && (
+                            <span
+                              className="tw:flex tw:items-center tw:gap-1 tw:text-xs"
+                              style={{ color: C.textSecondary }}
+                            >
+                              Ownership offered to {ownership.offeredName || 'someone'}
+                              {ownership.onCancel && (
+                                <>
+                                  {' · '}
+                                  <Button
+                                    type="button"
+                                    variant="invisible"
+                                    size="small"
+                                    disabled={ownership.cancelling}
+                                    aria-label="Cancel the ownership offer"
+                                    onClick={ownership.onCancel}
+                                  >
+                                    {ownership.cancelling ? 'Cancelling…' : 'Cancel'}
+                                  </Button>
+                                </>
+                              )}
+                            </span>
+                          )}
                       </span>
                       <span className="tw:pr-2 tw:text-sm" style={{ color: C.textSecondary }}>
                         Owner
@@ -816,14 +957,12 @@ export function ShareDialog({
                       }}
                       unified={Boolean(findPeople)}
                       endLabel={
-                        findPeople &&
-                        datable(r) &&
-                        dating !== r.id &&
-                        !model.groupEnds[endKey(model, r.id)]
+                        findPeople && datable(r) && !model.groupEnds[endKey(model, r.id)]
                           ? 'Add end date'
                           : undefined
                       }
-                      onEnd={() => setDating(r.id)}
+                      endOpen={dating === r.id}
+                      onEnd={() => setDating(dating === r.id ? null : r.id)}
                       end={
                         datable(r) &&
                         (!findPeople || model.groupEnds[endKey(model, r.id)] || dating === r.id) ? (
@@ -851,6 +990,8 @@ export function ShareDialog({
                     dating={dating}
                     onDating={setDating}
                     isNew={(personId) => !model.peopleAtOpen.some((p) => p.id === personId)}
+                    ownership={ownership}
+                    outcome={personLine}
                   />
                 )}
                 {typeof extra === 'function' ? extra(editor) : extra}
@@ -892,28 +1033,50 @@ export function ShareDialog({
             )}
           </Modal.Body>
           <Modal.Footer className="tw:flex-wrap">
+            {request.linkUrl && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  void (request.linkTitle === undefined
+                    ? copyText(request.linkUrl ?? '', { copied: 'Link copied' })
+                    : copyTitledLink(request.linkUrl ?? '', request.linkTitle, {
+                        copied: 'Link copied',
+                      }))
+                }
+              >
+                <LinkIcon aria-hidden size={16} />
+                Copy link
+              </Button>
+            )}
             <span
               aria-live="polite"
               className="tw:mr-auto tw:min-w-0 tw:text-xs"
-              style={{ color: C.textSecondary, flex: '1 1 200px' }}
+              style={{ color: C.textSecondary, flex: '1 1 160px' }}
             >
               {footerText}
             </span>
             <span className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-              <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
-                {extra ? 'Done' : 'Cancel'}
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={busy || leadSaving}
-                disabledReason={
-                  leadSaving ? LEAD_SAVING : dirty ? undefined : 'Nothing to save yet.'
-                }
-                onClick={() => void save()}
-              >
-                {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
-              </Button>
+              {dirty ? (
+                <>
+                  <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={busy || leadSaving}
+                    disabledReason={leadSaving ? LEAD_SAVING : refusal}
+                    onClick={() => void save()}
+                  >
+                    {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" variant="primary" onClick={requestClose} disabled={busy}>
+                  Done
+                </Button>
+              )}
             </span>
           </Modal.Footer>
         </Modal.Content>
@@ -965,6 +1128,7 @@ function ShareRow({
   onLevel,
   unified = false,
   endLabel,
+  endOpen = false,
   onEnd,
   end,
 }: {
@@ -974,6 +1138,7 @@ function ShareRow({
   onLevel: (level: string) => void
   unified?: boolean
   endLabel?: string
+  endOpen?: boolean
   onEnd?: () => void
   end?: ReactNode
 }) {
@@ -1035,8 +1200,10 @@ function ShareRow({
             variant="invisible"
             size="small"
             aria-label={`Add an access end date for ${r.name}`}
+            aria-expanded={endOpen}
             onClick={onEnd}
           >
+            <Calendar aria-hidden size={14} />
             {endLabel}
           </Button>
         )}

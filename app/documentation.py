@@ -107,13 +107,7 @@ def _gate_issue_triage() -> bool:
     return triage_on()
 
 
-def _gate_issue_participants() -> bool:
-    from src.issue_participants import participants_on
-
-    return participants_on()
-
-
-def _gate_issue_responders() -> bool:
+def _gate_responder_queues() -> bool:
     from src.issue_responders import active_rubric
 
     return active_rubric() is not None
@@ -311,6 +305,18 @@ def _gate_product_events() -> bool:
     return bool(switch_value("product_events"))
 
 
+def _gate_people() -> bool:
+    from src.people.switch import people_enabled
+
+    return people_enabled()
+
+
+def _gate_directory() -> bool:
+    from src.directory.resolve import directory_enabled
+
+    return directory_enabled()
+
+
 def _gate_ops_export() -> bool:
     from app.switches import switch_value
 
@@ -353,18 +359,6 @@ def _gate_agent_workflows_engine() -> bool:
     return exposure.instance_ops_on() and _gate_artifacts()
 
 
-def _gate_workflow_data_reads() -> bool:
-    from app.switches import switch_value
-
-    return _gate_agent_workflows() and bool(switch_value("workflow_data_reads"))
-
-
-def _gate_workflow_web_reads() -> bool:
-    from app.switches import switch_value
-
-    return _gate_agent_workflows() and bool(switch_value("workflow_web_reads"))
-
-
 def _gate_metric_governance() -> bool:
     from app.instance_config import get_metric_governance_enabled
 
@@ -393,6 +387,12 @@ def _gate_artifact_sheets() -> bool:
     from app.switches import switch_value
 
     return _gate_artifacts() and bool(switch_value("artifact_sheets"))
+
+
+def _gate_better_search() -> bool:
+    from app.switches import switch_value
+
+    return _gate_artifacts() and bool(switch_value("better_search"))
 
 
 def _gate_home_dashboard() -> bool:
@@ -500,15 +500,8 @@ def _gate_google_chat_notifications() -> bool:
     return enabled()
 
 
-def _gate_teams_bot() -> bool:
-    from services.teams_bot.config import teams_enabled
-
-    return teams_enabled()
-
-
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "monitored_indicators": _gate_monitored_indicators,
-    "teams_bot": _gate_teams_bot,
     "google_chat_notifications": _gate_google_chat_notifications,
     "graph_source_anchors": _gate_graph_source_anchors,
     "semantic_dataset_links": _gate_semantic_dataset_links,
@@ -521,21 +514,19 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifact_recently_opened": _gate_artifact_recently_opened,
     "artifact_guests": _gate_artifact_guests,
     "artifact_sheets": _gate_artifact_sheets,
+    "better_search": _gate_better_search,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
     "issue_reports": _gate_issue_reports,
     "issue_triage": _gate_issue_triage,
-    "issue_participants": _gate_issue_participants,
-    "issue_responders": _gate_issue_responders,
+    "responder_queues": _gate_responder_queues,
     "mcp_connector_ui": _gate_mcp_connector_ui,
     "news": _gate_news,
     "agnes_features": _gate_agnes_features,
     "desktop_app_download": _gate_desktop_app_download,
     "agent_workflows": _gate_agent_workflows,
     "agent_workflows_engine": _gate_agent_workflows_engine,
-    "workflow_data_reads": _gate_workflow_data_reads,
-    "workflow_web_reads": _gate_workflow_web_reads,
     "metric_governance": _gate_metric_governance,
     "bigquery_passthrough": _gate_bigquery_passthrough,
     "notifications": _gate_notifications,
@@ -567,6 +558,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "company_decisions": _gate_company_decisions,
     "copilot_conversation_background_runs": _gate_copilot_background_runs,
     "product_events": _gate_product_events,
+    "people": _gate_people,
+    "directory": _gate_directory,
     "ops_export": _gate_ops_export,
     "knowledge": _gate_knowledge,
     "knowledge_repository": _gate_knowledge_repository,
@@ -693,8 +686,8 @@ GATED_PATHS: dict[str, str] = {
     "/knowledge": "knowledge",
     "/me/artifact-watches": "artifacts",
     "/me/issues": "issue_reports",
-    "/me/issues?scope=shared": "issue_participants",
-    "/me/issues?scope=assigned": "issue_responders",
+    "/me/issues?scope=shared": "issue_reports",
+    "/me/issues?scope=assigned": "responder_queues",
     "/admin/issues": "issue_reports",
     "/admin/issues/triage": "issue_triage",
     "/mcp-connect": "mcp_connector_ui",

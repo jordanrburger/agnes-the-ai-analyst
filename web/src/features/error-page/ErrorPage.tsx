@@ -40,6 +40,20 @@ export function ErrorPage({ error }: { error: PageError }) {
         {linkButton('Back to Library', '/library', 'secondary')}
       </>
     )
+  } else if (reason?.kind === 'artifact_unavailable') {
+    title = 'You can’t open this artifact'
+    message =
+      'It may be private, or it may have been deleted. If someone sent you this link, you can request access.'
+    action = (
+      <>
+        {linkButton(
+          'Request access',
+          `/artifacts-access?share=${encodeURIComponent(reason.share)}`,
+          'primary',
+        )}
+        {linkButton('Go to Artifacts', '/artifacts', 'secondary')}
+      </>
+    )
   } else if (reason?.kind === 'bridge') {
     message =
       'That’s an admin page — a teammate probably copied their own URL. You can’t open the admin workspace, but the package has a page for you.'

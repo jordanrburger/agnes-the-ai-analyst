@@ -16,9 +16,9 @@ def test_signed_out_caller_gets_only_page_data(client):
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {
+        "instance_name",
         "operator",
         "logo_svg",
-        "hidden_features",
         "providers",
         "error",
         "next",
@@ -48,3 +48,17 @@ def test_same_site_next_is_carried_to_every_provider(client):
 
     assert body["next"] == "/catalog?q=a&b=1"
     assert all(p["url"].endswith("?next=%2Fcatalog%3Fq%3Da%26b%3D1") for p in body["providers"])
+
+
+def test_unnamed_instance_sends_no_name(client, monkeypatch):
+    import app.instance_config as ic
+
+    monkeypatch.setattr(ic, "_instance_config", {})
+    assert client.get("/api/auth/login-options").json()["instance_name"] == ""
+
+
+def test_named_instance_sends_its_name(client, monkeypatch):
+    import app.instance_config as ic
+
+    monkeypatch.setattr(ic, "_instance_config", {"instance": {"name": "Northwind"}})
+    assert client.get("/api/auth/login-options").json()["instance_name"] == "Northwind"

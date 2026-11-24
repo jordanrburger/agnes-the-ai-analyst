@@ -1,0 +1,559 @@
+import AgnesCore
+import SwiftUI
+import UIKit
+import WebKit
+
+struct ArtifactScreen: View {
+  @Environment(AppModel.self) private var app
+  @Environment(\.pushArtifact) private var push
+  let route: ArtifactRoute
+  let api: AgnesAPI
+
+  @State private var info: ArtifactInfo?
+  @State private var pages: [ArtifactPageInfo] = []
+  @State private var pageID: String?
+  @State private var embedURL: URL?
+  @State private var webLoaded = false
+  @State private var failure: String?
+  @State private var protected = false
+  @State private var fragment: String?
+  @State private var attempt = 0
+  @State private var opener = ArtifactLinkOpener()
+  @State private var pinnedVersion: Int?
+  @State private var homeIsIndex = false
+  @State private var shown: LoadKey?
+  @State private var pageCheck: Task<Void, Never>?
+  @State private var checking = false
+  @State private var tapToken = 0
+  @State private var comments: ArtifactCommentsModel?
+  @State private var showingComments = false
+  @State private var commentLink: URL?
+
+  init(route: ArtifactRoute, api: AgnesAPI) {
+    self.route = route
+    self.api = api
+    _pageID = State(initialValue: route.pageID)
+    _fragment = State(initialValue: route.fragment)
+    _pinnedVersion = State(initialValue: route.version)
+    _homeIsIndex = State(initialValue: route.spaceIndex && route.pageID == nil && route.version == nil)
+  }
+
+  var body: some View {
+    ZStack {
+      Paper.canvas.ignoresSafeArea()
+      if homeIsIndex, pageID == nil, pinnedVersion == nil {
+        SpaceIndexScreen(spaceID: route.id, api: api)
+      } else if protected {
+        ListMessage(title: nil, message: PhoneText.artifactProtected, actionTitle: PhoneText.openInSafari) {
+          if let link = currentReaderLink { UIApplication.shared.open(link) }
+        }
+      } else if let failure {
+        ListMessage(title: nil, message: failure, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain) {
+          attempt += 1
+        }
+      } else {
+        if let embedURL, ArtifactReading.readerHost(info?.readerURL) != nil {
+          ReaderWebView(
+            url: embedURL,
+            policy: ReaderPolicy(readerURL: info?.readerURL, initial: embedURL, origin: api.origin),
+            onFinish: { webLoaded = true },
+            onFail: {
+              webLoaded = false
+              failure = PhoneText.artifactFailed
+            },
+            onRefused: refused,
+            onPage: { showPage($0, fragment: $1, version: $2, link: $3, leave: $4) },
+            onArtifact: { openArtifact($0, url: $1, leave: $2) },
+            routesInApp: { app.linkTarget(for: $0)?.link }
+          )
+          .opacity(webLoaded ? 1 : 0)
+        }
+        if !webLoaded { ReaderSkeleton() }
+      }
+    }
+    .overlay(alignment: .top) {
+      if opener.resolving || checking { ResolvingBadge() }
+    }
+    .onDisappear { stopPendingTaps() }
+    .navigationTitle(info?.title ?? route.title)
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItemGroup(placement: .topBarTrailing) {
+        if let comments, comments.phase != .unavailable { commentsButton(comments) }
+        if !pages.isEmpty { contentsMenu }
+        if let link = currentReaderLink {
+          ShareLink(item: link) {
+            Image(systemName: "square.and.arrow.up")
+              .accessibilityLabel(PhoneText.share)
+          }
+          Button {
+            UIApplication.shared.open(link)
+          } label: {
+            Image(systemName: "safari")
+              .accessibilityLabel(PhoneText.openInSafari)
+          }
+        }
+      }
+    }
+    .task(id: loadKey) {
+      let key = loadKey
+      guard shown != key else { return }
+      if await load() { shown = key }
+    }
+    .task(id: comments?.id) { await comments?.reload() }
+    .sheet(isPresented: $showingComments, onDismiss: openCommentLink) {
+      if let comments {
+        ArtifactCommentsSheet(model: comments) { url in
+          commentLink = url
+          showingComments = false
+        }
+      }
+    }
+    .onChange(of: app.loginRevision) { _, _ in showingComments = false }
+  }
+
+  private var loadKey: LoadKey {
+    LoadKey(pageID: pageID, version: pinnedVersion, attempt: attempt)
+  }
+
+  private func stopPendingTaps() {
+    tapToken += 1
+    pageCheck?.cancel()
+    pageCheck = nil
+    checking = false
+    opener.cancel()
+  }
+
+  private func showPage(_ id: String?, fragment: String?, version: Int?, link: URL, leave: @escaping LeaveReader) {
+    stopPendingTaps()
+    let token = tapToken
+    let known = id == nil || pages.contains(where: { $0.id == id })
+    if known, version == nil {
+      switchTo(id, fragment: fragment, version: nil)
+      return
+    }
+    guard let artifactID = info?.id else {
+      leave(link)
+      return
+    }
+    let revision = app.loginRevision
+    checking = true
+    pageCheck = Task { @MainActor in
+      let outcome: Result<[ArtifactPageInfo]?, Error>
+      do {
+        var refreshed: [ArtifactPageInfo]?
+        if let id, !known {
+          let listed = try await api.artifactPages(id: artifactID)
+          guard listed.contains(where: { $0.id == id }) else { throw APIError.invalidResponse }
+          refreshed = listed
+        }
+        if let version {
+          if let id {
+            let versions = try await api.artifactPageVersions(id: artifactID, pageID: id)
+            guard versions.contains(version) else { throw APIError.invalidResponse }
+          } else {
+            try await api.requireArtifactVersion(id: artifactID, number: version)
+          }
+        }
+        outcome = .success(refreshed)
+      } catch {
+        outcome = .failure(error)
+      }
+      guard !Task.isCancelled, tapToken == token, app.loginRevision == revision, app.session != nil else { return }
+      checking = false
+      pageCheck = nil
+      switch outcome {
+      case .success(let refreshed):
+        if let refreshed { pages = refreshed }
+        switchTo(id, fragment: fragment, version: version)
+      case .failure(APIError.unauthorized):
+        app.expire(rejecting: api)
+      case .failure:
+        leave(link)
+      }
+    }
+  }
+
+  private func switchTo(_ id: String?, fragment: String?, version: Int?) {
+    self.fragment = fragment
+    pinnedVersion = version
+    if pageID == id {
+      attempt += 1
+    } else {
+      pageID = id
+    }
+  }
+
+  private func openArtifact(_ link: ArtifactLink, url: URL, leave: @escaping LeaveReader) {
+    stopPendingTaps()
+    guard let push else {
+      leave(url)
+      return
+    }
+    opener.open(url, app: app, push: push, openOutside: leave)
+  }
+
+  private func refused(status: Int, signIn: Bool) {
+    webLoaded = false
+    if signIn {
+      failure = PhoneText.artifactSignInAgain
+    } else if status == 401 || (status == 403 && info?.passwordActive == true) {
+      protected = true
+    } else {
+      failure = PhoneText.artifactFailed
+    }
+  }
+
+  private func commentsButton(_ comments: ArtifactCommentsModel) -> some View {
+    let open = comments.listing?.openCount ?? 0
+    return Button {
+      showingComments = true
+    } label: {
+      Image(systemName: open > 0 ? "text.bubble.fill" : "text.bubble")
+        .accessibilityLabel(CommentText.buttonLabel(comments.listing?.openCount))
+    }
+  }
+
+  private func openCommentLink() {
+    guard let url = commentLink else { return }
+    commentLink = nil
+    if let push {
+      opener.open(url, app: app, push: push)
+    } else {
+      UIApplication.shared.open(url)
+    }
+  }
+
+  private func offerComments(_ info: ArtifactInfo, page: ArtifactPageInfo?, version: Int) {
+    comments = ArtifactCommentsModel(
+      target: CommentTarget(
+        artifactID: info.id, artifactTitle: info.title, pageID: page?.id, pageTitle: page?.title ?? PhoneText.homePage,
+        version: version),
+      backend: api, drafts: app.commentDrafts(for: api), onUnauthorized: { [app, api] in app.expire(rejecting: api) })
+  }
+
+  private var contentsMenu: some View {
+    Menu {
+      Picker(
+        PhoneText.contents,
+        selection: Binding(
+          get: { pageID },
+          set: { selected in
+            stopPendingTaps()
+            pinnedVersion = nil
+            pageID = selected
+          })
+      ) {
+        Text(PhoneText.homePage).tag(String?.none)
+        ForEach(pages) { page in
+          Text(page.title).tag(Optional(page.id))
+        }
+      }
+    } label: {
+      Image(systemName: "list.bullet")
+        .accessibilityLabel(PhoneText.contents)
+    }
+  }
+
+  private var currentReaderLink: URL? {
+    let raw = pageID.flatMap { id in pages.first { $0.id == id }?.readerURL } ?? info?.readerURL
+    guard let raw, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
+    return ArtifactReading.pinned(url, version: pinnedVersion)
+  }
+
+  private func load() async -> Bool {
+    failure = nil
+    protected = false
+    webLoaded = false
+    embedURL = nil
+    shown = nil
+    comments?.flushDrafts()
+    comments = nil
+    showingComments = false
+    let fragment = self.fragment
+    self.fragment = nil
+    do {
+      if info == nil {
+        async let detail = api.artifact(id: route.id)
+        async let listed = pagesOrEmpty()
+        async let index = indexOrAuthored()
+        info = try await detail
+        app.noteReaderURL(info?.readerURL, from: api)
+        pages = await listed
+        homeIsIndex = await index
+      }
+      guard let info else { return false }
+      if homeIsIndex, pageID == nil, pinnedVersion == nil { return true }
+      if let pageID, !pages.contains(where: { $0.id == pageID }) {
+        let refreshed = try await api.artifactPages(id: route.id)
+        guard !Task.isCancelled, self.pageID == pageID else { return false }
+        pages = refreshed
+        guard pages.contains(where: { $0.id == pageID }) else {
+          failure = PhoneText.artifactPageMissing
+          return false
+        }
+      }
+      guard let readerURL = info.readerURL, ArtifactReading.readerHost(readerURL) != nil else {
+        failure = PhoneText.artifactNoReader
+        return false
+      }
+      let page = pageID.flatMap { id in pages.first { $0.id == id } }
+      guard let version = pinnedVersion ?? (page == nil ? info.headVersion : page?.headVersion) else {
+        failure = PhoneText.artifactNoVersion
+        return false
+      }
+      offerComments(info, page: page, version: version)
+      let code = try await api.embedCode(artifactID: info.id, version: version, pageID: page?.id)
+      guard !Task.isCancelled else { return false }
+      guard
+        let url = ArtifactReading.embedURL(
+          readerURL: readerURL, version: version, pageID: page?.id, code: code, fragment: fragment)
+      else {
+        failure = PhoneText.artifactFailed
+        return false
+      }
+      embedURL = url
+      return true
+    } catch APIError.unauthorized {
+      app.expire(rejecting: api)
+      return false
+    } catch {
+      guard !Task.isCancelled else { return false }
+      let message = (error as? APIError)?.userMessage
+      failure = message.map { "\(PhoneText.artifactFailed) \($0)" } ?? PhoneText.artifactFailed
+      return false
+    }
+  }
+
+  private func indexOrAuthored() async -> Bool {
+    if homeIsIndex { return true }
+    return (try? await api.spaceHomeIsIndex(id: route.id)) ?? false
+  }
+
+  private func pagesOrEmpty() async -> [ArtifactPageInfo] {
+    (try? await api.artifactPages(id: route.id)) ?? []
+  }
+}
+
+private struct LoadKey: Equatable {
+  let pageID: String?
+  let version: Int?
+  let attempt: Int
+}
+
+private struct ReaderSkeleton: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Capsule().fill(Paper.surfaceSunken).frame(width: 220, height: 20)
+      ForEach(0..<7, id: \.self) { index in
+        Capsule().fill(Paper.surfaceSunken).frame(height: 11)
+          .frame(maxWidth: index % 3 == 2 ? 200 : .infinity, alignment: .leading)
+      }
+      Spacer()
+    }
+    .padding(20)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(Paper.surface)
+    .accessibilityHidden(true)
+  }
+}
+
+typealias LeaveReader = @MainActor (URL) -> Void
+
+struct ReaderWebView: UIViewRepresentable {
+  let url: URL
+  let policy: ReaderPolicy
+  let onFinish: () -> Void
+  let onFail: () -> Void
+  let onRefused: (Int, Bool) -> Void
+  let onPage: (String?, String?, Int?, URL, @escaping LeaveReader) -> Void
+  let onArtifact: (ArtifactLink, URL, @escaping LeaveReader) -> Void
+  var routesInApp: (URL) -> ArtifactLink? = { _ in nil }
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(
+      policy: policy, onFinish: onFinish, onFail: onFail, onRefused: onRefused, onPage: onPage,
+      onArtifact: onArtifact, routesInApp: routesInApp)
+  }
+
+  func makeUIView(context: Context) -> WKWebView {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    let view = WKWebView(frame: .zero, configuration: configuration)
+    view.navigationDelegate = context.coordinator
+    context.coordinator.view = view
+    view.allowsLinkPreview = false
+    view.isOpaque = false
+    view.backgroundColor = .clear
+    let touches = ReaderTouchRecognizer()
+    touches.onTouch = { [weak coordinator = context.coordinator, weak view] outcome, touch in
+      guard let view, let point = TouchedLink.pagePoint(touch, in: view) else { return }
+      coordinator?.touched(outcome, at: point)
+    }
+    view.addGestureRecognizer(touches)
+    return view
+  }
+
+  func updateUIView(_ view: WKWebView, context: Context) {
+    context.coordinator.policy = policy
+    context.coordinator.onFinish = onFinish
+    context.coordinator.onFail = onFail
+    context.coordinator.onRefused = onRefused
+    context.coordinator.onPage = onPage
+    context.coordinator.onArtifact = onArtifact
+    context.coordinator.routesInApp = routesInApp
+    guard context.coordinator.loaded != url else { return }
+    context.coordinator.loaded = url
+    context.coordinator.refusing = false
+    context.coordinator.gate.reset()
+    view.load(URLRequest(url: url))
+  }
+
+  static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+    view.stopLoading()
+    view.navigationDelegate = nil
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, WKNavigationDelegate {
+    var policy: ReaderPolicy
+    var onFinish: () -> Void
+    var onFail: () -> Void
+    var onRefused: (Int, Bool) -> Void
+    var onPage: (String?, String?, Int?, URL, @escaping LeaveReader) -> Void
+    var onArtifact: (ArtifactLink, URL, @escaping LeaveReader) -> Void
+    var routesInApp: (URL) -> ArtifactLink?
+    var loaded: URL?
+    var refusing = false
+    var gate = ReaderLinkGate()
+    weak var view: WKWebView?
+
+    init(
+      policy: ReaderPolicy, onFinish: @escaping () -> Void, onFail: @escaping () -> Void,
+      onRefused: @escaping (Int, Bool) -> Void, onPage: @escaping (String?, String?, Int?, URL, @escaping LeaveReader) -> Void,
+      onArtifact: @escaping (ArtifactLink, URL, @escaping LeaveReader) -> Void, routesInApp: @escaping (URL) -> ArtifactLink?
+    ) {
+      self.policy = policy
+      self.onFinish = onFinish
+      self.onFail = onFail
+      self.onRefused = onRefused
+      self.onPage = onPage
+      self.onArtifact = onArtifact
+      self.routesInApp = routesInApp
+    }
+
+    func webView(
+      _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+      guard navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse,
+        !(200..<300).contains(http.statusCode)
+      else { return .allow }
+      refusing = true
+      onRefused(http.statusCode, http.value(forHTTPHeaderField: "WWW-Authenticate") != nil)
+      return .cancel
+    }
+
+    func webView(
+      _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+      guard let url = navigationAction.request.url else { return .cancel }
+      let verdict = gate.decide(
+        url: url,
+        mainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+        linkActivated: navigationAction.navigationType == .linkActivated,
+        assistive: ReaderAssistance.active,
+        policy: policy,
+        routesInApp: { routesInApp($0) != nil })
+      if case .proceed(.allow) = verdict { return .allow }
+      carryOut(verdict, url: url, in: webView)
+      return .cancel
+    }
+
+    private func carryOut(_ verdict: ReaderVerdict, url: URL, in webView: WKWebView) {
+      switch verdict {
+      case .proceed(let navigation):
+        perform(navigation, url: url)
+      case .confirm(let navigation):
+        confirm(url, in: webView) { $0.perform(navigation, url: url) }
+      case .check(let navigation, let point):
+        let document = loaded
+        Task { [weak self, weak webView] in
+          guard let webView else { return }
+          let touched = await TouchedLink.href(at: point, in: webView)
+          guard let self, self.loaded == document, webView.navigationDelegate === self else { return }
+          let matches = ReaderLinkGate.matches(touched, destination: url)
+          self.carryOut(self.gate.resolve(navigation, matchesTouchedLink: matches), url: url, in: webView)
+        }
+      }
+    }
+
+    func touched(_ outcome: ReaderTouchTracker.Outcome, at point: CGPoint) {
+      switch outcome {
+      case .tap: gate.tapped(at: point)
+      case .hold: gate.held()
+      case .none: break
+      }
+    }
+
+    private func perform(_ navigation: ReaderNavigation, url: URL) {
+      switch navigation {
+      case .allow, .cancel:
+        break
+      case .showPage(let id, let fragment, let version):
+        onPage(id, fragment, version, url, leave)
+      case .openArtifact(let link):
+        onArtifact(link, url, leave)
+      case .openOutside(let target):
+        if let link = routesInApp(target) {
+          onArtifact(link, target, leave)
+        } else {
+          UIApplication.shared.open(target, options: [:], completionHandler: nil)
+        }
+      }
+    }
+
+    private var leave: LeaveReader {
+      { [weak self, document = loaded] url in
+        guard let self, let view = self.view, view.navigationDelegate === self, self.loaded == document,
+          case .confirm = self.gate.resolve(.openOutside(url), matchesTouchedLink: false)
+        else { return }
+        self.confirm(url, in: view) { _ in UIApplication.shared.open(url) }
+      }
+    }
+
+    private func confirm(_ url: URL, in webView: WKWebView, then proceed: @escaping @MainActor (Coordinator) -> Void) {
+      let alert = UIAlertController(
+        title: PhoneText.openDestination(ArtifactReading.destination(url)), message: nil, preferredStyle: .alert)
+      alert.addAction(
+        UIAlertAction(title: PhoneText.cancel, style: .cancel) { [weak self] _ in
+          self?.gate.confirmationEnded(declined: true)
+        })
+      alert.addAction(
+        UIAlertAction(title: PhoneText.open, style: .default) { [weak self] _ in
+          guard let self else { return }
+          self.gate.confirmationEnded(declined: false)
+          proceed(self)
+        })
+      var presenter = webView.window?.rootViewController
+      while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
+      presenter?.present(alert, animated: true)
+      if alert.presentingViewController == nil { gate.confirmationEnded(declined: false) }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      onFinish()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      if !refusing, (error as NSError).code != NSURLErrorCancelled { onFail() }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+      if !refusing, (error as NSError).code != NSURLErrorCancelled { onFail() }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+      onFail()
+    }
+  }
+}

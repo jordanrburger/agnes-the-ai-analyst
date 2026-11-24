@@ -270,12 +270,20 @@ def test_workdir_repeated_upsert_same_key_updates_in_place(repo: ChatRepository)
     assert n == 1
 
 
-def test_daily_anthropic_tokens(repo: ChatRepository):
+def test_daily_usage_by_model(repo: ChatRepository):
     s = repo.create_session(user_email="u@x", surface=Surface.WEB)
     repo.append_message(session_id=s.id, role="assistant", content="x", tokens_in=100, tokens_out=50)
     repo.append_message(session_id=s.id, role="assistant", content="y", tokens_in=200, tokens_out=80)
-    tin, tout = repo.daily_anthropic_tokens("u@x")
-    assert tin == 300 and tout == 130
+    assert repo.daily_usage_by_model("u@x") == [
+        {
+            "model": None,
+            "tokens_in": 300,
+            "tokens_out": 130,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "spend_usd": 0.0,
+        }
+    ]
 
 
 def test_v69_flags_default_false_and_sender_email_roundtrip(tmp_path):
@@ -285,120 +293,10 @@ def test_v69_flags_default_false_and_sender_email_roundtrip(tmp_path):
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     s = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
-    assert s.is_co_session is False and s.ephemeral is False
+    assert s.ephemeral is False
     repo.append_message(session_id=s.id, role="user", content="hi", sender_email="b@x.com")
     msgs = repo.list_messages(s.id)
     assert msgs[0].sender_email == "b@x.com"
-
-
-def test_participant_crud_and_list_for_participant(tmp_path):
-    from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    s = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
-    repo.add_session_participant(session_id=s.id, user_email="o@x.com", user_id="u-o", role="owner")
-    repo.add_session_participant(session_id=s.id, user_email="c@x.com", user_id="u-c", role="collaborator")
-    active = repo.get_session_participants(s.id)
-    assert {p.user_email for p in active} == {"o@x.com", "c@x.com"}
-    repo.update_participant_role(s.id, "c@x.com", "owner")
-    assert {p.role for p in repo.get_session_participants(s.id)} == {"owner"}
-    repo.remove_participant(s.id, "c@x.com")
-    active = repo.get_session_participants(s.id)
-    assert {p.user_email for p in active} == {"o@x.com"}
-    assert s.id in {x.id for x in repo.list_sessions_for_participant("o@x.com")}
-
-
-def test_fork_session_as_co_session(tmp_path):
-    from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    s0 = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
-    s1 = repo.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c@x.com",
-        invitee_user_id="u-c",
-        seed_summary="prior context",
-    )
-    # S0 untouched.
-    assert repo.get_session(s0.id).is_co_session is False
-    # S1 flags set, two participant rows, summary seeded as a system message.
-    assert s1.is_co_session is True and s1.ephemeral is True
-    parts = repo.get_session_participants(s1.id)
-    assert {(p.user_email, p.role) for p in parts} == {("o@x.com", "owner"), ("c@x.com", "collaborator")}
-    seeded = repo.list_messages(s1.id)
-    assert seeded and seeded[0].content == "prior context"
-
-
-def test_hard_delete_removes_participants_first(tmp_path):
-    from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    s = repo.create_session(user_email="gone@x.com", surface=Surface.WEB)
-    repo.add_session_participant(session_id=s.id, user_email="gone@x.com", user_id="u-g", role="owner")
-    repo.append_message(session_id=s.id, role="user", content="bye", sender_email="gone@x.com")
-    n = repo.hard_delete_user_sessions("gone@x.com")
-    assert n == 1
-    remaining = conn.execute("SELECT COUNT(*) FROM chat_session_participants WHERE session_id = ?", [s.id]).fetchone()[
-        0
-    ]
-    assert remaining == 0
-
-
-def test_both_forks_honour_an_explicit_session_id(tmp_path):
-    """DuckDB twin of `tests/db_pg/test_chat_pg.py::
-    test_both_forks_honour_an_explicit_session_id_pg`.
-
-    A fork is a session CREATOR. `chat.provider: kai-agent` needs every id to
-    be a uuid, and both forks used to mint `chat_<hex>` unconditionally — so
-    on an engine instance a brand-new co-drive session could never spawn, and
-    the error card claimed it "predates" a provider it was seconds younger
-    than.
-    """
-    import uuid
-
-    from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
-
-    conn = migrated_system_db()
-    repo = ChatRepository(conn)
-    s0 = repo.create_session(user_email="o@x.com", surface=Surface.WEB)
-
-    co_id = str(uuid.uuid4())
-    co = repo.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c@x.com",
-        invitee_user_id="u-c",
-        session_id=co_id,
-    )
-    assert co.id == co_id and uuid.UUID(co.id)
-
-    priv_id = str(uuid.uuid4())
-    got = repo.fork_co_session_to_private(
-        source_session_id=co.id,
-        owner_email="o@x.com",
-        session_id=priv_id,
-    )
-    assert got == priv_id and uuid.UUID(got)
-
-    # Non-vacuity: without an explicit id the repo keeps its own shape.
-    plain = repo.fork_session_as_co_session(
-        s0.id,
-        owner_email="o@x.com",
-        owner_user_id="u-o",
-        invitee_email="c2@x.com",
-        invitee_user_id="u-c2",
-    )
-    assert plain.id.startswith("chat_")
 
 
 def test_duckdb_accepts_the_builder_marker_and_drops_it(tmp_path):
@@ -509,50 +407,11 @@ def test_create_session_refuses_an_id_that_is_not_one_safe_path_segment(repo: Ch
     assert _session_count(repo) == 0
 
 
-@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
-def test_fork_session_as_co_session_refuses_an_unsafe_id(repo: ChatRepository, bad):
-    s0 = repo.create_session(user_email="o@x", surface=Surface.WEB)
-    with pytest.raises(ValueError):
-        repo.fork_session_as_co_session(
-            s0.id,
-            owner_email="o@x",
-            owner_user_id="o1",
-            invitee_email="i@x",
-            invitee_user_id="i1",
-            session_id=bad,
-        )
-    assert _session_count(repo) == 1
-
-
-@pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)
-def test_fork_co_session_to_private_refuses_an_unsafe_id(repo: ChatRepository, bad):
-    s0 = repo.create_session(user_email="o@x", surface=Surface.WEB)
-    co = repo.fork_session_as_co_session(
-        s0.id, owner_email="o@x", owner_user_id="o1", invitee_email="i@x", invitee_user_id="i1"
-    )
-    with pytest.raises(ValueError):
-        repo.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x", session_id=bad)
-    assert _session_count(repo) == 2
-
-
 def test_minted_session_id_shapes_are_still_accepted(repo: ChatRepository):
     minted, engine = _valid_session_ids()
     assert repo.create_session(user_email="u@x", surface=Surface.WEB, session_id=minted).id == minted
     s0 = repo.create_session(user_email="u@x", surface=Surface.WEB, session_id=engine)
     assert s0.id == engine
-    co_id, private_id = _valid_session_ids()
-    co = repo.fork_session_as_co_session(
-        s0.id,
-        owner_email="u@x",
-        owner_user_id="u1",
-        invitee_email="i@x",
-        invitee_user_id="i1",
-        session_id=co_id,
-    )
-    assert co.id == co_id
-    assert repo.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x", session_id=private_id) == (
-        private_id
-    )
 
 
 @pytest.mark.parametrize("bad", _INVALID_SESSION_IDS)

@@ -119,6 +119,12 @@ def _standing_capture(_legacy):
     return _extractor()
 
 
+def _memory_use_judge(_legacy):
+    from src.corporate_memory.use_judge import _extractor
+
+    return _extractor()
+
+
 def _issue_triage(_legacy):
     import src.issue_triage as triage
 
@@ -131,6 +137,7 @@ LEGACY_CALL_SITES = [
     ("facets_service", _session, _facets_service, MODEL),
     ("taxonomy", _session, _taxonomy, MODEL),
     ("admin_reextract", _session, _admin_reextract, MODEL),
+    ("memory_use_judge", _session, _memory_use_judge, MODEL),
     ("memory", lambda m: {"corporate_memory_v2": {"model": m}}, _memory, "claude-haiku-5-5"),
     ("approvals", lambda m: {}, _approvals, MODEL),
     ("editor_assistant", lambda m: {"artifacts": {"editor_assistant": {"model": m}}}, _editor_assistant, MODEL),

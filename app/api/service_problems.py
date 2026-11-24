@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -12,6 +13,7 @@ from app.services.service_problems import InvalidProblems, Problem
 
 SWITCH = "data_app_jobs"
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["service-problems"])
 
 
@@ -25,8 +27,9 @@ class ServiceProblem(BaseModel):
     body: str | None = Field(None, max_length=problems_service.BODY_MAX, description="Details shown to admins.")
     run_failure: bool = Field(
         False,
-        description="This problem describes this run failing. For a child job of an instance workflow, "
-        "the workflow reports its terminal failure once and this report closes no earlier problems. "
+        description="This problem describes this run failing. For a child job of a service workflow, "
+        "it is shown on the workflow's own alert, opened now unless one is already open, and the workflow "
+        "reports how the run ended on that same alert; this report closes no earlier problems. "
         "Other problems and jobs keep their own reports.",
     )
 
@@ -64,6 +67,15 @@ def _source(user: dict) -> str:
     return f"{source}:{job}"
 
 
+def _alert_workflow(job_run_id: str, problems: list[Problem]) -> None:
+    from src.workflows import instance_watch
+
+    try:
+        instance_watch.report_job_failure(job_run_id, problems)
+    except Exception:
+        logger.warning("the failure job run %s reported was not passed to its workflow", job_run_id, exc_info=True)
+
+
 @router.put(SERVICE_PROBLEMS_PATH, response_model=ServiceProblemsResult)
 def report_service_problems(
     payload: ServiceProblemsReport, user: dict = Depends(require_token_scope(SERVICE_PROBLEMS_SCOPE))
@@ -82,6 +94,11 @@ def report_service_problems(
 
             run_id = str(user["job_run_id"])
             delegated = run_id in instance_workflow_job_run_ids([run_id])
+            if delegated:
+                _alert_workflow(
+                    run_id,
+                    [p for p, sent in zip(clean, payload.problems, strict=True) if sent.run_failure],
+                )
         report = problems_service.report_problems(
             _source(user),
             [

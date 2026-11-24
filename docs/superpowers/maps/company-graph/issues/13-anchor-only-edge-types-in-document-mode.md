@@ -148,6 +148,26 @@ shared by the edge count, node evidence and facets, kept facets at no more than 
 than 10.9 s for every reader shape, anchors on or off, at load 9.7 to 15.8 on synthetic data. Edges and nodes admitted matched
 the current gate exactly in 16 of 16 runs.
 
+**Update (18 Nov, ticket 14 slice 3, TEAG-2221).** Exact answers now run in document mode behind
+`graph_exact_answers_document_mode`, but only under `any_evidence`. Under `all_evidence` they still refuse, because
+`node_visible`'s `all_evidence` branch doesn't fit for a reader who can open most documents. It is the one read that broke:
+
+- **What it does.** A node passes only if every relevant claim is readable: its own claims and those of every incident
+  edge that isn't withheld. A reader who can open almost everything rarely fails early, so every relevant claim of every
+  endpoint is read, and each pays the per-file rule as two correlated probes, `corpus_files` and then `sp_file_bindings`
+  with `acl_set_id = ANY` over the reader's sets.
+- **Measured.** On the ticket 12 world with 1,940 sets, 10% non-SharePoint files, 2% unverified bindings, 14% mixed-ACL
+  nodes and 9% reader-dependent values, a reader holding every set timed out at 20 s on exact-answer questions 9, 10 and
+  15 at load 6 to 8. `EXPLAIN ANALYZE` of question 9 took 47.8 s, 44 s of it in `visible_endpoints`, about 300,000 file
+  probes over 23,422 endpoints. The same query in collection mode took 8.1 s.
+- **A plan choice adds to it.** Postgres planned the withheld-edge check inside the incident-edge claims as a hash anti
+  join that scans `corrections` once per endpoint, about 28 s of the 44. Hashing that list once (`e1.id NOT IN (...)`)
+  brought question 9 to 35.8 s, so it doesn't fix the read. It isn't shipped.
+- **`node_collection_acl_membership` doesn't fix it.** It covers a node's own claims, and `all_evidence` needs the
+  incident edges' claims too.
+- **What would fix it.** A read key per claim or per file that the rule compares in place, or an ACL membership table for
+  edges. Either is a migration, so it needs its own decision.
+
 **What's merged and what isn't:**
 - **#6703** (`graph.type_first_edges`, off by default) has merged.
 - **#6704** (`graph_source_anchors_document_mode`, off by default) has merged too. With it off, `src/source_anchors.py` still

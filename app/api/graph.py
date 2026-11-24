@@ -78,6 +78,7 @@ from src.sharepoint_access.admin_surface import (
     subject_visible,
 )
 from src.sharepoint_access.scope import ReadScope
+from src.source_anchors import with_untracked_dependents
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +116,15 @@ class GraphSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Optional[str] = None
-    filters: Optional[Dict[str, Any]] = None
+    filters: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            'Attribute filters. A plain value matches exactly, e.g. {"status": "active"}. With graph_typed_values on, '
+            'a value can be {"after": "2024-11-18"} or {"before": ...} for a declared date or datetime (strict, UTC), '
+            '{"contains": "ASC 606"} for a declared list attribute, or {"gte": 1000} (gt/gte/lt/lte) for a declared '
+            'number. Several ops in one value all apply, e.g. {"after": "2024-01-01", "before": "2025-01-01"}.'
+        ),
+    )
     q: Optional[str] = Field(default=None, max_length=200)
     limit: int = Field(default=20, ge=1, le=100)
     # TCRD-295: k newest readable claims inline per subject (0 = none).
@@ -166,7 +175,7 @@ class GraphAggregateFilter(BaseModel):
 
     attribute: str = Field(min_length=1, max_length=200)
     on: Optional[str] = Field(default=None, pattern="^(node|src|dst|edge|far|via)$")
-    op: str = Field(pattern="^(eq|gt|gte|lt|lte)$")
+    op: str = Field(pattern="^(eq|gt|gte|lt|lte|before|after|contains)$")
     value: Any
     period: Optional[GraphAggregatePeriod] = None
 
@@ -222,6 +231,13 @@ class GraphAggregateRow(BaseModel):
     aliases: Optional[List[str]] = None
     attributes: Optional[Dict[str, Any]] = None
     provisional: Optional[bool] = None
+    unit: Optional[str] = None
+
+
+class GraphAggregateUnit(BaseModel):
+    unit: Optional[str] = None
+    counted: int
+    value: Optional[int | float | str] = None
 
 
 class GraphAggregateGroup(BaseModel):
@@ -233,6 +249,7 @@ class GraphAggregateGroup(BaseModel):
     no_value: int
     no_via: Optional[int] = None
     provisional: Optional[int] = None
+    mixed_units: Optional[bool] = None
 
 
 class GraphAggregateOut(BaseModel):
@@ -255,6 +272,7 @@ class GraphAggregateOut(BaseModel):
     groups_truncated: Optional[bool] = None
     next_groups_after: Optional[str] = None
     groups_overlap: Optional[bool] = None
+    units: Optional[List[GraphAggregateUnit]] = None
 
 
 DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
@@ -428,7 +446,7 @@ def facts_neighbors(
         params={"node_count": len(result.get("nodes", [])), "edge_count": len(result.get("edges", []))},
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/edges")
@@ -483,7 +501,7 @@ def facts_edges(
         },
     )
     turn_marks.note_graph_result(scope, result)
-    return result
+    return with_untracked_dependents(result)
 
 
 @router.post("/aggregate", response_model=GraphAggregateOut, response_model_exclude_unset=True)
@@ -494,7 +512,9 @@ def facts_aggregate(
     was left out and a page of the rows behind it. Same posture as
     :func:`facts_edges`: any authenticated caller, all of the gate in SQL
     before any arithmetic. Answers ``404`` while ``graph.exact_answers`` is
-    off, ``409`` while the SharePoint read model is ``document``, ``429`` with
+    off, ``409`` while the SharePoint read model is ``document`` unless
+    ``graph.exact_answers_document_mode`` is on and the visibility mode is
+    ``any_evidence``, ``429`` with
     no queue past ``graph.aggregate_max_concurrent``, and ``504`` with no
     partial total when the read can't finish in time."""
     if not graph_aggregate.enabled():

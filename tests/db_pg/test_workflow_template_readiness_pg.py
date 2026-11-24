@@ -32,14 +32,7 @@ TEMPLATE = (
     / "examples"
     / "campaign-with-partner-email.yaml"
 )
-ON = {
-    "agent_workflows",
-    "workflow_data_reads",
-    "workflow_jira_actions",
-    "workflow_email_send",
-    "workflow_rework_loops",
-    "workflow_shared_agents",
-}
+ON = {"agent_workflows"}
 OWN_AGENTS = {
     "your-sales-analyst": "wfa-sales",
     "your-market-analyst": "wfa-market",
@@ -115,6 +108,8 @@ def _definition(world, collection: str) -> dict:  # noqa: F811
 def test_the_campaign_template_is_ready_but_for_the_owners_own_steps(world):  # noqa: F811
     collection = _seed(world)
     raw = _definition(world, collection)
+    assert list(raw["trigger"]) == ["form"]
+    assert not any("by" in next(iter(s.values())) for s in raw["do"])
     aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
         "artifact_id"
     ]

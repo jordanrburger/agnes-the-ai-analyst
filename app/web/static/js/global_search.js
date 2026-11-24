@@ -645,6 +645,11 @@
     const question = helper && askContext ? helper.withContext(text, askContext) : text;
     try {
       sessionStorage.setItem("agnes.home.ask", JSON.stringify({ text: question, files: 0, at: Date.now(), send: true }));
+      if (window.location.pathname !== "/chat" && typeof window.agnesNavigateInApp === "function" && window.agnesNavigateInApp("/chat")) {
+        close();
+        setBeam("off");
+        return;
+      }
       window.location.assign("/chat");
     } catch (e) {
       window.location.assign("/chat?q=" + encodeURIComponent(question));
@@ -758,7 +763,7 @@
   function choose(index) {
     const row = rows[index];
     if (!row) return;
-    if (unified && row.ask) {
+    if (row.ask) {
       askNow(row.askText || row.title);
       return;
     }

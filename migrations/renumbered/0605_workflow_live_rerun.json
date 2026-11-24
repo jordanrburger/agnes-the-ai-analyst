@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0605_artifact_link_words",
+    "0606_directory_source_rows",
+    "0607_directory_imports",
+    "0608_directory_identity_sync",
+    "0609_directory_source_kinds",
+    "0610_artifact_thumbs"
+  ],
+  "stamp": "0611_workflow_live_rerun"
+}

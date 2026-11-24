@@ -9,7 +9,6 @@ const ADMIN: ReviewRoles = {
   isAdmin: true,
   curator: true,
   metricOwner: false,
-  curatorTools: false,
   curatedDomainIds: [],
   questions: true,
   skillProposals: false,

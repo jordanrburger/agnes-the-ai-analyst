@@ -24,7 +24,6 @@ def verified_human_turn(
     if (
         session is None
         or str(session.user_email).lower() != str(user.get("email") or "").lower()
-        or getattr(session, "is_co_session", False)
         or str(getattr(session, "agent_id", None) or "") != agent_id
     ):
         raise HumanTurnRefused("not_your_agent")

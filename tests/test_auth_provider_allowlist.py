@@ -140,7 +140,7 @@ class TestLockoutRescue:
         # the shared-router password grant must answer.
         client = make_client("keboola")
         labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
-        assert "Sign in with Email Link" in labels
+        assert "Email me a sign-in link" in labels
         resp = client.post("/auth/token", data={"email": "nobody@example.com", "password": "x"})
         assert resp.status_code != 404
 
@@ -182,5 +182,5 @@ class TestEndpointGating:
     def test_login_page_hides_excluded_buttons(self, make_client):
         client = make_client("email")
         labels = [p["label"] for p in client.get("/api/auth/login-options").json()["providers"]]
-        assert "Sign in with Email Link" in labels
-        assert "Sign in with Email & Password" not in labels
+        assert "Email me a sign-in link" in labels
+        assert "Use email and password" not in labels

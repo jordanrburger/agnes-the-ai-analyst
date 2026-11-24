@@ -463,9 +463,12 @@ def test_the_kai_engine_refuses_an_unapproved_tool(manager, approvals):
 def levels(monkeypatch):
     from app.chat import approval_level
 
-    state = {"level": "ask", "human": True, "owner": True}
+    state = {"level": "ask", "human": True, "owner": True, "limit": "everything"}
     monkeypatch.setattr(approval_level, "enabled", lambda: True)
-    monkeypatch.setattr(approval_level, "effective_level", lambda email, agent_id: state["level"])
+    monkeypatch.setattr(approval_level, "instance_limit", lambda: state["limit"])
+    monkeypatch.setattr(
+        approval_level, "effective_level", lambda email, agent_id: approval_level.capped(state["level"])
+    )
     monkeypatch.setattr(approval_level, "is_human_turn", lambda email, session_id, agent_id: state["human"])
     monkeypatch.setattr(approval_level, "owns_agent", lambda email, agent_id: state["owner"])
     monkeypatch.setattr(approval_level, "_everyone_names", lambda: {"everyone", "g_everyone"})
@@ -594,20 +597,27 @@ def test_the_approval_level_decides_whether_a_live_chat_card_asks(
 
 
 @pytest.mark.parametrize(
-    "level,owner,keys,decision",
+    "level,limit,owner,keys,decision",
     [
-        ("everything", False, set(), "allow"),
-        ("except_critical", True, set(), "unattended"),
-        ("ask", False, {"tool:t_gh_pr"}, "unattended"),
-        ("ask", True, {"tool:t_gh_pr"}, "allow"),
+        ("everything", "everything", False, set(), "allow"),
+        ("everything", "except_critical", False, set(), "unattended"),
+        ("except_critical", "everything", True, set(), "unattended"),
+        ("ask", "everything", False, {"tool:t_gh_pr"}, "unattended"),
+        ("ask", "everything", True, {"tool:t_gh_pr"}, "allow"),
     ],
-    ids=["everything", "except-critical-asks", "shared-agent-ignores-owner-pre-approval", "owner-pre-approval"],
+    ids=[
+        "everything",
+        "everything-held-by-the-instance-limit-asks",
+        "except-critical-asks",
+        "shared-agent-ignores-owner-pre-approval",
+        "owner-pre-approval",
+    ],
 )
 def test_only_everything_or_the_owners_pre_approval_answers_an_unattended_card(
-    manager, approvals, levels, level, owner, keys, decision
+    manager, approvals, levels, level, limit, owner, keys, decision
 ):
     approvals["keys"] = keys
-    levels.update(level=level, owner=owner, human=False)
+    levels.update(level=level, limit=limit, owner=owner, human=False)
 
     async def _run():
         live = await _api_live(manager)
