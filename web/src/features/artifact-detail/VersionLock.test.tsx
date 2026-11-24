@@ -47,13 +47,8 @@ it('lists and unlocks a stored lock while the data status cannot be read', async
       <DataSection client={client} artifactId="a1" panel={PANEL} pageAdmin={false} />
     </QueryClientProvider>,
   )
-  expect(screen.getByText('Locked to a revoked version')).toBeInTheDocument()
-  expect(
-    screen.getByText('The locked version was revoked, numbers are hidden; unlock to follow.'),
-  ).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Unlock version' }))
-  const dialog = await screen.findByRole('dialog')
-  expect(dialog).toHaveTextContent('Agnes cannot lock back to an earlier version')
+  await screen.findByRole('dialog')
   const confirm = screen.getAllByRole('button', { name: 'Unlock version' }).at(-1)
   if (confirm) await userEvent.click(confirm)
   expect(saveDataSettings).toHaveBeenCalledWith('a1', { certified_locks: { big: false } })

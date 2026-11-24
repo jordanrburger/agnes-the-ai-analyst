@@ -619,6 +619,8 @@ class LiveDataService:
                 return None
             if any(self._shared_time_withheld(manifest.get(name), rows[name]) for name in manifest.names):
                 return None
+            if any(self._superseded(manifest.get(name), rows[name]) for name in manifest.names):
+                return None
             last = min(attempts) if attempts else None
         elif mode == "viewer" and viewer:
             # Judged on what the viewer may be SERVED: a cached result that

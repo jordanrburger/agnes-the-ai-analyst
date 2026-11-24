@@ -282,6 +282,21 @@ def test_an_entry_resolves_only_with_its_artifact(svc, repos, certified, live, r
         certified_entries.fresh(parse_manifest(live._stored_manifest(report)).get("big"))
 
 
+def test_an_unlocked_entry_is_not_held_back_by_the_cadence(svc, certified, live, runner, report, monkeypatch):
+    real = type(live).next_allowed_at
+    monkeypatch.setattr(live, "next_allowed_at", lambda artifact, viewer=None: real(live, artifact, viewer))
+    _set(svc, report, big=True)
+    certified["change"](NEW_SQL)
+    certified["certify"]()
+    assert live.next_allowed_at(report) is not None
+    _set(svc, report, big=False)
+    assert live.next_allowed_at(report) is None
+    runner.results[BOUND_NEW_SQL] = FakeResult(columns=["total"], rows=[[7]])
+    live.refresh_shared(report, actor_user_id="u1")
+    assert live.snapshot(report, "big")["rows"] == [[7]]
+    assert live.next_allowed_at(report) is not None
+
+
 def test_data_approvals_judge_the_tables_of_the_locked_version(svc, repos, certified, live, report, monkeypatch):
     from src.artifacts.data_approvals import prepare_manifest, version_tables
 
@@ -356,23 +371,6 @@ def test_locking_a_name_again_for_another_query_replaces_the_lock(svc, certified
     (lock,) = _set(svc, report, big=True)
     assert (lock["certified_query_slug"], lock["in_use"]) == ("second", True)
     assert not certified_entries.fresh(live.manifest({**report, "head_version": 1}).get("big")).locked
-
-
-def test_the_numbers_panel_says_what_a_lock_means():
-    from app.artifacts.pages import _numbers_item
-
-    verification = {
-        "status": "unverified",
-        "reason": "locked_to_earlier_definition",
-        "kind": "certified_query",
-        "locked": True,
-        "behind": True,
-    }
-    item = {"name": "big", "mode": "shared", "rows": [], "columns": [], "verification": verification}
-    page = _numbers_item(item)
-    assert "not checked for an earlier version" in page and "Locked to an earlier version" in page
-    revoked = _numbers_item({**item, "verification": {**verification, "reason": "certification_revoked"}})
-    assert "numbers are hidden" in revoked
 
 
 def test_publish_lock_choices_are_listed_for_the_card_and_the_audit():

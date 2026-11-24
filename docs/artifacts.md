@@ -1546,8 +1546,10 @@ An entry may also carry `"reader_filters": ["country"]` and
     and works with `metric_governance` off. After it the stored rows of an
     earlier version are `certification_superseded` and hidden until the newest
     certified version has run; they stay hidden while the query is not
-    certified or `metric_governance` is off. For `shared` data a run is
-    queued; when a refresh is already running, the new version is computed at
+    certified or `metric_governance` is off. With the switch off, rows of the
+    same definition and owner whose certification is still active stay
+    visible, as for any entry that follows. For `shared` data a run is
+    queued whatever the cadence (the daily cap still applies); when a refresh is already running, the new version is computed at
     the next open or scheduled refresh instead.
   - **Scope.** A lock belongs to the artifact and the query name, and holds for
     one certified query, across versions: publishing with or without queries,
