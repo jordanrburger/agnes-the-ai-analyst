@@ -156,27 +156,6 @@ def _fast_signals(record: ConversationRecord) -> list[dict[str, Any]]:
     return [{"id": s["id"], "kind": s.get("signal_kind"), "subject": s.get("subject")} for s in signals]
 
 
-def _improve(record: ConversationRecord, deadline: float) -> list[str]:
-    from app.services.memory_improvement_profile import get_memory_improvement_policy_text
-    from src.corporate_memory.checks import request_memory_checks
-    from src.corporate_memory.improvement_agent import improve_conversation
-    from src.corporate_memory.llm_client import build_memory_extractor
-    from src.corporate_memory.retrieval import default_embedder
-
-    stats = improve_conversation(
-        build_memory_extractor(),
-        source=record.source,
-        thread_id=record.thread_id,
-        deadline=deadline,
-        policy=get_memory_improvement_policy_text(),
-        embed=default_embedder(),
-    )
-    proposal_ids = list(stats.get("proposal_ids") or [])
-    if proposal_ids:
-        request_memory_checks(proposal_ids)
-    return proposal_ids
-
-
 def _early(
     source: str, key: str, record: ConversationRecord, context: Any, turn: int, attempt: int
 ) -> dict[str, Any] | Deferred:
@@ -199,17 +178,12 @@ def _early(
         signals=signals,
     )
     result: dict[str, Any] = {"analysis": status, "signals": len(signals), "waits": attempt}
-    if not signals:
-        return result
-    proposal_ids = _improve(record, deadline)
-    decisions.mark_improved(
-        source=record.source,
-        thread_id=record.thread_id,
-        turn_index=turn,
-        at=datetime.now(UTC),
-        proposal_ids=proposal_ids,
-    )
-    result["proposals"] = len(proposal_ids)
+    if signals:
+        from app.worker.kinds_corporate_memory import enqueue_conversation_improvement
+
+        result["improvement_queued"] = enqueue_conversation_improvement(
+            record.source, record.thread_id, fast_path_turn=turn
+        )
     return result
 
 
