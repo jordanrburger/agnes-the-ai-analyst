@@ -51,7 +51,7 @@ enum CommentText {
   static let useDocument = "Comment on the whole document with the quote"
   static let documentBusy = "Your comment on the whole document is still being posted. Try again in a moment."
   static let mentionsConflict =
-    "The two comments mention people under the same name, so they were not joined. Both are kept; remove those mentions from one."
+    "The two comments mention people under the same name, so they were not joined. Both are kept; delete those names from the text of one."
   static let tooManyToJoin =
     "Together the two comments mention more than 20 people, so they were not joined. Both are kept; remove some mentions."
   static let comment = "Comment"
