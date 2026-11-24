@@ -47,7 +47,6 @@ import {
   scopeBody,
   searchMatches,
   searchNotice,
-  applySpCredentialChoice,
   storeSpCredential,
   treeErrorText,
   type SpCredential,
@@ -320,6 +319,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
   const [chosen, setChosen] = useState(NEW_CONNECTION)
   const [connectionId, setConnectionId] = useState<string | null>(null)
   const [credentialPending, setCredentialPending] = useState(false)
+  const [pendingCredential, setPendingCredential] = useState<SpCredential | null>(null)
   const [createdId, setCreatedId] = useState<string | null>(null)
   const writes = useRef<Promise<unknown>>(Promise.resolve())
   const drives = useRef(new Map<string, string>())
@@ -344,6 +344,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setChosen(NEW_CONNECTION)
       setConnectionId(entry.kind === 'new' ? null : entry.connectionId)
       setCredentialPending(false)
+      setPendingCredential(null)
       setCreatedId(null)
       drives.current = new Map()
       setSiteUrl('')
@@ -429,11 +430,10 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     }
     const invalid = checkSpForm(form)
     if (invalid) return invalid
+    if (createdId && pendingCredential && form.credential !== pendingCredential)
+      return 'This connection was saved for a different credential. Use that credential again, or close the panel and connect again.'
     try {
-      if (createdId) {
-        await applySpCredentialChoice(client, createdId, form)
-        await storeSpCredential(client, createdId, form)
-      }
+      if (createdId) await storeSpCredential(client, createdId, form)
       const id = createdId ?? (await connectSharePoint(client, form))
       setCreatedId(id)
       setConnectionId(id)
@@ -443,6 +443,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         if (error.connectionId) {
           setCreatedId(error.connectionId)
           setCredentialPending(true)
+          setPendingCredential(form.credential)
         }
         return error.message
       }

@@ -203,8 +203,13 @@ def validate_certificate_material(pem_text: str, valid_at: Optional[datetime] = 
         or cert_key.public_numbers() != private_key.public_key().public_numbers()
     ):
         return "the private key does not belong to the certificate — pair the certificate with its own key"
-    if valid_at is not None and not cert.not_valid_before_utc <= valid_at <= cert.not_valid_after_utc:
-        return "the certificate is outside its validity period"
+    if valid_at is not None:
+        try:
+            in_window = cert.not_valid_before_utc <= valid_at <= cert.not_valid_after_utc
+        except Exception:  # noqa: BLE001 — unreadable validity dates; message names no secret material
+            return "the certificate's validity dates could not be read"
+        if not in_window:
+            return "the certificate is outside its validity period"
     return None
 
 

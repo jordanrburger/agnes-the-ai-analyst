@@ -130,39 +130,6 @@ function withSpCredential(
   return rest
 }
 
-export async function applySpCredentialChoice(
-  client: {
-    connections: (source_type: string) => Promise<SourceConnection[]>
-    updateConnection: (
-      id: string,
-      body: { config: Record<string, unknown> },
-    ) => Promise<SourceConnection>
-    removeSecret: (id: string, kind: 'storage' | 'master' | 'passphrase') => Promise<void>
-  },
-  id: string,
-  form: Pick<SpForm, 'credential' | 'envName'>,
-): Promise<void> {
-  try {
-    if (form.credential === 'env') await client.removeSecret(id, 'storage')
-    const row = (await client.connections('sharepoint')).find((c) => c.id === id)
-    if (!row) throw new Error('That connection no longer exists')
-    const saved = configOf(row)
-    const next = withSpCredential(saved, form)
-    if (
-      saved.cert_private_key_env === next.cert_private_key_env &&
-      saved.auth_method === next.auth_method
-    )
-      return
-    await client.updateConnection(id, { config: next })
-  } catch (error) {
-    throw new ConnectionSaveError(
-      `The connection was saved, but its credential choice was not (${detailOf(error)}). Fix it and continue again.`,
-      null,
-      id,
-    )
-  }
-}
-
 export async function connectSharePoint(client: SpConnectClient, form: SpForm): Promise<string> {
   const tenant = form.tenantId.trim()
   const config = withSpCredential({ tenant_id: tenant, client_id: form.clientId.trim() }, form)
