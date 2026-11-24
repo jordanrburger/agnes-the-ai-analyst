@@ -1550,8 +1550,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   script of `infra/modules/customer-instance` reaches a running VM only
   through a recreate, see [host monitoring](#host-monitoring-with-datadog)).
   The same holds for clearing it in a rollback. Recreate `caddy` if the delivery
-  did not, then check with the `/config/` command of the rollout above that both
-  stream handlers dial the aliases before counting the split as on. Every request to the MCP transport then
+  did not, then run both checks of the rollout above, the `/config/` command
+  (both stream handlers dial the aliases) and the per-address `/readyz` loop
+  from the current `caddy` container, before counting the split as on. Every request to the MCP transport then
   goes to the available replica with the fewest requests open on the stream aliases, and every other
   request routed to `AGNES_API_UPSTREAM` to the available replica with the fewest
   requests open on those addresses. A replica that has just restarted then,
