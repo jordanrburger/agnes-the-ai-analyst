@@ -68,7 +68,7 @@ export function AskAppBar({
             responder ? (
               <span
                 title={`Responded by ${responder}`}
-                className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:rounded-md tw:bg-muted tw:px-1.5 tw:py-0.5 tw:text-xs tw:text-muted-foreground"
+                className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:self-center tw:rounded-md tw:bg-muted tw:px-1.5 tw:py-0.5 tw:text-xs tw:text-muted-foreground"
               >
                 <Sparkles aria-hidden size={12} />
                 {responder}

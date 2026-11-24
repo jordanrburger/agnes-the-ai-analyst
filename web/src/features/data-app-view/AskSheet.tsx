@@ -37,7 +37,7 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
               aria-selected
               aria-label="New conversation"
               title="New conversation"
-              className="tw:inline-flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted"
+              className="tw:inline-flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-primary/10 tw:text-primary"
             >
               <MessageSquare aria-hidden size={14} />
             </span>
@@ -60,7 +60,7 @@ export function AskSheet({ brand, session, chatId, chats, onSelect, onForget, on
                 onClick={() => onSelect(chat.id, chat.agentId)}
                 className={`tw:inline-flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:border-0 ${
                   chat.id === chatId
-                    ? 'tw:bg-muted tw:text-foreground'
+                    ? 'tw:bg-primary/10 tw:text-primary'
                     : 'tw:bg-transparent tw:text-muted-foreground tw:hover:bg-muted'
                 }`}
               >
