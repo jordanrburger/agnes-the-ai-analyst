@@ -70,10 +70,12 @@ An analyst querying a `server_only` table with plain `agnes query` gets their an
 The most common use case for `remote`. Data stays in BQ; analysts query on demand via the Agnes server's service account.
 
 **IAM:** the server's SA must have:
-- `roles/bigquery.dataViewer` on the dataset (read access)
 - `roles/bigquery.jobUser` on the *billing* project (run jobs)
+- `roles/bigquery.readSessionUser` on the *billing* project (read results through the Storage Read API)
+- `roles/bigquery.dataViewer` on the dataset (read access)
+- `roles/serviceusage.serviceUsageConsumer` on the *billing* project, only when the SA was created in another Google Cloud project; without it every query fails with 403 `USER_PROJECT_DENIED`
 
-If `data_source.bigquery.billing_project == data_source.bigquery.project`, set the SA's `serviceusage.services.use` permission too — the BQ extension can otherwise 403 USER_PROJECT_DENIED on the first query. The instance health check (`agnes diagnose`) surfaces this as an `info`-tier entry on `bq_config`.
+Details, the error each missing role causes and a `gcloud` example: [DATA_SOURCES.md → Service account roles](../DATA_SOURCES.md#service-account-roles).
 
 **Register via UI:** `/admin/tables` → "Add table" → Source type `bigquery` → Mode `remote` → fill `dataset` (your BQ dataset name) + `source_table` (the BQ table id within that dataset).
 
@@ -93,7 +95,7 @@ After registration, smoke-test the SA's access:
 agnes query --remote "SELECT COUNT(*) FROM sales_2024"
 ```
 
-A 403 here means the SA is missing `dataViewer` or `jobUser`; fix in IAM and re-test.
+A 403 here means the SA is missing one of the roles above; `Storage Read API permission denied` means `readSessionUser` is missing, `USER_PROJECT_DENIED` means `serviceUsageConsumer` is missing. Fix in IAM and re-test.
 
 **Cost guardrail:** `bq_max_scan_bytes` (default 5 GiB) refuses queries whose pre-execution scan estimate exceeds the cap. Configurable in `/admin/server-config`. When an analyst hits the cap, the response includes a hint to use `agnes snapshot create --where '<predicate>'` to materialise a scoped subset locally.
 
@@ -166,7 +168,7 @@ Event-driven: webhooks update parquets incrementally. No `remote` or `materializ
 
 ## Worked examples
 
-**1. Big BigQuery fact table you query weekly:** `query_mode: remote`. SA needs `dataViewer` + `jobUser`. Analyst runs `agnes query` for one-off aggregates (the default `--scope auto` routes remote tables server-side automatically; `--remote` is the explicit shorthand) and `agnes snapshot create` for cross-week joins.
+**1. Big BigQuery fact table you query weekly:** `query_mode: remote`. SA needs the roles listed under BigQuery → IAM above. Analyst runs `agnes query` for one-off aggregates (the default `--scope auto` routes remote tables server-side automatically; `--remote` is the explicit shorthand) and `agnes snapshot create` for cross-week joins.
 
 **2. Daily Keboola dimension table:** `query_mode: local`. Synced once a day by the scheduler; analyst's `agnes pull` picks it up.
 

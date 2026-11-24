@@ -256,6 +256,47 @@ Queries BigQuery tables on-demand using the DuckDB BigQuery extension (remote at
   `BIGQUERY_SERVICE_ACCOUNT_JSON` environment variable, when set, replaces the
   vault value, as for every datasource secret.
 
+### Service account roles
+
+The service account needs these roles. Grant them before the first table is
+registered: registering a table already runs a query and reads its result.
+
+| Role | Where | What it is for |
+|---|---|---|
+| `roles/bigquery.jobUser` | the billing project | runs queries: the connection test, remote queries, views, scan estimates, materialized tables, snapshots |
+| `roles/bigquery.readSessionUser` | the billing project | reads query results and remote tables through the BigQuery Storage Read API |
+| `roles/bigquery.dataViewer` | every dataset Agnes reads (or the data project) | reads table data and metadata |
+| `roles/serviceusage.serviceUsageConsumer` | the billing project, only when the service account was created in another Google Cloud project | lets the service account use BigQuery in a project that is not its own |
+
+The billing project is `billing_project` when set, otherwise the data project.
+
+Without `roles/bigquery.readSessionUser`, the connection test passes but table
+registration fails with `BigQuery Storage Read API permission denied while
+creating a read session`. A service account from another project
+without `roles/serviceusage.serviceUsageConsumer` fails every query with
+`USER_PROJECT_DENIED` ("Caller does not have required permission to use
+project"). A service account created in the billing project itself does not
+need that role.
+
+A view also needs read access to the tables it selects from. When those tables
+live in another dataset, grant `roles/bigquery.dataViewer` there too, or make
+the view an authorized view of that dataset.
+
+Example for a service account `agnes-reader` created in the data project
+`my-data-project`, reading the dataset `sales`:
+
+```bash
+SA=agnes-reader@my-data-project.iam.gserviceaccount.com
+for role in roles/bigquery.jobUser roles/bigquery.readSessionUser; do
+  gcloud projects add-iam-policy-binding my-data-project \
+    --member="serviceAccount:$SA" --role="$role"
+done
+```
+
+Then grant `roles/bigquery.dataViewer` on the dataset `sales`: in the Google
+Cloud console, open the dataset, choose **Sharing** > **Permissions** >
+**Add principal**, or grant the role on the whole project.
+
 ### Configuration
 
 In `config/instance.yaml`:
@@ -275,9 +316,8 @@ filtered subsets locally.
 ### Requirements
 
 - DuckDB BigQuery extension (auto-installed by the extractor on first run).
-- A GCP service account with `bigquery.metadata.get` on the dataset and
-  `bigquery.data.viewer` (or finer) on the table; `bigquery.jobs.create` on the
-  billing project for views and `agnes snapshot create` queries.
+- A service account with the roles listed in
+  [Service account roles](#service-account-roles).
 - Credentials resolution: `GOOGLE_APPLICATION_CREDENTIALS` first, then the vault
   `BIGQUERY_SERVICE_ACCOUNT_JSON` secret, then the GCE metadata server, then
   Application Default Credentials (`gcloud auth application-default login`).
@@ -296,9 +336,8 @@ data_source:
   type: bigquery
   bigquery:
     project: my-data-project              # data + default billing project
-    billing_project: my-billing-project   # optional override; needed when SA
-                                          # lacks serviceusage.services.use on
-                                          # the data project
+    billing_project: my-billing-project   # optional override: where queries
+                                          # run and are billed
     location: us
 ```
 
