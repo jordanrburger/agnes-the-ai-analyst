@@ -3,6 +3,7 @@ import Foundation
 enum ReaderVerdict: Equatable {
   case proceed(ReaderNavigation)
   case confirm(ReaderNavigation)
+  case check(ReaderNavigation, at: CGPoint)
 }
 
 struct ReaderLinkGate {
@@ -11,6 +12,7 @@ struct ReaderLinkGate {
 
   private let now: () -> TimeInterval
   private var touchedAt: TimeInterval?
+  private var touchedPoint = CGPoint.zero
   private var heldAt: TimeInterval?
   private var confirming = false
   private var declined = false
@@ -19,8 +21,9 @@ struct ReaderLinkGate {
     self.now = now
   }
 
-  mutating func tapped() {
+  mutating func tapped(at point: CGPoint) {
     touchedAt = now()
+    touchedPoint = point
     heldAt = nil
     declined = false
   }
@@ -44,19 +47,34 @@ struct ReaderLinkGate {
   }
 
   mutating func decide(
-    url: URL, mainFrame: Bool, linkActivated: Bool, assistive: Bool, policy: ReaderPolicy
+    url: URL, mainFrame: Bool, linkActivated: Bool, assistive: Bool, policy: ReaderPolicy,
+    routesInApp: (URL) -> Bool = { _ in false }
   ) -> ReaderVerdict {
     let navigation = policy.decide(
       ReaderNavigationRequest(url: url, mainFrame: mainFrame, userActivated: linkActivated))
     guard linkActivated else { return .proceed(navigation) }
     let touched = Self.take(&touchedAt, within: Self.touchLifetime, now: now())
     guard navigation.opens else { return .proceed(navigation) }
-    if touched { return .proceed(navigation) }
+    if touched {
+      guard case .openOutside(let target) = navigation, !routesInApp(target) else { return .proceed(navigation) }
+      return .check(navigation, at: touchedPoint)
+    }
     guard !confirming, !declined else { return .proceed(.cancel) }
     let fromMenu = Self.take(&heldAt, within: Self.menuLifetime, now: now())
     guard fromMenu || assistive else { return .proceed(.cancel) }
     confirming = true
     return .confirm(navigation)
+  }
+
+  mutating func resolve(_ navigation: ReaderNavigation, matchesTouchedLink: Bool) -> ReaderVerdict {
+    if matchesTouchedLink { return .proceed(navigation) }
+    guard !confirming, !declined else { return .proceed(.cancel) }
+    confirming = true
+    return .confirm(navigation)
+  }
+
+  static func matches(_ touchedLink: String?, destination: URL) -> Bool {
+    touchedLink == destination.absoluteString
   }
 
   private static func take(_ stamp: inout TimeInterval?, within lifetime: TimeInterval, now: TimeInterval) -> Bool {

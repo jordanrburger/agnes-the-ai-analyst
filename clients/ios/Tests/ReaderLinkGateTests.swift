@@ -5,6 +5,7 @@ import XCTest
 final class ReaderLinkGateTests: XCTestCase {
   private let initial = URL(string: "https://artifacts.example.com/p/s1/v/3/embed?c=abc")!
   private let outside = URL(string: "https://evil.example.com/x?d=secret")!
+  private let point = CGPoint(x: 10, y: 20)
   private var uptime: TimeInterval = 100
 
   private func makeGate() -> ReaderLinkGate {
@@ -12,11 +13,13 @@ final class ReaderLinkGateTests: XCTestCase {
   }
 
   private func click(
-    _ gate: inout ReaderLinkGate, _ url: URL? = nil, main: Bool = true, link: Bool = true, assistive: Bool = false
+    _ gate: inout ReaderLinkGate, _ url: URL? = nil, main: Bool = true, link: Bool = true, assistive: Bool = false,
+    inApp: Bool = false
   ) -> ReaderVerdict {
     gate.decide(
       url: url ?? outside, mainFrame: main, linkActivated: link, assistive: assistive,
-      policy: ReaderPolicy(readerURL: "https://artifacts.example.com/p/s1", initial: initial))
+      policy: ReaderPolicy(readerURL: "https://artifacts.example.com/p/s1", initial: initial),
+      routesInApp: { _ in inApp })
   }
 
   func testAScriptClickWithoutATouchOpensNothingInAnyFrame() {
@@ -35,25 +38,25 @@ final class ReaderLinkGateTests: XCTestCase {
 
   func testOneTouchAuthorisesOneNavigation() {
     var gate = makeGate()
-    gate.tapped()
+    gate.tapped(at: point)
     uptime += 0.4
-    XCTAssertEqual(click(&gate), .proceed(.openOutside(outside)))
+    XCTAssertEqual(click(&gate), .check(.openOutside(outside), at: point))
     XCTAssertEqual(click(&gate), .proceed(.cancel))
-    gate.tapped()
-    XCTAssertEqual(click(&gate, main: false), .proceed(.openOutside(outside)))
+    gate.tapped(at: point)
+    XCTAssertEqual(click(&gate, main: false), .check(.openOutside(outside), at: point))
     XCTAssertEqual(click(&gate, main: false), .proceed(.cancel))
   }
 
   func testAStaleTouchAuthorisesNothing() {
     var gate = makeGate()
-    gate.tapped()
+    gate.tapped(at: point)
     uptime += 2.1
     XCTAssertEqual(click(&gate), .proceed(.cancel))
   }
 
   func testATouchBeforeANewDocumentAuthorisesNothing() {
     var gate = makeGate()
-    gate.tapped()
+    gate.tapped(at: point)
     gate.reset()
     XCTAssertEqual(click(&gate), .proceed(.cancel))
   }
@@ -62,7 +65,7 @@ final class ReaderLinkGateTests: XCTestCase {
     var gate = makeGate()
     let fragment = URL(string: initial.absoluteString + "#costs")!
     XCTAssertEqual(click(&gate, fragment), .proceed(.allow))
-    gate.tapped()
+    gate.tapped(at: point)
     XCTAssertEqual(click(&gate, fragment), .proceed(.allow))
     XCTAssertEqual(click(&gate), .proceed(.cancel))
   }
@@ -76,8 +79,8 @@ final class ReaderLinkGateTests: XCTestCase {
       uptime += 4
       XCTAssertEqual(click(&gate, assistive: true), .proceed(.cancel))
     }
-    gate.tapped()
-    uptime += 2
+    gate.tapped(at: point)
+    uptime += 3
     XCTAssertEqual(click(&gate, assistive: true), .confirm(.openOutside(outside)))
     gate.confirmationEnded(declined: true)
     gate.reset()
@@ -87,6 +90,49 @@ final class ReaderLinkGateTests: XCTestCase {
     XCTAssertEqual(click(&gate), .confirm(.openOutside(outside)))
     gate.confirmationEnded(declined: false)
     XCTAssertEqual(click(&gate, link: false, assistive: true), .proceed(.cancel))
+  }
+
+  func testATouchedLinkThatMatchesTheDestinationOpensDirectly() {
+    var gate = makeGate()
+    gate.tapped(at: point)
+    XCTAssertEqual(click(&gate), .check(.openOutside(outside), at: point))
+    XCTAssertTrue(ReaderLinkGate.matches(outside.absoluteString, destination: outside))
+    XCTAssertEqual(
+      gate.resolve(.openOutside(outside), matchesTouchedLink: true), .proceed(.openOutside(outside)))
+  }
+
+  func testAnotherLinkOrAFailedLookupUnderTheTouchIsNoMatch() {
+    XCTAssertFalse(ReaderLinkGate.matches("https://evil.example.com/x?d=other", destination: outside))
+    XCTAssertFalse(ReaderLinkGate.matches("https://evil.example.com/x", destination: outside))
+    XCTAssertFalse(ReaderLinkGate.matches(nil, destination: outside))
+  }
+
+  func testAMismatchAsksOncePerTapEvenAfterARefusal() {
+    var gate = makeGate()
+    for _ in 0..<3 {
+      gate.tapped(at: point)
+      XCTAssertEqual(click(&gate), .check(.openOutside(outside), at: point))
+      XCTAssertEqual(
+        gate.resolve(.openOutside(outside), matchesTouchedLink: false), .confirm(.openOutside(outside)))
+      XCTAssertEqual(gate.resolve(.openOutside(outside), matchesTouchedLink: false), .proceed(.cancel))
+      gate.confirmationEnded(declined: true)
+      XCTAssertEqual(gate.resolve(.openOutside(outside), matchesTouchedLink: false), .proceed(.cancel))
+      XCTAssertEqual(click(&gate, assistive: true), .proceed(.cancel))
+    }
+  }
+
+  func testATouchAloneStillOpensPagesAndArtifactsInTheApp() {
+    var gate = makeGate()
+    gate.tapped(at: point)
+    XCTAssertEqual(
+      click(&gate, URL(string: "https://artifacts.example.com/p/s1/pages/pg_2")!),
+      .proceed(.showPage("pg_2", fragment: nil, version: nil)))
+    gate.tapped(at: point)
+    XCTAssertEqual(
+      click(&gate, URL(string: "https://artifacts.example.com/p/other")!),
+      .proceed(.openArtifact(ArtifactLink(ref: .share("other")))))
+    gate.tapped(at: point)
+    XCTAssertEqual(click(&gate, inApp: true), .proceed(.openOutside(outside)))
   }
 
   func testALongPressMenuAsksOnceInsteadOfOpening() {
@@ -117,11 +163,11 @@ final class ReaderLinkGateTests: XCTestCase {
 
   func testOnlySecureLinksMailAndPhoneLeaveTheApp() {
     var gate = makeGate()
-    gate.tapped()
+    gate.tapped(at: point)
     XCTAssertEqual(click(&gate, URL(string: "http://example.com/")!), .proceed(.cancel))
-    gate.tapped()
+    gate.tapped(at: point)
     let mail = URL(string: "mailto:a@example.com?subject=x")!
-    XCTAssertEqual(click(&gate, mail), .proceed(.openOutside(mail)))
+    XCTAssertEqual(click(&gate, mail), .check(.openOutside(mail), at: point))
     XCTAssertEqual(click(&gate, URL(string: "tel:123")!, main: false, link: false), .proceed(.cancel))
   }
 

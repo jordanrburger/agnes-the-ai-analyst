@@ -2,7 +2,7 @@ import GameController
 import UIKit
 
 final class ReaderTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
-  var onTouch: (ReaderTouchTracker.Outcome) -> Void = { _ in }
+  var onTouch: (ReaderTouchTracker.Outcome, UITouch) -> Void = { _, _ in }
   private var tracker = ReaderTouchTracker()
 
   init() {
@@ -48,7 +48,7 @@ final class ReaderTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDeleg
     guard let touch = touches.first else { return }
     let outcome = tracker.ended(at: touch.location(in: nil), time: touch.timestamp, cancelled: cancelled)
     state = .failed
-    onTouch(outcome)
+    onTouch(outcome, touch)
   }
 }
 
