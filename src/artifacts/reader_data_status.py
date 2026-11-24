@@ -164,7 +164,9 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
         viewer = caller.person if own and hold is None else None
     else:
         viewer = caller.person if own else None
-    manifest = live.manifest_for(reader_pub, viewer=viewer)
+    from src.artifacts.data_approvals import open_manifest
+
+    manifest = open_manifest(reader_pub, reader, live.manifest_for(reader_pub, viewer=viewer))
     per_reader = mode == "shared" or (own and hold is None)
     may_refresh = own and hold is None
     out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None

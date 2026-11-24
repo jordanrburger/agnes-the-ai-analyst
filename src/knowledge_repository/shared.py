@@ -15,6 +15,7 @@ from src.knowledge_repository import privacy, settings, storage
 from src.knowledge_repository.indexer import ensure_current, link_key
 from src.knowledge_repository.owner_shares import StopFilter, stop_filter
 from src.knowledge_repository.reader import RepositoryReader
+from src.search.words import words
 from src.knowledge_repository.search import (
     MAX_K,
     PAGE_CHARS,
@@ -37,7 +38,6 @@ _HTML_ATTR = re.compile(
     r"""\b(href|src)([ \t]*=[ \t]*)(?:"([^"\n]{0,2048})"|'([^'\n]{0,2048})'|([^\s>"']{1,2048}))""", re.IGNORECASE
 )
 _CUT_HTML_ATTR = re.compile(r"""\b(?:href|src)[ \t]*=[ \t]*["']?[^"'\s>]{0,2048}\Z""", re.IGNORECASE)
-_QUERY_TERM = re.compile(r"[a-z0-9]+")
 _REF_DEFINITION = re.compile(r"^([ \t]*\[[^\]\n]{1,1024}\]:[ \t]*)<?(\S+?)>?([ \t].*)?$", re.MULTILINE)
 _BARE_NOTE_PATH = re.compile(r"(?<![\w/:.@-])(?:[\w@.-]+/)+[\w@.-]+\.md\b", re.IGNORECASE)
 _SLASH_TOKEN = re.compile(r"(?<![\w/:.@-])[\w@.-]+(?:/[\w@.-]+)+")
@@ -621,7 +621,7 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
     if not candidates:
         return [], "low"
     view.live.prime([chunk["path"] for chunk in candidates])
-    terms = set(_QUERY_TERM.findall(query.lower()))
+    terms = set(words(query))
     current: list[dict[str, Any]] = []
     for chunk in candidates:
         path = chunk["path"]
@@ -629,7 +629,7 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
             continue
         rewriter = view.rewriter(path)
         text = rewriter.chunk(chunk.get("text") or "")
-        if terms & set(_QUERY_TERM.findall(text.lower())):
+        if terms & set(words(text)):
             current.append(
                 {
                     **chunk,

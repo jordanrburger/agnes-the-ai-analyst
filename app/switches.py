@@ -2048,8 +2048,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
-            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
-            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "exactly one group that not everyone belongs to; in several, it reaches the one of them granted its memory "
+            "domain when exactly one is and everyone behind it is in that group, and otherwise waits for a person while "
+            "Review offers each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
@@ -5292,7 +5293,8 @@ SWITCHES: tuple[Switch, ...] = (
             "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
             "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
             "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
-            "person stops the live data for everyone. Live, read per call. Postgres only."
+            "person stops the live data for everyone. An admin can allow one such person the data of one artifact, in "
+            "that person's browser only, and revoke it on Data approvals. Live, read per call. Postgres only."
         ),
     ),
     Switch(
@@ -7035,6 +7037,28 @@ SWITCHES: tuple[Switch, ...] = (
             "Open full size: the diagram opens on the whole screen, fitted to it, with Zoom in, Zoom out and Fit to "
             "view, dragging to move it and Ctrl or Cmd with the scroll wheel to zoom. Off: the toolbar's own "
             "full-screen toggle and Open full size, as before. Read on every page load."
+        ),
+    ),
+    Switch(
+        name="package_access_requests",
+        purpose="rollout",
+        issue=8088,
+        introduced="2026-11-24",
+        config_keys=("features", "package_access_requests"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table of a data package that an access policy gives the reader no rows of shows as locked (No "
+            "access) with a reason, a table whose column values are masked for the reader names the hidden "
+            "columns, a table read with the reader's own source permissions shows a neutral notice, and the "
+            "tables section counts the restricted ones. A query that touches such a table, or a source that "
+            "refuses the reader's own permission, carries a restricted marker in its response and the agent "
+            "guidance says the table is restricted instead of answering no data. Off: none of this shows and "
+            "the query response has no marker, as before. Read on every call."
         ),
     ),
     Switch(

@@ -1,7 +1,7 @@
 """chat_cap_refusals, ops_cap_refusals_recent, ops_llm_user_daily and account_id on ops_llm_calls_recent
 
-Revision ID: 0646_ops_llm_account_id
-Revises: 0645_session_facets_brain_use
+Revision ID: 0647_ops_llm_account_id
+Revises: 0646_artifact_data_approvals
 Create Date: 2026-11-24
 """
 
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 from alembic import op
 from alembic.script import ScriptDirectory
 
-revision: str = "0646_ops_llm_account_id"
-down_revision: str | Sequence[str] | None = "0645_session_facets_brain_use"
+revision: str = "0647_ops_llm_account_id"
+down_revision: str | Sequence[str] | None = "0646_artifact_data_approvals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
