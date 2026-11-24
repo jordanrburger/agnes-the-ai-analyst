@@ -45,31 +45,49 @@ person asks what leaves the instance.
    the `customer-instance` module for a fleet instance, the instance's `.env`
    on-prem). The operator of the server sets it; this is a change of the
    instance's infrastructure, so it needs approval. Without the host on the list,
-   saving the settings is refused.
-4. **Store the key** if the server wants one. `agnes admin search-key set
-   --value-stdin < file`, then `agnes admin search-key status` (`set` or `unset`).
-5. **Write the settings to a file** and show the diff:
+   saving the settings is refused. A running container keeps its old value: on
+   Compose, recreate `app` (and `extraction-worker` when it runs) after editing
+   `.env`; a restart does not re-read it.
+4. **Write the settings to a file** and show the diff:
    `agnes admin config apply search.yaml --dry-run`. Endpoint: `search.embeddings.url`,
    `.model`, `.dimensions` (and `search.reranker.*` when there is one). Built-in:
-   `search.embeddings.builtin_model` only.
-6. **Get approval, then apply.** Applying a model change on an instance, and
-   turning `features.better_search` on or off, are the steps a human approves,
-   with the instance named. Then `agnes admin config apply search.yaml`.
+   `search.embeddings.builtin_model` only, and on an instance that has an endpoint
+   also `url: null` and `model: null` under `search.embeddings`, because a key left
+   out of the file keeps its value and the endpoint would stay in use. The
+   endpoint variants apply to Postgres app-state instances only; the frozen
+   DuckDB backend always uses `bge-small`.
+5. **Get approval, then apply.** Applying a model change on an instance is the
+   step a human approves, with the instance named. Then
+   `agnes admin config apply search.yaml`.
+6. **Store the key** if the server wants one, right after the apply: the key goes
+   to the address saved at that moment, and one key serves both models.
+   `agnes admin search-key set --value-stdin < file`, then
+   `agnes admin search-key status` (`set` or `unset`).
 7. **Check.** `agnes admin search-models check`: embeddings `ok` and the
    re-ranker `ok` or `off`, exit 0. On `failed` or `slow`, read the detail: it
    names the cause, the `hint` names the step, and `paused after N failures` means
    searches skip that model for a while (a good check ends it). Fix it before going on.
-8. **Verify the effect.** Artifact search: `agnes artifact list "<a phrase from
-   one artifact>" --json --envelope` carries `"search_mode": "semantic"`. Collections:
-   `agnes collections search "<a phrase>"` answers with `retrieval: hybrid`. Right
-   after a model change both stay on words until the background job has embedded
-   the texts; `agnes admin search-models check` shows the chunks left.
+8. **Verify the effect.** `features.better_search` is a separate rollout switch,
+   off by default. This skill never turns it on or off: that belongs to a staged
+   rollout the person runs, with approval. With the switch on, `agnes artifact list
+   "<a phrase from one artifact>" --json --envelope` carries `"search_mode":
+   "semantic"` (`degraded` means words only; the model check can be healthy
+   while searches degrade, so read it in real answers). With it off, there is
+   no `search_mode` and that is correct. Collections: `agnes collections search
+   "<a phrase>" --json` carries `retrieval: hybrid`, but that field only says
+   vectors are configured, not that they ranked anything. To see them work, search
+   a paraphrase that shares no word with a chunk and expect that chunk, after the
+   chunks to embed reach zero. Right after a model change both stay on words
+   until the background job has embedded the texts; `agnes admin search-models
+   check` shows the chunks left. A change that keeps the vector length leaves old
+   collection vectors in place and the count does not show it; see the page.
 9. **Watch.** Come back to `check --throughput` until the chunks to embed and
    `artifacts_to_index` reach zero, and report the time it took and the chunks per second.
-10. **Roll back** when a search misbehaves: empty `search.embeddings.url` and
-    `.model` to return to the built-in model, or set `builtin_model: bge-small`.
-    Switching `better_search` off only stops artifact search from using vectors.
-    A rollback also embeds the stored texts again.
+10. **Roll back** when a search misbehaves: set `search.embeddings.url: null` and
+    `.model: null` to return to the built-in model, or set `builtin_model: bge-small`.
+    Switching `better_search` off only stops artifact search from using vectors,
+    and is for the rollout owner to decide. A rollback also embeds the stored
+    texts again where the vector length differs.
 
 ## Report
 
