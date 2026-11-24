@@ -113,13 +113,15 @@ struct NeedsYouPage: Equatable, Sendable {
 enum NeedsYouMarks {
   static let queueKind = "admin_queue"
 
-  static func cutoff(
+  static func rows(
     _ items: [NeedsYouItem], count: Int, lastSeen: Date?, withoutQueues: Bool = false
-  ) -> Date? {
-    guard count > 0 else { return nil }
-    let arrivals = items.filter { !withoutQueues || $0.kind != queueKind }.compactMap(\.arrivedAt).sorted(by: >)
-    let beyond = arrivals.count > count ? arrivals[count] : .distantPast
-    return max(lastSeen ?? .distantPast, beyond)
+  ) -> Set<String> {
+    let arrivals = items.compactMap { item -> (id: String, at: Date)? in
+      guard !withoutQueues || item.kind != queueKind, let at = item.arrivedAt, at > lastSeen ?? .distantPast
+      else { return nil }
+      return (item.id, at)
+    }
+    return Set(arrivals.sorted { $0.at > $1.at }.prefix(max(0, count)).map(\.id))
   }
 }
 
@@ -183,9 +185,8 @@ final class NeedsYouModel {
   private(set) var phase: Phase = .loading
   private(set) var count = 0
   private(set) var loadingMore = false
-  private(set) var newSince: Date?
+  private(set) var marked: Set<String> = []
   @ObservationIgnored private var marksSeen = false
-  @ObservationIgnored private var marksSkipQueues = false
   @ObservationIgnored private var nextCursor: String?
   @ObservationIgnored private var pagesLoaded = 1
   @ObservationIgnored private var generation = 0
@@ -196,18 +197,19 @@ final class NeedsYouModel {
   }
 
   func isNew(_ item: NeedsYouItem) -> Bool {
-    guard !marksSkipQueues || item.kind != NeedsYouMarks.queueKind, let newSince, let arrived = item.arrivedAt else { return false }
-    return arrived > newSince
+    marked.contains(item.id)
   }
 
   func mark(_ reading: NeedsYouCountReading, lastSeen: Date?) {
-    guard
-      let cutoff = NeedsYouMarks.cutoff(
-        items, count: reading.count, lastSeen: lastSeen, withoutQueues: reading.withoutQueues)
-    else { return }
-    marksSkipQueues = reading.withoutQueues
-    newSince = cutoff
+    guard reading.count > 0 else { return }
+    let rows = NeedsYouMarks.rows(
+      items, count: reading.count, lastSeen: lastSeen, withoutQueues: reading.withoutQueues)
+    marked = marksSeen ? marked.union(rows) : rows
     marksSeen = false
+  }
+
+  func accept(_ reading: NeedsYouCountReading) {
+    count = max(0, reading.count)
   }
 
   func marksWereSeen() {
@@ -216,7 +218,7 @@ final class NeedsYouModel {
 
   func clearSeenMarks() {
     guard marksSeen else { return }
-    newSince = nil
+    marked = []
     marksSeen = false
   }
 
@@ -278,7 +280,6 @@ final class NeedsYouModel {
     do {
       let reading = try await api.needsYouNewCountReading()
       guard current == countSerial, let reading else { return nil }
-      count = reading.count
       return reading
     } catch APIError.unauthorized {
       guard current == countSerial else { return nil }

@@ -386,11 +386,7 @@ final class NeedsYouBadgeTests: XCTestCase {
       item("d", nil),
     ]
     func marked(_ count: Int, _ lastSeen: String?) -> [String] {
-      guard
-        let cutoff = NeedsYouMarks.cutoff(
-          items, count: count, lastSeen: lastSeen.flatMap { RelativeStamp.parse($0) })
-      else { return [] }
-      return items.filter { $0.arrivedAt.map { $0 > cutoff } ?? false }.map(\.id)
+      NeedsYouMarks.rows(items, count: count, lastSeen: lastSeen.flatMap { RelativeStamp.parse($0) }).sorted()
     }
     XCTAssertEqual(marked(0, nil), [])
     XCTAssertEqual(marked(2, nil), ["a", "b"])
@@ -454,10 +450,8 @@ final class NeedsYouBadgeTests: XCTestCase {
       waiting: true)
     let items = [queue, item("a", "2026-11-24T10:00:00Z"), item("b", "2026-11-24T09:00:00Z")]
     XCTAssertEqual(
-      NeedsYouMarks.cutoff(items, count: 1, lastSeen: nil, withoutQueues: true),
-      RelativeStamp.parse("2026-11-24T09:00:00Z"))
-    XCTAssertEqual(
-      NeedsYouMarks.cutoff(items, count: 1, lastSeen: nil), RelativeStamp.parse("2026-11-24T10:00:00Z"))
+      NeedsYouMarks.rows(items, count: 1, lastSeen: nil, withoutQueues: true), ["a"])
+    XCTAssertEqual(NeedsYouMarks.rows(items, count: 1, lastSeen: nil), ["q"])
     let onlyQueue = NeedsYouCount.reading(.object(["needs_you_new": .number(1), "needs_you_badge": .number(0)]))!
     XCTAssertEqual(onlyQueue.count, 0)
     XCTAssertTrue(onlyQueue.hasUnseen)
@@ -469,5 +463,28 @@ final class NeedsYouBadgeTests: XCTestCase {
     let calls = await backend.calls
     XCTAssertEqual(calls, ["list", "count", "seen", "count"])
     XCTAssertTrue(model.needsYou.items.filter(model.needsYou.isNew).isEmpty)
+  }
+
+  func testALaterPageGetsNoDots() async {
+    let backend = FakeNeedsYouBackend(newCount: 1)
+    let model = makeModel(backend: backend, tray: FakeTray())
+    await backend.arrived("n1", at: "2026-11-24T10:00:00Z")
+    await backend.arrived("n2", at: "2026-11-20T10:00:00Z")
+    await model.refreshNeedsYou()
+    await model.loadMoreNeedsYou()
+    XCTAssertEqual(model.needsYou.items.map(\.id), ["n1", "n2"])
+    XCTAssertEqual(model.needsYou.items.filter(model.needsYou.isNew).map(\.id), ["n1"])
+  }
+
+  func testAnArrivalDuringTheVisitKeepsTheEarlierDots() async {
+    let backend = FakeNeedsYouBackend(newCount: 1)
+    let model = makeModel(backend: backend, tray: FakeTray())
+    await backend.arrived("n1", at: "2026-11-24T10:00:00Z")
+    await backend.set(count: 1, asOf: Int64(RelativeStamp.parse("2026-11-24T10:05:00Z")!.timeIntervalSince1970 * 1000))
+    await model.refreshNeedsYou()
+    await backend.arrive("n3")
+    await backend.arrived("n3", at: "2026-11-24T10:10:00Z")
+    await model.refreshNeedsYou()
+    XCTAssertEqual(model.needsYou.marked, ["n1", "n3"])
   }
 }

@@ -731,6 +731,7 @@ final class AppModel {
     countApplied[account.origin] = started
     counts[account.origin] = max(0, reading.count)
     readings[account.origin] = reading
+    if selectedAccount == account { needsYou.accept(reading) }
     let bound = push.activeBadgeKey(origin: account.origin).flatMap { key in
       push.badges?.apply(key, count: reading.count, asOf: reading.asOf)
     }

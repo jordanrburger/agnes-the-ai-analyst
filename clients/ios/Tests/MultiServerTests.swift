@@ -669,6 +669,32 @@ final class MultiServerTests: XCTestCase {
     }
   }
 
+  func testTheTabNeverShowsACountThatWasRejectedAsStale() async {
+    let countB = FakeNeedsYouBackend(newCount: 4)
+    let harness = await makeHarness(counts: [originB: countB])
+    let model = harness.model
+    model.sceneActive = true
+    await countB.set(count: 4, asOf: 100)
+    await countB.holdAfterSeen()
+    model.select(originB)
+    model.setNeedsYouListShowing(true)
+    let first = Task { await model.refreshNeedsYou() }
+    let firstHeld = await eventually { await countB.isHoldingCount }
+    XCTAssertTrue(firstHeld)
+
+    model.select(originA)
+    model.select(originB)
+    XCTAssertEqual(model.needsYou.count, 4)
+    await countB.set(count: 4, asOf: 50)
+    let second = Task { await model.refreshNeedsYou() }
+    await countB.releaseCount(0)
+    await first.value
+    await second.value
+
+    XCTAssertEqual(model.counts[originB], 0)
+    XCTAssertEqual(model.needsYou.count, 0)
+  }
+
   func testLeavingAServerWhileItsCountClearsStillClearsIt() async {
     let countB = FakeNeedsYouBackend(newCount: 4)
     let harness = await makeHarness(counts: [originB: countB])

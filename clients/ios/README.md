@@ -472,7 +472,9 @@ when the server counts without them. `POST /api/notifications/seen` still follow
 `needs_you_new`, so opening the tab clears the web bell too. The API gives no
 seen time, so the app keeps it per server and person, from the count's `as_of`
 (the phone's clock without one); the first time, the newest rows up to the count
-are marked. Dots stay after the number clears, until the person leaves the tab.
+are marked. Dots belong to rows on screen when the count was read (a later page adds none) and
+stay after the number clears, until the person leaves the tab. The tab takes only
+an accepted reading.
 
 A tapped row opens by its `kind` and `url` (resolved against the origin,
 `https` only). Only a plain artifact read opens natively: an artifact link opens

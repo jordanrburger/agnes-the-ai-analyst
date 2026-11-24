@@ -164,21 +164,20 @@ struct NeedsYouRowView: View {
         .foregroundStyle(Paper.warnInk)
         .frame(width: 36, height: 36)
         .background(Circle().fill(Paper.warnBackground))
-        .accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        .overlay(alignment: .topTrailing) {
           if isNew {
             Circle()
               .fill(Paper.action)
-              .frame(width: 8, height: 8)
-              .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 }
-              .accessibilityHidden(true)
+              .frame(width: 10, height: 10)
+              .overlay(Circle().stroke(Paper.surface, lineWidth: 2))
           }
-          Text(item.title)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Paper.text)
-            .lineLimit(2)
         }
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(item.title)
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(Paper.text)
+          .lineLimit(2)
         if let body = item.body {
           Text(body)
             .font(.footnote)
