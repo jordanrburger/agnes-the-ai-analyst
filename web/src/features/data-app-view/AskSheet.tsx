@@ -75,9 +75,8 @@ export function AskSheet({
                 <IconButton
                   label={`Delete ${chat.title}`}
                   tooltip="Delete conversation"
-                  variant="invisible"
+                  variant="danger"
                   size="icon-sm"
-                  className="tw:text-destructive"
                   onClick={() => onForget(chat.id)}
                 >
                   <Trash2 aria-hidden size={14} />
