@@ -598,8 +598,8 @@ revision that deliberately skips an index on a large table declares it: a
 module-level `deferred_indexes(bind) -> set[str]` that applies the revision's own
 skip rule to the database, returns the index names it leaves for an operator, and is
 what its `upgrade()` uses (`migrations/versions/0642_inbox_push.py`). While the repair
-replays the revision it records what that `upgrade()` call returned, so the record is
-the decision the replay made, with no second count, and writes the names into the
+replays the revision it records what `deferred_indexes` returned when that `upgrade()`
+called it, so the record is the decision the replay made, with no second count, and writes the names into the
 pending-check comment on `alembic_version`, beside the repaired ids. The comparison reads that
 recorded set and never re-evaluates the rule, so a table pruned below the threshold
 after the replay does not turn a deferred index into a gap. It does not count a
