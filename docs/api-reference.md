@@ -7718,7 +7718,8 @@ with a non-empty `users` on any other resource type is `422 users_not_supported_
 version is written (omitted, `null` or `{}` changes nothing); switching to `shared` (or widening the artifact's
 sharing while already `shared`) needs the backing account's
 `artifact_audience` to cover every group the artifact is shared with —
-`409 audience_exceeded` otherwise (`app.artifacts.access.audience_ok`, also
+`409 audience_exceeded` otherwise, with `reason: reader | artifact` on a data read while
+`artifact_data_approvals` is on (`app.artifacts.access.audience_ok`, also
 enforced from the sharing side by `PUT /api/sharing/artifact/{id}`).
 Every settings write bumps `share_generation`, invalidating any data token
 already issued. `GET …/data` (read) returns the manifest plus the current
@@ -7833,7 +7834,10 @@ artifact, whose `gen` predates a sharing change, or whose reader has lost
 access (`403 invalid_data_token` / `404`); an anonymous reader gets
 no token at all and every data route answers `403 sign_in_required`. A
 `shared` artifact shared with a group outside its backing account's
-`artifact_audience` answers `403 audience_exceeded`. Content documents'
+`artifact_audience` answers `403 audience_exceeded`. With the
+`artifact_data_approvals` switch on the refusal carries `reason`: `reader` (only this
+caller; the others keep the data) or `artifact` (everyone); see
+[artifacts.md](artifacts.md). Content documents'
 CSP `connect-src` is the reader host origin (was `'none'`), which is the
 only network the document has. The helper exposes `Agnes.data(name)`,
 `Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)`,
@@ -8851,8 +8855,7 @@ resolves) and an admin reads the queue with `certification_request_list`.
 A Can't-Answer Report is what an agent files when it cannot answer because data or a definition is
 missing: the question, what is missing and where it looked, never an answer. Missing data becomes a
 **Data Request**, one open request per missing thing; a missing definition becomes a semantic-layer
-report with no metric, for admins. Behind the `cant_answer_reports` switch (off: `404
-cant_answer_reports_disabled`). Postgres app-state only: on the DuckDB backend every route answers a
+report with no metric, for admins. Postgres app-state only: on the DuckDB backend every route answers a
 typed `501 requires_postgres_backend`.
 
 - `POST /api/cant-answer-reports` (any signed-in caller acting for a person; `403 needs_person`
@@ -9401,7 +9404,9 @@ When a `artifact`'s live data is `shared` (see `/api/artifacts` above),
 fully cover — the same check `PUT .../data-settings` applies from the
 settings side. The refusal names `uncovered_groups`, `uncovered_people` and
 `owner_uncovered`, with the ways out in `hint`. Only what a request adds is
-judged: `remove_group_ids` (artifacts only) removes groups on both grant
+judged; with `artifact_data_approvals` on, an added group is judged without
+the people shared with directly, and people in the same request on their own.
+`remove_group_ids` (artifacts only) removes groups on both grant
 layers — also one outside the caller's own groups that an Admin or a
 previous owner added — and is never refused (`422 conflicting_group` when
 the same group is also kept). Every successful artifact share (levels
@@ -9412,7 +9417,7 @@ Artifacts are never granted through `POST /api/admin/grants`
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
 - /api/sharing/{resource_type}/{resource_id}/declines/seen
-- /api/sharing/artifact/{artifact_id}/outcome — `POST` the same desired state as the PUT (at most 200 people who gain access, `422 too_many_people`; people who stay as they are do not count): who would get the live data if it were saved. Nothing is written. Owner or admin; `404` for anyone else before any email is looked up; `429 rate_limited` past 30 checks or 500 checked people a minute per person across artifacts; `503 sharing_check_unavailable` when that limit cannot be read (retry later; saving still works). Returns `share_generation`, `shared_data`, `refused` (`audience_exceeded`, `unknown_user` or null: why the save would be refused as a whole), `people` (`email`, `user_id`, `disposition` `apply`/`skip`/`unchanged`, `data` `will_see_data`/`needs_data_approval`/`blocked`/`not_possible`/`no_shared_data`, `reason`, `requested_level`, `effective_level`) and `blockers` (`kind` `account`/`owner`/`group`/`everyone`/`public_link`/`person`, `id`, `name`: what stops the data for everyone). Covers the request and the saved link settings; advisory, the save checks again. Audited as `artifact.share.outcome_check` with the checked user ids and counts, refused checks included, never emails.
+- /api/sharing/artifact/{artifact_id}/outcome — `POST` the same desired state as the PUT (at most 200 people who gain access, `422 too_many_people`; people who stay as they are do not count): who would get the live data if it were saved. Nothing is written. Owner or admin; `404` for anyone else before any email is looked up; `429 rate_limited` past 30 checks or 500 checked people a minute per person across artifacts; `503 sharing_check_unavailable` when that limit cannot be read (retry later; saving still works). Returns `share_generation`, `shared_data`, `refused` (`audience_exceeded`, `unknown_user` or null: why the save would be refused as a whole), `people` (`email`, `user_id`, `disposition` `apply`/`skip`/`unchanged`, `data` `will_see_data`/`needs_data_approval`/`blocked`/`not_possible`/`no_shared_data`, `reason`, `requested_level`, `effective_level`) and `blockers` (`kind` `account`/`owner`/`group`/`everyone`/`public_link`/`person`, `id`, `name`: what stops the data for everyone; no `person` while `artifact_data_approvals` is on). Covers the request and the saved link settings; advisory, the save checks again. Audited as `artifact.share.outcome_check` with the checked user ids and counts, refused checks included, never emails.
 
   **`artifact` — partial save.** With `skip_uncovered: true` the PUT leaves out
   every change that would give more access to a person the live-data account
@@ -12098,17 +12103,20 @@ surface in this release; the page is `/settings/profile`.
 ### `/api/v1/me/push-devices` - iPhone push registrations
 
 The iPhones that receive a person's push notifications (an answer is ready, an approval or a
-question is waiting). Postgres-only (`501 requires_postgres_backend` on
+question is waiting, an Inbox notification arrived). Postgres-only (`501 requires_postgres_backend` on
 DuckDB); errors are `{"error": ...}`.
 
 `PUT /api/v1/me/push-devices` with `{"device_token": "<hex, 64 to 200
-characters, an even number>", "environment": "sandbox" | "production"}` → `200 {id, registration_generation}`,
+characters, an even number>", "environment": "sandbox" | "production", "capabilities": ["structured_v1"],
+"alert_level": "everything" | "needs_you"}` → `200 {id, registration_generation, capabilities, alert_level}`,
 the generation read in the same transaction that registered the token. Needs the
 signed-in person's own personal access token: a browser session, an agent PAT,
 the scheduler token and a chat-session credential answer `403 user_pat_required`.
 The caller and the registering token are taken from the credential, the bundle ID
 (topic) from the `push.apns.topic` setting. Registering the same token again
-returns the same `id`; a token already bound to another account is rebound to the
+returns the same `id`. `capabilities` (optional, names the server does not know are ignored) is replaced by every
+registration, so leaving it out clears it; `alert_level` (optional) keeps its stored value when left out, and starts
+at `everything` for a new or rebound phone. A token already bound to another account is rebound to the
 caller and the earlier account stops receiving its alerts. `409
 push_device_limit` (`push.max_devices_per_user`, default 10 active per person),
 `429 push_registration_rate_limited` (`push.registrations_per_hour`, default 30),
@@ -12117,7 +12125,7 @@ signing key for the requested environment). Revoking the registering
 token, by its owner or an admin, disables its devices at once.
 
 `GET /api/v1/me/push-devices` → `200 {devices: [{id, environment, topic,
-registration_generation, created_at, last_seen_at}]}`, the caller's active devices; never a device token.
+registration_generation, created_at, last_seen_at, capabilities, alert_level}]}`, the caller's active devices; never a device token.
 
 `DELETE /api/v1/me/push-devices/{device_id}` → `204`. The personal access token
 that registered the device removes it; any other credential of the owner must
@@ -12127,7 +12135,12 @@ another person's device, answers `404 push_device_not_found`.
 
 An alert carries the agent's name and one of "Answered", "Needs your approval",
 "Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
-never message content. It also carries its `delivery_id`. Audit actions `push.device.register` (environment, whether
+never message content. It also carries its `delivery_id`. A phone with `structured_v1` gets the line as the subtitle and the conversation title as the
+body, plus `category`, `relevance-score` and, for a card, `deadline` (epoch seconds) and the Inbox item's `notification_id`, and also an alert per Inbox
+notification: `kind` `inbox`, `notification_id`, `notification_generation`, `delivery_id`, the registration fields, the badge fields and
+`deadline` when the item has one. When that item is read, handled or deleted it gets a background push with `kind`
+`retract`, `notification_id` and `notification_generation`. Beyond `push.inbox_burst_limit` per minute a phone gets
+one alert of `kind` `inbox_summary`, with a count and no `notification_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
 list|remove`. Deliberately not MCP-exposed.
 
@@ -13212,7 +13225,7 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
   `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
   — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you}], next_cursor}`,
+  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you, deadline}], next_cursor}`,
   most recent activity first (`coalesce(resolved_at, created_at) desc, id
   desc`, so a handled item sorts by when it was handled). `needs_you` is
   true while the item asks the caller to do something not done yet;
@@ -13228,6 +13241,13 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   name the record the item is about (e.g. `artifact_access_request`) so an
   agent can act through that domain's own tools. Reading an item resolves
   nothing; `unread=true` leaves handled items out.
+
+  `GET /api/notifications/{notification_id}` — `200` with one item in the
+  list's shape; `404 notification_not_found` for an id that is not the caller's
+  or that the inbox does not show. `deadline` (also in the list) is when the
+  request stops accepting an answer, `null` when it has none. A monitoring item
+  whose finding the caller can no longer read shows a fixed title and no body.
+  CLI: `agnes notifications show <id>`; no MCP tool.
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
   needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
@@ -13268,6 +13288,7 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
   [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
+  `agnes notifications show <id> [--json]`,
   `agnes notifications read <id>|--all [--needs-you|--updates]`,
   `agnes notifications unread <id>`,
   `agnes notifications delete <id>|--read --updates`,

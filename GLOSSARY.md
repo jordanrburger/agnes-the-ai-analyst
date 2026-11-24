@@ -1505,6 +1505,10 @@ _Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
 The latest Session Analysis run of one corpus that the AI provider refused for every conversation, because it does not serve the model asked for, rejects the credentials or reports the budget spent. It names the corpus, the model and when it happened, and clears once a later run of that corpus succeeds. A conversation that fails on its own is not one.
 _Avoid_: error (alone), outage, provider error (it is the provider's answer, not a fault in it)
 
+**Verdict Provenance**:
+The two stamps on a conversation's success-or-failure verdict that say what decided it: the version of the rules that turn the AI's reading and the person's feedback into a verdict (`reconcile_version`), and the Agnes release that ran them (`agnes_release`). A verdict kept from an earlier run keeps its stamps; a Correct Refusal label leaves them as they are. Conversations analysed before the stamps existed have none.
+_Avoid_: version (alone), build, model version (the AI model is recorded separately)
+
 **User Sentiment**:
 The Conversation Facet for how the person reacted to the answers, judged only from what they wrote after their first request: no reaction, positive, neutral, negative or frustrated. **No reaction** means they wrote nothing after the request, or nothing that shows how they took it; it is the default and is never counted as neutral. Sentiment is reported over conversations with more than one turn, and no reaction is one of the levels counted there.
 _Avoid_: Satisfaction, mood, tone
@@ -1649,7 +1653,7 @@ An App job started by a Service Workflow shares the workflow's failure notificat
 _Avoid_: Admin alert, job alert, sync alert
 
 **Push notification**:
-A short message Agnes sends to a person's registered iPhone when an answer is ready or an approval or question is waiting for them. It names the agent, a fixed line and the conversation's title, which may be the start of the person's first message, never the agent's answers, questions or commands; a conversation that read a Personal Knowledge Repository shows the fixed line alone. It is not sent while the person has that chat open on a screen that can answer it. It is not a Notification: nothing is kept in the Inbox.
+A short message Agnes sends to a person's registered iPhone when an answer is ready, an approval or question is waiting for them or a Notification arrives in their Inbox. For a chat it names the agent, a fixed line and the conversation's title, which may be the start of the person's first message, never the agent's answers, questions or commands; a conversation that read a Personal Knowledge Repository shows the fixed line alone. It is not sent while the person has that chat open on a screen that can answer it. For a Notification it names the agent or area, a fixed line and the title of an artifact or workflow the person can open, never the Notification's own text. It is not itself a Notification: sending one keeps nothing in the Inbox.
 _Avoid_: Alert, push alert, push message
 
 **Opened push notification**:
@@ -1657,7 +1661,7 @@ A Push notification its recipient tapped, as their iPhone reported it. It says t
 _Avoid_: Read push, seen push
 
 **Push device**:
-An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account.
+An iPhone registered to receive its owner's Push notifications. It is tied to the personal access token that registered it, so revoking that token ends it, and registering a phone that already belongs to another account moves it to the new account. It receives Everything or Only what needs me, as its owner chose.
 _Avoid_: Registration, device token (alone), endpoint
 
 **Server**:
