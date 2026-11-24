@@ -9144,6 +9144,13 @@ field ever being non-empty.
   `animated`), `413` over the byte or pixel ceiling, `422` when the image
   cannot be decoded, `503` when the thumbnail queue is full.
 - /api/chat/sessions/{chat_id}/files/save-artefact
+- /api/chat/sessions/{chat_id}/follow-up — `GET`. One short follow-up question
+  written from the last answer of the caller's own `data-app-ask`
+  conversation (the one under an app opened with Open in Agnes), as
+  `{suggestion}`; `{suggestion: null}` for any other conversation or while
+  `agent_data_app_access` is off. `404` for another user's conversation. A
+  light model writes it, with fixed sentences as the fallback. No CLI command
+  or MCP tool by design: it feeds the app viewer's Ask bar.
 - /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
   paging covers the WHOLE conversation (`agnes chat transcript` walks it and
