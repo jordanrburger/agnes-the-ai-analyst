@@ -93,6 +93,7 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "resolution",
         "resolved_by_you",
         "needs_you",
+        "deadline",
     }
 
 

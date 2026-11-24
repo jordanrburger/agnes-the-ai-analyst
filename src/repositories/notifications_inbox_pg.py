@@ -29,6 +29,7 @@ _OFF_INBOX = (
     "AND EXISTS (SELECT 1 FROM artifacts hidden WHERE hidden.id = notifications.target_id "
     f"AND hidden.import_state IS NOT NULL)) AND {_SHOWN}"
 )
+_OFF_INBOX_NOW = _OFF_INBOX.replace("now()", "clock_timestamp()")
 _PUSHED = "NOT (CAST(:kind AS text) = ANY(CAST(:xk AS text[])))"
 _PUSH_ON_INSERT = f"CASE WHEN {_PUSHED} THEN '{INBOX_PUSH_PENDING}' END, CASE WHEN {_PUSHED} THEN 1 ELSE 0 END"
 _PUSH_PARAMS = {"xk": sorted(INBOX_EXCLUDED_KINDS)}
@@ -480,7 +481,7 @@ class NotificationsInboxPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    f"SELECT {_COLUMNS}, push_generation, ({_OFF_INBOX}) AS shown FROM notifications "
+                    f"SELECT {_COLUMNS}, push_generation, ({_OFF_INBOX_NOW}) AS shown FROM notifications "
                     "WHERE id = :id AND user_id = :uid"
                 ),
                 {"id": notification_id, "uid": user_id},
