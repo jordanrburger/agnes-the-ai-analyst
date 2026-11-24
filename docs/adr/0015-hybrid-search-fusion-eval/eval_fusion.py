@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import csv
+import datetime
 import json
 import sys
 import tempfile
@@ -80,7 +82,25 @@ def score(chunks: list[dict], queries: list[dict]) -> dict:
     return stats
 
 
-def report(title: str, stats: dict) -> None:
+CSV_FIELDS = ("date", "time", "label", "set", "kind", "mode", "n", "hit1", "hit10", "mrr", "candidates")
+
+
+def append_rows(path: Path, label: str, title: str, stats: dict) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    fresh = not path.exists()
+    with path.open("a", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        if fresh:
+            writer.writerow(CSV_FIELDS)
+        for (kind, mode), s in sorted(stats.items(), key=lambda kv: (kv[0][0], MODES.index(kv[0][1]))):
+            n = s["n"]
+            row = [now.date(), now.strftime("%H:%M"), label, title, kind, mode, n]
+            writer.writerow(row + [s["hit@1"], s["hit@10"], round(s["rr"] / n, 4), s["candidate"]])
+
+
+def report(title: str, stats: dict, rows: tuple[Path, str] | None = None) -> None:
+    if rows is not None:
+        append_rows(rows[0], rows[1], title, stats)
     print(f"\n## {title}")
     print(f"{'kind':12s} {'mode':13s} {'hit@1':>8s} {'hit@10':>8s} {'fileMRR':>7s} {'cand':>8s}  high/medium/low")
     for (kind, mode), s in sorted(stats.items(), key=lambda kv: (kv[0][0], MODES.index(kv[0][1]))):
@@ -91,14 +111,14 @@ def report(title: str, stats: dict) -> None:
         )
 
 
-def halvorsen(corpus_repo: Path, queries_file: str) -> None:
+def halvorsen(corpus_repo: Path, queries_file: str, rows: tuple[Path, str] | None = None) -> None:
     prose = sorted((corpus_repo / "source" / "prose").glob("*.md"))
     chunks = build_chunks([(p.stem, p.read_text(encoding="utf-8")) for p in prose])
     queries = json.loads((Path(__file__).parent / queries_file).read_text(encoding="utf-8"))
-    report(f"Halvorsen prose: {len(prose)} docs, {len(queries)} queries", score(chunks, queries))
+    report(f"Halvorsen prose: {len(prose)} docs, {len(queries)} queries", score(chunks, queries), rows)
 
 
-def bulk() -> None:
+def bulk(rows: tuple[Path, str] | None = None) -> None:
     total: dict = collections.defaultdict(collections.Counter)
     with tempfile.TemporaryDirectory() as tmp:
         for seed, count in BULK_RUNS:
@@ -113,7 +133,7 @@ def bulk() -> None:
                 )
             for key, counter in score(chunks, queries).items():
                 total[key].update(counter)
-    report(f"Bulk uploads from tests/remote: {sum(c for _s, c in BULK_RUNS)} docs", total)
+    report(f"Bulk uploads from tests/remote: {sum(c for _s, c in BULK_RUNS)} docs", total, rows)
 
 
 def main() -> None:
@@ -125,14 +145,19 @@ def main() -> None:
         choices=["halvorsen-queries.json", "halvorsen-queries-cs.json", "halvorsen-queries-sk.json"],
         help="the query set: English, or the same 153 queries with the 60 paraphrases in Czech or Slovak",
     )
+    parser.add_argument("--csv", type=Path, help="append one row per kind and variant to this run table")
+    parser.add_argument(
+        "--label", default="", help="what this run is, for the run table (model path, host, time of day)"
+    )
     parser.add_argument("--skip-bulk", action="store_true")
     args = parser.parse_args()
     if args.queries and not args.halvorsen:
         parser.error("--queries selects a Halvorsen query set and needs --halvorsen")
+    rows = (args.csv, args.label) if args.csv else None
     if args.halvorsen:
-        halvorsen(args.halvorsen, args.queries or "halvorsen-queries.json")
+        halvorsen(args.halvorsen, args.queries or "halvorsen-queries.json", rows)
     if not args.skip_bulk:
-        bulk()
+        bulk(rows)
 
 
 if __name__ == "__main__":
