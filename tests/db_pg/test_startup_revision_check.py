@@ -964,14 +964,17 @@ def _settings_change_withdrawn_old_stamps() -> list[str]:
 
 
 @pytest.mark.parametrize("old_stamp", _settings_change_withdrawn_old_stamps())
-def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(pg_under_app, old_stamp):
+def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_renumbered(
+    pg_under_app, old_stamp, monkeypatch
+):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
 
-    from src.db_pg import RENUMBERED_REVISION_REPAIRS, ensure_pg_at_head
+    from src import db_pg
+    from src.db_pg import RENUMBERED_REVISION_REPAIRS, _schema_gaps_in_replayed_revisions, ensure_pg_at_head
 
     assert old_stamp in RENUMBERED_REVISION_REPAIRS, f"{old_stamp} was published; keep its repair map"
     assert old_stamp in SETTINGS_CHANGE_WITHDRAWN_BASE_BY_OLD_STAMP, f"pin the revision {old_stamp} was built on"
@@ -988,6 +991,10 @@ def test_ensure_repairs_a_database_stamped_before_settings_change_withdrawn_was_
 
     ensure_pg_at_head()
 
+    skipped_by_old_stamp = [r.revision for r in script.iterate_revisions(stamp, base_revision) if r.revision != stamp]
+    monkeypatch.setitem(db_pg.RENUMBERED_REVISION_REPAIRS, old_stamp, {"apply": skipped_by_old_stamp, "stamp": stamp})
+    with pg_under_app.connect() as conn:
+        assert _schema_gaps_in_replayed_revisions(conn, [old_stamp]) == []
     inspector = sa.inspect(pg_under_app)
     assert {"reconcile_version", "agnes_release"} <= {c["name"] for c in inspector.get_columns("session_facets")}
     assert {"source_kind", "parser_settings"} <= {
