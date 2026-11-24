@@ -1095,11 +1095,11 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
+The app's page has a **Query cost** section under Usage. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
 
 Query time, queries and data scanned are shown for every source. Data billed appears only when BigQuery billed data for the app's queries, because other sources do not report it. It is not a price: {{ brand }} shows consumption, not dollars, so multiply it by your own rate if you need a cost.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent before {{ brand }} began tracking query cost are not counted.
 
 The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 

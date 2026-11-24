@@ -132,8 +132,7 @@ function AppsIndexRoute() {
       replace,
       search: (prev: AppsSearch) => ({ ...prev, ...patch }),
     })
-  const canDiscuss =
-    bootstrap.switches?.data_app_discuss_chat === true && bootstrap.user.can_chat !== false
+  const canDiscuss = bootstrap.user.can_chat !== false
   const shownViews = VIEW_IDS.filter((id) => id !== 'instance' || isAdmin)
 
   const ctx: RowContext = {

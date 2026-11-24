@@ -17,12 +17,6 @@ DEFAULT_PERIOD = "last_7_days"
 MAX_USERS_LISTED = 50
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_query_cost"))
-
-
 def _window(period: str, today: date) -> tuple[date, date]:
     back, forward = PERIODS[period]
     return today - timedelta(days=back), today + timedelta(days=forward)

@@ -35708,7 +35708,6 @@ export interface components {
             owner_user_id: string;
             parent_app_id?: string | null;
             parent_slug?: string | null;
-            query_cost_enabled: boolean;
             reachable: boolean;
             repo_branch?: string | null;
             repo_mode: string;
@@ -35907,7 +35906,6 @@ export interface components {
             owner_user_id: string;
             parent_app_id?: string | null;
             parent_slug?: string | null;
-            query_cost_enabled: boolean;
             reachable: boolean;
             repo_branch?: string | null;
             repo_mode: string;
@@ -35956,7 +35954,6 @@ export interface components {
             owner_user_id: string;
             parent_app_id?: string | null;
             parent_slug?: string | null;
-            query_cost_enabled: boolean;
             reachable: boolean;
             redeploy?: {
                 [key: string]: unknown;

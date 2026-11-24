@@ -1326,18 +1326,6 @@ def get_semantic_source_vault_token_enabled() -> bool:
     return bool(switch_value("semantic_source_vault_token"))
 
 
-def get_data_app_labels_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_labels"))
-
-
-def get_data_app_trash_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_trash"))
-
-
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -1346,18 +1334,6 @@ def get_data_app_alert_cooldown_minutes() -> int:
 def get_data_app_alert_tests_per_hour() -> int:
     raw = get_value("data_apps", "alerts", "tests_per_hour", default=10)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
-
-
-def get_data_app_owner_alerts_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_owner_alerts"))
-
-
-def get_data_app_discuss_chat_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_discuss_chat"))
 
 
 def get_agent_data_app_access_enabled() -> bool:

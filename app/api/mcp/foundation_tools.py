@@ -2546,7 +2546,6 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
         "AGNES_DATA_APPS_ENABLED",
         False,
     ),
-    (frozenset({"data_app_trash", "data_app_restore"}), "features", "data_app_trash_enabled", "", False),
     (frozenset({"admin_data_app_scaling_decisions"}), "features", "data_app_autoscaling_enabled", "", False),
     (
         ARTIFACT_TOOL_NAMES | PERSONAL_ARTIFACT_AGENT_TOOL_NAMES,
@@ -3210,14 +3209,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
         taxonomy_on = False
     if not taxonomy_on:
         hidden.add("admin_session_taxonomy")
-    try:
-        from src.data_apps import query_cost
-
-        query_cost_on = query_cost.enabled()
-    except Exception:  # noqa: BLE001
-        query_cost_on = False
-    if not query_cost_on:
-        hidden.add("data_app_query_cost")
     return frozenset(hidden)
 
 
@@ -15461,9 +15452,7 @@ def register_foundation_tools(
     async def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
         """Show what a hosted data app's queries cost - app owner, collaborator or Admin only.
 
-        Available only after an admin turns on "Track query cost per data app" in Server
-        settings; until then it answers ``query_cost_disabled``. Counts the queries the app
-        sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
+        Counts the queries the app sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
 
         Args:
             slug: The app's slug.
@@ -15788,7 +15777,6 @@ def register_foundation_tools(
 
         Returns ``{"slug", "labels": [...]}`` — your resulting label set. Filter by one with
         ``data_apps_list(label=...)``. Mirrors ``PUT /api/data-apps/{slug}/labels`` and ``agnes app label``.
-        Answers ``data_app_labels_disabled`` while the ``data_app_labels`` rollout switch is off.
         """
         payload: dict[str, Any] = {"add": add or [], "remove": remove or []}
         if labels is not None:
@@ -15817,8 +15805,7 @@ def register_foundation_tools(
 
         Alerts tell the app's owner about deploys and errors. Returns ``{"slug", "settings": {"events", "bell",
         "telegram", "telegram_status"}, "slack_channels": [...], "webhooks": [...], "webhook_limit"}``; a webhook's
-        signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``.
-        Answers ``data_app_owner_alerts_disabled`` while the ``data_app_owner_alerts`` rollout switch is off."""
+        signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``."""
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/alerts", headers=headers_fn(), timeout=30
@@ -15839,7 +15826,7 @@ def register_foundation_tools(
             telegram: Send to the owner's own linked Telegram chat; refused with a hint when it is not linked.
 
         Returns the same shape as ``data_app_alerts``. Mirrors ``PUT /api/data-apps/{slug}/alerts`` and
-        ``agnes app alerts set``. Answers ``data_app_owner_alerts_disabled`` while the rollout switch is off."""
+        ``agnes app alerts set``."""
         payload: dict[str, Any] = {}
         if events is not None:
             payload["events"] = events
@@ -16800,7 +16787,6 @@ def register_foundation_tools(
             slug: The app's slug.
 
         Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
-        Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
         """
         async with _self_call_client() as c:
             r = await c.post(

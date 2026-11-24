@@ -1532,9 +1532,7 @@ def data_app_usage(slug: str, days: int = 30) -> dict:
 def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
     """Show what a hosted data app's queries cost - owner, collaborator or Admin only.
 
-    Available only after an admin turns on "Track query cost per data app" in Server
-    settings; until then it answers ``query_cost_disabled``. Counts the queries the app
-    sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
+    Counts the queries the app sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
 
     Args:
         slug: The app's slug.
@@ -1883,7 +1881,6 @@ def data_app_label(
 
     Returns ``{"slug", "labels": [...]}`` — your resulting label set. Filter by one with
     ``data_apps_list(label=...)``. Mirrors ``PUT /api/data-apps/{slug}/labels`` and ``agnes app label``.
-    Answers ``data_app_labels_disabled`` while the ``data_app_labels`` rollout switch is off.
     """
     payload: dict = {"add": add or [], "remove": remove or []}
     if labels is not None:
@@ -1909,8 +1906,7 @@ def data_app_alerts(slug: str) -> dict:
 
     Alerts tell the app's owner about deploys and errors. Returns ``{"slug", "settings": {"events", "bell",
     "telegram", "telegram_status"}, "slack_channels": [...], "webhooks": [...], "webhook_limit"}``; a webhook's
-    signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``.
-    Answers ``data_app_owner_alerts_disabled`` while the ``data_app_owner_alerts`` rollout switch is off."""
+    signing secret is never returned. Mirrors ``GET /api/data-apps/{slug}/alerts`` and ``agnes app alerts``."""
     try:
         return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/alerts")
     except V2ClientError as exc:
@@ -1930,7 +1926,7 @@ def data_app_alerts_set(
         telegram: Send to the owner's own linked Telegram chat; refused with a hint when it is not linked.
 
     Returns the same shape as ``data_app_alerts``. Mirrors ``PUT /api/data-apps/{slug}/alerts`` and
-    ``agnes app alerts set``. Answers ``data_app_owner_alerts_disabled`` while the rollout switch is off."""
+    ``agnes app alerts set``."""
     payload: dict[str, Any] = {}
     if events is not None:
         payload["events"] = events
@@ -2560,7 +2556,6 @@ def data_app_trash(slug: str) -> dict:
         slug: The app's slug.
 
     Returns ``{"slug", "trashed_at"}``. Mirrors ``POST /api/data-apps/{slug}/trash`` and ``agnes app trash``.
-    Answers ``data_app_trash_disabled`` while Move to trash is off on this instance.
     """
     try:
         return api_post_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/trash", {})
