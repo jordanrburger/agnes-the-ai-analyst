@@ -238,7 +238,7 @@ struct ConversationView: View {
   }
 
   private func revealFocus(proxy: ScrollViewProxy) {
-    guard restoring == nil, let focused = place.focused else { return }
+    guard restoring == nil, let focused = place.visibleFocus else { return }
     proxy.scrollTo(focused)
   }
 
@@ -400,6 +400,11 @@ final class TranscriptPlace {
   var follows: Bool {
     guard #available(iOS 18.0, *) else { return atBottom }
     return !interacting && !leftByUser && focused == nil
+  }
+
+  var visibleFocus: String? {
+    guard let focused, let frame = frames[focused], frame.maxY > 0, frame.minY < height else { return nil }
+    return focused
   }
 
   func focus(_ id: String) {

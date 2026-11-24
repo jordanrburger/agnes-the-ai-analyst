@@ -127,6 +127,22 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
+  func testAFocusedCardScrolledOutOfViewIsNotBroughtBack() {
+    let place = TranscriptPlace()
+    place.record(atBottom: false, height: 400)
+    place.focus("card")
+    XCTAssertNil(place.visibleFocus)
+    place.record("card", CGRect(x: 0, y: 300, width: 300, height: 90))
+    XCTAssertEqual(place.visibleFocus, "card")
+    place.record("card", CGRect(x: 0, y: 450, width: 300, height: 90))
+    XCTAssertNil(place.visibleFocus)
+    place.record("card", CGRect(x: 0, y: -100, width: 300, height: 90))
+    XCTAssertNil(place.visibleFocus)
+    place.record("card", nil)
+    XCTAssertNil(place.visibleFocus)
+  }
+
+  @MainActor
   func testASecondFoldKeepsTheFirstTarget() {
     let place = TranscriptPlace()
     XCTAssertEqual(place.hold(), .bottom)
