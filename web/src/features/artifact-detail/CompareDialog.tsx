@@ -168,11 +168,14 @@ export function CompareDialog({
         ) : (
           <div className="tw:flex tw:flex-col tw:gap-2">
             {frames.gate !== null && (
-              <Note tone="warn" action={
+              <Note
+                tone="warn"
+                action={
                   frames.gate === 'no_access'
                     ? { label: 'Request access', href: accessRequestHref(readerUrl) ?? readerUrl }
                     : { label: 'Open the artifact ↗', href: readerUrl }
-                }>
+                }
+              >
                 {gateText(frames.gate)}
               </Note>
             )}

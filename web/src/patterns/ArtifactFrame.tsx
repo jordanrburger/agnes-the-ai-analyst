@@ -91,9 +91,7 @@ export function ArtifactFrame({
         setState('failed')
         return
       }
-      setReason(
-        data.reason === 'password' || data.reason === 'no_access' ? data.reason : 'sign_in',
-      )
+      setReason(data.reason === 'password' || data.reason === 'no_access' ? data.reason : 'sign_in')
       setState('blocked')
     }
     window.addEventListener('message', onMessage)
@@ -138,9 +136,7 @@ export function ArtifactFrame({
       {stopped && (
         <div className="artifact-frame__stop" role="status">
           <p className="artifact-frame__stop-text">
-            {state === 'failed'
-              ? 'The preview couldn’t load here.'
-              : GATE_TEXT[reason]}
+            {state === 'failed' ? 'The preview couldn’t load here.' : GATE_TEXT[reason]}
           </p>
           {state === 'blocked' && reason === 'no_access'
             ? accessHref && (
@@ -149,17 +145,17 @@ export function ArtifactFrame({
                 </Button>
               )
             : openHref &&
-            (state !== 'failed' && reason === 'password' ? (
-              <Button variant="secondary" size="small" asChild>
-                <a href={openHref}>Enter password</a>
-              </Button>
-            ) : (
-              <Button variant="secondary" size="small" asChild>
-                <a href={openHref} target="_blank" rel="noopener noreferrer">
-                  Open
-                </a>
-              </Button>
-            ))}
+              (state !== 'failed' && reason === 'password' ? (
+                <Button variant="secondary" size="small" asChild>
+                  <a href={openHref}>Enter password</a>
+                </Button>
+              ) : (
+                <Button variant="secondary" size="small" asChild>
+                  <a href={openHref} target="_blank" rel="noopener noreferrer">
+                    Open
+                  </a>
+                </Button>
+              ))}
         </div>
       )}
       {note && shown && <div className="artifact-frame__note">{note}</div>}
