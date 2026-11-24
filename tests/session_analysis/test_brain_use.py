@@ -29,9 +29,14 @@ def _arr_conversation(**overrides):
             _tool(
                 "mcp__agnes__get_semantic_context",
                 {"semantic_type": "metric", "ids": ["Revenue/MRR", "revenue/margin"]},
-                '{"results": [{"objects": [{"id": "revenue/mrr"}]}]}',
+                '{"results": [{"semantic_type": "metric", "objects": [{"name": "revenue/mrr"}]}]}',
             ),
             _tool("Bash", {"command": "agnes glossary show active-customer"}, "active-customer: bought in 90 days"),
+            _tool(
+                "mcp__agnes__get_semantic_context",
+                {"semantic_type": "metric", "ids": ["METRIC", "REVENUE/MRR"]},
+                '{"results": [{"semantic_type": "metric", "mode": "full", "objects": [{"name": "revenue/mrr"}]}]}',
+            ),
             _tool("Bash", {"command": "agnes glossary show missing; agnes glossary show other"}, "other: x"),
             _tool("mcp__agnes__query", {"sql": "SELECT sum(arr) FROM contracts WHERE country = 'CZ'"}),
         ),

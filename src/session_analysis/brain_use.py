@@ -54,7 +54,7 @@ class BrainDefinition:
 
     @property
     def key(self) -> str:
-        return f"{self.kind}:{self.ref}"
+        return f"{self.kind}:{self.ref.casefold()}"
 
 
 @dataclass(frozen=True)
@@ -134,7 +134,31 @@ def _shell_refs(command: str) -> list[tuple[str, str]]:
 
 
 def _returned(ref: str, output: str) -> bool:
-    return ref.casefold() in output.casefold()
+    pattern = rf"(?<![\w./-]){re.escape(ref)}(?![\w./-])"
+    return re.search(pattern, output, re.IGNORECASE) is not None
+
+
+def _names_in(value: Any, depth: int = 0) -> set[str]:
+    if depth > 8:
+        return set()
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped[:1] in "[{":
+            try:
+                return _names_in(json.loads(stripped), depth + 1)
+            except ValueError:
+                return set()
+        return set()
+    found: set[str] = set()
+    if isinstance(value, dict):
+        if isinstance(value.get("name"), str):
+            found.add(value["name"].casefold())
+        for nested in value.values():
+            found |= _names_in(nested, depth + 1)
+    elif isinstance(value, list):
+        for nested in value:
+            found |= _names_in(nested, depth + 1)
+    return found
 
 
 def _from_tool(result: ToolResult) -> list[BrainDefinition]:
@@ -150,7 +174,8 @@ def _from_tool(result: ToolResult) -> list[BrainDefinition]:
     elif name in _CONTEXT_TOOLS and _is_metric_type(args.get("semantic_type")):
         ids = args.get("ids")
         requested = [_ref(i) for i in (ids if isinstance(ids, list) else []) if isinstance(i, str)]
-        refs.extend((METRIC, ref) for ref in requested if ref and _returned(ref, result.output))
+        returned = _names_in(result.output)
+        refs.extend((METRIC, ref) for ref in requested if ref and ref.casefold() in returned)
     elif name in _SHELL_TOOLS and isinstance(args.get("command"), str):
         refs.extend((kind, _ref(ref)) for kind, ref in _shell_refs(args["command"]) if _returned(ref, result.output))
     return [
