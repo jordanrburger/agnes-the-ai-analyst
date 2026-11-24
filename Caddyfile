@@ -209,7 +209,7 @@
 
 	@api_streams {
 		path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp
-		expression `"{$AGNES_API_STREAM_UPSTREAM}" != ""`
+		expression `"{$AGNES_API_STREAM_UPSTREAM}".trim() != ""`
 	}
 	reverse_proxy @api_streams {$AGNES_API_STREAM_UPSTREAM} {
 		lb_policy least_conn
@@ -402,7 +402,7 @@
 		# Server-Sent Events too.
 		@api_streams {
 			path /api/mcp/http /api/mcp/http/ /api/mcp/http/mcp
-			expression `"{$AGNES_API_STREAM_UPSTREAM}" != ""`
+			expression `"{$AGNES_API_STREAM_UPSTREAM}".trim() != ""`
 		}
 		reverse_proxy @api_streams {$AGNES_API_STREAM_UPSTREAM} {
 			lb_policy least_conn

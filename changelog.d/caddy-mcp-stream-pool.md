@@ -1,8 +1,8 @@
 ### Changed
-- **An api replica that has just restarted no longer draws nearly every short
-  request while the MCP clients of the other replicas stay connected.** Caddy
-  can now send the MCP transport (`/api/mcp/http`) through its own list of
-  api replica addresses (`AGNES_API_STREAM_UPSTREAM`, one more network alias
-  per replica), so it balances MCP requests and the other requests on
-  separate counts and keeps choosing the replica with the fewest requests in
-  flight for each. Unset, nothing changes.
+- **On a deployment with several api replicas, a replica that has just
+  restarted can stop drawing nearly every short request while the MCP clients
+  of the other replicas stay connected.** Give each replica a second network
+  alias and list those in `AGNES_API_STREAM_UPSTREAM` on the `caddy` service:
+  Caddy then sends the MCP transport (`/api/mcp/http`) through that list and
+  balances MCP requests and the other api requests on separate counts. Unset
+  or empty, nothing changes.

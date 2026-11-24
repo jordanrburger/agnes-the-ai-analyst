@@ -1465,7 +1465,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   comparison does not notice a change confined to `AGNES_API_UPSTREAM`), and
   each proxy handler of the running Caddy dials what it should: every API
   handler exactly the replicas, the gateway handlers the gateway, none
-  `api:8000` (one line per handler:
+  `api:8000`, and the two MCP stream handlers either the `api<N>-stream`
+  aliases or, with `AGNES_API_STREAM_UPSTREAM` left empty, nothing (`[]`; they
+  never match then) (one line per handler:
   `docker compose exec -T caddy wget -qO- http://127.0.0.1:2019/config/ | python3 -c "$PRINT_UPSTREAMS"`
   with `PRINT_UPSTREAMS` set to the snippet below), then stop the
   old container (`docker stop -t 60 <id>` gives its requests up to 60 seconds
@@ -1490,8 +1492,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   '
   ```
 - **Going back to one container** is the reverse: restore the `api` service,
-  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, and remove
-  `AGNES_API_STREAM_UPSTREAM` from the `caddy` service, apply,
+  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, set
+  `AGNES_API_STREAM_UPSTREAM` to an empty value wherever it was set (the
+  `caddy` service of the overlay or `.env`), apply,
   wait until the restored container itself is ready (`docker compose exec -T
   api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
   reach the replicas), recreate the proxy if the run did not
@@ -1529,10 +1532,10 @@ to spare. Separate replicas let Caddy choose a process per request.
   which can be tens of minutes. Give every replica a second network
   alias, `api<N>-stream`, and set
   `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
-  on the `caddy` service. Every request to the MCP transport then goes to the
-  replica with the fewest MCP requests open, and every other request to the
-  replica with the fewest requests open on the `AGNES_API_UPSTREAM`
-  addresses. A replica that has just restarted draws the MCP requests, a
+  (one line) on the `caddy` service. Every request to the MCP transport then
+  goes to the replica with the fewest MCP requests open, and every other
+  request routed to `AGNES_API_UPSTREAM` to the replica with the fewest
+  requests open on those addresses. A replica that has just restarted draws the MCP requests, a
   small share of the traffic, until the MCP counts even out. Unset or empty,
   `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
   `AGNES_API_UPSTREAM`, sharing its count as before.
