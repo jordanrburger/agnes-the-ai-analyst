@@ -114,6 +114,9 @@ def test_a_check_may_test_its_own_steps_output():
     assert _codes(raw) == []
     raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.problme == true"})
     assert _codes(raw) == ["unknown_output_field"]
+    long_check = " or ".join(["$assess.output.problem == true"] * 10) + " or $assess.output.problme == true"
+    raw["do"][1]["assess"]["checks"][-1] = {"validate": long_check}
+    assert len(long_check) > 300 and _codes(raw) == ["unknown_output_field"]
 
 
 def test_a_step_profile_may_only_narrow_its_agent():

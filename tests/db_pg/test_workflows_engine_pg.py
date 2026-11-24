@@ -512,6 +512,39 @@ do:
     assert tree[1]["root_run_id"] == root
 
 
+def test_a_nested_denial_keeps_its_reason_on_the_child_step_and_gives_the_parent_plain_text(svc):
+    child_text = """
+workflow: child-denied
+goal: "g"
+trigger: {manual: true}
+bindings:
+  channel: {slack_channel: "#alerts"}
+do:
+  - post: {call: slack.post_message, input: {channel: $bindings.channel, text: "t"}, approval: person}
+"""
+    child, _ = _save(svc, child_text)
+    from src.repositories import workflow_runs_repo, workflows_repo
+
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: parent-denied
+goal: "g"
+trigger: {{manual: true}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    gate = ScriptedGate(states={"post": ApprovalState("denied", detail={"reason": "it quotes PRIVATE text"})})
+    assert _drive(root, Scripted(), gate=gate).state == "rejected"
+    error = workflow_runs_repo().get(root)["error"] or ""
+    assert "approval denied for step" in error and "PRIVATE" not in error
+    steps = _steps(root)
+    assert "PRIVATE" not in (steps["sub"]["decision"]["error"] or "")
+    post = next(step for path, step in steps.items() if path.endswith("post"))
+    assert "it quotes PRIVATE text" in post["decision"]["error"]
+
+
 def test_cancel_stops_the_whole_tree_even_when_an_executor_cannot_cancel(svc):
     from src.repositories import workflow_runs_repo
 

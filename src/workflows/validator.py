@@ -796,7 +796,7 @@ class _Walk:
             for index, check in enumerate(body["checks"]):
                 where = f"{path}.checks[{index}]"
                 try:
-                    refs = parse_expression(check["validate"])
+                    refs = parse_expression(check["validate"], max_chars=None)
                 except ExpressionError:
                     self.check_references(check["validate"], scope | {name}, where, fields=False)
                 else:
