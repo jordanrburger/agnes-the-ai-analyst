@@ -276,7 +276,9 @@ The billing project is the connection's `billing_project`, else
 Without `roles/bigquery.readSessionUser`, the connection test passes but
 registering a remote table fails with `BigQuery Storage Read API permission
 denied while creating a read session`. The table stays registered without its
-view; after granting the role, `POST /api/admin/registry/rebuild` builds it.
+view; after granting the role, the next registry rebuild builds it. Registering
+another remote BigQuery table runs one; when BigQuery is the instance's primary
+data source, `POST /api/admin/registry/rebuild` runs one directly.
 A materialized table hits the same error at its first sync.
 
 Without `serviceusage.services.use` on the billing project, every query fails

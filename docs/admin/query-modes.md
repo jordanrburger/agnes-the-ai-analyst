@@ -95,7 +95,7 @@ After registration, smoke-test the SA's access:
 agnes query --remote "SELECT COUNT(*) FROM sales_2024"
 ```
 
-A BigQuery permission error here means the SA is missing one of the roles above; `Storage Read API permission denied` means `readSessionUser` is missing, `USER_PROJECT_DENIED` means `serviceUsageConsumer` is missing. Fix in IAM and re-test.
+Two common BigQuery permission errors here: `Storage Read API permission denied` (missing `readSessionUser`) and `USER_PROJECT_DENIED` (missing `serviceUsageConsumer`). Any other denial names the permission and resource in the BigQuery error; policy-tagged columns and views over other datasets need the extra grants described in DATA_SOURCES.md. Fix in IAM and re-test.
 
 **Cost guardrail:** `bq_max_scan_bytes` (default 5 GiB) refuses queries whose pre-execution scan estimate exceeds the cap. Configurable in `/admin/server-config`. When an analyst hits the cap, the response includes a hint to use `agnes snapshot create --where '<predicate>'` to materialise a scoped subset locally.
 
