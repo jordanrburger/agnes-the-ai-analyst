@@ -895,6 +895,7 @@ def certify_certified_query(
         admin_override=admin_override,
         rows=len(expected.rows),
     )
+    checks.enqueue_check_after_certify(query["id"], cert["id"])
     fresh = certified_queries_repo().get(query["id"]) or query
     return _detail(fresh, user, reach)
 

@@ -483,7 +483,8 @@ class SharePersonOutcome(BaseModel):
 
 class ShareDataBlocker(BaseModel):
     kind: Literal["account", "owner", "group", "everyone", "public_link", "person"] = Field(
-        description="What stops the live data for everyone who can open the artifact."
+        description="What stops the live data for everyone who can open the artifact. person only while the "
+        "artifact_data_approvals switch is off; with it on, such a person alone does not see the data."
     )
     id: str | None = None
     name: str | None = None
@@ -1140,7 +1141,7 @@ def _guard_artifact_audience(
     A group's level (Commenter/Editor) does not change who reaches the
     artifact, so raising it on an already-shared group is not a widening.
     """
-    from src.artifacts.audience import audience_covers, live_reach
+    from src.artifacts.audience import artifact_part, audience_covers, data_approvals_enabled, live_reach
     from src.repositories import artifacts_repo
 
     artifact = artifacts_repo().get(resource_id)
@@ -1154,11 +1155,15 @@ def _guard_artifact_audience(
             user_ids = list(user_grants) if user_grants is not None else None
             prospective = _prospective_groups(stored_groups, requested, shareable, removed)
             reach = live_reach(artifact, prospective, user_ids)
+            approvals = data_approvals_enabled()
+            if approvals:
+                reach = artifact_part(reach)
             if not audience_covers(artifact, **reach):
                 from src.artifacts.audience import audience_gap
 
                 _raise_audience_exceeded(audience_gap(artifact, **reach))
-            return
+            if not approvals:
+                return
     if user_grants is None:
         return
     stored = {g["user_id"]: HeldGrant(g["level"]) for g in artifacts_repo().user_grants_for(resource_id)}
@@ -1446,7 +1451,15 @@ def _share_outcomes(
     artifact: dict, share: _ArtifactShare, user: dict, admin: bool
 ) -> tuple[list[dict], list[dict], bool]:
     from app.artifacts.access import access_end_rows
-    from src.artifacts.audience import audience_covers, data_blockers, everyone_group_id, live_reach, people_not_covered
+    from src.artifacts.audience import (
+        artifact_part,
+        audience_covers,
+        data_approvals_enabled,
+        data_blockers,
+        everyone_group_id,
+        live_reach,
+        people_not_covered,
+    )
     from src.repositories import artifact_access_ends_repo, artifacts_repo, users_repo
 
     resource_id = str(artifact["id"])
@@ -1489,7 +1502,8 @@ def _share_outcomes(
         )
     if extended and extended - shareable_group_ids(user["id"], is_admin=admin):
         raise HTTPException(status_code=403, detail="group_not_shareable")
-    refused = bool(widened or extended) and not audience_covers(artifact, **reach)
+    judged = artifact_part(reach) if data_approvals_enabled() else reach
+    refused = bool(widened or extended) and not audience_covers(artifact, **judged)
 
     uncovered = set(people_not_covered(artifact, levels))
     plans = {p.user_id: p for p in share.plan.people} if share.plan is not None else {}
@@ -1692,7 +1706,14 @@ def _write_access_ends(
     read_before: set[str],
     levels_before: dict[str, str],
 ) -> EndsOutcome:
-    from src.artifacts.audience import audience_covers, audience_gap, everyone_group_id, live_reach
+    from src.artifacts.audience import (
+        artifact_part,
+        audience_covers,
+        audience_gap,
+        data_approvals_enabled,
+        everyone_group_id,
+        live_reach,
+    )
 
     artifact_id = str(artifact["id"])
     presence = Presence(
@@ -1723,9 +1744,13 @@ def _write_access_ends(
         ]
         user_ids = sorted(users_after - inactive_users)
         reach = live_reach(artifact, prospective, user_ids, inactive=outcome.inactive)
+        approvals = data_approvals_enabled()
+        if approvals:
+            reach = artifact_part(reach)
         if not audience_covers(artifact, **reach):
             _raise_audience_exceeded(audience_gap(artifact, **reach))
-        return outcome
+        if not approvals:
+            return outcome
     uncovered = _uncovered_people(artifact, widened_users)
     if uncovered:
         _raise_audience_exceeded({"uncovered_groups": [], "uncovered_people": uncovered, "owner_uncovered": False})

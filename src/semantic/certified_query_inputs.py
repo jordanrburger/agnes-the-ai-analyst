@@ -32,6 +32,7 @@ INPUT_FAILED = "input_failed"
 RUN_CERTIFY = "certify"
 RUN_CHECK = "check"
 RUN_REQUESTED = "run"
+RUN_ARTIFACT = "artifact"
 VIA_PREFIX = "certified_query:"
 SUBJECT = "a certified query"
 KIND_CODES = {

@@ -201,6 +201,7 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
     manifest = live.manifest(artifact)
     if query_name is not None and query_name not in manifest.names:
         raise MonitoringRefused("no_such_query", status=404)
+    queries = [query for query in manifest.queries if query_name in (None, query.name)]
     data = {
         key: artifact.get(key)
         for key in (
@@ -220,30 +221,42 @@ def _artifact_descriptor(artifact_id: str, principal: Any, query_name: str | Non
 
         from app.auth.elevation import run_unnarrowed
 
-        live._require_audience(artifact)
+        live._require_audience(artifact, reader=principal)
         identity = live._identity(artifact)
         data["identity"] = identity.get("active", True)
         data["policies"] = {
             query.name: run_unnarrowed(partial(live._dependencies, query.sql, identity))
-            for query in manifest.queries
+            for query in queries
             if getattr(query, "sql", None)
         }
+        certified = {
+            query.name: run_unnarrowed(partial(live.certified_fingerprint, query, identity, inputs=False))
+            for query in queries
+            if getattr(query, "certified", None) is not None
+        }
+        if certified:
+            data["certified"] = certified
         rows = live._current_rows(artifact, manifest)
         data["time_withheld"] = [
             query.name
-            for query in manifest.queries
+            for query in queries
             if query.name in rows and live._shared_time_withheld(query, rows[query.name])
         ]
     elif artifact.get("data_mode") == "viewer" and principal.personal_user_id:
         person = _people(principal)[0]
         data["policies"] = {
-            query.name: live._dependencies(query.sql, person)
-            for query in manifest.queries
-            if getattr(query, "sql", None)
+            query.name: live._dependencies(query.sql, person) for query in queries if getattr(query, "sql", None)
         }
+        certified = {
+            query.name: live.certified_fingerprint(query, person, inputs=True)
+            for query in queries
+            if getattr(query, "certified", None) is not None
+        }
+        if certified:
+            data["certified"] = certified
         data["withheld"] = {
-            query.name: (live.snapshot(artifact, query.name, viewer=person) or {}).get("last_error")
-            for query in manifest.queries
+            query.name: (live.snapshot(artifact, query.name, viewer=person, include_rows=False) or {}).get("last_error")
+            for query in queries
         }
     return {"kind": "artifact", "id": artifact_id, "definition": digest(data)}
 
@@ -456,7 +469,7 @@ def _observation(indicator: dict, principal: Any) -> tuple[dict, dict]:
             elif artifact.get("data_mode") != "shared":
                 raise MonitoringRefused("monitoring_live_value_unavailable")
             if artifact.get("data_mode") == "shared":
-                live._require_audience(artifact)
+                live._require_audience(artifact, reader=principal)
                 live._identity(artifact)
             result = live.snapshot(artifact, source["query_name"], viewer=viewer) or {}
         else:
@@ -693,7 +706,7 @@ def validate_indicator_source(row: dict, source: dict, user: Any) -> None:
             raise MonitoringRefused("shared_value_unavailable", status=422)
         if source["query_name"] not in _live().manifest(artifact).names:
             raise MonitoringRefused("monitoring_query_not_found", status=404)
-        _artifact_descriptor(source["artifact_id"], principal)
+        _artifact_descriptor(source["artifact_id"], principal, source["query_name"])
     elif source.get("kind") == "usage":
         _usage(source, principal)
     else:

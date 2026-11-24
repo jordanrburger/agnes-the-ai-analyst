@@ -1,7 +1,7 @@
 """Row count and hash of every MCP input a certification was made on.
 
-Revision ID: 0643_query_input_fingerprints
-Revises: 0642_inbox_push
+Revision ID: 0644_query_input_fingerprints
+Revises: 0643_pkg_quality_reports
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0643_query_input_fingerprints"
-down_revision: str | None = "0642_inbox_push"
+revision: str = "0644_query_input_fingerprints"
+down_revision: str | None = "0643_pkg_quality_reports"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

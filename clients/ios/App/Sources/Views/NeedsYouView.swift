@@ -41,6 +41,7 @@ struct NeedsYouView: View {
     .tint(Paper.action)
     .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
     .onAppear { app.setNeedsYouListShowing(listShowing, revision: revision) }
+    .onChange(of: app.needsYouRequests) { _, _ in path = [] }
     .onChange(of: listShowing) { _, showing in
       app.setNeedsYouListShowing(showing, revision: revision)
       if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }
@@ -110,9 +111,9 @@ struct NeedsYouView: View {
       opener.open(url, app: app) { route in path = [.artifact(route)] }
     case .web(let url):
       UIApplication.shared.open(url)
-    case .conversation(let sessionID):
+    case .conversation(let sessionID, let requestID):
       let webURL = item.url.flatMap(api.resolve)
-      Task { await app.openConversation(sessionID: sessionID, webURL: webURL) }
+      Task { await app.openConversation(sessionID: sessionID, requestID: requestID, webURL: webURL) }
     case .unavailable:
       return
     }
