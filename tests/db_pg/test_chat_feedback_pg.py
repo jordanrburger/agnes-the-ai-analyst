@@ -135,34 +135,6 @@ def test_two_posts_for_one_turn_upsert_a_single_row_and_the_second_verdict_wins(
     assert rows[0]["comment"] == "actually wrong"
 
 
-def test_two_different_users_on_the_same_turn_get_two_rows(client: TestClient):
-    """The unique key is `(turn_id, user_id)`, not `turn_id` alone — two
-    people rating the same answer must not clobber each other."""
-    chat_id = _create_session(client)
-
-    from src.repositories import chat_message_feedback_repo, users_repo
-
-    users_repo().create(id="pgfeedback2", email="pg-feedback-2@test.com", name="Second")
-    # Not the session's owner, so it must be a live participant to rate at all.
-    client.app.state.chat_repo.add_session_participant(
-        session_id=chat_id, user_email="pg-feedback-2@test.com", user_id="pgfeedback2", role="collaborator"
-    )
-
-    first = client.post(f"/api/chat/sessions/{chat_id}/feedback", json={"turn_id": "t1", "verdict": "up"})
-    assert first.status_code == 200, first.text
-    client.app.dependency_overrides[get_current_user] = lambda: {
-        "id": "pgfeedback2",
-        "email": "pg-feedback-2@test.com",
-        "is_admin": False,
-    }
-    second = client.post(f"/api/chat/sessions/{chat_id}/feedback", json={"turn_id": "t1", "verdict": "down"})
-    assert second.status_code == 200, second.text
-
-    rows = chat_message_feedback_repo().list_feedback()
-    assert {r["user_id"] for r in rows} == {USER["id"], "pgfeedback2"}
-    assert {r["verdict"] for r in rows} == {"up", "down"}
-
-
 def test_feedback_writes_an_audit_row_without_the_comment(client: TestClient):
     chat_id = _create_session(client)
 

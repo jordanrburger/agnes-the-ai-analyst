@@ -198,10 +198,7 @@ def _actor(repo: ChatRepository, chat_id: str, sender_email: str) -> WebSubmitAc
     ):
         raise EarlyAdmissionRefused("actor_access_revoked")
     email = str(user["email"])
-    if session.user_email.casefold() != email.casefold() and not any(
-        participant.left_at is None and participant.user_email.casefold() == email.casefold()
-        for participant in repo.get_session_participants(chat_id)
-    ):
+    if session.user_email.casefold() != email.casefold():
         raise EarlyAdmissionRefused("actor_access_revoked")
     return WebSubmitActor(str(user["id"]), email, session)
 

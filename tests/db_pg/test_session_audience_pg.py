@@ -130,92 +130,6 @@ def test_someone_else_reading_in_the_starters_session_is_refused(repo):
         _claim(s.id, OTHER)
 
 
-def test_a_session_with_a_live_participant_is_never_private(repo):
-    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
-    repo.add_session_participant(session_id=s.id, user_email="p@x.com", user_id="u_p", role="collaborator")
-    with pytest.raises(SourceAccessRefusal):
-        _claim(s.id)
-
-
-def test_a_co_session_is_never_private(repo):
-    src = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
-    co = repo.fork_session_as_co_session(
-        src.id,
-        owner_email="s@x.com",
-        owner_user_id="u_s",
-        invitee_email="p@x.com",
-        invitee_user_id="u_p",
-        origin="session",
-    )
-    with pytest.raises(SourceAccessRefusal):
-        _claim(co.id)
-
-
-def test_sharing_a_private_session_is_refused_and_sharing_first_refuses_the_read(repo):
-    from src.source_access.session_audience import mark_shared
-
-    private = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
-    _claim(private.id)
-    with pytest.raises(SourceAccessRefusal) as exc:
-        mark_shared(private.id)
-    assert exc.value.reason == "session_private"
-
-    shared = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
-    mark_shared(shared.id)
-    assert repo.get_session(shared.id).origin == "shared"
-    with pytest.raises(SourceAccessRefusal):
-        _claim(shared.id)
-
-
-def test_sharing_keeps_a_stronger_refused_origin(repo):
-    from src.source_access.session_audience import mark_shared
-
-    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="foreign_driver")
-    mark_shared(s.id)
-    assert repo.get_session(s.id).origin == "foreign_driver"
-
-
-@pytest.mark.parametrize("first", ["invite", "read"])
-def test_a_concurrent_invite_and_delegated_read_never_both_win(repo, first):
-    from src.source_access.session_audience import mark_shared
-
-    s = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
-    outcome: dict[str, str] = {}
-
-    def _invite():
-        try:
-            mark_shared(s.id)
-            outcome["invite"] = "won"
-        except SourceAccessRefusal:
-            outcome["invite"] = "refused"
-
-    def _read():
-        try:
-            _claim(s.id)
-            outcome["read"] = "won"
-        except SourceAccessRefusal:
-            outcome["read"] = "refused"
-
-    holder = repo.engine.connect()
-    tx = holder.begin()
-    if first == "invite":
-        holder.execute(sa.text("UPDATE chat_sessions SET origin = 'shared' WHERE id = :id"), {"id": s.id})
-        racer = threading.Thread(target=_read)
-    else:
-        holder.execute(sa.text("UPDATE chat_sessions SET private_since = now() WHERE id = :id"), {"id": s.id})
-        racer = threading.Thread(target=_invite)
-    racer.start()
-    wait_until(lambda: _lock_waiters(repo.engine) == 1, timeout=10)
-    assert racer.is_alive()
-    tx.commit()
-    holder.close()
-    racer.join(10)
-    assert not racer.is_alive()
-    assert list(outcome.values()) == ["refused"]
-    final = repo.get_session(s.id)
-    assert not (final.origin == "shared" and final.private_since is not None)
-
-
 def test_a_foreign_drive_of_a_private_session_is_refused_and_keeps_it_private(repo):
     from src.source_access.session_origin import mark_driven_by_foreign_principal
 
@@ -338,12 +252,15 @@ def test_a_childs_read_makes_its_eligible_parent_private_with_it(repo):
     assert sorted(a["params"]["session_id"] for a in repo.audits) == sorted([parent.id, child.id])
 
 
-def test_a_child_whose_parent_was_shared_first_is_refused(repo):
-    from src.source_access.session_audience import mark_shared
+def test_a_session_with_the_shared_origin_is_refused(repo):
+    shared = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="shared")
+    with pytest.raises(SourceAccessRefusal):
+        _claim(shared.id)
 
-    parent = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="session")
+
+def test_a_child_whose_parent_was_shared_first_is_refused(repo):
+    parent = repo.create_session(user_email="s@x.com", surface=Surface.WEB, origin="shared")
     child = _child(repo, parent.id)
-    mark_shared(parent.id)
     with pytest.raises(SourceAccessRefusal):
         _claim(child.id)
     assert _private_since(repo, child.id) is None
@@ -469,12 +386,11 @@ def test_only_a_claimed_session_withholds_its_sync_run_summary_and_outcome(repo,
     assert [c["tokens_input"] for c in calls] == [1, 1]
 
 
-def test_a_read_refused_for_a_missing_credential_leaves_the_session_shareable(repo, pg_engine, monkeypatch):
+def test_a_read_refused_for_a_missing_credential_leaves_the_session_unclaimed(repo, pg_engine, monkeypatch):
     from connectors.bigquery import delegated as sa_bq
     from connectors.bigquery.access import BqProjects
     from src.repositories.source_user_credentials_pg import SourceUserCredentialsPgRepository
     from src.source_access import credentials
-    from src.source_access.session_audience import mark_shared
 
     class _Service:
         projects = BqProjects(billing="billing-proj", data="data-proj")
@@ -491,6 +407,3 @@ def test_a_read_refused_for_a_missing_credential_leaves_the_session_shareable(re
     assert exc.value.reason == "credential_missing"
     assert _private_since(repo, s.id) is None
     assert repo.audits == []
-
-    mark_shared(s.id)
-    assert repo.get_session(s.id).origin == "shared"

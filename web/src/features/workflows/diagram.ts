@@ -93,10 +93,10 @@ interface Place {
 }
 
 export const WORKFLOW_LANES: readonly FlowLane[] = [
-  { id: 'people', label: 'People' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'checks', label: 'Checks' },
-  { id: 'actions', label: 'Actions' },
+  { id: 'people', label: 'People', color: 'violet' },
+  { id: 'agents', label: 'Agents', color: 'navy' },
+  { id: 'checks', label: 'Checks', color: 'amber' },
+  { id: 'actions', label: 'Actions', color: 'teal' },
 ]
 
 export function approvalLane(value: unknown): 'people' | 'checks' {
@@ -510,7 +510,46 @@ export function diagramModel(definition: Definition, options: DiagramOptions = {
     at: 'do',
     start: 'Add a step at the start',
   })
-  return { nodes, edges, info, slots }
+  if (!edit) return { nodes, edges, info, slots }
+  const onEdges = slotsOnEdges(nodes, edges, slots)
+  return {
+    nodes: nodes.filter((node) => !onEdges.has(node.id)),
+    edges: insertsOnEdges(edges, onEdges),
+    info,
+    slots,
+  }
+}
+
+function slotsOnEdges(
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+  slots: readonly Slot[],
+): Map<string, string> {
+  const isSlot = new Set(nodes.filter((node) => node.shape === 'slot').map((node) => node.id))
+  const labels = new Map(slots.map((slot) => [slot.id, slot.label]))
+  const out = new Map<string, string>()
+  for (const id of isSlot) {
+    const outs = edges.filter((edge) => edge.from === id)
+    const fed = edges.some((edge) => edge.to === id)
+    if (fed && outs.length > 0 && outs.every((edge) => !isSlot.has(edge.to)))
+      out.set(id, labels.get(id) ?? '')
+  }
+  return out
+}
+
+function insertsOnEdges(
+  edges: readonly FlowEdgeSpec[],
+  onEdges: ReadonlyMap<string, string>,
+): FlowEdgeSpec[] {
+  return edges.flatMap((edge) => {
+    if (onEdges.has(edge.from)) return []
+    const label = onEdges.get(edge.to)
+    if (label === undefined) return [edge]
+    const insert = { id: edge.to, label }
+    return edges
+      .filter((next) => next.from === edge.to)
+      .map((next) => ({ ...edge, to: next.to, insert }))
+  })
 }
 
 const RANK: Record<string, number> = { failed: 4, 'needs-you': 3, running: 2 }

@@ -30,6 +30,17 @@ class UnknownAdapter(LookupError):
     pass
 
 
+class AdapterFeatureDisabled(ValueError):
+    pass
+
+
+class PowerBiImportDisabled(AdapterFeatureDisabled):
+    def __init__(self) -> None:
+        super().__init__(
+            "Power BI import is switched off: it is part of Ossie 0.3.0 support (semantic_layer.ossie_0_3_enabled)"
+        )
+
+
 @runtime_checkable
 class SemanticAdapter(Protocol):
     def extract(self, config: dict) -> List[str]:

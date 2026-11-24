@@ -1521,18 +1521,19 @@ def _gate_new_subprocessors(before: dict, prospective: dict, *, acknowledged: bo
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
     server = sections.get("server")
-    if not isinstance(server, dict) or "public_url" not in server:
+    if not isinstance(server, dict):
         return
-    value = server.get("public_url")
-    if not isinstance(value, str) or not value.strip():
-        return
-    if not _is_public_origin(value.strip()):
-        raise HTTPException(
-            status_code=422,
-            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
-            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
-            "or empty to unset",
-        )
+    examples = {"public_url": "https://data.acme.com", "gateway_url": "http://gateway:8000"}
+    for key, example in examples.items():
+        value = server.get(key)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        if not _is_public_origin(value.strip()):
+            raise HTTPException(
+                status_code=422,
+                detail=f"server.{key} must be an origin: http:// or https://, a host and an optional port, "
+                f"with no path, query, fragment or user info (e.g. {example}), or empty to unset",
+            )
 
 
 def _is_public_origin(value: str) -> bool:
@@ -5762,6 +5763,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
+    ("server", "gateway_url"): "live",
     ("chat", "llm"): "live",
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
@@ -7376,7 +7378,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets artifact search rank by meaning. Used only while better_search is on.",
+            "hint": "The embedding model that lets artifact search rank by meaning. With url and model empty, the model built into the image is used. Used only while better_search is on.",
             "fields": {
                 "url": {
                     "kind": "string",
@@ -7384,7 +7386,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty turns semantic artifact search off. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Read on every call."
                     ),
                 },
                 "model": {
@@ -7403,7 +7405,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "dimensions": {
                     "kind": "int",
                     "default": 1024,
-                    "hint": "Length of the vectors the model returns (1024 for BAAI/bge-m3). Read on every call.",
+                    "hint": "Length of the vectors the endpoint returns (1024 for BAAI/bge-m3). Not used by the built-in model. Read on every call.",
                 },
                 "timeout_ms": {
                     "kind": "int",
@@ -7468,6 +7470,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Total time a semantic artifact search may take, in milliseconds. Past it the search answers "
                 "with word matching only. Read on every call."
+            ),
+        },
+        "breaker_failures": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Failed calls in a row, 1 to 100, to a search model (embeddings or re-ranking) after which searches "
+                "stop calling it and use word matching. Read on every call."
+            ),
+        },
+        "breaker_pause_seconds": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "How long searches skip a search model that failed repeatedly, in seconds; then one call tries "
+                "it again and a success resumes normal use. Read on every call."
             ),
         },
         "memory_max_sections": {
@@ -7726,8 +7744,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0,
             "hint": (
                 "Host-safety cap: computers running at once on the instance, counted over everyone; 0 means no cap. "
-                "A start beyond it is refused, and a conversation that needed it runs in a temporary sandbox and "
-                "says why. Read on every call."
+                "A start beyond it is refused, and a conversation that needed it tells the person its computer "
+                "could not start. Read on every call."
             ),
         },
         "max_per_owner": {
@@ -12926,6 +12944,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answer 404 and the MCP tools are hidden. Takes effect on the next request."
             ),
         },
+        "artifact_agnes_panel": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_agnes_panel", False),
+            "hint": (
+                "Edit with Agnes: an Editor's edits made through Agnes go to a private working copy of an HTML "
+                "artifact that only that Editor sees, until they publish it as a new version or discard it. Needs "
+                "the artifact viewer and the edit operations switches. OFF by default; off, working copies cannot "
+                "be read, changed or published. Takes effect on the next request."
+            ),
+        },
         "session_projection_incremental": {
             "kind": "bool",
             "default": _flag_default("features", "session_projection_incremental", False),
@@ -13239,6 +13267,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "After each extraction batch, merges existing Knowledge Graph Nodes the same rules now match, up to "
                 "50 a batch, each undoable. Works with or without graph_write_time_resolution. OFF by default. "
                 "Requires a Postgres-backed instance."
+            ),
+        },
+        "graph_word_order_key": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_word_order_key", False),
+            "hint": (
+                "With graph_write_time_resolution or graph_auto_reconcile on, a Knowledge Graph name of three or more "
+                "words also matches one that differs only in which word it starts from. Never for a type whose "
+                "ontology marks a person's name. OFF by default. Requires a Postgres-backed instance."
             ),
         },
         "session_topic_name_fit_check": {
@@ -13952,6 +13989,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "redirect_uri, Slack deep links, and artifact/data-app links where "
                 "there is no inbound request to derive the host from. Empty → those "
                 "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
+        "gateway_url": {
+            "kind": "string",
+            "hint": (
+                "Base URL a process without the gateway role uses to reach the gateway process for chat and agent "
+                "calls its own MCP tools make (e.g. http://gateway:8000). Empty → agent_ask goes through the "
+                "public URL, the rest stays local. Ignored on a process that holds the gateway role. Read on "
+                "every call."
             ),
         },
     },

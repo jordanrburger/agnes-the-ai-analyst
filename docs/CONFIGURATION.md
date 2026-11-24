@@ -414,6 +414,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 |------|--------------|----------------------|---------|----------|
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
 | Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
+| Gateway process origin for a process without the gateway role: its MCP tools' calls to gateway paths go there | — | `server.gateway_url` | unset: `agent_ask` goes to the public URL, other calls stay local; unused on a process that holds the gateway role | `app.roles.gateway_origin()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
 | Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
@@ -494,8 +495,12 @@ Semantic artifact search (rollout switch `better_search`, see
 [`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
 instance's own network. All keys live in the `search:` section, are editable in
 `/admin/server-config` (Integrations → Artifact search) and are read on every
-call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
-`.model` empty, search stays word matching. Both URLs must name a host in
+call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
+`.model` both empty, search ranks by meaning with the model built into the image
+(`bge-small-en-v1.5`, 384 dimensions, English only, on the CPU; re-ranking only when
+`search.reranker.*` is set); with only one of the two set, search stays word matching.
+`search.embeddings.model_revision` also applies to the built-in model: change it after an
+image update that ships new weights under the same name, and artifacts are indexed again. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
 on save and before every call. The `vector` extension is optional: the
 migration creates it when it can; without it the section vectors are stored as
@@ -507,7 +512,7 @@ arrays and each app process ranks them in memory, up to
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
-| Vector length; changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Vector length of an endpoint (the built-in model always has 384); changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
 | Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
@@ -517,10 +522,21 @@ arrays and each app process ranks them in memory, up to
 | Results re-ranked | `search.reranker.top_n` | `20` |
 | Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Failed calls in a row (1 to 100) to one model address before searches stop calling it and use words (the check `agnes admin search-models check` still calls it and shows the pause) | `search.breaker_failures` | `5` |
+| Seconds a paused model is skipped; then one call tries it again | `search.breaker_pause_seconds` | `30` |
 | Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
 | Lowest score, 0 to 1, a Nearby artifacts result needs to be shown (the share of the source it covers; a section's similarity at the section level); a value outside 0 to 1 is refused on save and ignored when read | `search.nearby_min_score` | `0.65` |
 | How similar two sections must be to count as copies of the same template text, 0.8 to 0.99 (section text starts with its document's title, so copies rarely reach 0.95); read on every indexing run | `search.nearby_template_similarity` | `0.90` |
 | In how many other artifacts a section needs a copy (at `search.nearby_template_similarity` or more) to count as template text, which Nearby artifacts ignores; from 2 to 2000, read on every indexing run | `search.nearby_template_min_artifacts` | `10` |
+
+To check the saved settings before the switch goes on, run `agnes admin search-models check`
+(`GET /api/admin/search/check`, admin). The server calls the embeddings model, and the
+re-ranking model when set, once with a fixed sample text, using the stored key. Each part
+answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), `failed` with
+the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
+`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
+failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or
@@ -746,7 +762,7 @@ key is read on each call, so an admin changes it without a restart, on
 | `computers.cpus` | `2` | CPUs per machine. |
 | `computers.memory_mb` | `4096` | Memory per machine, in MiB. |
 | `computers.disk_gb` | `20` | Disk per machine, in GiB. |
-| `computers.max_running` | `0` (no cap) | Host-safety cap on machines running at once on the instance, counted over everyone. A conversation whose computer cannot start because of it runs in a temporary sandbox and the chat says why. |
+| `computers.max_running` | `0` (no cap) | Host-safety cap on machines running at once on the instance, counted over everyone. A conversation whose computer cannot start because of it does not run, and the chat says why. |
 | `computers.max_per_owner` | `1` | Computers one person may have, their agents' computers included. A person's agents share "My computer"; raise it to let people give an agent a computer of its own. Creating one beyond it answers `409 computer_limit_per_owner`; people already above it keep their computers. |
 | `computers.pool_min_free_gb` | `5` | Free space, in GiB, the host's storage pool must keep; below it a computer of an agent's own is refused with `409 computer_no_room`. |
 | `computers.idle_stop_minutes` | `60` | Minutes without activity before a running machine is stopped. |

@@ -660,7 +660,17 @@ message.
 ARTIFACT_OR_APP_RAILS = """
 ## Dashboards and reports — an artifact, not an app
 
-A dashboard or a report is an artifact (the `artifact-publisher` skill), with
+To open an existing artifact, report or dashboard, search by title or keywords
+with `agnes artifact list --exclude-trashed "<words>"` or `artifact_list(q="<words>")`.
+Check titles on subsequent result pages using `offset` while more remain and
+you have no convincing match. Skip trashed copies when choosing a link.
+If the titles still do not fit, vary the search terms before giving up.
+Drop the possibly misspelled word and search the other words from the title.
+Share the matching link, or offer the plausible titles if several fit.
+If the person explicitly asks to find a deleted artifact, search with
+`--status trashed` or `status="trashed"` instead. Give its title and ID for recovery. Its reader link cannot open until restored.
+
+When asked to create a dashboard or report, build an artifact (the `artifact-publisher` skill), with
 live data queries when the numbers must stay current; a hosted app runs its
 own container and costs many times more. Build a hosted app only when the
 person asks for an app, or the need is something an artifact cannot do: its
@@ -1323,17 +1333,6 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
 
 def memory_reader_ids(session: Any) -> list[str]:
     try:
-        if getattr(session, "is_co_session", False):
-            from src.repositories import chat_session_participants_repo
-
-            live = [
-                p
-                for p in chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-                if getattr(p, "left_at", None) is None
-            ]
-            if not all(p.user_id for p in live):
-                return []
-            return [str(p.user_id) for p in live]
         email = getattr(session, "user_email", None)
         if not email:
             return []

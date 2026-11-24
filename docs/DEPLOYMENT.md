@@ -1530,8 +1530,11 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
-Long-lived requests (MCP streams, server-sent events) count as requests in
-flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
+Each long-lived request (MCP stream, server-sent events) counts as one request
+in flight on its replica, so `least_conn` sends new requests to the available
+replica with the lowest total. A restarted replica loses its streams, so it
+starts with the lowest count and draws short requests while its total stays
+below its peers'. The MCP
 connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
@@ -2335,7 +2338,11 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call those paths without Caddy, so on a process
+without the gateway role they go to `server.gateway_url`
+(`config/instance.mtier.yaml` sets `http://gateway:8000`); with it empty,
+only `agent_ask` leaves the process, through the public URL, which then
+has to be reachable from inside the instance. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

@@ -7,7 +7,6 @@ import { ORDERINGS, ownerOf, searchText, workflowColumns } from '../../features/
 import { BUILT_IN_JOBS_KEY, LIST_KEY } from '../../features/workflows/keys'
 import { InstanceWorkflowDialog } from '../../features/workflows/InstanceWorkflowDialog'
 import { NewWorkflowDialog } from '../../features/workflows/NewWorkflowDialog'
-import { WriteWorkflowDialog } from '../../features/workflows/WriteWorkflowDialog'
 import {
   MAINTENANCE,
   SERVICE_ORDERS,
@@ -121,7 +120,6 @@ function WorkflowsRoute() {
       search: (prev: WorkflowsSearch) => ({ ...prev, ...patch }),
     })
   const [creating, setCreating] = useState(false)
-  const [writing, setWriting] = useState<{ goal: string } | null>(null)
   const [settingUp, setSettingUp] = useState<{ goal: string } | null>(null)
   const canInstance = bootstrap.flags?.guards.agent_workflows_instance_authoring === true
 
@@ -186,29 +184,7 @@ function WorkflowsRoute() {
   const dialogs = (
     <>
       {canAuthor ? (
-        <>
-          <NewWorkflowDialog
-            open={creating}
-            client={client}
-            email={bootstrap.user.email ?? ''}
-            canInstance={canInstance}
-            onClose={() => setCreating(false)}
-            onWrite={(goal) => {
-              setCreating(false)
-              setWriting({ goal })
-            }}
-            onInstance={(goal) => {
-              setCreating(false)
-              setSettingUp({ goal })
-            }}
-          />
-          <WriteWorkflowDialog
-            open={writing !== null}
-            client={client}
-            goal={writing?.goal ?? ''}
-            onClose={() => setWriting(null)}
-          />
-        </>
+        <NewWorkflowDialog open={creating} client={client} onClose={() => setCreating(false)} />
       ) : null}
       {canInstance ? (
         <InstanceWorkflowDialog

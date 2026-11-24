@@ -54,12 +54,10 @@ import { replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
-import { useWorkflowBridge } from './useWorkflowBridge'
+import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
 import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
-import { CoPresence } from './CoPresence'
 import { useCollabMenu } from './collab/useCollabMenu'
-import { useParticipants } from './useParticipants'
 import { useVoiceCall } from './useVoiceCall'
 import { useVoiceFrames } from './useVoiceFrames'
 import { useVoiceRefresh } from './useVoiceRefresh'
@@ -364,7 +362,7 @@ export const ChatPage = ({
   const [handoff, setHandoff] = useState(() =>
     link.q ? null : handoffQuestion(peekHomeAsk(), chatId, draft.value),
   )
-  const viewport = useViewportRest()
+  const viewport = useViewportRest(proposeEdits ? 0 : undefined)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
@@ -490,8 +488,6 @@ export const ChatPage = ({
     }
   }, [journeys])
 
-  const participants = useParticipants(chatId)
-
   const prepareConversation = conversationPrewarm && !workflow && !landingPreview && !link.artifact
   const session = useChatSession({
     api,
@@ -533,7 +529,6 @@ export const ChatPage = ({
     onFrame: (frame) => {
       appPreview.onFrame(frame)
       workflowBridge.onFrame(frame)
-      participants.onFrame(frame)
       if (frame.type === 'tool_call') browserOpener.current(frame.tool)
       if (
         backgroundRuns &&
@@ -571,7 +566,6 @@ export const ChatPage = ({
     recovered: draft.recovered,
     ensureChat: session.ensureChat,
     currentChatId: session.currentChatId,
-    coDrive: participants.coDrive,
   })
 
   useEffect(() => {
@@ -1023,6 +1017,14 @@ export const ChatPage = ({
     onSend: (text: string) => submit(text),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
+      if (attachments.count > 0) {
+        if (draft.value.trim() === '') suggest.onPick(text, turnId)
+        else {
+          toast.info('Send or clear your message and attachments first, then pick this suggestion.')
+          textareaRef.current?.focus()
+        }
+        return
+      }
       seedRef.current = { text, turnId }
       submit(text)
     },
@@ -1359,7 +1361,6 @@ export const ChatPage = ({
   }
 
   const bootTool = (action: UploadAction) => {
-    if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
     setTool(action)
   }
   const linkedAgent =
@@ -1382,6 +1383,13 @@ export const ChatPage = ({
     settled: (sending) => {
       if (!sending) setHandoff(null)
     },
+  })
+  useFirstAskSend({
+    text: proposeEdits ? workflowBridge.firstAsk : null,
+    ready: !session.loading,
+    hasTurns,
+    send: (text) => submit(text),
+    clear: workflowBridge.clearFirstAsk,
   })
   useAgentLink({
     agentRef: linkedAgent,
@@ -1512,7 +1520,7 @@ export const ChatPage = ({
       onValueChange={setDraft}
       onSend={submit}
       onStop={session.stop}
-      onSteer={session.canSteer && !participants.coDrive ? session.steer : undefined}
+      onSteer={session.canSteer ? session.steer : undefined}
       steeringPending={session.steeringPending}
       onFocus={session.prewarm}
       quietPreparation={prepareConversation}
@@ -1783,7 +1791,6 @@ export const ChatPage = ({
               shared={sharedLine}
               unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
               memoryOff={memory.headerOff}
-              presence={<CoPresence participants={participants.participants} />}
               menu={menu}
               titleOpensAgent={embeddedAgent !== null}
               onOpenAgent={

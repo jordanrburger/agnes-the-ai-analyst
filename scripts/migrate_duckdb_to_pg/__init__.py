@@ -130,6 +130,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_parts": ["artifact_id", "sha256"],
     "artifact_version_parts": ["artifact_id", "number", "role", "name"],
     "artifact_look_locks": ["artifact_id"],
+    "artifact_working_copy_revisions": ["working_copy_id", "revision"],
+    "artifact_working_copy_md_edits": ["working_copy_id", "revision"],
     "render_evidence": ["job_id", "idx"],
     "artifact_previews": ["artifact_id", "version_number"],
     "chat_turns": ["chat_id", "turn_id"],

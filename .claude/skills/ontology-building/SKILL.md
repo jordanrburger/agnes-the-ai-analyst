@@ -161,7 +161,10 @@ The same company, product or person reaches the graph under several names.
 With `features.graph_write_time_resolution` on, a new name joins its existing
 Node when the names match once case, punctuation, legal forms ("Ltd",
 "GmbH", "Incorporated") and a trailing type word ("Lindenhurst Orchard
-Store") are dropped. "Group", "Holding" and "Holdings" are kept, because a
+Store") are dropped. With `features.graph_word_order_key` on too, a name of
+three or more words also joins one that differs only in which word it starts
+from ("Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B"), except in a
+type with an `identity: person_name` attribute or a name with a word made only of digits. "Group", "Holding" and "Holdings" are kept, because a
 holding company and its operating company are different entities. Beyond that, the resolver uses only attributes the
 ontology marks with `identity`:
 
@@ -190,6 +193,9 @@ person:
 - `identity: person_name` — a person's name, so "Nakamura, Quinn" matches
   "Quinn Nakamura" (middle names must match too), and "Q. Nakamura" joins only
   while exactly one person has that initial and surname. A second match turns the join into a review item.
+  Mark it on every type that holds people: without it, a three-word person
+  name can also join its own words turned around ("Ana Lucia Duarte" and
+  "Duarte Ana Lucia") under the word-order match.
 
 Mark nothing you are unsure of. A wrong `identity` welds different entities;
 a missing one only leaves a duplicate for review. `scripts/facts_resolution_plan.py`

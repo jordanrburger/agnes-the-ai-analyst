@@ -47,7 +47,7 @@ from pydantic import BaseModel, field_validator
 
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal
 from app.chat.manager import get_current_chat_manager, is_blank_message
 
 logger = logging.getLogger(__name__)
@@ -91,9 +91,8 @@ def require_delegating_session(request: Request, user=Depends(get_current_user))
       ._stash_chat_session_id_from_token`) for exactly this kind of
       chat-scoped consumer.
 
-    A co-drive `SessionPrincipal` (no single driving identity) or a plain
-    token with no stashed chat session is `403` — delegation requires a
-    single, session-bound driver.
+    A plain token with no stashed chat session is `403` — delegation requires
+    a single, session-bound driver.
 
     FAIL CLOSED on an `AgentPrincipal` missing a resolved caller: every real
     construction site (`app/auth/pat_resolver.py`'s `typ="agent_session"`
@@ -115,8 +114,6 @@ def require_delegating_session(request: Request, user=Depends(get_current_user))
                 detail={"code": "delegation_requires_resolved_caller"},
             )
         return user.session_id, user.caller_user_id, user.caller_email
-    if isinstance(user, SessionPrincipal):
-        raise HTTPException(status_code=403, detail={"code": "delegation_requires_single_driver"})
     session_id: Optional[str] = getattr(request.state, "chat_session_id", None)
     if not session_id:
         raise HTTPException(status_code=403, detail={"code": "delegation_requires_agent_session"})

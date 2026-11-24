@@ -2,16 +2,21 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 import { FlowDiagram } from './FlowDiagram'
 import {
+  DECISION_EDGES,
+  DECISION_NODES,
   EDGES,
   EDIT_EDGES,
   EDIT_NODES,
   EDIT_PROBLEMS,
   LANED_NODES,
   LANES,
+  LONG_EDGES,
+  LONG_NODES,
+  LONG_RUN,
+  LONG_TEXT_EDGES,
+  LONG_TEXT_NODES,
   NODES,
   RUN,
-  SPLIT_EDGES,
-  SPLIT_NODES,
 } from './fixtures/flow'
 
 const meta = {
@@ -37,18 +42,51 @@ export const Narrow: Story = {
   ],
 }
 
-export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES } }
+export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES, wrap: true } }
 
 export const LanesWithRun: Story = {
-  args: { nodes: LANED_NODES, lanes: LANES, statuses: RUN, selectedId: 'ask' },
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, statuses: RUN, selectedId: 'ask' },
 }
 
-export const LanesAcrossBrackets: Story = {
-  args: { nodes: SPLIT_NODES, edges: SPLIT_EDGES, lanes: LANES },
+export const Wrapped: Story = {
+  args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
 }
 
-export const LanesNarrow: Story = {
-  args: { nodes: LANED_NODES, lanes: LANES },
+export const WrappedWithRun: Story = {
+  args: {
+    nodes: LONG_NODES,
+    edges: LONG_EDGES,
+    lanes: LANES,
+    wrap: true,
+    statuses: LONG_RUN,
+    selectedId: 's6',
+  },
+}
+
+export const LongText: Story = {
+  args: {
+    nodes: LONG_TEXT_NODES,
+    edges: LONG_TEXT_EDGES,
+    lanes: LANES,
+    wrap: true,
+    onOpen: fn(),
+    cardMenu: () => [{ label: 'Delete', danger: true, onSelect: picked }],
+  },
+}
+
+export const WrappedDecision: Story = {
+  args: { nodes: DECISION_NODES, edges: DECISION_EDGES, lanes: LANES, wrap: true },
+  decorators: [
+    (Story) => (
+      <div style={{ maxWidth: 760 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const WrappedNarrow: Story = {
+  args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
   decorators: Narrow.decorators,
 }
 
@@ -60,6 +98,7 @@ export const Editable: Story = {
     nodes: EDIT_NODES,
     edges: EDIT_EDGES,
     lanes: LANES,
+    wrap: true,
     selectedId: 'fan',
     onOpen: fn(),
     problems: EDIT_PROBLEMS,
@@ -91,6 +130,7 @@ export const Highlighted: Story = {
     nodes: EDIT_NODES,
     edges: EDIT_EDGES,
     lanes: LANES,
+    wrap: true,
     onOpen: fn(),
     highlighted: new Set(['ask', 'notify']),
   },

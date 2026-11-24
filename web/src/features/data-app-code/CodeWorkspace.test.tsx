@@ -553,24 +553,38 @@ describe('CodeWorkspace', () => {
         seen.push(`${url.pathname}${url.search}`)
         if (url.pathname === '/api/data-apps/demo') return json({ slug: 'demo', drafts: DRAFTS })
         if (url.pathname.endsWith('/deployments')) return json({ count: 0, deployments: [] })
-        if (url.pathname.endsWith('/code/tree'))
+        if (url.pathname.endsWith('/code/tree')) {
+          const ann = url.searchParams.get('ref') === 'demo--ann'
           return json({
             ref: 'draft',
             sha: (url.searchParams.get('ref') ? 'e' : 'a').repeat(40),
             base_sha: 'b'.repeat(40),
-            truncated: false,
+            truncated: ann,
             limits: LIMITS,
-            entries: [{ path: 'public/app.js', size: 12, binary: false, status: null }],
+            entries: ann
+              ? [
+                  { path: 'AAA.md', size: 3, binary: false, status: null },
+                  { path: 'README.md', size: 3, binary: false, status: null },
+                  { path: 'public/old.js', size: 3, binary: false, status: 'D' },
+                ]
+              : [
+                  { path: 'README.md', size: 3, binary: false, status: null },
+                  { path: 'public/app.js', size: 12, binary: false, status: null },
+                  { path: 'public/old.js', size: 3, binary: false, status: null },
+                ],
           })
-        if (url.pathname.endsWith('/code/file'))
+        }
+        if (url.pathname.endsWith('/code/file')) {
+          const ref = url.searchParams.get('ref')
           return json({
-            path: 'public/app.js',
-            sha: 'f1',
+            path: url.searchParams.get('path'),
+            sha: ref,
             size: 3,
             binary: false,
             too_large: false,
-            text: 'hi\n',
+            text: `${url.searchParams.get('path')} in ${ref === 'e'.repeat(40) ? 'ann' : 'mine'}\n`,
           })
+        }
         if (url.pathname.endsWith('/code/changes')) {
           const files = [change('public/app.js')]
           if (url.searchParams.get('head') === 'demo--ann') files.push(change('only-ann.js'))
@@ -605,6 +619,7 @@ describe('CodeWorkspace', () => {
           <button type="button" onClick={() => session.setCompare(`draft:demo--me`)}>
             compare-mine
           </button>
+          <output aria-label="session notice">{session.notice ?? ''}</output>
           <CodeWorkspace session={session} view={view} isDraft />
         </>
       )
@@ -619,14 +634,39 @@ describe('CodeWorkspace', () => {
       )
     }
 
-    it('opens another draft read-only and goes back', async () => {
+    async function switchTo(draft: RegExp | 'back') {
+      if (draft === 'back') {
+        await userEvent.click(screen.getByRole('button', { name: 'Back to your draft' }))
+        await waitFor(() => expect(screen.queryByText(/You are looking at ann's draft/)).toBeNull())
+        return
+      }
+      await userEvent.click(await screen.findByRole('button', { name: 'Switch between drafts' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: draft }))
+    }
+
+    async function expectOpen(path: string, text: string) {
+      await waitFor(() =>
+        expect(
+          (screen.getByRole('textbox', { name: `Code of ${path}` }) as HTMLTextAreaElement).value,
+        ).toBe(text),
+      )
+    }
+
+    it('keeps the open file across drafts, also one whose tree listing was cut short', async () => {
       stubDrafts()
       mountDraft('code')
-      const editor = await screen.findByRole('textbox', { name: 'Code of public/app.js' })
+      await expectOpen('README.md', 'README.md in mine\n')
+      await switchTo(/ann's draft/)
+      await expectOpen('README.md', 'README.md in ann\n')
+      await switchTo('back')
+      await expectOpen('README.md', 'README.md in mine\n')
+      await userEvent.click(screen.getByRole('button', { name: 'public' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'app.js' }))
+      await expectOpen('public/app.js', 'public/app.js in mine\n')
+      const editor = screen.getByRole('textbox', { name: 'Code of public/app.js' })
       expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
       expect(editor.getAttribute('aria-readonly')).toBe('false')
-      await userEvent.click(await screen.findByRole('button', { name: 'Switch between drafts' }))
-      await userEvent.click(await screen.findByRole('menuitem', { name: /ann's draft/ }))
+      await switchTo(/ann's draft/)
       expect(
         await screen.findByText(
           "You are looking at ann's draft. It is read-only; the preview and Publish stay on your draft.",
@@ -637,10 +677,22 @@ describe('CodeWorkspace', () => {
           true,
         ),
       )
+      await expectOpen('public/app.js', 'public/app.js in ann\n')
+      expect(screen.getByRole('status', { name: 'session notice' }).textContent).toBe('')
       expect(screen.queryByRole('button', { name: 'Add to the draft' })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-      await userEvent.click(screen.getByRole('button', { name: 'Back to your draft' }))
-      await waitFor(() => expect(screen.queryByText(/You are looking at ann's draft/)).toBeNull())
+      await switchTo('back')
+      await expectOpen('public/app.js', 'public/app.js in mine\n')
+      await userEvent.click(screen.getByRole('button', { name: 'old.js' }))
+      await expectOpen('public/old.js', 'public/old.js in mine\n')
+      await switchTo(/ann's draft/)
+      await expectOpen('AAA.md', 'AAA.md in ann\n')
+      expect(
+        seen.some(
+          (u) => u.includes('/code/file') && u.includes('old.js') && u.includes('e'.repeat(40)),
+        ),
+      ).toBe(false)
+      expect(screen.getByRole('status', { name: 'session notice' }).textContent).toBe('')
     })
 
     it('marks a file changed in both drafts', async () => {

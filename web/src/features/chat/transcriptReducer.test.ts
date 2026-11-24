@@ -26,7 +26,7 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
-  it('says the computer is starting only while the server says so, and tells a fallback', () => {
+  it('says the computer is starting only while the server says so, and why it could not', () => {
     const starting = run([
       { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
       frame({ type: 'ready', heartbeat: true, computer_starting: true }),
@@ -35,23 +35,14 @@ describe('transcript reducer', () => {
     expect(
       run([frame({ type: 'ready', steering_supported: true })], starting).computerStarting,
     ).toBe(false)
-    const fellBack = run(
-      [
-        frame({
-          type: 'computer_fallback',
-          reason: 'computer_capacity',
-          message: 'The host that runs computers is already running as many as it allows.',
-        }),
-      ],
+    const reason =
+      'Your computer could not start: the host that runs computers is not reachable right now.'
+    const failed = run(
+      [frame({ type: 'error', kind: 'computer_start_failed', message: reason })],
       starting,
     )
-    expect(fellBack.computerStarting).toBe(false)
-    expect(notices(fellBack)).toEqual([
-      expect.objectContaining({
-        tone: 'warn',
-        text: 'The host that runs computers is already running as many as it allows.',
-      }),
-    ])
+    expect(failed.computerStarting).toBe(false)
+    expect(notices(failed)).toEqual([expect.objectContaining({ text: reason })])
   })
 
   it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {

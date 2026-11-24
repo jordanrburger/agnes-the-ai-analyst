@@ -154,6 +154,11 @@ function Row({
     if (self.current?.querySelector(`${ITEM}[tabindex="0"]`)) focus.setActive(item.id)
     setOpen(false)
   }
+  const toggle = () => {
+    self.current?.focus({ preventScroll: true })
+    if (open) collapse()
+    else setOpen(true)
+  }
   const onKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
     if (event.target !== event.currentTarget) return
     const row = event.currentTarget
@@ -187,6 +192,13 @@ function Row({
       tabIndex={-1}
       onClick={item.onSelect}
     >
+      {item.icon}
+      <span className="contents-tree__text" title={item.label}>
+        {item.label}
+      </span>
+    </button>
+  ) : branch && !item.current && !item.href ? (
+    <button type="button" className="contents-tree__name" tabIndex={-1} onClick={toggle}>
       {item.icon}
       <span className="contents-tree__text" title={item.label}>
         {item.label}
@@ -249,7 +261,7 @@ function Row({
             className="contents-tree__toggle"
             aria-hidden
             tabIndex={-1}
-            onClick={() => (open ? collapse() : setOpen(true))}
+            onClick={toggle}
           >
             <ChevronRightIcon aria-hidden size={14} />
           </button>

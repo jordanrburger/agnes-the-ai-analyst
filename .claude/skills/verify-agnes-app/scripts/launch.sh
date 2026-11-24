@@ -96,7 +96,7 @@ fi
 if [[ "$CHAT" == stub ]]; then
   export AGNES_CHAT_PROVIDER=kai-agent AGNES_CHAT_KAI_AGENT_URL="http://127.0.0.1:$STUB_PORT"
   export KAI_HOST_JWT_SECRET="${KAI_HOST_JWT_SECRET:-local-dev-secret}"
-  KAI_STUB_HOST=127.0.0.1 KAI_STUB_PORT="$STUB_PORT" nohup .venv/bin/python -m services.kai_engine_stub \
+  KAI_STUB_HOST=127.0.0.1 KAI_STUB_PORT="$STUB_PORT" KAI_STUB_HOST_URL="http://127.0.0.1:$PORT" nohup .venv/bin/python -m services.kai_engine_stub \
     >"$RUN_DIR/stub.log" 2>&1 </dev/null &
   echo $! >"$RUN_DIR/stub.pid"
 fi

@@ -445,12 +445,6 @@ def _broker_chat_token(user: dict) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _co_session_token(user: dict) -> dict:
-    from app.auth.access import mint_co_session_jwt
-
-    return {"Authorization": f"Bearer {mint_co_session_jwt('chat-1')}"}
-
-
 def _agent_session_token(user: dict) -> dict:
     from app.auth.access import mint_agent_session_jwt
 
@@ -488,7 +482,6 @@ def _storage_api_header(user: dict) -> dict:
     [
         _runner_token,
         _broker_chat_token,
-        _co_session_token,
         _agent_session_token,
         _mcp_oauth_token,
         _data_app_service_token,

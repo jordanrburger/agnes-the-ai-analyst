@@ -138,7 +138,7 @@ def _authorize(request: Request, user: Any, row: dict, slug: str, *, allow_viewe
     write to app B's tables even if the slug was reused. The check is
     attribute-based rather than an ``isinstance`` on the class so the two
     modules stay decoupled; every other restricted principal
-    (``SessionPrincipal``/``AgentPrincipal``) is refused. Note the principal
+    (``AgentPrincipal``) is refused. Note the principal
     branch runs BEFORE ``_require_app_editor``, which indexes ``user["id"]``
     and would crash on the frozen dataclass.
     """
