@@ -321,9 +321,12 @@ def test_a_busy_worker_pool_does_not_use_up_the_attempt_after_the_pause(flaky_mo
     assert state["hits"] == hits + 1
 
 
-def test_an_answer_that_finished_before_a_later_failure_does_not_end_the_pause(flaky_model):
+@pytest.mark.parametrize(("before", "paused", "failures"), [(0, True, 5), (2, False, 3)])
+def test_a_late_answer_ends_a_pause_only_when_fewer_failures_than_the_threshold_followed_it(
+    flaky_model, before, paused, failures
+):
     config, state = flaky_model
-    for _ in range(2):
+    for _ in range(before):
         with pytest.raises(search_models.SearchModelError):
             _query(config)
     state["status"] = 200
@@ -334,7 +337,7 @@ def test_an_answer_that_finished_before_a_later_failure_does_not_end_the_pause(f
 
     assert len(early.result()) == 4
     breaker = search_models.breaker_state(config.url)
-    assert (breaker["paused"], breaker["failures"]) == (True, search_models.BREAKER_FAILURES_DEFAULT)
+    assert (breaker["paused"], breaker["failures"]) == (paused, failures)
 
 
 def test_a_completed_answer_ends_only_the_failures_before_it(flaky_model):
