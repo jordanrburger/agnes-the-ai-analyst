@@ -440,6 +440,17 @@ def _data_parity(user: Any, pub: dict) -> None:
     audience.require_audience(pub, reader=user, status_code=403)
 
 
+def _session_parity(user: Any, pub: dict, session_id: str | None) -> None:
+    from src.artifacts import audience
+    from src.repositories import chat_session_repo
+
+    if not session_id or not audience.data_approvals_enabled():
+        return
+    session = chat_session_repo().get_session(session_id)
+    reader = audience.with_agent_owner(user, getattr(session, "agent_id", None))
+    audience.require_audience(pub, reader=reader, status_code=403)
+
+
 def _order_by_keys(rows: list[Any], keys: tuple[str, ...]) -> tuple[list[list[Any]], list[str]]:
     """Rows whose any cell equals a key (as text) first, in snapshot order,
     then the rest — an ORDERING, never a filter."""
@@ -525,6 +536,7 @@ def _resolve_queries(
         return [], [*dropped, *({"name": n, "reason": "data_disabled"} for n in names)]
     try:
         _data_parity(user, pub)
+        _session_parity(user, pub, session_id)
     except ArtifactError as exc:
         return [], [*dropped, *({"name": n, "reason": exc.code} for n in names)]
     # The level for the ref the companion was opened with (the CURRENT

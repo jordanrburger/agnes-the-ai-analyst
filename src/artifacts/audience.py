@@ -264,6 +264,9 @@ def readers_of(principal: Any) -> frozenset[str]:
         MonitoringPrincipal,
     )
 
+    if isinstance(principal, tuple):
+        parts = [readers_of(part) for part in principal]
+        return frozenset().union(*parts) if all(parts) else frozenset()
     ids: tuple[Any, ...]
     if isinstance(principal, AgentPrincipal):
         ids = (principal.caller_user_id or principal.owner_user_id, principal.owner_user_id)
@@ -278,6 +281,15 @@ def readers_of(principal: Any) -> frozenset[str]:
     else:
         ids = ()
     return frozenset(str(i) for i in ids) if all(ids) else frozenset()
+
+
+def with_agent_owner(reader: Any, agent_id: str | None) -> Any:
+    if not agent_id or not data_approvals_enabled():
+        return reader
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(str(agent_id)) or {}
+    return (reader, {"id": agent.get("owner_user_id")})
 
 
 def _person_active(user_id: str) -> bool:

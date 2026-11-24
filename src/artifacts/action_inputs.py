@@ -156,7 +156,9 @@ def resolve_input(
     result_id: str | None,
     reader: dict,
     http_request: Any = None,
+    agent_id: str | None = None,
 ) -> ResolvedInput:
+    from src.artifacts.audience import with_agent_owner
     from src.artifacts.filtered_runs import filtered_runs
     from src.artifacts.live_data import live_data_service
     from src.source_access.refusals import SourceAccessRefusal
@@ -173,7 +175,7 @@ def resolve_input(
             if held is not None:
                 raise _unavailable(alias, held)
         else:
-            live._require_audience(artifact, reader=reader)
+            live._require_audience(artifact, reader=with_agent_owner(reader, agent_id))
         if result_id:
             found = _from_result_id(artifact, result_id, reader, http_request, live, filtered_runs())
         else:

@@ -1935,7 +1935,8 @@ does not cover stops the data for everyone. On, it splits into two:
   otherwise only that call is refused (`reason: "reader"`, naming nobody).
   `readers_of` names the people: a signed-in person or token is that person
   (view-as: the subject); an agent is its caller and its owner, because the
-  owner can read the transcript; a data app is its viewer and its owner; a
+  owner can read the transcript (so do a report action and a selection
+  grounded into a chat with an agent: `with_agent_owner`); a data app is its viewer and its owner; a
   channel is the sender and every member; monitoring is every member. A
   principal without a person is refused. `COMPUTE` (a refresh or filtered-run
   job, whose output nobody sees) needs the artifact part only, `ANYONE` (the
