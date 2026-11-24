@@ -96,8 +96,11 @@ Expressions (`when`, `while`, `dedupe_by`) are bounded: references
 (`$bindings.x`, `$run.previous_success`, `$step.output.field`), literals,
 `== != < <= > >=`, `and or not` and parentheses nested at most 32 deep; nothing
 else. A reference must name a binding, a run variable or a step that runs before
-it. A step's `checks` may also be plain sentences; one written as an expression
-follows the same rules and is refused at save when it nests deeper.
+it; a step's own `checks` may also use that step's output (`$ask.output.count > 0`).
+A reference into an output whose fields are declared (an `output_schema`, or a
+loop item of one) must name one of those fields, or it is refused with
+`unknown_output_field`. A step's `checks` may also be plain sentences; one written
+as an expression follows the same rules and is refused at save when it nests deeper.
 
 Rules the validator enforces beyond the schema:
 
@@ -106,9 +109,12 @@ Rules the validator enforces beyond the schema:
   project) is a fixed value or a `$bindings.<name>` of the right kind. A value
   taken from a step's output, the run or an embedded reference is refused: agent
   output may fill content, never a destination.
-- A write needs an explicit `approval`: `none`, `agent`, `person`,
+- A write needs an explicit `approval`: `none`, `person`,
   `agent($bindings.x)`, `person($bindings.x)` or one agent plus one person. A
-  stage may also read `agent($bindings.x) or person($bindings.y)`.
+  stage may also read `agent($bindings.x) or person($bindings.y)`. An agent
+  stage always names the agent that decides: a bare `agent` or `agent or person`
+  is refused (`invalid_approval`). When a stage is denied, the step's and the
+  run's error carry the reason ("approval denied for step mail: …").
 - An agent step may only declare `read` tools; writes go through `call` steps.
 - A step `profile` narrows only. The template and the egress hosts must be ones
   the admin allows (`agents.execution`); when the agent's own profile is known,

@@ -892,11 +892,13 @@ class Walk:
                     return S.waiting("approval", self.co.after(S.POLL_HUMAN_SECONDS), approval=True)
                 if gate.status in ("denied", "expired"):
                     feedback = self.denial_feedback(name, sctx, gate, plan) if gate.status == "denied" else None
-                    rejected = {"error": f"approval {gate.status}", "rejected": True}
+                    reason = (gate.detail or {}).get("reason")
+                    because = f": {reason}" if isinstance(reason, str) and reason else ""
+                    rejected = {"error": f"approval {gate.status}{because}", "rejected": True}
                     if feedback is not None:
                         rejected["rework"] = feedback
                     self.finish(sr, "failed", rejected)
-                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}", feedback)
+                    return S.rejected(f"approval {gate.status} for step {sr['step_path']}{because}", feedback)
                 approval_ids = gate.approval_ids
             stopped = self.guard()
             if stopped is not None:

@@ -94,6 +94,8 @@ def _nested_loop_limit(d: dict) -> None:
         (lambda d: d["do"][0]["read"].update(bogus=1), "schema"),
         (lambda d: d["do"][0]["read"].update(call="slack.post_message"), "ambiguous_step"),
         (lambda d: d["do"][1]["assess"].update(profile={"sandbox_template": "big"}), "sandbox_template_not_allowed"),
+        (lambda d: _notify(d).update(approval="agent"), "invalid_approval"),
+        (lambda d: _notify(d)["input"].update(text="Problem: $assess.output.quote"), "unknown_output_field"),
         (lambda d: d.pop("goal"), "schema"),
         (lambda d: _notify(d).update(retry={"max_attempts": 2}), "retry_not_allowed"),
         (lambda d: d["do"][0]["read"].update(retry={"max_attempts": 9}), "schema"),
@@ -103,6 +105,12 @@ def test_each_rejection_class_is_reported_with_its_code(mutate, code):
     raw = _base()
     mutate(raw)
     assert code in _codes(raw)
+
+
+def test_a_check_may_test_its_own_steps_output():
+    raw = _base()
+    raw["do"][1]["assess"]["checks"].append({"validate": "$assess.output.problem == true"})
+    assert _codes(raw) == []
 
 
 def test_a_step_profile_may_only_narrow_its_agent():
@@ -1040,7 +1048,7 @@ def test_phone_call_is_unknown_while_voice_calls_are_off():
 
 def test_phone_call_validates_with_a_person_approving(phone_on):
     assert _codes(_phone_definition()) == []
-    assert _codes(_phone_definition(approval=["agent", "person($bindings.approver)"])) == []
+    assert _codes(_phone_definition(approval=["agent($bindings.caller)", "person($bindings.approver)"])) == []
 
 
 @pytest.mark.parametrize("approval", ["none", "agent", "agent($bindings.approver)"])
