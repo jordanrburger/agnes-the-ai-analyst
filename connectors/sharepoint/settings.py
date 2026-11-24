@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from src.orchestrator_security import is_config_secret_env_allowed
+from src.orchestrator_security import get_allowed_config_secret_envs, is_config_secret_env_allowed
 
 
 logger = logging.getLogger(__name__)
@@ -191,6 +191,25 @@ def _maybe_decode_base64_pem(value: str) -> str:
     except Exception:  # noqa: BLE001 — not base64 (or not text): treat as the literal credential
         return value
     return decoded if "-----BEGIN" in decoded else value
+
+
+def _holds_certificate_and_key(value: str) -> bool:
+    pem = _maybe_decode_base64_pem(value)
+    return "-----BEGIN CERTIFICATE-----" in pem and "PRIVATE KEY-----" in pem
+
+
+def server_certificate_available() -> bool:
+    """Whether the deployment provides a SharePoint certificate in its environment.
+
+    Answers yes or no only; the value never leaves this process.
+    """
+    for env_name in sorted(get_allowed_config_secret_envs()):
+        if not is_config_secret_env_allowed(env_name):
+            continue
+        value = os.environ.get(env_name)
+        if value and _holds_certificate_and_key(value):
+            return True
+    return False
 
 
 def resolve_sharepoint_settings(connection: Dict[str, Any]) -> SharePointSettings:

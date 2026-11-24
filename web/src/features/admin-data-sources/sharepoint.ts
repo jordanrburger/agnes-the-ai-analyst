@@ -15,11 +15,17 @@ import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SpCredential = 'upload' | 'env' | 'secret'
 
-export const SP_CREDENTIALS: readonly { value: SpCredential; label: string }[] = [
+const SP_CREDENTIALS: readonly { value: SpCredential; label: string }[] = [
   { value: 'upload', label: 'Upload certificate' },
   { value: 'env', label: 'Server certificate' },
   { value: 'secret', label: 'Client secret' },
 ]
+
+export function spCredentials(
+  serverCertificate: boolean,
+): readonly { value: SpCredential; label: string }[] {
+  return SP_CREDENTIALS.filter((c) => serverCertificate || c.value !== 'env')
+}
 
 export const SP_SEARCH_MODES = [
   { value: 'prefix', label: 'Starts with' },

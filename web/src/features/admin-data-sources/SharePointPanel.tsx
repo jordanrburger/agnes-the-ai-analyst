@@ -29,7 +29,7 @@ import { GroupPicker } from '../linked-apps/GroupPicker'
 import type { AdminDataSourcesClient } from './api'
 import {
   EMPTY_SP_FORM,
-  SP_CREDENTIALS,
+  spCredentials,
   SP_SEARCH_MODES,
   checkSpForm,
   connectSharePoint,
@@ -117,6 +117,7 @@ function ConnectBody({
   needsIdentity,
   chosen,
   onChosen,
+  serverCertificate,
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
@@ -124,6 +125,7 @@ function ConnectBody({
   needsIdentity: boolean
   chosen: string
   onChosen: (id: string) => void
+  serverCertificate: boolean
 }) {
   const set =
     (key: 'name' | 'tenantId' | 'clientId' | 'pem' | 'envName' | 'secret') => (value: string) =>
@@ -171,7 +173,10 @@ function ConnectBody({
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
               id="sp-credential"
-              items={SP_CREDENTIALS.map((c) => ({ value: c.value, label: c.label }))}
+              items={spCredentials(serverCertificate).map((c) => ({
+                value: c.value,
+                label: c.label,
+              }))}
               value={form.credential}
               onValueChange={(value) =>
                 value && onForm({ ...form, credential: value as SpCredential })
@@ -350,6 +355,11 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
   const connections = useQuery({
     queryKey: ['admin-data-sources', 'sharepoint-connections'],
     queryFn: () => client.connections('sharepoint'),
+    enabled: open,
+  })
+  const serverCredentials = useQuery({
+    queryKey: ['admin-data-sources', 'sharepoint-server-credentials'],
+    queryFn: client.spServerCredentials,
     enabled: open,
   })
   const existing = (connections.data ?? []).map((c) => ({ id: c.id, name: c.name }))
@@ -700,6 +710,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           setChosen(id)
           setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
         }}
+        serverCertificate={serverCredentials.data?.certificate === true}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',

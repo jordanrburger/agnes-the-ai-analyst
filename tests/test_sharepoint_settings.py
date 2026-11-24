@@ -22,13 +22,17 @@ Databricks; these tests keep it closed here from the first commit.
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 from connectors.sharepoint.settings import (
     SHAREPOINT_CERT_PRIVATE_KEY_ENV,
     SharePointSettingsError,
     resolve_sharepoint_settings,
+    server_certificate_available,
 )
+from src.orchestrator_security import get_allowed_config_secret_envs
 
 PEM_FROM_ENV = "-----BEGIN PRIVATE KEY-----\nfrom-env\n-----END PRIVATE KEY-----"
 PEM_FROM_VAULT = "-----BEGIN PRIVATE KEY-----\nfrom-vault\n-----END PRIVATE KEY-----"
@@ -336,3 +340,38 @@ class TestClientSecretAuth:
         with pytest.raises(SharePointSettingsError) as excinfo:
             resolve_sharepoint_settings(_row(auth_method="managed_identity"))
         assert "auth_method" in str(excinfo.value)
+
+
+COMBINED_PEM = "-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n" + PEM_FROM_ENV
+
+
+@pytest.fixture
+def clean_secret_envs(monkeypatch):
+    for name in get_allowed_config_secret_envs():
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("AGNES_CONFIG_SECRET_ENVS", raising=False)
+    monkeypatch.delenv("AGNES_REMOTE_ATTACH_TOKEN_ENVS", raising=False)
+
+
+@pytest.mark.parametrize(
+    "env_name, value, expected",
+    [
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "", False),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, COMBINED_PEM, True),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, base64.b64encode(COMBINED_PEM.encode()).decode(), True),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, PEM_FROM_ENV, False),
+        ("SNOWFLAKE_PRIVATE_KEY", PEM_FROM_ENV, False),
+        ("UNLISTED_SHAREPOINT_CERT", COMBINED_PEM, False),
+    ],
+)
+def test_server_certificate_is_offered_only_when_the_environment_holds_one(
+    clean_secret_envs, monkeypatch, env_name, value, expected
+):
+    monkeypatch.setenv(env_name, value)
+    assert server_certificate_available() is expected
+
+
+def test_a_custom_allowlisted_name_counts(clean_secret_envs, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", "CORP_SP_CERT")
+    monkeypatch.setenv("CORP_SP_CERT", COMBINED_PEM)
+    assert server_certificate_available() is True
