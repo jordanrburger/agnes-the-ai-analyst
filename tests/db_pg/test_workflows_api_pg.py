@@ -618,8 +618,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert (handed.status_code, handed.json()["detail"]["error"]) == (409, "instance_workflow_owner_fixed"), handed.text
     fixed = c.post(f"/api/workflows/{wf}/handover", json={"new_owner_user_id": "analyst1"}, headers=admin)
     assert (fixed.status_code, fixed.json()["detail"]["error"]) == (409, "instance_workflow_owner_fixed"), fixed.text
-    hidden = c.post(f"/api/workflows/{wf}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
-    assert hidden.status_code == 404, hidden.text
+    others = c.post("/api/workflows", json={"yaml": _yaml()}, headers=admin).json()["artifact_id"]
+    hidden = c.post(f"/api/workflows/{others}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
+    assert (hidden.status_code, hidden.json()["detail"]["error"]) == (404, "artifact_not_found"), hidden.text
     assert wf not in [row["artifact_id"] for row in c.get("/api/workflows", headers=user).json()["data"]]
     assert wf in [row["artifact_id"] for row in c.get("/api/workflows", headers=admin).json()["data"]]
 
