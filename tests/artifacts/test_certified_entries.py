@@ -497,6 +497,8 @@ def test_a_failed_refresh_that_kept_current_rows_is_due_again_on_open(svc, repos
 def test_a_newer_certification_is_not_followed_while_governance_is_off(
     svc, repos, certified, live, runner, two_tables, monkeypatch, mode
 ):
+    from src.artifacts import certified_entries
+
     certified["certify"]()
     pub = _artifact(svc, repos, mode=mode, queries=[dict(ENTRY)])
 
@@ -518,7 +520,7 @@ def test_a_newer_certification_is_not_followed_while_governance_is_off(
     kept = shown()
     assert len(runner.calls) == ran
     assert (kept["rows"], kept["verification"]["reason"]) == ([[1]], "feature_disabled")
-    assert "do not follow" in kept["last_error"]
+    assert kept["last_error"] == certified_entries.NOT_FOLLOWED_TEXT
 
     certified["recertify"](NEW_SQL)
     refresh()
@@ -550,3 +552,64 @@ def test_an_inherited_publish_checks_the_newest_certification(svc, repos, certif
         design_system_ref=None,
     )
     assert queued == [newest["id"]]
+
+
+@pytest.mark.parametrize("mode", ["shared", "viewer"])
+@pytest.mark.parametrize("when", ["during_the_run", "before_the_commit"])
+def test_rows_of_a_newer_certification_are_not_committed_once_governance_is_off(
+    svc, repos, certified, live, runner, two_tables, monkeypatch, mode, when
+):
+    governance = {"on": True}
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: governance["on"])
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode=mode, queries=[dict(ENTRY)])
+    monkeypatch.setattr(live, "next_allowed_at", lambda artifact, viewer=None: None)
+
+    def refresh() -> None:
+        if mode == "shared":
+            live.refresh_shared(pub, actor_user_id="u1", only=["big"])
+        else:
+            live.refresh_viewer(pub, viewer=VIEWER)
+
+    refresh()
+    certified["certify"]()
+    runner.default = FakeResult(columns=["total"], rows=[[2]])
+    if when == "during_the_run":
+        run = runner.run
+        monkeypatch.setattr(runner, "run", lambda *a, **k: governance.update(on=False) or run(*a, **k))
+    else:
+        name = "_recheck_certified" if mode == "shared" else "_recheck_viewer"
+        recheck = getattr(live, name)
+
+        def second_connection(*_args):
+            raise AssertionError("a lookup inside the commit used a second connection")
+
+        def rechecked(*args):
+            governance["on"] = False
+            with monkeypatch.context() as inside:
+                for lookup in ("get", "get_certification", "newest_active_certifications"):
+                    inside.setattr(certified["repo"], lookup, second_connection)
+                return recheck(*args)
+
+        monkeypatch.setattr(live, name, rechecked)
+    refresh()
+    shown = live.snapshot(pub, "big", viewer=VIEWER if mode == "viewer" else None)
+    assert governance["on"] is False and shown["rows"] == [[1]]
+
+
+def test_rows_of_an_active_followed_certification_stay_while_governance_is_off(
+    svc, repos, certified, live, two_tables, monkeypatch, pg_engine
+):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    followed = certified["recertify"](NEW_SQL)
+    live.refresh_shared(pub, actor_user_id="u1")
+    certified["certify"]()
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    assert live.snapshot(pub, "big")["rows"] == [[1]]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE certified_query_certifications SET revoked_at = now() WHERE id = :id"),
+            {"id": followed["id"]},
+        )
+    assert live.snapshot(pub, "big")["rows"] == []

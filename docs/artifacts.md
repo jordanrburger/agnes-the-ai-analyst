@@ -1467,10 +1467,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   `metric_governance` off, publishing such an entry answers `422
   feature_disabled` and existing entries are served `unverified`
   `feature_disabled` (rows that are withheld below stay withheld). While it is
-  off, an entry whose pin is not the newest certification runs nothing:
-  rows computed for the pinned definition, while it is unchanged, or for a
-  certification the report already followed stay; other rows are withheld,
-  and so are all rows of such an entry with MCP inputs.
+  off, an entry whose pin is not the newest certification runs nothing and
+  commits nothing it was computing: rows already stored for the current
+  definition stay while the certification they were computed with stands;
+  other rows are withheld, and so are all rows of such an entry with MCP inputs.
 - **Following the certification.** At every run Agnes binds the stored
   parameters into the current definition and resolves the tables from that
   SQL, so after the query is changed and certified again the entry runs the
@@ -3665,7 +3665,7 @@ Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
 document — or a comment's status changed), *Read* (someone opened it),
 *Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
-only), *Certified query* (a certified query the artifact uses was certified
+only), *Certified query certified again* (a certified query the artifact uses was certified
 again; URL webhooks only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to

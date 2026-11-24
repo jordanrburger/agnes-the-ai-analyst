@@ -3139,10 +3139,13 @@ class ArtifactsService:
         def guard(conn: Connection) -> None:
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
             head = (locked or {}).get("head_version")
-            require = require_fetch_mode if head == checked_head else require_viewer_mode
             version = self.repo.get_version_in(conn, artifact_id, int(head)) if head is not None else None
             if version is not None:
-                require("shared", self._with_unlocks(self._inherited_queries(version), locks))
+                manifest = self._with_unlocks(self._inherited_queries(version), locks)
+                if head == checked_head:
+                    require_fetch_mode("shared", manifest)
+                else:
+                    require_viewer_mode("shared", manifest, conn)
 
         return guard
 

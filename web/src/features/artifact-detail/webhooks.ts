@@ -28,8 +28,8 @@ export const WEBHOOK_EVENTS = [
   },
   {
     value: 'certification',
-    title: 'Certified query',
-    description: 'A certified query it uses was certified again.',
+    title: 'Certified query certified again',
+    description: 'Fires when a certified query this artifact uses is certified again.',
   },
 ] as const
 

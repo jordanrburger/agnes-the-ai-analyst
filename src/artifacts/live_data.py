@@ -472,7 +472,8 @@ class LiveDataService:
             if self._failed_run_due(artifact, stored, now, over_inputs):
                 return None
             result = self._entitled(artifact, manifest, viewer, {name: result})[name]
-            result = self._with_rows(artifact, viewer, {name: result})[name]
+            if include_rows:
+                result = self._with_rows(artifact, viewer, {name: result})[name]
             if result is None:
                 return None
             stamp = _viewer_refreshed_at(cached, result)
@@ -492,7 +493,7 @@ class LiveDataService:
                 **fetch_live.reader_fields(result),
                 **({"error_connection": connection} if connection else {}),
                 "columns": [] if withheld else result.get("columns") or [],
-                "rows": [] if withheld else result.get("rows") or [],
+                **({"rows": [] if withheld else result.get("rows") or []} if include_rows else {}),
                 "row_count": None if withheld else result.get("row_count") or 0,
                 "truncated": False if withheld else bool(result.get("truncated")),
                 "refreshed_at": stamp,
@@ -582,7 +583,9 @@ class LiveDataService:
             "refreshed_at": _iso(refreshed),
             "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
             "generation": row.get("generation") or 0,
-            "last_error": (row.get("last_error") or reason) if withheld else row.get("last_error"),
+            "last_error": (
+                reason if held is not None else row.get("last_error") or reason if withheld else row.get("last_error")
+            ),
             "verification": verification,
         }
 
@@ -837,25 +840,8 @@ class LiveDataService:
                 if not certified_entries.carryable(query, prior):
                     prior = None
                 results[query.name] = {"error": message, "row_count": (prior or {}).get("row_count") or 0}
-                writes.append(
-                    {
-                        "query_name": query.name,
-                        # No prior object: "" -- nothing to serve, and nothing
-                        # the reconcile keep-set would have to protect.
-                        "object_key": (prior or {}).get("object_key") or "",
-                        "row_count": (prior or {}).get("row_count") or 0,
-                        "bytes": (prior or {}).get("bytes") or 0,
-                        "columns": (prior or {}).get("columns"),
-                        "truncated": bool((prior or {}).get("truncated")),
-                        "last_error": message,
-                        "succeeded": False,
-                        "source_bases": (prior or {}).get("source_bases"),
-                        "result_id": (prior or {}).get("result_id"),
-                        "evidence": (
-                            certified_entries.attempt_evidence(resolution) if prior is None else prior.get("evidence")
-                        ),
-                    }
-                )
+                evidence = certified_entries.attempt_evidence(resolution) if prior is None else prior.get("evidence")
+                writes.append(self._carried_write(query, prior, message, evidence))
                 continue
             self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
             results[query.name] = {
@@ -912,7 +898,7 @@ class LiveDataService:
                 # right move is to write nothing at all.
                 log.info("artifacts: refresh of %s at generation %s was superseded; discarding", pid, generation)
             else:
-                writes = self._recheck_pins(conn, manifest, writes, results)
+                writes = self._recheck_pins(conn, manifest, writes, results, previous)
                 for write in writes:
                     self.data_repo.upsert(
                         conn,
@@ -1143,6 +1129,7 @@ class LiveDataService:
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
             if catalog_due and not catalog_newer:
+                results = self._recheck_viewer(conn, manifest, results, previous, prior_refreshed_at, attempt)
                 results = retain(conn, results=results)
                 catalog = {name: _catalog_entry(entry) for name, entry in results.items()}
                 payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": catalog}
@@ -1161,6 +1148,7 @@ class LiveDataService:
                     for entry in published.values()
                     if isinstance(entry, dict) and entry.get("result_id")
                 }
+                results = self._recheck_viewer(conn, manifest, results, previous, prior_refreshed_at, attempt)
                 results = retain(conn, results=results, protected=protected)
         if deferred and batch is None:
             return lambda: {
@@ -1291,10 +1279,9 @@ class LiveDataService:
         if query.certified is not None:
             held = certified_entries.moved(query, resolution.certification)
             if held is not None:
-                return {
-                    **_viewer_carry_forward(None, None, held.message, attempt),
-                    "evidence": certified_entries.lapsed_evidence(query, held.reason),
-                }
+                prior = previous.get(query.name)
+                kept = prior if certified_entries.carryable(query, prior) else None
+                return self._viewer_superseded(query, held, kept, prior_cache.get("refreshed_at"), attempt)
         return entry
 
     @staticmethod
@@ -1942,15 +1929,37 @@ class LiveDataService:
             ),
         }
 
+    @staticmethod
+    def _carried_write(query: Any, prior: dict | None, message: str, evidence: Any) -> dict[str, Any]:
+        kept = prior or {}
+        return {
+            "query_name": query.name,
+            "object_key": kept.get("object_key") or "",
+            "row_count": kept.get("row_count") or 0,
+            "bytes": kept.get("bytes") or 0,
+            "columns": kept.get("columns"),
+            "truncated": bool(kept.get("truncated")),
+            "last_error": message,
+            "succeeded": False,
+            "source_bases": kept.get("source_bases"),
+            "result_id": kept.get("result_id"),
+            "evidence": evidence,
+        }
+
     def _recheck_pins(
-        self, conn: Any, manifest: Manifest, writes: list[dict[str, Any]], results: dict[str, Any]
+        self,
+        conn: Any,
+        manifest: Manifest,
+        writes: list[dict[str, Any]],
+        results: dict[str, Any],
+        previous: dict[str, dict],
     ) -> list[dict[str, Any]]:
         from src.repositories.metric_approvals_pg import lock_metrics
 
         metric_queries = {q.name: q for q in manifest.queries if q.metric is not None}
         pinned = [w for w in writes if w["succeeded"] and w["query_name"] in metric_queries]
         if not pinned:
-            return self._recheck_certified(conn, manifest, writes, results)
+            return self._recheck_certified(conn, manifest, writes, results, previous)
         lock_metrics(conn, [metric_queries[w["query_name"]].metric_id for w in pinned])
         checked: list[dict[str, Any]] = []
         for write in writes:
@@ -1966,10 +1975,15 @@ class LiveDataService:
             message = _LAPSE_TEXT[reason]
             results[query.name] = {"error": message, "row_count": 0}
             checked.append(self._lapsed_write(query, reason, message))
-        return self._recheck_certified(conn, manifest, checked, results)
+        return self._recheck_certified(conn, manifest, checked, results, previous)
 
     def _recheck_certified(
-        self, conn: Any, manifest: Manifest, writes: list[dict[str, Any]], results: dict[str, Any]
+        self,
+        conn: Any,
+        manifest: Manifest,
+        writes: list[dict[str, Any]],
+        results: dict[str, Any],
+        previous: dict[str, dict],
     ) -> list[dict[str, Any]]:
         held = {w["query_name"] for w in writes if w["object_key"]}
         queries = {q.name: q for q in manifest.queries if q.certified is not None and q.name in held}
@@ -1980,13 +1994,64 @@ class LiveDataService:
         for write in writes:
             query = queries.get(write["query_name"])
             state = states[query.name] if query is not None else None
-            if query is None or state is None or certified_entries.servable(write["evidence"], state):
+            if query is None or state is None:
+                checked.append(write)
+                continue
+            if (
+                certified_entries.matches(write["evidence"], state)
+                if write["succeeded"]
+                else certified_entries.servable(write["evidence"], state, conn)
+            ):
                 checked.append(write)
                 continue
             reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
             message = state.message or _LAPSE_TEXT[reason]
+            prior = previous.get(query.name) if write["succeeded"] else None
+            if prior and prior.get("object_key") and certified_entries.servable(prior["evidence"], state, conn):
+                results[query.name] = {"error": message, "row_count": prior.get("row_count") or 0}
+                checked.append(self._carried_write(query, prior, message, prior["evidence"]))
+                continue
             results[query.name] = {"error": message, "row_count": 0}
             checked.append(self._lapsed_write(query, reason, message))
+        return checked
+
+    @staticmethod
+    def _viewer_superseded(
+        query: Any, held: certified_entries.Hold, kept: dict | None, prior_refreshed_at: str | None, attempt: str
+    ) -> dict[str, Any]:
+        entry = _viewer_carry_forward(kept, prior_refreshed_at, held.message, attempt)
+        if entry.get("evidence") is None:
+            entry["evidence"] = certified_entries.lapsed_evidence(query, held.reason)
+        return entry
+
+    def _recheck_viewer(
+        self,
+        conn: Any,
+        manifest: Manifest,
+        results: dict[str, Any],
+        previous: dict[str, Any],
+        prior_refreshed_at: str | None,
+        attempt: str,
+    ) -> dict[str, Any]:
+        queries = [
+            q
+            for q in manifest.queries
+            if q.certified is not None and (results.get(q.name) or {}).get("refreshed_at") == attempt
+        ]
+        if not queries:
+            return results
+        states = certified_entries.locked_current(conn, queries)
+        checked = dict(results)
+        for query in queries:
+            state = states[query.name]
+            if certified_entries.matches(results[query.name]["evidence"], state):
+                continue
+            reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
+            held = certified_entries.Hold(reason, state.message or _LAPSE_TEXT[reason])
+            prior = previous.get(query.name)
+            servable = not state.has_inputs and certified_entries.servable((prior or {}).get("evidence"), state, conn)
+            kept = prior if servable else None
+            checked[query.name] = self._viewer_superseded(query, held, kept, prior_refreshed_at, attempt)
         return checked
 
     def _refused_input_verification(

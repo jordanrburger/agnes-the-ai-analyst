@@ -1664,17 +1664,20 @@ query: when the query is changed and certified again, the report shows the new
 version at its next refresh, and nobody has to publish again. Until the new
 version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
-fit (the error names the parameter). You get one Inbox notification when a
-query your reports use is certified again: who certified it, what changed and
-which of your reports use it. You do not have to do anything.
+fit (the error names the parameter). While an admin has metric governance turned
+off, the report does not take over a new certification. You get one Inbox
+notification when a query your reports use is certified again: who certified it,
+what changed and which of your reports use it. You do not have to do anything.
 
 To keep a report on the version that is certified today, use **Lock version** next
 to the query in the report's **Data** settings (owners and Editors). The report then keeps that
 SQL, parameters and inputs when the query changes; its numbers stay visible but
 are no longer marked *verified* once a newer version exists, and they are hidden
 if the locked certification is revoked. **Unlock version** makes the report follow the
-newest version again. You cannot lock back to an earlier version. This is not the same as
-locking the look of an artifact.
+newest version again: the numbers of an earlier version disappear until the newest certified
+version has run, and stay hidden while the query is not certified or metric governance is
+off. You cannot lock back to an earlier version. This is not the same as locking the look of an
+artifact.
 
 A number from a certified query is marked
 *verified* only while that certification stands and its daily check passes.
@@ -2050,7 +2053,7 @@ channel that has one, enter the header again or remove it. After a URL change,
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
 artifact is about to expire, a measured visit ends, or a certified query it uses
-is certified again (off unless you pick **Certified query**). Enter the receiver URL, pick the events and select
+is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can
