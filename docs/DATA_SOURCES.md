@@ -279,7 +279,8 @@ Without `roles/bigquery.readSessionUser`, the BigQuery connection test
 but the rebuild that creates a remote table's view fails with `BigQuery Storage
 Read API permission denied while creating a read session`, and a materialized
 table fails the same way at its first sync. The table stays registered; after
-granting the role, the next successful registry rebuild creates its view.
+granting the role, the next successful registry rebuild creates a remote
+table's view, and the next sync fills a materialized table.
 
 Without `serviceusage.services.use` on the billing project, every query fails
 with 403 `USER_PROJECT_DENIED` ("Caller does not have required permission to
