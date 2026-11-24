@@ -13,7 +13,6 @@ from src import session_purge
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from src.repositories import (
-    chat_cap_refusals_repo,
     agent_run_shadows_repo,
     agent_runs_repo,
     agents_repo,
@@ -535,8 +534,14 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         ]
     )
 
-    chat_cap_refusals_repo().record(OWNER, 5.0, 5.2, "web", "claude")
-    chat_cap_refusals_repo().record(OTHER, 5.0, 5.2, "web", "claude")
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_cap_refusals (id, user_id, cap_usd, spent_usd) "
+                "VALUES ('r-owner', :owner, 5, 5.2), ('r-other', :other, 5, 5.2)"
+            ),
+            {"owner": OWNER, "other": OTHER},
+        )
 
     from src.repositories.client_sessions_pg import Owner
     from src.session_telemetry.events import make_event

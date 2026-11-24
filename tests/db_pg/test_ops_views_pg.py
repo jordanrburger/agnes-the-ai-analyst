@@ -409,13 +409,12 @@ def test_cap_refusals_follow_the_llm_calls_retention_and_the_account_purge(seede
     from src.repositories import chat_cap_refusals_repo
 
     refusals = chat_cap_refusals_repo()
-    refusals.record("analyst1", 5.0, 5.2, "web", "claude")
-    refusals.record("other-user", 5.0, 5.2, "web", "claude")
     with get_engine().begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO chat_cap_refusals (id, created_at, user_id, cap_usd, spent_usd) "
-                "VALUES ('old', now() - interval '40 days', 'analyst1', 5, 5)"
+                "INSERT INTO chat_cap_refusals (id, created_at, user_id, cap_usd, spent_usd) VALUES "
+                "('old', now() - interval '40 days', 'analyst1', 5, 5), "
+                "('new', now(), 'analyst1', 5, 5), ('other', now(), 'other-user', 5, 5)"
             )
         )
 

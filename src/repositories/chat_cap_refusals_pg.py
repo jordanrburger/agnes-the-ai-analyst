@@ -11,19 +11,21 @@ class ChatCapRefusalsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def record(self, user_id: str, cap_usd: float, spent_usd: float, surface: str | None, harness: str | None) -> None:
+    def record(self, email: str, chat_id: str, cap_usd: float, spent_usd: float, harness: str | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO chat_cap_refusals (id, user_id, cap_usd, spent_usd, surface, harness) "
-                    "VALUES (:id, :user_id, :cap_usd, :spent_usd, :surface, :harness)"
+                    "SELECT :id, u.id, :cap_usd, :spent_usd, s.surface, :harness "
+                    "FROM users u LEFT JOIN chat_sessions s ON s.id = :chat_id "
+                    "WHERE u.email = :email AND u.kind = 'human'"
                 ),
                 {
                     "id": str(uuid4()),
-                    "user_id": user_id,
+                    "email": email,
+                    "chat_id": chat_id,
                     "cap_usd": cap_usd,
                     "spent_usd": spent_usd,
-                    "surface": surface,
                     "harness": harness,
                 },
             )
