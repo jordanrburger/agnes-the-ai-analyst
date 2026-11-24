@@ -118,6 +118,11 @@ def test_bind_prompt_is_absolute_when_public_url_set(fresh_env, monkeypatch):
         ({}, "", "http://proxy-host:8000"),
         ({"PUBLIC_URL": "agnes.example.com"}, "", "http://proxy-host:8000"),
         ({"PUBLIC_URL": "agnes.example.com"}, "https://yaml.example.com", "https://yaml.example.com"),
+        (
+            {"AGNES_BASE_URL": "agnes.example.com:8000", "SERVER_URL": "https://pin.example.com"},
+            "",
+            "https://pin.example.com",
+        ),
         ({"PUBLIC_URL": "https://env.example.com/agnes/?x=1#top"}, "", "https://env.example.com/agnes"),
     ],
 )

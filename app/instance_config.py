@@ -890,12 +890,11 @@ def absolute_http_origin(raw: str | None) -> str:
 def get_public_link_base() -> str:
     from urllib.parse import urlsplit, urlunsplit
 
-    from app.auth.public_url import pinned_public_base_url
-
     sources = (
         lambda: os.environ.get("PUBLIC_URL"),
         lambda: get_value("server", "public_url", default=""),
-        pinned_public_base_url,
+        lambda: os.environ.get("AGNES_BASE_URL"),
+        lambda: os.environ.get("SERVER_URL"),
     )
     for source in sources:
         value = absolute_http_origin(str(source() or ""))
