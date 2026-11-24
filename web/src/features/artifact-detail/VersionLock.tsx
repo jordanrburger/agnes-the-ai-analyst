@@ -53,8 +53,10 @@ interface LockState {
 
 const REVOKED = 'The locked version was revoked, numbers are hidden; unlock to follow.'
 
-export const lockLabel = (lock: LockState) =>
-  lock.behind ? 'Locked to an earlier version' : 'Locked to this version'
+export const lockLabel = (lock: LockState) => {
+  if (lock.revoked) return 'Locked to a revoked version'
+  return lock.behind ? 'Locked to an earlier version' : 'Locked to this version'
+}
 
 function LockBadge({ lock }: { lock: LockState }) {
   return (

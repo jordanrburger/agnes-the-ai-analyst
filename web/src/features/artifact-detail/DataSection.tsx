@@ -95,6 +95,8 @@ export function DataSection({
   })
   const saveLock: SaveVersionLock = async (name, lock) => {
     await client.saveDataSettings(artifactId, { certified_locks: { [name]: lock } })
+    if (!lock && saved === 'shared')
+      setWaiting({ generation: manifest.data?.generation ?? 0, tries: 0 })
     reload()
   }
   const refresh = useMutation({

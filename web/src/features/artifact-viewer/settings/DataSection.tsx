@@ -99,6 +99,11 @@ export function DataSection({
       setSaving(false)
     }
   }
+  const reloadDataAfter = (ms: number) =>
+    window.setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id, 'data'] }),
+      ms,
+    )
   const saveLock: SaveVersionLock = async (name, lock) => {
     const { error, response } = await api.PUT('/api/artifacts/{artifact_id}/data-settings', {
       params: { path },
@@ -107,6 +112,7 @@ export function DataSection({
     if (error || !response.ok)
       throw new Error(errorText(error, 'The version lock couldn’t be saved.'))
     await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+    if (!lock && savedMode === 'shared') [2000, 6000, 15000].forEach(reloadDataAfter)
   }
   const data = useQuery({
     queryKey: ['artifact-viewer', id, 'data'],
@@ -145,10 +151,7 @@ export function DataSection({
     },
     onSuccess: () => {
       toast.success('Refresh requested')
-      window.setTimeout(
-        () => void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id, 'data'] }),
-        2000,
-      )
+      reloadDataAfter(2000)
     },
     onError: (e) => toast.error(humanError(e)),
   })

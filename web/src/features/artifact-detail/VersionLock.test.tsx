@@ -47,7 +47,7 @@ it('lists and unlocks a stored lock while the data status cannot be read', async
       <DataSection client={client} artifactId="a1" panel={PANEL} pageAdmin={false} />
     </QueryClientProvider>,
   )
-  expect(screen.getByText('Locked to an earlier version')).toBeInTheDocument()
+  expect(screen.getByText('Locked to a revoked version')).toBeInTheDocument()
   expect(
     screen.getByText('The locked version was revoked, numbers are hidden; unlock to follow.'),
   ).toBeInTheDocument()
