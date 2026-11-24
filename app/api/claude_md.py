@@ -44,7 +44,7 @@ _VALIDATION_STUB_CONTEXT = {
         "models": [{"slug": "sales", "name": "Sales", "description": "Sample model", "instructions": ""}],
         "cache_ttl_hours": 24,
     },
-    "graph": {"enabled": True},
+    "graph": {"enabled": True, "types": ["ticket", "product"]},
     "cant_answer_reports": {"enabled": True},
     "metric_governance": {"enabled": True},
     "short_answers": {"enabled": True},

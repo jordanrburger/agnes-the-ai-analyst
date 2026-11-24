@@ -58,10 +58,10 @@ _ENTITY_FACET_LABELS = {
 
 
 def _entity_facet_spec() -> list[tuple[str, str, str]]:
-    from app.api.graph import DEFAULT_FACET_TYPES
+    from app.api.graph import configured_facet_types, ontology_facet_types
 
     out: list[tuple[str, str, str]] = []
-    for fact_type in DEFAULT_FACET_TYPES:
+    for fact_type in configured_facet_types() or ontology_facet_types():
         mapped = _ENTITY_FACET_LABELS.get(fact_type)
         if mapped:
             out.append((fact_type, mapped[0], mapped[1]))

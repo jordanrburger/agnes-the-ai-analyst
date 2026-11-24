@@ -7586,9 +7586,9 @@ def register_foundation_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
         include_claims: Annotated[int, Field(ge=0, le=3)] = 0,
     ) -> dict:
-        """Search typed facts extracted from documents — entities (people,
-        clients, organizations) and their attributes. Use this FIRST for
-        who/what/which-entity questions ("who worked on what", "who owns X")
+        """Search typed facts extracted from documents — entities of this
+        instance's ontology and their attributes. Use this FIRST for
+        who/what/which-entity questions ("who owns X", "how are these connected")
         — BEFORE any SQL or document search; results are pre-filtered
         server-side to evidence you can read. At most 100 rows, no paging, no
         total: `limit_applied`, `candidates_capped` or `truncated` means the
@@ -7788,7 +7788,7 @@ def register_foundation_tools(
         with a live, exact count of what YOU can see — per whole type, with no
         filter or breakdown. Orient here BEFORE `graph_search` (node types)
         and BEFORE `graph_neighbors` on a well-connected subject (edge types,
-        e.g. `in_industry` for `graph_neighbors(edge_types=[...])`): one small
+        e.g. `owned_by` for `graph_neighbors(edge_types=[...])`): one small
         call, versus an unfiltered traversal of a hub node.
 
         Counted through the same visibility gate `graph_search`/
@@ -7830,11 +7830,11 @@ def register_foundation_tools(
         types: list[str] | None = None,
         limit_per_type: Annotated[int, Field(ge=1, le=200)] = 50,
     ) -> dict:
-        """List the entity values documents can be filtered by — clients,
-        industries, service offerings, document types — with a document count
+        """List the entity values documents can be filtered by — the values of
+        this instance's ontology types — with a document count
         each. Use this for "how much do we have on X?" without reading any
         document, and to pick a value for `graph_search`. `limit_per_type`
-        (at most 200) cuts a "which clients" list with no flag: compare with
+        (at most 200) cuts a "which <type>" list with no flag: compare with
         the type's `graph_type_map` count.
 
         Counts cover only documents in collections YOU can read, so a facet
@@ -7845,7 +7845,7 @@ def register_foundation_tools(
         `agnes graph facets`.
 
         Args:
-            types: Node types to facet on. Omit for the default four.
+            types: Node types to facet on. Omit for the first types of this instance's ontology.
             limit_per_type: Max values returned per type.
 
         Returns ``{"facets": {type: [{"subject_id", "label", "document_count"}]},
@@ -7855,7 +7855,7 @@ def register_foundation_tools(
         `truncated_note` (present only when the tool output budget cut a list)
         say what was kept of how many.
         """
-        from app.api.graph import DEFAULT_FACET_TYPES
+        from app.api.graph import default_facet_types
         from app.auth.access import require_graph_enabled
         from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
         from src.repositories import graph_repo
@@ -7863,7 +7863,7 @@ def register_foundation_tools(
 
         require_graph_enabled()
         scope = _graph_scope(headers_fn)
-        wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
+        wanted = list(types) if types else default_facet_types()
         try:
             facets = await _graph_marked(
                 headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
@@ -7894,11 +7894,10 @@ def register_foundation_tools(
         total.
 
         PASS `edge_types` WHEN YOU KNOW IT — a well-connected node (a hub
-        client, a busy person) can carry many relationship types at once;
+        entity) can carry many relationship types at once;
         omitting `edge_types` returns ALL of them, which costs far more
         context than the one relationship your question needs. If you do
-        not yet know the exact edge type name (e.g. `in_industry`,
-        `owned_by`), call `graph_type_map` FIRST — its `edge_types` list is
+        not yet know the exact edge type name (e.g. `owned_by`), call `graph_type_map` FIRST — its `edge_types` list is
         a one-call, low-cost primer naming every relationship type you can
         see, with a count each. Do not discover it the expensive way by
         reading an unfiltered `graph_neighbors` result.
@@ -7983,8 +7982,8 @@ def register_foundation_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 100,
     ) -> dict:
         """List up to 100 relationships of one type you can see, both ends as
-        full subjects, in ONE call — for lists ("which clients does each
-        sponsor own"), not totals: no paging, no count or sum, and
+        full subjects, in ONE call — for lists ("which <type> does each
+        <other type> own"), not totals: no paging, no count or sum, and
         `truncated.result`, `.extension` or `.output` means edges were cut.
         `graph_type_map`'s `edge_types` has the type names and exact count per
         type; then call this once, not `graph_neighbors` per root, which is
@@ -8006,9 +8005,8 @@ def register_foundation_tools(
 
         Two hops in one call: `extend_edge_type` follows a second
         relationship type from every listed edge's `extend_from` endpoint
-        (e.g. list `owned_by` edges, then from each `src` follow
-        `in_industry`) — the shape of "which sponsor's clients are in which
-        industries".
+        (e.g. list one relationship type, then from each `src` follow
+        a second) — the shape of a two-step relationship question.
 
         Every edge and both its endpoints are filtered to what YOU can read
         (design doc §5): an edge whose evidence you cannot read, or whose

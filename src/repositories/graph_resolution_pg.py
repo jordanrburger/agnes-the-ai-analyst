@@ -41,11 +41,19 @@ WORD_ORDER_SWITCH = "graph_word_order_key"
 RESOLVER_ACTOR = "system:graph-resolver"
 MAX_AUTO_MERGES_PER_BATCH = 50
 _IDENTITY_TTL_S = 60.0
+_NODE_TYPE_SOURCE = "ontology_node_type:"
 _LOOKUP_KINDS_SKIPPED = frozenset({INITIAL_FORM, INITIAL_INDEX})
 
 _SOURCED = "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
 
 _identity_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_vocabulary_cache: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+@dataclass(frozen=True)
+class OntologyVocabulary:
+    node_types: tuple[str, ...] = ()
+    person_types: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -106,8 +114,33 @@ def identity_config() -> dict[str, TypeIdentity]:
     return value
 
 
+def vocabulary_from_models(models: Sequence[Mapping[str, Any]]) -> OntologyVocabulary:
+    names: list[str] = []
+    for entry in models:
+        model = entry.get("model") if isinstance(entry.get("model"), Mapping) else entry
+        for dataset in (model or {}).get("datasets") or []:
+            if not isinstance(dataset, Mapping) or not str(dataset.get("source") or "").startswith(_NODE_TYPE_SOURCE):
+                continue
+            name = str(dataset.get("name") or "")
+            if name and name not in names:
+                names.append(name)
+    person = frozenset(t for t, identity in identity_from_models(models).items() if identity.person_names)
+    return OntologyVocabulary(tuple(names), person)
+
+
+def ontology_vocabulary() -> OntologyVocabulary:
+    now = time.monotonic()
+    cached = _vocabulary_cache["value"]
+    if cached is not None and now - _vocabulary_cache["at"] < _IDENTITY_TTL_S:
+        return cached
+    value = vocabulary_from_models(_load_ontology_models())
+    _vocabulary_cache.update(at=now, value=value)
+    return value
+
+
 def clear_identity_cache() -> None:
     _identity_cache.update(at=0.0, value=None)
+    _vocabulary_cache.update(at=0.0, value=None)
 
 
 def add_sources(conn: Connection, type_: str, natural_key: str, file_ids: Iterable[str]) -> None:

@@ -339,6 +339,14 @@ def _graph_enabled() -> bool:
     return graph_guidance_enabled()
 
 
+def _graph_types(graph_enabled: bool) -> list[str]:
+    if not (graph_enabled and _graph_enabled()):
+        return []
+    from src.graph_vocabulary import guidance_types
+
+    return guidance_types()
+
+
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: Any) -> list[dict[str, Any]]:
     """Return marketplaces with the plugins the user is allowed to see.
 
@@ -547,7 +555,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "graph": {"enabled": graph_enabled and _graph_enabled()},
+        "graph": {"enabled": graph_enabled and _graph_enabled(), "types": _graph_types(graph_enabled)},
         "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
         "short_answers": {"enabled": _short_answers_enabled()},

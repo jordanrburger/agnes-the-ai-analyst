@@ -899,6 +899,15 @@ class TestGraphSection:
         assert "agnes graph search" in out
         assert "agnes collections search" in out
 
+    def test_rendered_section_and_agent_rails_carry_no_customer_vocabulary(self, conn, monkeypatch):
+        from app.chat.agent_profile import FACTS_ACCESS_RAILS
+
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+        out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
+        section = out.split("## Knowledge graph", 1)[1].split("\n## ", 1)[0]
+        for text in (section, FACTS_ACCESS_RAILS):
+            assert "client" not in text.lower() and "industr" not in text.lower()
+
     def test_rendered_section_absent_by_default(self, conn, monkeypatch):
         monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
