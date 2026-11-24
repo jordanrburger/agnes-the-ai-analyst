@@ -20257,7 +20257,8 @@ def register_foundation_tools(
     async def artifact_webhook_add(
         artifact_id: str,
         url: str,
-        events: list[Literal["read", "version", "comment", "expiry", "final", "engagement"]] | None = None,
+        events: list[Literal["read", "version", "comment", "expiry", "final", "engagement", "certification"]]
+        | None = None,
         header_name: str | None = None,
         header_value: str | None = None,
     ) -> dict:
@@ -20279,7 +20280,9 @@ def register_foundation_tools(
                              notifies a Draft-to-Final creation-phase completion
                              and identifies the current published version.
                              ``engagement`` (opt-in) sends a measured visit's
-                             numbers when it closes.
+                             numbers when it closes. ``certification`` (opt-in)
+                             says a certified query this artifact uses was
+                             certified again.
             header_name, header_value: One request header (``Authorization`` or
                              ``X-<Name>``) the receiver needs, added to every
                              delivery and test send alongside the signature.

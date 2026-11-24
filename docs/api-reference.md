@@ -7962,9 +7962,9 @@ With readership on, public-link loads are also measured as visits, signed-in rea
 event `engagement` sends a visit's numbers when it closes, with `event_id` `evt_<visit>`.
 
 A change webhook (`GET`/`POST`/`DELETE …/webhooks[/{id}]`, manage, ≤5 per
-artifact) fires on a subset of `read`/`version`/`comment`/`expiry`
+artifact) fires on a subset of `read`/`version`/`comment`/`expiry`/`certification`
 events — a version submitted or promoted, a comment or reply, a recorded
-read, or the scheduled expiry reminder (`kinds: ["expiry.expiring"|"expiry.expired"]`
+read, a certified query the artifact uses certified again (opt-in), or the scheduled expiry reminder (`kinds: ["expiry.expiring"|"expiry.expired"]`
 plus `expires_at` and `expiry_revision`). `POST` validates the URL through the same
 resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
@@ -8702,6 +8702,10 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   before or while the check ran; `422 reference_mismatch` carries a bounded `diff`;
   `422 reference_execution_failed` means the run itself failed; `422 result_too_large`
   means the result was truncated or over the caps.
+  Certifying a query again (it has an earlier certification, revoked ones included) queues one
+  `certified-query-recertified` job in the same transaction: it notifies the owner of each artifact
+  that uses the query and sends the artifacts' `certification` webhooks (`docs/artifacts.md` →
+  *Webhooks*). The answer says nothing about those artifacts.
 - `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
   a `reason` and revokes the non-revoked certifications.
 - `POST /api/certified-queries/{query_id}/run` takes `{params}` and runs the query as the

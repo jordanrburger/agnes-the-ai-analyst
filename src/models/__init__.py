@@ -280,6 +280,7 @@ from src.models.certified_queries import (
     CertifiedQuery,
     CertifiedQueryCertification,
     CertifiedQueryCheck,
+    CertifiedQueryRecertificationNotice,
 )
 from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
@@ -768,6 +769,7 @@ __all__ = [
     "CertifiedQuery",
     "CertifiedQueryCertification",
     "CertifiedQueryCheck",
+    "CertifiedQueryRecertificationNotice",
     "MetricApproval",
     "MetricExecutionPolicy",
     "MetricOwner",
