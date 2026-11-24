@@ -71,8 +71,9 @@ then and review its groups and grants.
 ## Tokens
 
 Mint a token with **Mint token** on the account's page or its row on
-[People](/admin/users), or with `agnes admin service-account token`. A token is minted only from your
-signed-in session, never with another token. It is shown once, so copy it
+[People](/admin/users). A token is minted only from your signed-in session in
+the browser, never with another token, so `agnes admin service-account token`,
+which signs in with a token, is refused and points you to the dialog. It is shown once, so copy it
 into the automation's secret store right away. Deactivating the account
 stops every token it holds at once. A token's name is plain text of at most
 200 characters: line breaks, tabs and invisible formatting characters are
@@ -101,10 +102,9 @@ groups are granted.
   example `directory-import:hr`, through `PUT /api/directory/sources/hr` and
   that source's absences through `PUT /api/directory/sources/hr/absences`, and
   nothing else (see [Admin guide: the
-  directory](/documentation/admin-directory#refresh-from-a-job)). You can mint
-  it from the CLI or the API (`--scope directory-import:hr`); the Mint token
-  dialog offers only `read:data`. The import is planned and applied in one
-  step and the directory's guards apply to it.
+  directory](/documentation/admin-directory#refresh-from-a-job)). Mint it in
+  the **Mint token** dialog with the kind **Directory import**. The import is
+  planned and applied in one step and the directory's guards apply to it.
 - `write:own-groups` lets a job create owned groups and change the ones its
   account owns: members and deletion.
 - `read:user-lookup` lets a job find the user id of a person by exact id,
@@ -127,6 +127,12 @@ With `features.sharepoint_site_registration` on, the dialog also has the kind
 **SharePoint site registration**: pick a SharePoint connection that names the
 account as a site registrar, and the token can only add, remove and list that
 connection's sites. See [SharePoint](/documentation/admin-sharepoint).
+
+The kind **Directory import** mints a token with `directory-import:<source>`
+for the source you pick: one the directory already imports, or a new name,
+which becomes a source with the job's first import. The token has a name and
+an expiry like any other; `admin` and names starting with `sync:` are kept for
+{{ brand }}.
 
 ## Running an app as a service account
 
