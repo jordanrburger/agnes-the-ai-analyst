@@ -5,7 +5,8 @@ returns ``None`` and retrieval falls back to lexical (BM25/term) search only.
 Install with ``agnes[embeddings]`` to enable semantic search.
 
 One built-in model is active per instance, chosen by ``search.embeddings.builtin_model``
-(``bge-small``, 384 dimensions, the default, or ``bge-m3``, 1024 dimensions). The PG
+(``bge-small``, 384 dimensions, or ``bge-m3``, 1024 dimensions; unset, ``bge-small`` until the
+rollout switch ``bge_m3_default`` is on). The PG
 ``embedding`` columns are unbounded ``real[]``; callers validate the length against
 ``embedding_dimension()`` and ignore stored vectors of another length. The frozen
 DuckDB backend keeps ``FLOAT[384]`` columns and so always uses ``bge-small``.
