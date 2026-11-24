@@ -1534,12 +1534,15 @@ to spare. Separate replicas let Caddy choose a process per request.
   has none and draws a disproportionate share of the other requests until
   its clients reconnect, which can be tens of minutes. Give every replica a
   second network alias, `api<N>-stream`, on the network it shares with
-  `caddy`, and before Caddy uses them check from the running `caddy`
-  container that each answers (`docker compose exec -T caddy wget -qO /dev/null http://api<N>-stream:8000/readyz`).
-  Then set
+  `caddy`, and apply the replicas one at a time as in a rollout so each
+  picks up its alias. Before Caddy uses them, check from the running `caddy`
+  container that each answers, for example
+  `docker compose exec -T caddy wget -qO /dev/null http://api1-stream:8000/readyz`
+  for the first, and repeat for every alias. Then set
   `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
   (one line of plain `host:port` addresses, no backticks) on the `caddy`
-  service and recreate it. Every request to the MCP transport then
+  service of the overlay, not in `.env`, which the startup script of a
+  managed VM rewrites at boot, and recreate it. Every request to the MCP transport then
   goes to the replica with the fewest MCP requests open, and every other
   request routed to `AGNES_API_UPSTREAM` to the replica with the fewest
   requests open on those addresses. A replica that has just restarted then
