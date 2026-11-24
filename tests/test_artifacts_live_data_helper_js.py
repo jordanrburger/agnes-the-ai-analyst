@@ -468,6 +468,12 @@ def test_a_refused_renewal_disconnects_and_asks_for_a_reload():
     assert result["can_refresh"] is False
     assert result["polling"] == 0  # live() polling stopped
     assert "agnes:data-disconnected" in result["events"]
+    assert _run("password_set_disconnects") == {
+        "error": "password_required",
+        "disconnected": True,
+        "renewals": 0,
+        "reads": 1,
+    }
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():
