@@ -183,6 +183,17 @@
       ]
     },
     {
+      "slug": "spoken",
+      "title": "Written to be heard",
+      "latest": 1,
+      "versions": [
+        {
+          "version": 1,
+          "digest": "000cbdd0b60dccdc23f4ca9c7aeae957d0df48dfd894f03b06c6647f56e18f2b"
+        }
+      ]
+    },
+    {
       "slug": "strategy-brief",
       "title": "Strategy brief",
       "latest": 2,
