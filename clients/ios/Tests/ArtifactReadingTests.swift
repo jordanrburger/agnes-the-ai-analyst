@@ -118,6 +118,42 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(classify("https://agnes.example.com/agents"))
   }
 
+  func testAPageAliasOpensItsPageAtTheRequestedVersionAndOnlyAMissingPageFallsBack() async throws {
+    let link = ArtifactLink(ref: .share("s1"), pageID: "ap_old", version: 1, comment: .list)
+    let alias = try await LinkedPage.resolve("ap_old", listed: ["ap_new"]) { .page("ap_new") }
+    XCTAssertEqual(
+      try link.landing(on: alias), ArtifactLink(ref: .share("s1"), pageID: "ap_new", version: 1, comment: .list))
+    let home = try await LinkedPage.resolve("ap_home", listed: ["ap_new"]) { .home }
+    XCTAssertEqual(try link.landing(on: home), ArtifactLink(ref: .share("s1"), version: 1, comment: .list))
+    let named = try await LinkedPage.resolve("home", listed: []) { throw APIError.invalidResponse }
+    XCTAssertEqual(named, .home)
+    let listed = try await LinkedPage.resolve("ap_new", listed: ["ap_new"]) { throw APIError.invalidResponse }
+    XCTAssertEqual(listed, .page("ap_new"))
+    let gone = try await LinkedPage.resolve("ap_old", listed: []) {
+      throw APIError.server(status: 404, code: "not_found", message: nil)
+    }
+    XCTAssertEqual(try link.landing(on: gone), ArtifactLink(ref: .share("s1"), comment: .list))
+    XCTAssertThrowsError(try ArtifactLink(ref: .share("s1"), pageID: "ap_old").landing(on: gone))
+    let failures: [APIError] = [
+      .transport("offline"), .unauthorized,
+      .server(status: 404, code: "artifact_knowledge_spaces_disabled", message: nil),
+    ]
+    for failure in failures {
+      do {
+        _ = try await LinkedPage.resolve("ap_old", listed: []) { throw failure }
+        XCTFail("swallowed")
+      } catch {
+        XCTAssertEqual(error as? APIError, failure)
+      }
+    }
+    do {
+      _ = try await LinkedPage.resolve("ap_old", listed: []) { .page("ap_unlisted") }
+      XCTFail("unlisted")
+    } catch APIError.invalidResponse {
+      return
+    }
+  }
+
   func testACommentLinkToAVersionThatIsGoneOpensTheLatestButAnotherFailureIsKept() async throws {
     let live = try await ArtifactLinkResolver.liveVersion(3) {}
     XCTAssertEqual(live, 3)
@@ -170,11 +206,6 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertEqual(
       classify("https://agnes.example.com/a/red-fox#rv-thread-t1"),
       ArtifactLink(ref: .words("red-fox"), comment: .thread("t1")))
-    let moved = ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .reply("r1"))
-    XCTAssertEqual(moved.landing(on: ["pg_2"]), moved)
-    XCTAssertEqual(moved.landing(on: ["pg_3"]), ArtifactLink(ref: .share("s1"), comment: .reply("r1")))
-    let plain = ArtifactLink(ref: .share("s1"), pageID: "pg_2")
-    XCTAssertEqual(plain.landing(on: []), plain)
     let policy = ReaderPolicy(readerURL: reader, initial: URL(string: reader + "/v/1/embed"))
     let link = URL(string: reader + "/review#rv-thread-t1")!
     XCTAssertEqual(

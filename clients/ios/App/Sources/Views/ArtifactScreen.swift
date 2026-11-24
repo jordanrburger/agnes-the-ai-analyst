@@ -237,16 +237,20 @@ struct ArtifactScreen: View {
     checking = true
     pageCheck = Task { @MainActor in
       let outcome: Result<[ArtifactPageInfo]?, Error>
+      var target = id
       do {
         var refreshed: [ArtifactPageInfo]?
         if let id, !known {
           let listed = try await api.artifactPages(id: artifactID)
-          guard listed.contains(where: { $0.id == id }) else { throw APIError.invalidResponse }
+          let page = try await LinkedPage.resolve(id, listed: listed.map(\.id)) {
+            try await api.linkedPage(artifactID: artifactID, ref: id)
+          }
+          target = try ArtifactLink(ref: .id(artifactID), pageID: id).landing(on: page).pageID
           refreshed = listed
         }
         if let version {
-          if let id {
-            let versions = try await api.artifactPageVersions(id: artifactID, pageID: id)
+          if let target {
+            let versions = try await api.artifactPageVersions(id: artifactID, pageID: target)
             guard versions.contains(version) else { throw APIError.invalidResponse }
           } else {
             try await api.requireArtifactVersion(id: artifactID, number: version)
@@ -262,7 +266,7 @@ struct ArtifactScreen: View {
       switch outcome {
       case .success(let refreshed):
         if let refreshed { pages = refreshed }
-        switchTo(id, fragment: fragment, version: version)
+        switchTo(target, fragment: fragment, version: version)
       case .failure(APIError.unauthorized):
         app.expire(rejecting: api)
       case .failure:

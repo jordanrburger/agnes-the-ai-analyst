@@ -336,6 +336,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }
 
+  func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(artifactID))/pages/\(Self.segment(ref))")
+    if value["kind"]?.stringValue == "home" { return .home }
+    guard let id = value["id"]?.stringValue, !id.isEmpty else { throw APIError.invalidResponse }
+    return .page(id)
+  }
+
   func embedCode(artifactID: String, version: Int, pageID: String?) async throws -> EmbedCode {
     do {
       return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .view)

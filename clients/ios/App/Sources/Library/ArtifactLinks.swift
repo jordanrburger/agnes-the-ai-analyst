@@ -25,6 +25,27 @@ enum CommentLink: Hashable, Sendable {
   }
 }
 
+enum LinkedPage: Equatable, Sendable {
+  case home
+  case page(String)
+  case missing
+
+  static func resolve(
+    _ ref: String, listed: [String], lookup: () async throws -> LinkedPage
+  ) async throws -> LinkedPage {
+    if ref == "home" { return .home }
+    if listed.contains(ref) { return .page(ref) }
+    do {
+      let found = try await lookup()
+      guard case .page(let id) = found else { return found }
+      guard listed.contains(id) else { throw APIError.invalidResponse }
+      return found
+    } catch APIError.server(404, "not_found", _) {
+      return .missing
+    }
+  }
+}
+
 struct ArtifactLink: Equatable, Sendable {
   let ref: ArtifactLinkRef
   var pageID: String?
@@ -32,9 +53,16 @@ struct ArtifactLink: Equatable, Sendable {
   var version: Int?
   var comment: CommentLink?
 
-  func landing(on pages: [String]) -> ArtifactLink {
-    guard comment != nil, let pageID, !pages.contains(pageID) else { return self }
-    return ArtifactLink(ref: ref, comment: comment)
+  func landing(on page: LinkedPage) throws -> ArtifactLink {
+    var landed = self
+    switch page {
+    case .home: landed.pageID = nil
+    case .page(let id): landed.pageID = id
+    case .missing:
+      guard comment != nil else { throw APIError.invalidResponse }
+      landed = ArtifactLink(ref: ref, comment: comment)
+    }
+    return landed
   }
 
   private static let notIDs: Set<String> = ["handoff", "design-systems", "open"]
@@ -126,28 +154,28 @@ enum ArtifactLinkResolver {
     }
     let info = try await api.artifact(id: id)
     var link = link
-    if link.comment != nil, link.pageID != nil {
-      link = link.landing(on: try await api.artifactPages(id: info.id).map(\.id))
+    if let ref = link.pageID {
+      let listed = try await api.artifactPages(id: info.id).map(\.id)
+      link = try link.landing(
+        on: try await LinkedPage.resolve(ref, listed: listed) {
+          try await api.linkedPage(artifactID: info.id, ref: ref)
+        })
     }
-    if link.comment != nil, let version = link.version {
-      link.version = try await liveVersion(version) {
-        if let pageID = link.pageID {
+    if let version = link.version {
+      let pageID = link.pageID
+      let check = {
+        if let pageID {
           let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
           guard versions.contains(version) else { throw APIError.invalidResponse }
         } else {
           try await api.requireArtifactVersion(id: info.id, number: version)
         }
       }
-    }
-    if let pageID = link.pageID {
-      let pages = try await api.artifactPages(id: info.id)
-      guard pages.contains(where: { $0.id == pageID }) else { throw APIError.invalidResponse }
-      if let version = link.version {
-        let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
-        guard versions.contains(version) else { throw APIError.invalidResponse }
+      if link.comment != nil {
+        link.version = try await liveVersion(version, check: check)
+      } else {
+        try await check()
       }
-    } else if let version = link.version {
-      try await api.requireArtifactVersion(id: info.id, number: version)
     }
     var homeIsIndex = false
     if link.pageID == nil, link.version == nil {
