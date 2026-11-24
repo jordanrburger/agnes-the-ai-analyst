@@ -99,6 +99,12 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    next sweep (`session_analysis.interval`, default 60 minutes). Telemetry
    waits 30 quiet minutes (`QUIET_PERIOD` in `facets_store.py`). Signal kinds:
    `src/session_analysis/signals.py`.
+   The fast path (`brain_fast_path`, `src/corporate_memory/fast_path.py`,
+   `app/worker/kinds_brain_fast_path.py`) scores each new message with a
+   classifier and analyses a flagged conversation at once, then proposes and
+   checks its signals at once. A change to message text, embeddings or the
+   built-in model changes its scores: retrain the head with
+   `scripts/train_fast_path_head.py`.
 3. **Capture.** `src/corporate_memory/capture.py`, `personal_signal_pass.py`.
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check
@@ -184,6 +190,9 @@ skip what does not apply, and say in the PR what you checked.
   `/api/memory/impact` counts the conversations an item reached. The split
   into the same person and other people is not computed yet.
 - Time per step: each step stores a timestamp; nothing computes the total yet.
+  For the fast path, the `fast_path` section of `/api/memory/pipeline` gives
+  minutes to analysis and proposal, the catch rate and the comparison with
+  the later full analysis.
 - Loop health: `/api/memory/pipeline` (`loop_health.py`); failed analyses:
   `agnes admin session-analysis status`.
 - Cost: `agnes admin telemetry llm-cost --by purpose`.

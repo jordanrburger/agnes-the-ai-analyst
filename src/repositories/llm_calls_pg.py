@@ -681,6 +681,19 @@ class LlmCallsPgRepository:
             value = own.execute(stmt, params).scalar()
         return float(value or 0)
 
+    def cost_usd_for_jobs(self, job_ids: Sequence[str], *, since: datetime) -> float:
+        if not job_ids:
+            return 0.0
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text(
+                    "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
+                    "WHERE job_id = ANY(:job_ids) AND created_at >= :since"
+                ),
+                {"job_ids": list(job_ids), "since": since},
+            ).scalar()
+        return float(value or 0)
+
     def purpose_totals_since(self, *, workload: str, purpose: str, run_id: str, since: datetime) -> dict[str, Any]:
         stmt = sa.text(
             "SELECT COUNT(*) AS calls, COUNT(*) FILTER (WHERE status <> 'ok') AS failed, "

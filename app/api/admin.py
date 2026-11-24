@@ -2401,6 +2401,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         MEMORY_CHECK_MARGIN_BOUNDS,
         MEMORY_CHECK_PARALLEL_BOUNDS,
         MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS,
         MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS,
         MEMORY_MIN_DISTINCT_USERS_BOUNDS,
         MEMORY_RECHECK_INTERVAL_BOUNDS,
@@ -2494,6 +2495,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     for key, (_fdefault, flo, fhi) in (
         ("check_daily_budget_usd", MEMORY_CHECK_BUDGET_BOUNDS),
         ("check_margin", MEMORY_CHECK_MARGIN_BOUNDS),
+        ("fast_path_catch_target", MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS),
     ):
         rules[("corporate_memory_v2", key)] = (float, flo, fhi)
     for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
@@ -10288,6 +10290,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "before. Clamped 1-500. Read on every capture."
             ),
         },
+        "fast_path_catch_target": {
+            "kind": "float",
+            "default": 0.9,
+            "hint": (
+                "With brain_fast_path on: the share of conversations with a correction or a taught fact that the "
+                "fast path should catch early. Higher catches more and sends more conversations to an early "
+                "analysis. Clamped 0.5-0.99. Read on every scored turn."
+            ),
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,
@@ -12712,6 +12723,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Memory checks run for knowledge kept for one group, as that group's members see it, whichever "
                 "group settings are on. A group that was deleted or has no members is never checked as everyone; "
                 "its proposals wait for a person. OFF by default. Takes effect on the next check run."
+            ),
+        },
+        "brain_fast_path": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_fast_path", False),
+            "hint": (
+                "Score each new message on the server and analyse a conversation at once when a person corrects "
+                "Agnes or teaches a fact, so the fact can reach others in minutes. OFF by default. Takes effect on "
+                "the next turn."
             ),
         },
         "memory_keep_quoted_evidence": {

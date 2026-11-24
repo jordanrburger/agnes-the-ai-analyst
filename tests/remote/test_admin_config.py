@@ -549,6 +549,9 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_defined_term_guard": SweptFlag(
         ("features", "memory_defined_term_guard"), inert_while_off=("corporate_memory_v2",)
     ),
+    "brain_fast_path": SweptFlag(
+        ("features", "brain_fast_path"), inert_while_off=("session_analysis", "corporate_memory_v2")
+    ),
     "memory_keep_quoted_evidence": SweptFlag(
         ("features", "memory_keep_quoted_evidence"), inert_while_off=("corporate_memory_v2",)
     ),

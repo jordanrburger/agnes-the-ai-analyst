@@ -442,6 +442,7 @@ __all__ = [
     "push_devices_repo",
     "push_deliveries_repo",
     "chat_card_facts_repo",
+    "fast_path_decisions_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "google_chat_bindings_repo",
@@ -1644,6 +1645,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "chat_card_facts": {
         PG: ("src.repositories.chat_card_facts_pg", "ChatCardFactsPgRepository"),
+    },
+    "fast_path_decisions": {
+        PG: ("src.repositories.fast_path_decisions_pg", "FastPathDecisionsPgRepository"),
     },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
@@ -3052,6 +3056,10 @@ def push_deliveries_repo() -> Any:
 
 def chat_card_facts_repo() -> Any:
     return _build("chat_card_facts")
+
+
+def fast_path_decisions_repo() -> Any:
+    return _build("fast_path_decisions")
 
 
 def agent_pauses_repo() -> Any:

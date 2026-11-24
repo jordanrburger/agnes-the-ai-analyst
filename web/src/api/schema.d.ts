@@ -38277,6 +38277,50 @@ export interface components {
             state: "faithful";
             transcript: string;
         };
+        FastPathHealthOut: {
+            catch_by_language?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            catch_by_source?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            catch_rate?: number | null;
+            caught: number;
+            comparison?: {
+                [key: string]: number;
+            };
+            conversations_flagged: number;
+            conversations_scored: number;
+            conversations_with_learning: number;
+            cost_usd: number;
+            early_analyses: number;
+            early_analyses_with_learning: number;
+            enabled: boolean;
+            head_version?: string | null;
+            latency_ms_p50?: number | null;
+            latency_ms_p95?: number | null;
+            median_minutes_to_analysis?: number | null;
+            median_minutes_to_proposal?: number | null;
+            precision?: number | null;
+            proposal_statuses?: {
+                [key: string]: number;
+            };
+            turns_flagged: number;
+            turns_scored: number;
+            turns_skipped?: {
+                [key: string]: number;
+            };
+            what_if?: components["schemas"]["FastPathWhatIfOut"][];
+        };
+        FastPathWhatIfOut: {
+            catch_rate?: number | null;
+            catch_target: number;
+            conversations_analysed_early?: number | null;
+        };
         FeatureAvailability: "on" | "off_admin" | "off_operator" | "not_on_this_instance";
         FeatureCapabilitiesBlock: {
             cards: components["schemas"]["FeatureCapabilityCardModel"][];
@@ -45239,6 +45283,7 @@ export interface components {
             cost: components["schemas"]["CostRowOut"][];
             days: number;
             embeddings: components["schemas"]["EmbeddingsOut"];
+            fast_path?: components["schemas"]["FastPathHealthOut"] | null;
             honest_numbers: boolean;
             judgement: components["schemas"]["JudgementRowOut"][];
             kai: components["schemas"]["KaiOut"];

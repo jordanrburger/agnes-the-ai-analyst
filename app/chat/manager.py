@@ -2104,6 +2104,7 @@ class ChatManager:
         self._harvest_gates: dict[str, _HarvestGate] = {}
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
+        self._fast_path_tasks: set[asyncio.Task] = set()
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
@@ -2738,6 +2739,13 @@ class ChatManager:
         task = asyncio.create_task(asyncio.to_thread(agent_run_cancel.confirm_cancel, run_id))
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
+
+    def _schedule_fast_path(self, live: LiveSession) -> None:
+        from app.worker.kinds_brain_fast_path import CHAT, enqueue_fast_path
+
+        task = asyncio.create_task(asyncio.to_thread(enqueue_fast_path, CHAT, live.chat_id))
+        self._fast_path_tasks.add(task)
+        task.add_done_callback(self._fast_path_tasks.discard)
 
     def _follow_up_mergeable(self, live: LiveSession, turn_id: str | None) -> bool:
         if live.surface != Surface.WEB.value or not turn_id or turn_id in live.run_for_turn:
@@ -9197,6 +9205,7 @@ class ChatManager:
                 # see _schedule_artifact_harvest.
                 self._schedule_artifact_harvest(live, finished_turn_id)
                 self._schedule_bound_outcome(live.chat_id, finished_turn_id)
+                self._schedule_fast_path(live)
                 if live.turns_undone:
                     next_turn_id = live.turns_undone[0]
                     deferred = live.deferred_turn_opens.pop(next_turn_id, None)

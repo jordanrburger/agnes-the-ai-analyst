@@ -167,6 +167,7 @@ from src.models.graph_merge import (
     NodeMatchKeySource,
 )
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.fast_path_decisions import FastPathDecision
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
@@ -849,6 +850,7 @@ __all__ = [
     "WorkerRouteMinute",
     "ProductEventsState",
     "ChatCardFact",
+    "FastPathDecision",
     "PushDelivery",
     "PushDevice",
     "AgentInstructionArtifact",

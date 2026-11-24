@@ -987,6 +987,34 @@ class _Run:
                     return
 
 
+def improve_conversation(
+    extractor,
+    *,
+    source: str,
+    thread_id: str,
+    deadline: float,
+    policy: str | None = None,
+    embed=None,
+) -> dict:
+    repo = memory_signals_repo()
+    reader = MemoryReader.organisation()
+    conversation = repo.unconsumed_conversation(
+        source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+    )
+    if conversation is None:
+        return {"conversations": 0, "signals": 0, "proposal_ids": []}
+    signals = repo.signals_for_conversation(
+        source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=reader
+    )
+    run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
+    try:
+        run._conversation(repo, conversation, signals)
+    except _Stop:
+        run.stats["stopped_early"] = True
+    settle_promotions_quietly()
+    return run.snapshot()
+
+
 def run_improvement(
     extractor,
     *,

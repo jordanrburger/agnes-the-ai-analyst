@@ -8,6 +8,7 @@ Utility and migration scripts for Agnes.
 |--------|---------|
 | `generate_sample_data.py` | Generate sample data for development/demo |
 | `duckdb_manager.py` | DuckDB database management utilities |
+| `train_fast_path_head.py` | Train the Brain fast path classifier weights (`src/corporate_memory/fast_path_head.json`) from labelled messages; see `docs/corporate-memory-v2.md` → *The fast path* |
 
 ## Migration Scripts (one-time use)
 
