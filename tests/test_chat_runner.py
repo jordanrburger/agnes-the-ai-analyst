@@ -2408,3 +2408,166 @@ def test_real_sdk_bash_timeout_stops_only_expired_foreground_children(tmp_path, 
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def _pdf_with_payload(path, payload_bytes: int) -> None:
+    import base64
+
+    stream = f"% {base64.b64encode(os.urandom(payload_bytes)).decode()}\nBT /F1 12 Tf 72 720 Td (deck) Tj ET\n"
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}endstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    body = "%PDF-1.4\n"
+    offsets = []
+    for number, obj in enumerate(objects, 1):
+        offsets.append(len(body.encode()))
+        body += f"{number} 0 obj\n{obj}\nendobj\n"
+    xref = len(body.encode())
+    body += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n"
+    body += "".join(f"{offset:010d} 00000 n \n" for offset in offsets)
+    body += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    path.write_text(body)
+
+
+@pytest.mark.timeout(120)
+def test_real_sdk_turn_survives_reading_a_pdf_over_one_mebibyte(tmp_path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    work = tmp_path / "work"
+    (work / ".claude").mkdir(parents=True)
+    (work / ".claude" / "pre_tool_use.py").write_text('import json; print(json.dumps({"permissionDecision":"allow"}))')
+    deck = work / "deck.pdf"
+    _pdf_with_payload(deck, 1_500_000)
+    assert deck.stat().st_size > 1024 * 1024
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            usage = {"input_tokens": 20, "output_tokens": 1}
+            message = {
+                "id": "msg_probe",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "read"}],
+                "model": payload.get("model"),
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": usage,
+            }
+            if "count_tokens" in self.path:
+                body = json.dumps({"input_tokens": 20}).encode()
+                content_type = "application/json"
+            elif not payload.get("stream"):
+                body = json.dumps(message).encode()
+                content_type = "application/json"
+            else:
+                has_result = any(
+                    isinstance(item.get("content"), list)
+                    and any(block.get("type") == "tool_result" for block in item["content"])
+                    for item in payload.get("messages", [])
+                )
+                block = (
+                    {"type": "text", "text": ""}
+                    if has_result
+                    else {"type": "tool_use", "id": "read_deck", "name": "Read", "input": {}}
+                )
+                delta = (
+                    {"type": "text_delta", "text": "read"}
+                    if has_result
+                    else {"type": "input_json_delta", "partial_json": json.dumps({"file_path": str(deck)})}
+                )
+                events = [
+                    ("message_start", {"message": {**message, "content": [], "stop_reason": None}}),
+                    ("content_block_start", {"index": 0, "content_block": block}),
+                    ("content_block_delta", {"index": 0, "delta": delta}),
+                    ("content_block_stop", {"index": 0}),
+                    (
+                        "message_delta",
+                        {"delta": {"stop_reason": "end_turn" if has_result else "tool_use"}, "usage": usage},
+                    ),
+                    ("message_stop", {}),
+                ]
+                body = "".join(
+                    f"event: {kind}\ndata: {json.dumps({'type': kind, **value})}\n\n" for kind, value in events
+                ).encode()
+                content_type = "text/event-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    async def run():
+        env = {
+            "PATH": os.environ["PATH"],
+            "PYTHONPATH": _PROJECT_ROOT,
+            "ANTHROPIC_API_KEY": "sk-local-scripted-provider",
+            "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+            "CLAUDE_CONFIG_DIR": str(tmp_path / "claude-config"),
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+            "AGNES_TURN_IDLE_SECONDS": "30",
+        }
+        code = (
+            "import asyncio\nfrom pathlib import Path\nfrom app.chat import runner\n"
+            "async def main():\n"
+            " queue = await runner._stdin_lines()\n"
+            " await runner._real_agent_loop(queue, Path.cwd())\n"
+            "asyncio.run(main())\n"
+        )
+        stderr_path = tmp_path / "runner.stderr"
+        with stderr_path.open("wb") as stderr_file:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-c",
+                code,
+                cwd=work,
+                env=env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr_file,
+                limit=1 << 26,
+            )
+        frames = []
+        try:
+            proc.stdin.write(
+                (
+                    json.dumps({"type": "user_msg", "text": "Look at the deck", "model": "claude-sonnet-4-6"}) + "\n"
+                ).encode()
+            )
+            await proc.stdin.drain()
+            async with asyncio.timeout(60):
+                while not frames or frames[-1]["type"] != "done":
+                    line = await proc.stdout.readline()
+                    assert line, f"{frames}\n{stderr_path.read_text()}"
+                    frames.append(json.loads(line))
+            assert not [frame for frame in frames if frame["type"] == "error"], frames
+            result = next(frame for frame in frames if frame["type"] == "tool_result")
+            assert not result.get("is_error"), result
+        finally:
+            proc.stdin.close()
+            try:
+                await asyncio.wait_for(proc.wait(), 5)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+
+    try:
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
