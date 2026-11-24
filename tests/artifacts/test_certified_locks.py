@@ -195,7 +195,7 @@ def test_a_publisher_who_lost_access_during_the_upload_locks_nothing(svc, repos,
 
 
 def test_a_version_that_does_not_become_the_head_locks_nothing(svc, repos, report, monkeypatch):
-    monkeypatch.setattr(repos["pub"], "recompute_head", lambda conn, artifact_id: 1)
+    monkeypatch.setattr(repos["pub"], "recompute_head", lambda conn, artifact_id, **kwargs: 1)
     _publish(svc, report, [{**ENTRY, "lock": True}])
     assert _locks(svc, report) == []
 
