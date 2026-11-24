@@ -786,13 +786,13 @@ def test_an_opened_inbox_push_is_counted_and_a_retract_never_is(pg_only, store_k
         assert _run(delivery)["status"] == "sent"
         shown = json.loads(apns_calls.calls[-1].content)["delivery_id"]
         assert shown == delivery["id"]
-        opened = client.post("/api/push/opened", json={"delivery_id": shown}, headers=_bearer(pat))
+        opened = client.post("/api/v1/me/push-deliveries/opened", json={"delivery_id": shown}, headers=_bearer(pat))
         assert opened.status_code == 204
     client.post(f"/api/notifications/{notification_id}/read", headers=_bearer(pat))
     _drain()
     [retract] = _inbox_deliveries("retract")
     assert _run(retract)["status"] == "sent"
-    refused = client.post("/api/push/opened", json={"delivery_id": retract["id"]}, headers=_bearer(pat))
+    refused = client.post("/api/v1/me/push-deliveries/opened", json={"delivery_id": retract["id"]}, headers=_bearer(pat))
     assert refused.status_code == 404
     report = client.get("/api/admin/cards/report", headers=_bearer(pg_only["admin_token"])).json()
     assert report["pushes"] == [
