@@ -147,7 +147,7 @@ struct SpaceIndexScreen: View {
       }
       .disabled(access == nil)
     } else {
-      NavigationLink(value: ArtifactRoute(id: item.id, title: item.title)) {
+      NavigationLink(value: ScreenRoute.artifact(ArtifactRoute(id: item.id, title: item.title))) {
         SpaceIndexRowView(item: item, loader: loader, canRequest: false)
       }
     }

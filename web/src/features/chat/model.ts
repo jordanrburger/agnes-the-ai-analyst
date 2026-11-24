@@ -141,6 +141,7 @@ export interface ChatNotice {
   resumable?: boolean
   retry?: boolean
   resendId?: string
+  askAgainId?: string
   action?: { label: string; run: () => void }
 }
 

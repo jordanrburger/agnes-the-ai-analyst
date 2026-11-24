@@ -219,6 +219,22 @@ package like any other table, and shows as **Server only**: members query it on
 the server and `agnes pull` does not copy it. The app writes the table, so check
 the package again after the app's owner changes the app's tables.
 
+### Quality reports from your own tool (technical)
+
+If you measure package quality with a tool of your own (dbt tests, a data
+catalog's score, a script), it can show its result on each package page. The
+tool sends one `quality-report/v1` JSON document per package to
+`PUT /api/admin/data-packages/{id}/quality-report` with an admin token, or
+`agnes admin data-package quality-report-set <package> --file report.json`.
+{{ brand }} stores the newest document (one measured earlier than the stored
+one is refused) and shows it; it never computes or changes a score. Every
+label and sentence comes from your tool and is shown as plain text, links only
+when they start with `https://`, and table entries count only for tables that
+are in the package. `agnes admin data-package quality-report-delete <package>`
+removes a report. The document's fields are listed in the
+[API reference](/documentation/api). Reports are stored in Postgres, so an
+instance on the DuckDB app-state backend answers these calls with 501.
+
 ### Recipes
 
 A recipe is a ready-made, multi-table SQL query that analysts copy or adapt
@@ -1615,7 +1631,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Activity page, counted on the day they happened (on an instance that keeps
   its state in DuckDB, on the day the session started); sessions and hours
   count sessions that started in the window. The trend charts count prompts
-  the same way, and everything else by the day a session started.
+  and tokens the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1901,7 +1917,7 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 ### Hide weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
 
 ### Memory search without embeddings
 

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.artifacts import provenance, reader_filters, reader_params, result_records, verified_metrics
+from src.artifacts.audience import COMPUTE
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
 from src.artifacts.queries import Query
@@ -133,13 +134,13 @@ class FilteredRuns:
         generation = int(artifact.get("share_generation") or 0)
         return f"viewer:{viewer['id']}:g{generation}", str(viewer["id"])
 
-    def _gate(self, artifact: dict, viewer: dict | None, http_request: Any = None) -> None:
+    def _gate(self, artifact: dict, viewer: dict | None, http_request: Any = None, *, reader: Any) -> None:
         live = self.live
         mode = artifact.get("data_mode") or "none"
         if mode == "none":
             raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
         if mode == "shared":
-            live._require_audience(artifact)
+            live._require_audience(artifact, reader=reader)
             live._refuse_shared_bigquery_in_passthrough(artifact)
             return
         if not isinstance(viewer, dict):
@@ -340,10 +341,16 @@ class FilteredRuns:
                 return exc.message
             if not set(entry.get("filter_keys") or []) <= allowed or (entry.get("used_range") and not allow_range):
                 return "the owner of this metric no longer lets readers filter it this way"
-        user = live._identity(artifact) if (artifact.get("data_mode") or "none") == "shared" else viewer
+        shared = (artifact.get("data_mode") or "none") == "shared"
+        user = live._identity(artifact) if shared else viewer
         if user is None:
             return "your access to this query's tables could not be verified"
-        denial = live._denial(query, user, entry)
+        if shared:
+            from app.auth.elevation import run_unnarrowed
+
+            denial = run_unnarrowed(lambda: live._denial(query, user, entry))
+        else:
+            denial = live._denial(query, user, entry)
         if denial is not None:
             return denial
         gate = live._stored_gate()
@@ -364,7 +371,8 @@ class FilteredRuns:
             log.warning("artifacts: could not re-check a filtered result", exc_info=True)
             denial = "your access to this query's tables could not be verified"
         if denial is not None:
-            self.cache.kv_delete(_entry_key(run_key))
+            if (artifact.get("data_mode") or "none") == "shared":
+                self.cache.kv_delete(_entry_key(run_key))
             return {**base, "status": "failed", "error": denial}
         manifest = self.live.manifest(artifact)
         query = manifest.get(str(entry["query"]))
@@ -414,10 +422,11 @@ class FilteredRuns:
         requested_by: str | None,
         http_request: Any = None,
         raw_params: Any = None,
+        reader: Any,
     ) -> tuple[int, dict, Plan]:
         self._require_enabled(artifact, name)
         live = self.live
-        self._gate(artifact, viewer, http_request)
+        self._gate(artifact, viewer, http_request, reader=reader)
         plan = self.plan(artifact, name, raw_filters, raw_range, viewer, raw_params)
         hit = self._cached(artifact, plan, viewer)
         if hit is not None:
@@ -485,9 +494,18 @@ class FilteredRuns:
         body = self._body(artifact, plan.run_key, entry, viewer, viewer)
         return body if body["status"] == "ready" else None
 
-    def result(self, artifact: dict, name: str, run_key: str, *, viewer: dict | None, http_request: Any = None) -> dict:
+    def result(
+        self,
+        artifact: dict,
+        name: str,
+        run_key: str,
+        *,
+        viewer: dict | None,
+        http_request: Any = None,
+        reader: Any,
+    ) -> dict:
         self._require_enabled(artifact, name)
-        self._gate(artifact, viewer, http_request)
+        self._gate(artifact, viewer, http_request, reader=reader)
         entry = self._load(run_key)
         principal, _budget = self._principal(artifact, viewer)
         if (
@@ -733,7 +751,7 @@ class FilteredRuns:
             if artifact is None or artifact.get("status") == "trashed":
                 return {"skipped": "not_found"}
             try:
-                self._gate(artifact, None)
+                self._gate(artifact, None, reader=COMPUTE)
                 plan = self.plan(
                     artifact,
                     payload["query"],
@@ -852,7 +870,7 @@ class FilteredRuns:
         item["detail"] = self.live.evidence_detail(entry.get("evidence"), reader)
         return item
 
-    def action_result(self, artifact: dict, result_id: str, reader: dict | None) -> dict | None:
+    def action_result(self, artifact: dict, result_id: str, reader: dict | None, *, disclosed_to: Any) -> dict | None:
         run_key = self.index.get(result_id)
         entry = self._load(run_key) if run_key else None
         if (
@@ -872,7 +890,7 @@ class FilteredRuns:
         try:
             if entry.get("kind") != "params":
                 require_governance()
-            self._gate(artifact, reader)
+            self._gate(artifact, reader, reader=disclosed_to)
             principal, _budget = self._principal(artifact, reader)
         except ArtifactError:
             return None

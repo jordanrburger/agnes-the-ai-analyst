@@ -61,6 +61,7 @@ const BASE_OVERVIEW: PackageOverview = {
       age_minutes: 30,
       status: null,
       missing: false,
+      has_access_policy: false,
     },
     {
       id: 't2',
@@ -72,6 +73,7 @@ const BASE_OVERVIEW: PackageOverview = {
       age_minutes: null,
       status: null,
       missing: true,
+      has_access_policy: false,
     },
   ],
   source_types: ['keboola'],

@@ -10,7 +10,7 @@ requires: computers
 
 A Computer is a machine that belongs to you and stays yours between conversations. It has its own files, a desktop with a browser, and Docker, so an agent can install a tool, start a database or keep a long job running and find it again the next day. Agents have administrator rights (`sudo`) on the computer itself and nowhere else, so they can install system packages; packages installed that way stay until you **Reset** the computer, which keeps your files but starts the system fresh. {{ brand }} keeps your files and logins on the computer's own disk, so they survive sleep and Reset.
 
-Open [Computers](/computers) to see yours. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
+Open [Computers](/computers) to see yours. You find it in your **Settings**, under **Computers**; it also opens from an agent's **Computer** tab and from **Full page** beside a conversation. Nothing runs there until it is started, and a computer that nobody uses goes to sleep on its own after about an hour.
 
 ## Your first computer
 
@@ -20,7 +20,7 @@ Where an admin has limited how many computers can run at once, **Start** says so
 
 ## Watching the screen
 
-A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. While nothing is open, the screen shows a background with the computer's name, and a bar at the bottom of your own screen lists the open windows beside a clock (in UTC); a computer created before this was added shows a black screen instead until you **Reset** it. A line beside it says who is driving. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
+A running computer shows its screen on the page, the same desktop the agent sees: its browser, its terminal, whatever it has open. The screen is view-only, so scrolling or clicking over it does nothing, until you **Take control**. While nothing is open, the screen shows a background with the computer's name, and a bar at the bottom of your own screen lists the open windows beside a clock (in UTC); a computer created before this was added shows a black screen instead until you **Reset** it. A line beside it says who is driving. The button with two arrows pointing apart, above the screen, makes it fill the browser window, which helps when you work on it yourself; the same button, now with the arrows pointing together, brings the page back. You see it only from your own signed-in browser session, and nobody else sees your computer's screen. Right after a start the page keeps showing **Starting** until the desktop answers, which can take a little longer than the computer itself; if it has not appeared after about two minutes the page says so and offers **Try again**.
 
 ## The computer in the conversation
 
@@ -85,6 +85,8 @@ Where your admin has turned snapshots on, a computer's page has a **Snapshots** 
 ## Reset and Remove
 
 **Reset keeps your files and logins.** It rebuilds the machine from the current image, which is how you get a fresh system or a newer image, and keeps everything in your home folder. It is refused while conversations are running on the computer.
+
+A conversation that was running when Agnes itself restarted does not keep the computer busy: Agnes pauses it on its own, usually within ten to twenty minutes, and it continues when you send it the next message. On most installations a reset, hibernate or remove pauses it at once; where it does not, try again a few minutes later.
 
 **Remove** deletes the computer and its files. Nothing brings them back, so the page asks you to confirm. When an agent is working on the computer, the dialog stays open and says so; wait for its turn to finish or stop it, then try again. Deleting an agent that has a computer of its own removes that computer with it; the delete dialog says so. If you remove your default computer, a new empty **My computer** is created the next time you open Computers.
 

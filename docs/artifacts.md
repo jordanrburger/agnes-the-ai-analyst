@@ -754,14 +754,24 @@ revoke groups by accident, and the two also compose: a request can change
 both in one call. An email that is not an active human user answers `422
 unknown_user`; service accounts are refused. Adding a person the live-data
 audience does not cover is refused the same way an ungranted group is
-(`409 audience_exceeded`, naming the person). The audience rule judges only
+(`409 audience_exceeded`, naming the person), also with
+`artifact_data_approvals` on. The audience rule judges only
 what a request widens: a request that only narrows — removes groups or
 people, lowers a role, adds nothing — is never refused, even when stored
 sharing it leaves in place is already uncovered (the account's audience
 narrowed after it was written); a request that adds a group is checked
 against the full resulting audience; one that only adds or raises people
 is checked for those people alone. A group's role does not change who
-reaches the artifact, so raising it is not a widening. `group_ids` without
+reaches the artifact, so raising it is not a widening. With
+`skip_uncovered` the uncovered people are left out instead
+(`src/artifacts/share_plan.py` plans it, `POST
+/api/sharing/artifact/{id}/outcome` previews the same plan): a widening is an
+added person, a raised role, or an end that is extended, removed or
+reactivated, and the person keeps the stored role and end. The save plans
+again under the reach lock and writes only the effective part, so events,
+follows and notifications see no one who was left out; a save that leaves out
+everyone is audited as `artifact.share.left_out`, not as a change. An uncovered person is
+never granted access. `group_ids` without
 `levels` is the desired end state for groups too: a group it leaves out
 also loses its Commenter/Editor role, and a kept group keeps its role. Groups, group levels, direct
 grants and the data-token invalidation commit together in one transaction.
@@ -1005,22 +1015,28 @@ version's query-manifest hash and the artifact's `share_generation`,
 carried on the injected `<script src="/_static/agnes-artifact.js">`. Every
 `/data*` call re-verifies it from scratch (artifact re-resolved,
 status/generation/head query hash compared, the reader's account required
-to exist and be active, level re-derived, the backing account's audience
-re-checked), so a rotated link, a changed sharing or visibility setting, a
+to exist and be active, level re-derived, the password gate applied — a
+password set or changed since the page was rendered answers `403
+password_required` unless the reader manages the artifact — and the backing
+account's audience re-checked), so a rotated link, a changed sharing or visibility setting, a
 revoked grant, a deactivated account or a new query set cuts data off on
 the very next call rather than when the token happens to expire — the
 document simply reloads for a fresh token. The token is also bound to the
 credential that opened the page (claim `bnd`): the reader session's
 issue time, expiry and the admin whose view-as governs it, or the PAT's id.
+Data is read with that credential's reach: a token whose page was opened with
+a PAT, directly or through a code or reader session the PAT minted, reads with
+the PAT's current `surface` (`stack` when its row cannot be read). A page
+opened while viewing as someone reads with `stack` too, so viewing as another
+admin never gives that admin's full access. A binding of any kind this code
+does not know also reads with `stack`.
 A view-as change, a logout / session revocation, a deactivation of the
 reader or of the admin behind a view-as session, or a revoked PAT ends it on
 the next call, and it never outlives its session cookie. A token without a
 binding is refused. A page left open keeps its data by **renewing** the
 token: at two thirds of its lifetime (the tag's `data-token-ttl`) the helper
 posts the still-valid token to `POST /p/{share_id}/data/token`, which re-runs
-every check above plus the password gate (a password set since the page was
-rendered refuses renewal unless the reader manages the artifact) and answers
-a fresh token with the same binding (`sub`, `art`, `ver`, `qh`, `gen`, `vas`,
+every check above and answers a fresh token with the same binding (`sub`, `art`, `ver`, `qh`, `gen`, `vas`,
 `bnd`). An expired token is never renewed, and a cookie-bound token's
 renewals stop at the reader session's own expiry. A renewal that fails
 without a verdict (network error, `429`, `5xx`) is retried with backoff
@@ -1457,29 +1473,51 @@ An entry may also carry `"reader_filters": ["country"]` and
   "params": {...}, "max_rows"}` (exactly one of `sql`, `metric`,
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
-  `422 certified_query_not_certified`; a certified query that declares MCP
-  inputs is refused with `422 certified_query_inputs_not_supported` (artifacts
-  do not run inputs yet, #7178); the stored entry pins
-  `certification_id`, `definition_hash`, the reference owner and the tables
-  read, and carries the parameters resolved against the declared ones (typed,
-  allowed values, min/max) so a refresh binds exactly those values with the
-  certified-query binder. With `metric_governance` off, publishing such an
-  entry answers `422 feature_disabled` and existing entries are served
-  `unverified` `feature_disabled` (revoked or changed ones still withhold their
-  rows). The entry runs under the artifact's data identity.
-  It is `verified` only when all of these hold, on top of the provenance,
-  freshness, `result_id` and truncation checks above: the pinned
-  certification is current (revoked → `lapsed` `certification_revoked`; the
-  query or its owner changed → `lapsed` `definition_changed`; a newer
-  certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
-  is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
-  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`). The
-  execution identity is no longer compared with the certification's reference
-  owner: a different account is not a verification failure, and a run whose
-  access narrowed it is `verified_narrowed`. The ownership integrity checks
-  (`definition_changed`, `certification_superseded`) stay. `certification_revoked`
-  and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
-  26 hours after its `data_as_of` (no certification carries its own max age, so
+  `422 certified_query_not_certified`. The stored entry carries the parameters
+  resolved against the declared ones (typed, allowed values, min/max) and a
+  pin (`certified_query_id`, `certification_id`, `definition_hash`, the
+  reference owner and the tables read). The pin identifies the query and
+  records what was certified at publish; the entry is a **reference** and
+  always runs the query's newest active certification. With
+  `metric_governance` off, publishing such an entry answers `422
+  feature_disabled` and existing entries are served `unverified`
+  `feature_disabled` (rows that are withheld below stay withheld). While it is
+  off, an entry whose pin is not the newest certification runs nothing and
+  commits nothing it was computing: rows already stored for the current
+  definition stay while the certification they were computed with stands;
+  other rows are withheld, and so are all rows of such an entry with MCP inputs.
+- **Following the certification.** At every run Agnes binds the stored
+  parameters into the current definition and resolves the tables from that
+  SQL, so after the query is changed and certified again the entry runs the
+  new version with no republish: in `viewer` and `shared` artifacts, public
+  links included, also when tables or columns differ. `remote_allowed`, the
+  SQL rules and table access are checked on that SQL at each run, and grants
+  and policies at each serve; a `shared` run needs the data identity to read
+  the new tables. A stored result counts only for the certification it was
+  computed with: `certification_id` and `definition_hash` in its evidence must
+  equal the newest active ones, on every serve and inside the transaction that
+  commits a shared result (it locks the query's row, as certifying, editing and
+  revoking do). The rows are withheld, and never carried over a failed or
+  skipped run, when the entry is `lapsed`:
+  - `certification_revoked`: no active certification;
+  - `definition_changed`: the query or its owner changed and is not certified
+    again yet; nothing runs;
+  - `certification_superseded`: certified again, new version not computed yet.
+    Such a `shared` entry, and one whose last run failed, is refreshed on open whatever the query's
+    `refresh_on_open`, within the refresh interval and the daily cap; in
+    `viewer` mode the stored result is a miss (`409 refresh_required`);
+  - `parameters_incompatible`: the stored parameters no longer fit; nothing
+    runs and the error names the parameter;
+  - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
+    `shared`; nothing runs.
+- **Verification.** The entry is `verified` only when, on top of the
+  provenance, freshness, `result_id` and truncation checks above, its daily
+  check is healthy (no check yet → `unverified` `check_missing`; mismatch,
+  error or overdue → `lapsed` `check_mismatch`, `check_error`,
+  `check_overdue`; these show the rows). The execution identity is not
+  compared with the certification's reference owner, and a run whose access
+  narrowed it is `verified_narrowed`. A result is `lapsed` `data_too_old` 26
+  hours after its `data_as_of` (no certification carries its own max age, so
   the check's overdue window is used; a table synced less often than daily will
   show it). The projection adds `certified_query_slug`,
   `certified_query_title`, `certified_by_email` (signed-in readers only),
@@ -1487,7 +1525,44 @@ An entry may also carry `"reader_filters": ["country"]` and
   and the inspection page shows it. `artifact_certified_query_usage` lists the
   certified entries of the HEAD version of every artifact outside the bin,
   rewritten in the same transaction as `artifact_metric_usage`, and the first
-  publish enqueues the certification's first daily check.
+  publish, as well as certifying a query that artifacts use or that has inputs,
+  enqueues the certification's first check.
+- **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
+  a certified query that declares inputs can be an entry of a `viewer`
+  artifact. Each reader's run calls the inputs with that reader's own tool
+  grants and sign-in, never the owner's, and joins the rows with the tables the
+  SQL reads. Admission is that of the certified query run, so
+  `artifacts.mcp_fetch_tools` and `artifact_mcp_live_data` do not apply; calls
+  count against `max_fetch_calls_per_day` of the certified query, shared by every
+  artifact, reader, monitoring run and direct run of it. View-as sessions
+  and principals that are not a person are refused, and Ask Agnes reads only
+  what the reader's own refresh cached. Publishing with, pinning or switching
+  to `shared` answers `409 input_needs_viewer_mode` (a query that gains inputs
+  between that check and the write is caught at run and at serve); publishing while the
+  switch is off, an inherited bundle included, answers `422 feature_disabled`,
+  and existing entries are then `unverified` `feature_disabled` with no rows.
+  The result is kept for that reader only, without a `result_id`, under a
+  binding of the reader's credential, the source and tool revisions, the UTC
+  run date, the parameters and the certification. The binding is taken before
+  the call, compared after it, and compared with the reader's admission on
+  every serve, without calling the tool. Any failed, refused or incomplete
+  input leaves no rows, not even earlier ones (unlike a query over fetches),
+  with the refusal kinds of *Live data from MCP tools*; a failed entry is
+  retried after `min_refresh_interval_s`. In an artifact with such entries a
+  refresh runs only the groups that are due (catalog entries, queries over
+  fetches, and each entry with inputs on its own), so a failing entry never
+  re-runs a sibling before its interval. A result counts towards
+  `max_viewer_cache_bytes_per_reader`; its rows are kept apart from the
+  metadata, so freshness and status never read them. A run reports no progress
+  (`/fetch-progress` covers fetches only). When the stored inputs break an
+  instance limit the entry is `lapsed` `inputs_invalid`. Frozen copies of a
+  certified number, in a prepared or finished report action and in a stored
+  monitoring evaluation, are re-checked against the current certification and,
+  for inputs, the switch, the reader's sign-in and admission; a copy that
+  recorded none of these is withheld. Refreshes by monitoring call the inputs
+  as the person it evaluates for and count against the same per-query budget. `data_as_of` is the oldest of the tables and the inputs' fetch time.
+  The query engine refuses inputs together with internal tables or a remote
+  engine, whatever `remote_allowed` says; that error is shown.
 
 ### Report components
 
@@ -1911,6 +1986,47 @@ refused while stored sharing is uncovered — the refusal then says the
 artifact is *already* shared too widely rather than that the change would
 widen it. The detail page shows that text in place of a generic error. The
 live-data refusals a reader's own data call gets stay generic.
+
+**Per-person decision (rollout switch `artifact_data_approvals`, default off).**
+Off, the rule above is the whole rule: one directly shared person the account
+does not cover stops the data for everyone. On, it splits into two:
+
+- *The artifact part* — account marked for artifacts, owner covered, no
+  uncovered group, `Everyone` or public link. Failing it stops the data for
+  everyone (`reason: "artifact"` in the refusal).
+- *The reader* — `require_audience(artifact, reader=...)`, where `reader` is
+  required. Every person the rows would reach must exist, be active and be
+  covered by their own groups (or the account's `Everyone`, or be an Admin);
+  otherwise only that call is refused (`reason: "reader"`, naming nobody).
+  `readers_of` names the people: a signed-in person or token is that person
+  (view-as: the subject); an agent is its caller, its owner and everyone
+  behind the conversation it runs in; a data app is its viewer and its owner
+  (and everyone behind the conversation the app is used from); a channel is
+  the sender and every member; monitoring is every member. A chat session
+  token counts everyone behind its conversation too. They are, resolved from
+  the stored session and never from an argument (`session_readers.py`): the
+  person of each session and the owner of each agent along `delegated_from`,
+  agent handoffs and open agent-to-agent questions, at most 12 sessions. A
+  missing session, person, agent or handoff, or a longer chain, is refused. A
+  report action adds the owner of the agent it opens, a selection in a chat
+  everyone behind that chat. A principal without a person is refused. `COMPUTE` (a refresh or filtered-run
+  job, whose output nobody sees) needs the artifact part only, `ANYONE` (the
+  anonymous snapshot and the preview renderer) keeps the strict rule.
+
+Cached and polled filtered runs check their own reader. Stored monitoring
+values need every member covered, and through an agent everyone behind it, or
+the set is not found. Numbers already in a transcript, an export or a frozen
+preview someone has opened are not recalled. The check runs when the request
+starts; a request already past it may finish. Preview pictures stay strict: no picture
+with numbers is drawn or served while any live direct grantee is uncovered.
+Writes: saving data settings, ownership transfers and offers stay strict, and
+an uncovered person can still not be added, raised or reactivated; adding a
+group, `Everyone` or a public link is judged by the artifact part, and people
+in the same request are always judged separately. On a refusal with a
+`reason`, the document helper drops its cached rows and rejects every
+`Agnes.data` and `Agnes.run` that started before it; copies the author's
+script already took stay. In a Slack thread the rule counts the person asking
+and the agent's owner, not the other members of the Slack channel.
 
 ### Live data from MCP tools (fetches)
 
@@ -2393,7 +2509,7 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, 384 dimensions, fingerprint address `builtin`),
+**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`, fingerprint address `builtin`),
 the `artifacts-index` job also splits
 the head version into search windows and stores their embeddings in
 `artifact_search_sections` (one row per window, primary key `artifact_id, page_id,
@@ -2618,7 +2734,12 @@ process hop adds well under a millisecond to a call. The worker also sets an ala
 seconds and exits when its pipe closes, so it never outlives its caller. At most eight
 model calls run at once per process; a search that finds every slot taken does not wait: without an
 embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
-fused order with `reranked: false`. Every database statement of the search runs under a
+fused order with `reranked: false`. Per model address, a search that sees `search.breaker_failures` failed calls in a row
+(an answer other than 200, a connection error, invalid JSON, or a call that ran out its own timeout with at least
+200 ms to spend) stops calling that address for `search.breaker_pause_seconds`: embeddings answer `search_mode:
+degraded` and the re-ranker is skipped at once, with the last error in the log line and in `agnes admin search-models
+check`; after the pause one search call tries again and a success closes the pause. The check and indexing are never
+held back by it, and a successful check closes it. Every database statement of the search runs under a
 `statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share
 the one budget, and waiting for a free pooled connection is bounded by it too. When the
 deadline has passed before the word-matching fallback starts, the fallback still gets
@@ -4976,7 +5097,9 @@ link**; the created thread and reply carry `url`. A link grants no access.
   response and `referrerpolicy="no-referrer"` on the frames keep it out of
   any `Referer`). Only a live version is codeable. So the comparison works on any host pairing, same-site or not. A spent,
   expired or refused code gets the same small gate page a signed-out frame
-  gets, which tells the modal to show its hint; a password-protected
+  gets, which tells the modal to show its hint; a person the reader host
+  gives no level (an admin who is not a reader) gets a `404` with the reason
+  `no_access` instead, so the app says the artifact is not shared with them; a password-protected
   artifact still needs its unlock (or manage level) — the code proves who
   is asking, not the password. Without a code the embed behaves as before:
   the reader-host session if the browser sends one, else the gate.
@@ -6718,7 +6841,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary`, `artifact_set_cover` / `artifact_clear_cover` (the cover image shown in link previews and tiles) |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
-| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
+| Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`), `artifact_share_check` (who would get the live data; `artifact_share(skip_uncovered=True)` saves the rest) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads`, `artifact_visits`, `artifact_utm_link` |
 | Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source/html, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
@@ -8652,7 +8775,8 @@ opens `artifact_read`, does not open it.
 - `versions` — the latest 15 live versions with note, author and times.
 - `live_data` — `null` without live data; else the mode and each query's
   name, description and freshness (`error: audience_exceeded` when the
-  backing account no longer covers the audience).
+  backing account no longer covers the audience, or, with
+  `artifact_data_approvals` on, the caller).
 - `omitted` — what was cut: `{section, count, reason, mcp, cli}`, the reason
   being `budget`, `cap`, `truncated` or `superseded`, with the exact call
   that reads it.
@@ -9385,12 +9509,13 @@ signed-in reader first and the password second.
 **Who sees what.** The detail page opens with one card, computed server-side
 (`app/artifacts/reach_summary.py`): *who can open it* (anyone with the link /
 everyone signed in / only people in the named groups / only the owner, plus
-who owns and who manages it), *live data* (none / the technical account the
+who owns and who manages it), *live data* (none / the service account the
 numbers are fetched as, and the groups it may serve / each reader's own
 access), and a *check* that is red when the sharing reaches a group the
 account may not serve — computed with `src.artifacts.audience.uncovered_groups`,
 the same comparison every data call enforces, so a failing check means the
-numbers are blocked for every reader — and amber when anonymous readers of a
+numbers are blocked for every reader; with `artifact_data_approvals` on, a
+person the account may not serve is a warning that only they do not see them — and amber when anonymous readers of a
 public link will never see live numbers. Plain readers see the first two
 lines only.
 

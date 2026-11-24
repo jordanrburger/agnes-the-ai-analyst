@@ -24,6 +24,15 @@ when you are away from your computer. It does a few things well:
 - lists the artifacts you can open and shows them in the app, read only;
 - lists the apps you can open and opens them in Safari.
 
+On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
+**Agents** and **Artifacts** show their list beside what you chose. An artifact
+opens beside the **Needs you** list; an approval or a question waiting in a chat
+opens its conversation in **Agents**. Opening or closing the iPhone Duo keeps what you were
+doing: the conversation, the message you were typing, an answer being written
+and the artifact you were reading. A message you typed but did not send also
+waits for you when you go to another conversation and back, until you close the
+app, switch servers or sign out.
+
 Everything else - your Library, editing or sharing artifacts, managing apps,
 team channels, the rest of your Inbox and settings - stays on the web. It
 needs iOS 17 or later.
@@ -63,8 +72,8 @@ way as the first time; signing in again to a server you already use
 replaces that sign-in.
 
 Notifications arrive from every server you are signed in to. Each one shows
-under its title the address of the server it came from; with a single server
-this line is left out. Tapping one switches to its server and opens the conversation. The number on the app
+under its title the address of the server it came from, after what it is about;
+with a single server the address is left out. Tapping one switches to its server and opens what it is about. The number on the app
 icon adds up the new items of all your servers; the number on the **Needs
 you** tab counts only the server on screen. The icon stays current while
 the app is closed: each notification brings its server's latest number, and
@@ -87,9 +96,34 @@ later: choose **Turn on notifications** in the account menu (your profile
 icon) or in the **More** tab (it opens the iPhone's Settings when iOS has
 already been told no).
 
-Tapping a notification opens the **Agents** tab on that conversation or topic,
-where its card is waiting; you answer there, never from the lock screen. A
-notification for a chat you started on the web, outside an agent, opens that
+Tapping a notification about a chat opens the **Agents** tab on that conversation
+or topic, at the card it is about; you answer there, never from the lock screen. A
+notification about something else, such as an artifact or a workflow, opens it the
+way it opens from **Needs you**; when it is no longer available or was already
+handled, the app shows **Needs you** and says so. Opening an update this way marks
+it as read.
+
+Press and hold a notification about something that needs you for two choices:
+
+- **Review** opens it, the same as tapping it.
+- **Remind me in 5 min** shows the notification again in 5 minutes. When less than
+  10 minutes are left to answer, it comes back halfway to that time instead, and
+  with less than a minute left the notification simply stays. The reminder is
+  removed once the phone learns that the matter was handled, or when you sign
+  out. This is best effort: a phone that is offline can still show it, and iOS can
+  show it a little late.
+
+Before the app opens something that needs you from a notification, it checks that
+it is you with Face ID, Touch ID or the phone's passcode; right after you unlocked
+the phone with Face ID or Touch ID it does not ask again. If the check is
+cancelled, nothing opens and you can choose **Try again**. A phone without a
+passcode opens it directly, and other notifications open without the check.
+
+Under **Notifications** in the account menu choose, for each server, **Everything**
+or **Only what needs me**. The choice appears once the server supports it and
+returns to **Everything** when you sign out or someone else signs in to that server.
+
+A notification for a chat you started on the web, outside an agent, opens that
 chat in Safari. While
 you are looking at the same conversation the app does not show a banner for
 it. Notifications only arrive from a server whose administrator has set
@@ -225,7 +259,14 @@ pull down to refresh. Tap an artifact to read it; **Back** returns to the
 list. An artifact you do not have access to shows a lock; if you may ask for
 access, tapping it opens the request in Safari. A link to an artifact, Page
 or version you cannot open, and a link that leads to another site, opens in
-Safari, and the artifact you were reading stays on screen. If an
+Safari, and the artifact you were reading stays on screen. Links open only
+when you tap them: an artifact cannot open one by itself. With VoiceOver,
+Switch Control or a hardware keyboard, from the menu of a long press, and when
+what you tapped is not itself a link to that address, for example a button, or
+is a link to an artifact, Page or version you cannot open, the
+app asks before it leaves, for example **Open example.com?**. After **Cancel** it does not ask again until
+you touch the artifact or open it again. If a link does nothing, tap it on
+the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
@@ -286,16 +327,17 @@ the first sign-in screen. If the app cannot save what it needs to finish
 signing out, it says **Could not sign out** and stays signed in to that server;
 try again. If you sign out of a server while the phone is
 offline, or the server cannot be reached, that server may keep sending
-notifications for a while. The app asks it again to stop each time you open
-it or bring it back to the foreground, waiting longer between attempts, until
-the server confirms; while you have the app open it
+notifications for a while. The app asks it again to revoke the token and stop
+each time you open it or bring it back to the foreground, waiting longer
+between attempts, until the server confirms the revocation, no longer accepts
+the token, or the token expires; while you have the app open it
 does not show those notifications and it clears the ones from that server when
 it next tries. This is best effort: if notifications from a server you signed
 out of keep arriving, revoke the app's token on that server's
 [Settings › API & CLI](/settings/api) page or remove the phone as described in
 [Push notifications on your iPhone](/documentation/push-notifications).
-If the server could not confirm the revocation, the app tells you; revoke the
-token yourself on [Settings › API & CLI](/settings/api), under **Personal
+If the server could not confirm the revocation, the app tells you and keeps
+trying; to revoke it at once, do it yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.
 
 ## If something does not work

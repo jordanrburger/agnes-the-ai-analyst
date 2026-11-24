@@ -68,7 +68,7 @@ def test_topics_reports_each_unavailable_reason_distinctly(client, tokens, monke
     assert "not enabled" in body["reason"]
 
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
-    monkeypatch.setattr(api, "embedding_capability", lambda: False)
+    monkeypatch.setattr(api, "builtin_capability", lambda: False)
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
     body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
     assert body["available"] is False
@@ -106,7 +106,7 @@ def test_topics_response_never_carries_a_centroid(client, tokens, monkeypatch):
 
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
-    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "builtin_capability", lambda: True)
     # The gate checks scikit-learn separately from the embedding model, and CI
     # installs neither (the `embeddings` extra pulls torch). Patch both, or this
     # test asserts availability on a host that genuinely cannot cluster.
@@ -195,7 +195,7 @@ def test_refit_enqueues_under_the_shared_fixed_key(client, tokens, monkeypatch):
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
-    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "builtin_capability", lambda: True)
     # The gate checks scikit-learn separately from the embedding model, and CI
     # installs neither (the `embeddings` extra pulls torch). Patch both, or this
     # test asserts availability on a host that genuinely cannot cluster.
@@ -251,7 +251,7 @@ def test_topics_reports_fit_availability_separately_from_its_own(client, tokens,
 
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
-    monkeypatch.setattr(api, "embedding_capability", lambda: False)
+    monkeypatch.setattr(api, "builtin_capability", lambda: False)
     monkeypatch.setattr(api, "clustering_available", lambda: True)
     monkeypatch.setattr(
         api,
@@ -274,7 +274,7 @@ def test_topics_reports_the_fit_unavailable_without_scikit_learn(client, tokens,
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
-    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "builtin_capability", lambda: True)
     monkeypatch.setattr(api, "clustering_available", lambda: False)
 
     body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
@@ -294,7 +294,7 @@ def test_an_available_topics_read_still_carries_the_fit_answer(client, tokens, m
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
-    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "builtin_capability", lambda: True)
     monkeypatch.setattr(api, "clustering_available", lambda: True)
 
     body = client.get("/api/admin/session-analysis/topics", headers=_h(tokens["admin_token"])).json()
@@ -337,7 +337,7 @@ def test_refit_still_enqueues_while_the_embedder_is_degraded(client, tokens, mon
     # The embedder is gone in both senses a degraded worker presents: the
     # persisted marker above, and the capability probe the marker causes to
     # start returning False. Neither is a fit's business.
-    monkeypatch.setattr(api, "embedding_capability", lambda: False)
+    monkeypatch.setattr(api, "builtin_capability", lambda: False)
     monkeypatch.setattr(api, "clustering_available", lambda: True)
 
     r = client.post("/api/admin/session-analysis/topics/refit", headers=_h(tokens["admin_token"]))
@@ -370,7 +370,7 @@ def test_refit_still_skips_without_scikit_learn(client, tokens, monkeypatch):
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
-    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "builtin_capability", lambda: True)
     monkeypatch.setattr(api, "clustering_available", lambda: False)
 
     r = client.post("/api/admin/session-analysis/topics/refit", headers=_h(tokens["admin_token"]))
@@ -388,7 +388,7 @@ def _clustering_fully_available(monkeypatch):
     monkeypatch.setattr(api, "get_session_analysis_clustering_config", lambda: {"x": 1})
     monkeypatch.setattr(api, "get_session_analysis_config", lambda: {"corpora": ("chat", "analyst")})
     monkeypatch.setattr(api, "last_degradation_from_jobs", lambda: None)
-    monkeypatch.setattr(api, "embedding_capability", lambda: True)
+    monkeypatch.setattr(api, "builtin_capability", lambda: True)
     monkeypatch.setattr(api, "clustering_available", lambda: True)
     return api
 

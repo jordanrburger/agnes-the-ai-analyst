@@ -65,6 +65,7 @@ from app.chat.agent_display import (
 )
 from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.answer_card import attach_card
+from app.chat.browser_zone import remember_browser_zone
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -77,6 +78,7 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import write_audit
 from app.chat.cant_help import attach_cant_help
+from app.chat.client_surface import CLIENT_HEADER, UNKNOWN_SURFACE, client_surface
 from app.chat.context_clear import ContextClearRefused, builtin_commands
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
@@ -154,6 +156,7 @@ from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
+    chat_session_repo,
     usage_repo,
     use_pg,
     user_journey_repo,
@@ -178,6 +181,10 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 # the exception text, per the security playbook's "no internals to the
 # client" rule; the traceback goes to the server log instead.
 _DELIVERY_FAILED_MESSAGE = "Your message could not be delivered. Please try again."
+_CONVERSATION_LIMIT_UNDELIVERED_MESSAGE = (
+    "Your message was saved but not sent: you already have as many conversations running as you can at once. "
+    "Once one of them finishes, or you stop it, ask again."
+)
 
 
 def chat_is_available(app: Any) -> bool:
@@ -270,11 +277,27 @@ class SessionTicket(NamedTuple):
     user_email: str
     by_person: bool
     by_agent: bool
+    answered_from: str = UNKNOWN_SURFACE
 
 
-def _issue_ticket(chat_id: str, user_email: str, *, by_person: bool = False, by_agent: bool = False) -> str:
+def _issue_ticket(
+    chat_id: str,
+    user_email: str,
+    *,
+    by_person: bool = False,
+    by_agent: bool = False,
+    answered_from: str = UNKNOWN_SURFACE,
+) -> str:
     ticket = secrets.token_urlsafe(32)
-    payload = json.dumps({"chat_id": chat_id, "user_email": user_email, "by_person": by_person, "by_agent": by_agent})
+    payload = json.dumps(
+        {
+            "chat_id": chat_id,
+            "user_email": user_email,
+            "by_person": by_person,
+            "by_agent": by_agent,
+            "answered_from": answered_from,
+        }
+    )
     coordination().kv_set(f"{_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
     return ticket
 
@@ -285,6 +308,7 @@ def _issue_ticket_for(request: Request, chat_id: str, user: Any) -> str:
         user["email"],
         by_person=is_person_credential(request, user),
         by_agent=is_agent_credential(request, user),
+        answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
     )
 
 
@@ -296,7 +320,11 @@ def _consume_session_ticket(ticket: str) -> SessionTicket | None:
         rec = json.loads(raw)
         by_person = rec.get("by_person") is True
         return SessionTicket(
-            rec["chat_id"], rec["user_email"], by_person, rec.get("by_agent", not by_person) is not False
+            rec["chat_id"],
+            rec["user_email"],
+            by_person,
+            rec.get("by_agent", not by_person) is not False,
+            client_surface(rec.get("answered_from")),
         )
     except (ValueError, KeyError, TypeError):
         return None
@@ -3019,8 +3047,9 @@ async def delete_session_permanently(
     if not torn_down:
         raise _teardown_failed(why, operation="deleted")
     if not repo.hard_delete_session(chat_id, require_archived=require_archived):
-        # The row was archived when we looked and is not any more: a restore
-        # landed during the teardown above. The delete refused itself.
+        remaining = await asyncio.to_thread(lambda: chat_session_repo().get_session(chat_id))
+        if remaining is None or remaining.user_email != user["email"]:
+            raise HTTPException(404)
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
     report = PurgeReport()
     try:
@@ -3183,8 +3212,10 @@ def _ticket_role(request: Request, chat_id: str, user: dict) -> Literal["owner",
     return "owner"
 
 
-def _issue_session_ticket(chat_id: str, user_email: str, user_id: str, by_person: bool, by_agent: bool) -> str:
-    ticket = _issue_ticket(chat_id, user_email, by_person=by_person, by_agent=by_agent)
+def _issue_session_ticket(
+    chat_id: str, user_email: str, user_id: str, by_person: bool, by_agent: bool, answered_from: str
+) -> str:
+    ticket = _issue_ticket(chat_id, user_email, by_person=by_person, by_agent=by_agent, answered_from=answered_from)
     log_safe(user_id=user_id, action="chat.session.ticket", resource=f"session:{chat_id}")
     return ticket
 
@@ -3230,6 +3261,7 @@ async def reissue_ticket(
         user["id"],
         is_person_credential(request, user),
         is_agent_credential(request, user),
+        client_surface(request.headers.get(CLIENT_HEADER)),
     )
     status, turns = await asyncio.to_thread(_ticket_turn_state, request, chat_id, turn_ids)
     return {
@@ -4380,6 +4412,7 @@ async def _answer_delivery_failed(
     persisted: bool = False,
     client_msg_id: str | None = None,
     message_id: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """TEAG-126 ("submitted prompts silently disappear"): a ``user_msg``
     that raised something other than the cases ``reader_loop`` already
@@ -4396,15 +4429,22 @@ async def _answer_delivery_failed(
     The traceback goes to the server log; the client gets fixed copy
     only — never the exception text, per the security playbook's "no
     internals to the client" rule."""
-    logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+    if reason == "concurrency_cap":
+        logger.warning(
+            "user_msg for chat %s saved but not delivered: the sender's conversation limit was reached", chat_id
+        )
+        message = _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
+    else:
+        logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+        message = DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE
     frame: dict[str, Any] = {
         "type": "error",
-        "kind": "delivery_failed",
+        "kind": reason or "delivery_failed",
         # ``persisted`` tells the client whether the row exists: only a
         # submit that never got that far goes back into the composer for a
         # retry (a retry of a persisted one would land a second row).
         "persisted": persisted,
-        "message": DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE,
+        "message": message,
     }
     if client_msg_id:
         frame["client_msg_id"] = client_msg_id
@@ -4906,7 +4946,12 @@ async def _deliver_user_msg(
             if outcome is not None:
                 outcome["persisted"] = True
             await _answer_delivery_failed(
-                ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
+                ws,
+                chat_id,
+                persisted=True,
+                client_msg_id=exc.client_msg_id,
+                message_id=exc.message_id,
+                reason=exc.reason,
             )
             return
         except CompanionRefused as refused:
@@ -5391,7 +5436,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     if consumed is None or consumed[0] != chat_id:
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
         return
-    chat_id_v, user_email, by_person, by_agent = consumed
+    chat_id_v, user_email, by_person, by_agent, answered_from = consumed
 
     await ws.accept()
     mgr: ChatManager = ws.app.state.chat_manager
@@ -5419,6 +5464,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                 received_ns = time.monotonic_ns()
                 kind = frame.get("type")
                 if kind == "user_msg":
+                    await asyncio.to_thread(remember_browser_zone, chat_id_v, user_email, frame.get("timezone"))
                     if "admission_protocol" in frame:
                         await _admit_on_socket(
                             ws,
@@ -5518,6 +5564,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                                 by_person=by_person,
                                 by_agent=by_agent,
                                 change=_approval_change(frame),
+                                answered_from=answered_from,
                             )
                         except SessionNotFound:
                             pass
@@ -5537,6 +5584,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                                 answers=answers if isinstance(answers, dict) else None,
                                 dismissed=dismissed,
                                 sender_email=user_email,
+                                answered_from=answered_from,
                             )
                         except SessionNotFound:
                             pass

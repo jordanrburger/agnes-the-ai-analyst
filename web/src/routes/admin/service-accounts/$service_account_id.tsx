@@ -13,6 +13,7 @@ import {
   DeactivateAccountDialog,
   EditDialog,
   MintTokenDialog,
+  useDirectorySourceChoice,
   useSiteRegistrarChoice,
 } from '../../../features/admin-service-account/dialogs'
 import {
@@ -57,6 +58,7 @@ function ServiceAccountRoute() {
     minting ? service_account_id : null,
     siteRegistrationOn,
   )
+  const directorySources = useDirectorySourceChoice(client.directorySources, minting, true)
 
   const key = ['admin-service-account', service_account_id] as const
   const query = useQuery({ queryKey: key, queryFn: () => client.get(service_account_id) })
@@ -222,6 +224,7 @@ function ServiceAccountRoute() {
         minted={minted}
         accountsV2
         siteRegistration={siteRegistration}
+        directorySources={directorySources}
         onCancel={closeMint}
         onSubmit={(request) => mint.mutate(request)}
       />

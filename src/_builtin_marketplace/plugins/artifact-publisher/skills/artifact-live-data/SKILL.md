@@ -1,6 +1,6 @@
 ---
 name: artifact-live-data
-description: Attach named live-data queries to an Agnes Artifact so its charts and tables can refresh from the Agnes catalog. Use when the user wants a published artifact to show real numbers that update over time (a dashboard, a report with a live KPI, a per-viewer figure), not a one-off snapshot baked into the HTML.
+description: Attach named live-data queries to an Agnes Artifact so its charts and tables can refresh from the Agnes catalog. Use when the user wants a published artifact to show real numbers that update over time (a dashboard, a report with a live KPI, a per-viewer figure), not a one-off snapshot baked into the HTML, or to fix an existing one whose numbers are stale or wrong, whose dates or periods do not move, or whose query must change.
 ---
 
 # Live data for Agnes Artifacts
@@ -40,7 +40,7 @@ artifact audience (the groups it may serve). `data_mode="shared"` without
 `data_identity_user_id` is refused ("shared data needs a backing account").
 You cannot list the eligible accounts yourself, and the user rarely knows an
 account id, so do not ask for one. Send the user to the Data panel instead
-(next section): its *Technical account* list shows exactly the accounts this
+(next section): its *Service account* list shows exactly the accounts this
 artifact may use, and marks any that cannot read the tables the queries use.
 If the list is empty, an admin has to create or enable one (the *Service accounts*
 section of `/admin/users`, then set its *Artifact audience*); an admin can check an account's coverage
@@ -48,6 +48,11 @@ with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
 audience_exceeded`, never silently narrowed.
+A data read can be refused with `audience_exceeded` too: with `reason:
+"reader"` only the people behind this call are outside the account's audience
+(the caller; through an agent also its owner) and other readers keep the
+numbers, so tell the user to ask the artifact's owner; with `reason:
+"artifact"`, or no `reason`, the data is stopped for everyone.
 The account must also be able to read every table the queries use: switching
 to `shared`, or publishing a version of a `shared` artifact whose queries read
 a table the account cannot, is refused with `409 identity_cannot_read` naming
@@ -90,7 +95,7 @@ walk them through it in these terms:
 | What the user sees | What it means and what to do |
 |---|---|
 | *No live data* | The document shows only what is written in it. |
-| *Same data for everyone* | `shared`. Pick an account in *Technical account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
+| *Same data for everyone* | `shared`. Pick an account in *Service account*, then **Save data settings**. Only accounts an admin enabled for artifacts are listed, with the groups each may serve ("May serve readers in: …"); the artifact must not be shared beyond those groups. An account marked "cannot read …" lacks access to those tables: pick another, or ask an admin to grant it the data package. |
 | *Each reader sees their own* | `viewer`. Greyed out with "Only members of the "Artifact live-data authors" group and Admins can choose this" when the user is not approved: an admin adds them to that group. |
 | *Open account* (next to the account) | Admin-only link to the account's settings. Authors do not need it. |
 | *Refresh at most* | The cadence: readers opening the page more often reuse the last result. |

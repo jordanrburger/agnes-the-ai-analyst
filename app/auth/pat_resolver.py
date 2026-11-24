@@ -550,6 +550,14 @@ def _client_ip(request: Request | None) -> str | None:
     return trusted_client_ip(request)
 
 
+def _carry_reader_session(user: dict[str, Any], payload: dict[str, Any]) -> None:
+    from app.auth.session_binding import CARRIED_SESSION_CLAIM
+
+    claim = payload.get("chat_session_id") or payload.get(CARRIED_SESSION_CLAIM)
+    if claim:
+        user["reader_session_id"] = str(claim)
+
+
 def resolve_token_to_user(
     conn: duckdb.DuckDBPyConnection | None,
     token: str,
@@ -848,6 +856,7 @@ def resolve_token_to_user(
             return None, "session_revoked"
 
         user.setdefault("credential_surface", "all")
+        _carry_reader_session(user, payload)
         _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
@@ -953,6 +962,7 @@ def resolve_token_to_user(
         user["token_scopes"] = list(token_scopes)
     if payload.get(JOB_RUN_CLAIM):
         user["job_run_id"] = str(payload[JOB_RUN_CLAIM])
+    _carry_reader_session(user, payload)
 
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)

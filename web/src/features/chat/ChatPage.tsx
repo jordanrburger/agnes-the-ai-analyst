@@ -142,7 +142,7 @@ import { ToolsNote } from './ToolsNote'
 import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
-import { lastUserText, transcriptReducer } from './transcriptReducer'
+import { answerStarted, lastUserText, transcriptReducer } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
@@ -1017,6 +1017,14 @@ export const ChatPage = ({
     onSend: (text: string) => submit(text),
     onFocus: () => textareaRef.current?.focus(),
     onSendAction: (text: string, turnId: string | null) => {
+      if (attachments.count > 0) {
+        if (draft.value.trim() === '') suggest.onPick(text, turnId)
+        else {
+          toast.info('Send or clear your message and attachments first, then pick this suggestion.')
+          textareaRef.current?.focus()
+        }
+        return
+      }
       seedRef.current = { text, turnId }
       submit(text)
     },
@@ -1238,6 +1246,7 @@ export const ChatPage = ({
   const nudge = useNotifyNudge({
     chatId,
     turnInFlight: session.state.turnInFlight,
+    answerStarted: answerStarted(session.state),
     client: lifecycle,
   })
   const questionOffer = useQuestionOffer({
@@ -2069,8 +2078,10 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            onAskAgainMessage={readOnly ? null : session.askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
+            setupChoices={agentChatSetup}
             citations={{ onOpen: citationPane.open }}
             paneErrored={appPreview.paneErrored}
             onOpenApp={appPreview.open}

@@ -644,7 +644,7 @@ def test_a_check_never_calls_a_tool_for_a_definition_changed_by_a_new_owner(env,
     upstream.assert_not_called()
 
 
-def test_an_artifact_cannot_publish_a_certified_query_that_reads_inputs(env, analytics_subs):
+def test_an_artifact_publishes_a_query_with_inputs_only_while_the_switch_is_on(env, analytics_subs, monkeypatch):
     client, admin_token, _ = env
     query = _owned(
         client,
@@ -668,14 +668,19 @@ def test_an_artifact_cannot_publish_a_certified_query_that_reads_inputs(env, ana
     from src.artifacts.queries import validate_manifest
     from src.repositories import table_registry_repo
 
-    with pytest.raises(ArtifactError) as refused:
-        validate_manifest(
+    def publish():
+        return validate_manifest(
             [{"name": "cac", "certified_query": "cac", "params": {"n": 0}}],
             remote_allowed=False,
             catalog=table_registry_repo(),
             certified_pinner=pin_entry,
         )
-    assert (refused.value.code, refused.value.status) == ("certified_query_inputs_not_supported", 422)
+
+    assert publish().queries[0].pin["tables"] == ["subs_tbl"]
+    _set_instance(monkeypatch, "features", "certified_query_mcp_inputs", False)
+    with pytest.raises(ArtifactError) as refused:
+        publish()
+    assert (refused.value.code, refused.value.status) == ("feature_disabled", 422)
 
 
 def _run(client, token, ref, params=None):

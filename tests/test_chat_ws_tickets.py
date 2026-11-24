@@ -40,7 +40,11 @@ def test_a_ticket_remembers_whether_an_agent_credential_opened_the_socket():
     assert (agent.by_agent, person.by_agent) == (True, False)
     legacy = {"chat_id": "chat_1", "user_email": "alice@test.com", "by_person": False}
     coordination().kv_set(f"{_TICKET_KEY_PREFIX}legacy", json.dumps(legacy), ttl_s=60)
-    assert _consume_session_ticket("legacy").by_agent is True
+    legacy = _consume_session_ticket("legacy")
+    assert legacy.by_agent is True and legacy.answered_from == "unknown"
+    phone = _consume_session_ticket(_issue_ticket("chat_1", "alice@test.com", answered_from="iphone"))
+    forged = _consume_session_ticket(_issue_ticket("chat_1", "alice@test.com", answered_from="toaster"))
+    assert (phone.answered_from, forged.answered_from) == ("iphone", "unknown")
 
 
 def test_consume_is_single_use():

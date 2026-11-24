@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user asks for a dashboard or report (an artifact, not a hosted data app, unless they ask for an app), or wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to change text, a sentence, a number, a name or a link label in an existing artifact without touching its look.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user asks for a dashboard or report (an artifact, not a hosted data app, unless they ask for an app), or wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula. Also use to fix or change an existing artifact, report or dashboard — its charts, dates, scripts, data or layout, or only a sentence or a number without touching its look.
 ---
 
 # Agnes Artifacts
@@ -438,7 +438,16 @@ artifact_share(id, group_id="Sales leadership", level="commenter")
 artifact_share(id, users=["colleague@example.com"], level="reader")
 artifact_unshare(id, users=["colleague@example.com"])
 artifact_share_get(id)                     # who has access, in which role
+artifact_share_check(id, users=["colleague@example.com"])  # who would get the live data
 ```
+
+When live data runs under a service account, check first and tell the person
+who needs data approval. `artifact_share(..., skip_uncovered=True)` saves
+everyone it can; name the people in `not_added` and in skipped `outcomes`.
+Omit `level` to keep the role someone already holds. Before approving an
+access request read its `data_outcome`: `approvable: false` means the approval
+would be refused.
+
 
 The MCP tool takes a group id or name. CLI: `agnes artifact share ID
 --group GROUP_ID --level commenter`, `--user EMAIL` (repeatable),

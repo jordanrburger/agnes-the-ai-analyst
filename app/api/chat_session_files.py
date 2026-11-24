@@ -852,6 +852,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         dirs[:] = kept_dirs
 
         for fname in files:
+            if at_top and fname == "runner.py":
+                continue
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break

@@ -52,9 +52,11 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
+If your organization measures how well its packages are kept with its own quality tool, the package page also shows that tool's report: its score and grade in the facts under the title (rest the pointer on it for a summary), a section named after the tool with what limits the score, what would raise it and the full breakdown, and each table's own score in the table list. {{ brand }} only shows the report; the tool computes it, usually once a week, and the section says when it was measured. A package without a report shows none of this.
+
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
-From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. `agnes library list` gives the package's id.
+From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. When the package has a quality report, it also prints the score, the grade and the most important notice. `agnes library list` gives the package's id.
 
 ### Required and optional packages
 
@@ -249,9 +251,9 @@ If you can't find the data you expected, work through these steps:
 4. **Check your groups.** Your [settings](/settings/access) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
 5. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
 
-When an admin has turned on Can't-Answer Reports, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. It does this without asking you for approval, so it also works in a run nobody watches, such as a schedule. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
+On an instance that keeps its app-state in Postgres, the agent does this last step for you: when it cannot answer because the data is not in {{ brand }}, it files a report saying what is missing and tells you it did. It does this without asking you for approval, so it also works in a run nobody watches, such as a schedule. Reports from everyone who needs the same data become one **data request** that the admins see in their Inbox. You never see anyone else's report, and nobody else sees yours apart from the admins. From the command line it is `agnes report cant-answer "<your question>" --missing data --what "<the missing data>"`.
 
-If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has also turned on source hints (they work only where Can't-Answer Reports are on), the agent passes what you said with the report, so the admin knows where to look. It includes your own words as a quote, and the admins see that quote; in a private conversation the agent passes where the data lives but not your words. From the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`.
+If you know where the data lives, say so in the conversation: the system it is in, the schema or table, or a report or dashboard that already uses it. When the admin has turned on source hints, the agent passes what you said with the report, so the admin knows where to look. It includes your own words as a quote, and the admins see that quote; in a private conversation the agent passes where the data lives but not your words. From the command line: `--source-system`, `--source-location`, `--source-report` and `--source-quote`.
 
 When an admin adds the data or declines the request, you get a notification in your own words, with the admin's note. `agnes report cant-answer-list` lists the reports filed for you and what became of each, including **in progress** once an admin has started on it; the agent can show you the same list.
 
