@@ -268,6 +268,9 @@ def test_graph_facets_without_types_follow_the_ontology_and_skip_empty_types(pg_
     org = repo.create_node(type="organization")
     repo.add_alias(fact_id=org, type="organization", natural_key="organization:parts-authority", corpus_id=CORPUS_A)
     repo.add_claim(fact_id=org, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="PA.")
+    undeclared = repo.create_node(type="ticket")
+    repo.add_alias(fact_id=undeclared, type="ticket", natural_key="ticket:t-100", corpus_id=CORPUS_A)
+    repo.add_claim(fact_id=undeclared, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="T-100.")
     document = {
         "version": "0.1.0",
         "semantic_model": [
