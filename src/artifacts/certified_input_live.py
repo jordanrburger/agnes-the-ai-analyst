@@ -28,6 +28,9 @@ log = logging.getLogger(__name__)
 
 KEY_PREFIX = "artcert"
 LEASE_PREFIX = "artcert-run"
+ROWS_OF = "rows_of_run"
+ROWS_PER_LINE = 64
+ROWS_TTL_MARGIN_S = 60
 LAPSED = "lapsed"
 INCOMPLETE = "incomplete"
 INTERNAL_KEYS = (
@@ -178,7 +181,30 @@ def _failed(failure: Failure, attempt: str | None, run_date: str | None = None) 
 
 
 def public(entry: dict) -> dict:
-    return {k: v for k, v in entry.items() if k not in INTERNAL_KEYS}
+    shown = {k: v for k, v in entry.items() if k not in INTERNAL_KEYS}
+    return shown if "rows" in entry else {**shown, ROWS_OF: entry.get("run_id")}
+
+
+_encode_rows = json.JSONEncoder(allow_nan=False).encode
+
+
+def _rows_lines(rows: list[list[Any]]) -> list[str]:
+    return [_encode_rows(rows[at : at + ROWS_PER_LINE]) for at in range(0, len(rows), ROWS_PER_LINE)]
+
+
+def _rows_key(key: str, run_id: str) -> str:
+    return f"{key}:rows:{run_id}"
+
+
+def with_rows(live: Any, artifact: dict, viewer: Any, name: str, entry: dict) -> dict | None:
+    key = _rows_key(_key(artifact, live.manifest(artifact), viewer, name), str(entry[ROWS_OF]))
+    raw = live.cache.kv_get(key)
+    if raw is None:
+        return None
+    rows: list[Any] = []
+    for line in raw.split("\n") if raw else ():
+        rows.extend(json.loads(line))
+    return {**{k: v for k, v in entry.items() if k != ROWS_OF}, "rows": rows}
 
 
 def refused_entry(query: Any, viewer: Any) -> dict | None:
@@ -349,7 +375,7 @@ def _refresh_one(run: Run, query: Any) -> dict:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
             return done
-        return _commit(run, key, _execute(run, query))
+        return _commit(run, key, *_execute(run, query))
     finally:
         live.cache.lease_release(lease, run.run_id)
         try:
@@ -358,46 +384,62 @@ def _refresh_one(run: Run, query: Any) -> dict:
             log.warning("artifacts: could not announce the end of a certified input run", exc_info=True)
 
 
-def _commit(run: Run, key: str, entry: dict) -> dict:
+def _commit(run: Run, key: str, entry: dict, lines: list[str] | None) -> dict:
     live = run.live
     ledger_key = live._viewer_ledger_key(run.artifact, run.viewer)
     catalog_key = live._viewer_cache_key(run.artifact, run.viewer)
+    ttl_s = max(1, run.ttl_s)
     with live.data_repo.engine.begin() as conn:
         live.data_repo.lock_viewer_cache(conn, key)
         newer = _load(live, key)
         if newer is not None and str(newer.get("last_attempt_at") or "") > run.attempt:
             return newer
-        raw = json.dumps(entry, allow_nan=False)
-        size = len(raw) if entry.get("refreshed_at") else 0
+        size = _stored_bytes(entry, lines) if lines is not None else 0
         refused = live.reserve_inline_result(conn, ledger_key, catalog_key, key, size, run.ttl_s)
         if refused is not None:
             kept = Bound(entry["access_binding"], entry["input_binding"])
             evidence = {k: entry["evidence"][k] for k in ("kind", "certification_id", "definition_hash")}
             failure = Failure("too_large", refused.code, refused.message)
             entry = run.failed(failure, kept, {**evidence, "failed": True})
-            raw = json.dumps(entry, allow_nan=False)
-        live.cache.kv_set(key, raw, ttl_s=max(1, run.ttl_s))
+            lines = None
+        if lines is None:
+            live.cache.kv_set(key, json.dumps(entry, allow_nan=False), ttl_s=ttl_s)
+        else:
+            rows_key = _rows_key(key, entry["run_id"])
+            live.cache.kv_set(rows_key, "\n".join(lines), ttl_s=ttl_s + ROWS_TTL_MARGIN_S)
+            live.cache.kv_set(key, _meta_json(entry), ttl_s=ttl_s)
+        if newer is not None and newer.get("run_id"):
+            live.cache.kv_delete(_rows_key(key, newer["run_id"]))
     return entry
 
 
-def _execute(run: Run, query: Any) -> dict:
+def _meta_json(entry: dict) -> str:
+    return json.dumps({k: v for k, v in entry.items() if k != "rows"}, allow_nan=False)
+
+
+def _stored_bytes(entry: dict, lines: list[str]) -> int:
+    return len(_meta_json(entry)) + sum(map(len, lines))
+
+
+def _execute(run: Run, query: Any) -> tuple[dict, list[str] | None]:
     state = certified_entries.current(query)
     user_id = person_id(run.viewer)
     bound = binding(state, user_id)
     if state.lapse is not None:
-        return run.lapsed(query, certified_entries.Hold(state.lapse, str(state.message)), bound)
+        return run.lapsed(query, certified_entries.Hold(state.lapse, str(state.message)), bound), None
     resolution = certified_entries.resolution_of(state)
     if not state.has_inputs:
         superseded = certified_entries.CERTIFICATION_SUPERSEDED
         held = certified_entries.Hold(superseded, certified_entries.LAPSE_TEXT[superseded])
-        return run.lapsed(query, held, bound)
+        return run.lapsed(query, held, bound), None
     attempted = certified_entries.attempt_evidence(resolution)
     outcome = _gate(state, run.viewer) or _compute(run, query, state, resolution)
     if isinstance(outcome, Failure):
-        return run.failed(outcome, bound, attempted)
+        return run.failed(outcome, bound, attempted), None
+    values, lines = outcome
     newer = certified_entries.moved(query, state.certification)
     if newer is not None:
-        return run.lapsed(query, newer, bound)
+        return run.lapsed(query, newer, bound), None
     failure = fetch_live._without_memo(lambda: _gate(state, run.viewer))
     if failure is None and fetch_live._without_memo(lambda: binding(state, user_id)) != bound:
         failure = Failure(
@@ -406,13 +448,13 @@ def _execute(run: Run, query: Any) -> dict:
             "the connection or the tool settings changed while these numbers were fetched; refresh again",
         )
     if failure is not None:
-        return run.failed(failure, bound, attempted)
-    return run.entry(outcome, bound)
+        return run.failed(failure, bound, attempted), None
+    return run.entry(values, bound), lines
 
 
 def _compute(
     run: Run, query: Any, state: certified_entries.Current, resolution: certified_entries.Resolution
-) -> dict | Failure:
+) -> tuple[dict, list[str]] | Failure:
     from src.artifacts.live_data import _ViewerQueryBusy
     from src.query_inputs import input_refusal
     from src.source_access.refusals import refused_connection
@@ -446,16 +488,18 @@ def _compute(
     try:
         with live.viewer_query_slot(viewer), bq_references.collect_source_bases() as bases:
             result = live._run(query, viewer, http_request=run.http_request, sql=sql, inputs=fetched.relations)
+        rows = [list(row) for row in result.rows]
         entry = {
             "columns": list(result.columns),
-            "rows": [list(row) for row in result.rows],
+            "rows": rows,
             "row_count": len(result.rows),
             "truncated": bool(result.truncated),
             "error": None,
             "refreshed_at": run.attempt,
             "last_attempt_at": run.attempt,
         }
-        live._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
+        lines = _rows_lines(rows)
+        live.assert_result_bytes(_stored_bytes(entry, lines))
         scope = result_records.execution_scope(result.row_scope)
         entry.update(
             expires_at=run.expires_at,
@@ -489,4 +533,4 @@ def _compute(
         message = str(refused.get("message") or refused["error"]) if refused else live._error_text(exc)
         log.warning("artifacts: certified query %s of %s failed: %s", query.name, run.artifact["id"], message)
         return Failure("sql", "query_failed", message, source=refused_connection(exc))
-    return entry
+    return entry, lines

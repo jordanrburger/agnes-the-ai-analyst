@@ -463,11 +463,13 @@ class LiveDataService:
             # Re-checked on every serve: rows cached while the viewer could
             # read the table must not outlive their access to it.
             stored = result
-            if not over_inputs:
-                held = self._certified_hold(artifact, manifest.get(name), stored, "viewer")
-                if held is not None and held.reason == certified_entries.CERTIFICATION_SUPERSEDED:
+            query = manifest.get(name)
+            if not over_inputs and query is not None:
+                held = self._certified_hold(artifact, query, stored, "viewer")
+                superseded = held is not None and held.reason == certified_entries.CERTIFICATION_SUPERSEDED
+                if superseded and not certified_entries.current(query).frozen:
                     return None
-            if self._failed_run_due(artifact, stored, now):
+            if self._failed_run_due(artifact, stored, now, over_inputs):
                 return None
             result = self._entitled(artifact, manifest, viewer, {name: result})[name]
             result = self._with_rows(artifact, viewer, {name: result})[name]
@@ -789,6 +791,8 @@ class LiveDataService:
                     resolution = certified_entries.for_shared(self._resolve_entry(query, clock))
                     if resolution.lapse is not None:
                         message = _lapse_message(resolution)
+                        if query.certified is not None and certified_entries.carryable(query, prior):
+                            raise _EntryLapsed(resolution.lapse, message)
                         results[query.name] = {"error": message, "row_count": 0}
                         writes.append(self._lapsed_write(query, resolution.lapse, message))
                         continue
@@ -1216,8 +1220,11 @@ class LiveDataService:
         try:
             sql, resolution = self._resolve_executable(query)
         except ArtifactError as exc:
-            entry = _viewer_carry_forward(None, None, exc.message, attempt)
-            if isinstance(exc, _EntryLapsed):
+            kept = previous.get(query.name) if isinstance(exc, _EntryLapsed) else None
+            if not certified_entries.carryable(query, kept):
+                kept = None
+            entry = _viewer_carry_forward(kept, prior_cache.get("refreshed_at"), exc.message, attempt)
+            if isinstance(exc, _EntryLapsed) and entry.get("evidence") is None:
                 entry["evidence"] = certified_entries.lapsed_evidence(query, exc.reason)
             return entry
         attempted = certified_entries.attempt_evidence(resolution)
@@ -1816,9 +1823,9 @@ class LiveDataService:
 
     def _certified_tables(self, query: Any) -> list[str]:
         state = certified_entries.current(query)
-        if state.lapse is not None:
+        if state.sql is None:
             return []
-        sql = str(state.sql)
+        sql = state.sql
         key = ("certified_tables", sql, state.input_names)
         return list(memoized(key, lambda: self._query_tables(sql, state.input_names)))
 
@@ -1961,7 +1968,7 @@ class LiveDataService:
         for write in writes:
             query = queries.get(write["query_name"])
             state = states[query.name] if query is not None else None
-            if query is None or state is None or certified_entries.matches(write["evidence"], state):
+            if query is None or state is None or certified_entries.servable(write["evidence"], state):
                 checked.append(write)
                 continue
             reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
@@ -1981,9 +1988,11 @@ class LiveDataService:
             return out
         return {**out, **certified_entries.facts(query, now)}
 
-    def _failed_run_due(self, artifact: dict, entry: dict, now: datetime) -> bool:
+    def _failed_run_due(self, artifact: dict, entry: dict, now: datetime, over_inputs: bool) -> bool:
         if not (entry.get("evidence") or {}).get("failed") or entry.get("refreshed_at"):
             return False
+        if over_inputs:
+            return certified_input_live.due_at(self, artifact, entry, entry, now) <= now
         attempted = _aware_iso(entry.get("last_attempt_at"))
         return attempted is None or now - attempted >= timedelta(seconds=self._interval(artifact))
 
@@ -2076,12 +2085,15 @@ class LiveDataService:
         ).encode("utf-8")
 
     def _assert_result_size(self, payload: bytes) -> None:
+        self.assert_result_bytes(len(payload))
+
+    def assert_result_bytes(self, size: int) -> None:
         cap = int(self.limits.get("max_result_bytes", 0) or 0)
-        if cap and len(payload) > cap:
+        if cap and size > cap:
             raise ArtifactError(
                 "result_too_large",
                 413,
-                f"the result is {len(payload)} bytes, over the {cap} byte limit",
+                f"the result is {size} bytes, over the {cap} byte limit",
                 hint="narrow the query (fewer columns, a filter) or lower its max_rows",
             )
 
@@ -2314,7 +2326,7 @@ class LiveDataService:
             same = (entry or {}).get("refreshed_at") == found.get("computed_at")
         evidence = (entry or {}).get("evidence") or {}
         state = certified_entries.fresh(query)
-        if not same or not isinstance(entry, dict) or not certified_entries.matches(evidence, state):
+        if not same or not isinstance(entry, dict) or not certified_entries.servable(evidence, state):
             raise ValueError("the result carries no record of the certification it was computed under")
         if state.has_inputs and not entry.get("access_binding"):
             raise ValueError("the result carries no record of the sign-in it was computed with")
@@ -2353,7 +2365,7 @@ class LiveDataService:
             "certification": (state.certification or {}).get("id"),
             "definition": (state.definition or {}).get("definition_hash"),
         }
-        if state.lapse is not None:
+        if state.sql is None:
             return out
         if principal is not None:
             try:
@@ -2721,7 +2733,10 @@ class LiveDataService:
     def _with_rows(self, artifact: dict, viewer: dict | None, results: dict[str, Any]) -> dict[str, Any]:
         filled: dict[str, Any] = {}
         for name, entry in results.items():
-            if isinstance(entry, dict) and "rows" not in entry and entry.get("result_id"):
+            if isinstance(entry, dict) and certified_input_live.ROWS_OF in entry:
+                with _viewer_cache_reachable():
+                    entry = certified_input_live.with_rows(self, artifact, viewer, name, entry)
+            elif isinstance(entry, dict) and "rows" not in entry and entry.get("result_id"):
                 rows = self._viewer_rows(artifact, viewer, entry)
                 entry = None if rows is None else {**entry, "rows": rows}
             filled[name] = entry

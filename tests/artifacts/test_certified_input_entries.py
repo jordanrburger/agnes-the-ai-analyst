@@ -472,3 +472,61 @@ def test_an_older_action_run_without_certified_numbers_stays_visible(live, svc, 
     assert allowed(plain, used) is True
     assert allowed(pub, used) is False
     assert allowed(pub, used, version=99) is False
+
+
+def test_recertifying_a_sibling_leaves_a_monitored_query_unchanged(svc, repos, live, joined, upstream, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.monitoring import sources
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    monkeypatch.setattr(sources, "_artifact", lambda *_a: pub)
+    monkeypatch.setattr(sources, "_live", lambda: live)
+    monkeypatch.setattr(sources, "_people", lambda _principal: [VIEWER])
+    person = SimpleNamespace(personal_user_id="u2")
+
+    def definitions() -> list[str]:
+        names = ("other", "big", None)
+        return [sources._artifact_descriptor(pub["id"], person, name)["definition"] for name in names]
+
+    live.refresh_viewer(pub, viewer=VIEWER)
+    other, big, whole = definitions()
+    joined["recertify"](SQL + " AND s.amount > 0", inputs=[_input()])
+    after = definitions()
+    assert after[0] == other and after[1] != big and after[2] != whole
+
+
+def test_a_failed_input_is_refreshed_on_open_after_its_own_retry_floor(live, pub, upstream, cache, monkeypatch):
+    monkeypatch.setattr(live, "_interval", lambda _artifact: 3600)
+    upstream.answer = BAD
+    _refresh(live, pub)
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+    _age(live, pub, cache, "big")
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, upstream, runner, cache, monkeypatch):
+    runner.default.rows = [[f"row\u2028{n}"] for n in range(100)]
+    _refresh(live, pub)
+    real, read = cache.kv_get, []
+    monkeypatch.setattr(cache, "kv_get", lambda key: read.append(key) or real(key))
+    live.manifest_for(pub, viewer=VIEWER)
+    live.next_allowed_at(pub, VIEWER)
+    assert read and not [key for key in read if ":rows:" in key]
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    assert len(snapshot["rows"]) == snapshot["row_count"] == 100
+    throttled = live.refresh_viewer(pub, viewer=VIEWER)
+    assert throttled["refreshed"] is False
+    assert throttled["results"]["big"]["rows"] == snapshot["rows"]
+    assert certified_input_live.ROWS_OF not in throttled["results"]["big"]
+
+    rows_keys = [key for key in dict.fromkeys(read) if ":rows:" in key]
+    monkeypatch.setattr(live, "_interval", lambda _artifact: 60)
+    _age(live, pub, cache, "big")
+    runner.default.rows = [["new"]]
+    _refresh(live, pub)
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [["new"]]
+    assert len(rows_keys) == 1 and real(rows_keys[0]) is None
+    cache.kv_delete(next(key for key in reversed(read) if ":rows:" in key))
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None

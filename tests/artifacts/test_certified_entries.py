@@ -472,3 +472,77 @@ def test_a_throttled_shared_refresh_answers_with_the_certification_of_now(
     monkeypatch.setattr(live, "next_allowed_at", recertified_after)
     out = live.refresh_shared(pub, actor_user_id="u1")
     assert out["refreshed"] is False and out["results"]["big"]["row_count"] is None
+
+
+def test_a_failed_refresh_that_kept_current_rows_is_due_again_on_open(svc, repos, certified, live, runner, monkeypatch):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    live.refresh_shared(pub, actor_user_id="u1")
+    runner.default = RuntimeError("warehouse down")
+    live.refresh_shared(pub, actor_user_id="u1", only=["big"])
+    assert live.snapshot(pub, "big")["rows"] == [[1]]
+    assert live.auto_refresh_candidates(pub) == []
+    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.auto_refresh_candidates(pub) == ["big"]
+    runner.default = FakeResult(columns=["total"], rows=[[2]])
+    live.refresh_shared(pub, actor_user_id="u1", only=["big"], auto=True)
+    assert live.auto_refresh_candidates(pub) == []
+
+
+@pytest.mark.parametrize("mode", ["shared", "viewer"])
+def test_a_newer_certification_is_not_followed_while_governance_is_off(
+    svc, repos, certified, live, runner, two_tables, monkeypatch, mode
+):
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode=mode, queries=[dict(ENTRY)])
+
+    def refresh() -> None:
+        if mode == "shared":
+            live.refresh_shared(pub, actor_user_id="u1", only=["big"])
+        else:
+            live.refresh_viewer(pub, viewer=VIEWER)
+
+    def shown() -> dict:
+        return live.snapshot(pub, "big", viewer=VIEWER if mode == "viewer" else None)
+
+    monkeypatch.setattr(live, "next_allowed_at", lambda artifact, viewer=None: None)
+    refresh()
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    certified["certify"]()
+    ran = len(runner.calls)
+    refresh()
+    kept = shown()
+    assert len(runner.calls) == ran
+    assert (kept["rows"], kept["verification"]["reason"]) == ([[1]], "feature_disabled")
+    assert "do not follow" in kept["last_error"]
+
+    certified["recertify"](NEW_SQL)
+    refresh()
+    assert len(runner.calls) == ran
+    assert shown()["rows"] == []
+
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: True)
+    runner.results[BOUND_NEW_SQL] = FakeResult(columns=["total"], rows=[[7]])
+    refresh()
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    assert shown()["rows"] == [[7]]
+
+
+def test_an_inherited_publish_checks_the_newest_certification(svc, repos, certified, monkeypatch):
+    from src.semantic import certified_query_checks
+
+    certified["certify"]()
+    pub = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    newest = certified["recertify"](NEW_SQL)
+    queued: list[str] = []
+    monkeypatch.setattr(certified_query_checks, "enqueue_check", queued.append)
+    svc.submit_version(
+        actor={"id": "u1"},
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert queued == [newest["id"]]
