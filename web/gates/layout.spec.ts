@@ -104,6 +104,7 @@ test('layout: a very long Documentation query does not widen the page', async ({
   const assertSearchFits = async () => {
     await expect(page).toHaveURL((url) => url.searchParams.get('q') === term)
     await page.getByRole('heading', { name: new RegExp(term) }).waitFor()
+    await page.locator('[data-state-kind="nothing_found"]').waitFor()
     await page.evaluate(() => document.fonts.ready)
     const overflow = await page.evaluate(() => {
       const root = document.documentElement
