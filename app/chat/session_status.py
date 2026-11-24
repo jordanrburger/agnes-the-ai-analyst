@@ -96,10 +96,10 @@ def derive_state(live: Any) -> str:
 _CAP_EXEMPT_STATES = frozenset({"idle", "awaiting_answer"})
 
 
-def counts_toward_cap(state: str) -> bool:
+def counts_toward_cap(state: str | None) -> bool:
     """Whether a conversation in `derive_state()` state `state` should hold a
     concurrency-cap slot. See `_CAP_EXEMPT_STATES` for which states do not."""
-    return state not in _CAP_EXEMPT_STATES
+    return state is None or state not in _CAP_EXEMPT_STATES
 
 
 def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
@@ -134,8 +134,7 @@ def session_counts_toward_cap(chat_id: str, live: Any | None) -> bool:
     one — treating "no snapshot" as "does not count" silently broke that for
     every never-turned session, not just a rare coordination hiccup.
     """
-    state = session_cap_state(chat_id, live)
-    return state is None or counts_toward_cap(state)
+    return counts_toward_cap(session_cap_state(chat_id, live))
 
 
 def session_cap_state(chat_id: str, live: Any | None) -> str | None:
@@ -144,10 +143,6 @@ def session_cap_state(chat_id: str, live: Any | None) -> str | None:
     status = read_session_status(chat_id)
     state = status.get("state") if status else None
     return state if isinstance(state, str) else None
-
-
-def session_awaits_answer(chat_id: str, live: Any | None) -> bool:
-    return session_cap_state(chat_id, live) == "awaiting_answer"
 
 
 def build_status(live: Any, *, outcome: str | None, state: str | None = None) -> dict:

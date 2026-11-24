@@ -146,16 +146,16 @@ def _admission_capacity(
         return True
     rows = conn.execute(
         sa.text(
-            "SELECT DISTINCT t.chat_id, t.exec_state = 'pending' AS queued FROM chat_turns t "
-            "WHERE lower(t.user_email) = lower(:email) "
+            "SELECT t.chat_id, count(*) AS open_turns, bool_or(t.exec_state = 'pending') AS queued "
+            "FROM chat_turns t WHERE lower(t.user_email) = lower(:email) "
             "AND (t.exec_state = 'pending' OR (t.exec_state IN ('reserved', 'delivered', 'ambiguous') "
             "AND EXISTS (SELECT 1 FROM chat_owner o WHERE o.chat_id = t.chat_id "
-            "AND o.generation = t.generation AND o.lease_expires_at > now())))"
+            "AND o.generation = t.generation AND o.lease_expires_at > now()))) GROUP BY t.chat_id"
         ),
         {"email": sender_email},
     ).all()
     awaiting = set(awaiting_answer_chat_ids) - {chat_id}
-    active = {row.chat_id for row in rows if row.queued or row.chat_id not in awaiting}
+    active = {row.chat_id for row in rows if row.chat_id not in awaiting or row.queued or row.open_turns > 1}
     active |= set(other_active_chat_ids)
     return chat_id in active or len(active) < limit
 

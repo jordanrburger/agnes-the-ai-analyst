@@ -822,7 +822,7 @@ def test_a_turn_no_live_owner_holds_frees_its_concurrency_slot(repo, engine, cha
     assert repo.get_turn(chat_id, "left-behind")["exec_state"] == "delivered"
 
 
-def test_a_turn_waiting_on_the_persons_answer_frees_its_slot_unless_a_message_is_queued_behind_it(
+def test_a_turn_waiting_on_the_persons_answer_frees_its_slot_unless_another_turn_waits_behind_it(
     repo, engine, chat_id, admission_actor
 ):
     generation = repo.acquire_owner(chat_id, A, LEASE)
@@ -852,10 +852,15 @@ def test_a_turn_waiting_on_the_persons_answer_frees_its_slot_unless_a_message_is
         "accepted"
     )
     assert reserve(second, second_generation, "while-waiting", 2, waiting) == RESERVATION_OK
-    assert _admit(repo, chat_id, "queued-behind-the-question", concurrency_limit=3).status == "accepted"
     fourth = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
     fourth_generation = repo.acquire_owner(fourth, B, LEASE)
-    assert reserve(fourth, fourth_generation, "fourth", 3, waiting) == RESERVATION_CONCURRENCY_CAP
+    assert reserve(fourth, fourth_generation, "before-follow-up", 3, waiting) == RESERVATION_OK
+    _deliver(repo, chat_id, "follow-up-held-by-the-runner", A, generation)
+    fifth = sessions.create_session(user_email="u@x", surface=Surface.WEB).id
+    fifth_generation = repo.acquire_owner(fifth, B, LEASE)
+    assert reserve(fifth, fifth_generation, "after-follow-up", 4, waiting) == RESERVATION_CONCURRENCY_CAP
+    refused = _admit(repo, fifth, "admit-after-follow-up", concurrency_limit=4, awaiting_answer_chat_ids=waiting)
+    assert refused.status == "concurrency_cap"
 
 
 def test_a_turn_of_an_older_owner_generation_does_not_hold_a_slot(repo, engine, chat_id):

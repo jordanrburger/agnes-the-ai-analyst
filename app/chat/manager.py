@@ -129,11 +129,12 @@ from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
 from app.chat.session_status import (
     build_status,
+    counts_toward_cap,
     derive_state,
     publish_executing_turn,
     publish_session_status,
     read_executing_turn,
-    session_awaits_answer,
+    session_cap_state,
     session_counts_toward_cap,
 )
 from app.chat.sources import RECORD_KINDS
@@ -3998,8 +3999,14 @@ class ChatManager:
         return len(self._cap_counted_ids(open_ids))
 
     def _cap_counted_ids(self, open_ids: set[str]) -> set[str]:
-        active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
-        return active_ids | (self._resuming_chat_ids & open_ids)
+        return self._cap_split(open_ids)[0]
+
+    def _cap_split(self, open_ids: set[str]) -> tuple[set[str], set[str]]:
+        states = {chat_id: session_cap_state(chat_id, self._live.get(chat_id)) for chat_id in open_ids}
+        counted = {chat_id for chat_id, state in states.items() if counts_toward_cap(state)}
+        counted |= self._resuming_chat_ids & open_ids
+        awaiting = {chat_id for chat_id, state in states.items() if state == "awaiting_answer"}
+        return counted, awaiting - counted
 
     def cap_counted_session_ids(self, user_email: str) -> set[str]:
         open_ids, _ = self._open_session_ids(user_email)
@@ -4007,11 +4014,7 @@ class ChatManager:
 
     def cap_session_ids(self, user_email: str) -> tuple[set[str], set[str]]:
         open_ids, _ = self._open_session_ids(user_email)
-        counted = self._cap_counted_ids(open_ids)
-        awaiting = {
-            chat_id for chat_id in open_ids - counted if session_awaits_answer(chat_id, self._live.get(chat_id))
-        }
-        return counted, awaiting
+        return self._cap_split(open_ids)
 
     def cap_lock(self, user_email: str) -> asyncio.Lock:
         return self._get_cap_lock(user_email)
