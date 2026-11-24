@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { AppLink } from './AppLink'
 import { ArtifactCover } from './ArtifactCover'
 import './ArtifactFrame.css'
 
@@ -7,12 +8,21 @@ const EMBED_GATE_MESSAGE = 'agnes-artifact-embed-gate'
 
 export type ArtifactFrameState = 'loading' | 'ready' | 'blocked' | 'failed'
 
+type GateReason = 'sign_in' | 'password' | 'no_access'
+
+const GATE_TEXT: Record<GateReason, string> = {
+  sign_in: 'Open it once to sign in on the reader, then the preview shows here.',
+  password: 'It’s password-protected. Enter its password to read it.',
+  no_access: 'It isn’t shared with you. Only people it’s shared with can read it.',
+}
+
 export interface ArtifactFrameProps {
   title: string
   seed: string
   load: () => Promise<string | null>
   loadKey: string
   openHref?: string | null
+  accessHref?: string | null
   note?: ReactNode
   className?: string
   bare?: boolean
@@ -30,6 +40,7 @@ export function ArtifactFrame({
   load,
   loadKey,
   openHref,
+  accessHref,
   note,
   className,
   bare = false,
@@ -41,7 +52,7 @@ export function ArtifactFrame({
   const frame = useRef<HTMLIFrameElement | null>(null)
   const [src, setSrc] = useState<string | null>(null)
   const [state, setState] = useState<ArtifactFrameState>('loading')
-  const [reason, setReason] = useState<'sign_in' | 'password'>('sign_in')
+  const [reason, setReason] = useState<GateReason>('sign_in')
   const loadRef = useRef(load)
   loadRef.current = load
   const onStateRef = useRef(onState)
@@ -80,7 +91,7 @@ export function ArtifactFrame({
         setState('failed')
         return
       }
-      setReason(data.reason === 'password' ? 'password' : 'sign_in')
+      setReason(data.reason === 'password' || data.reason === 'no_access' ? data.reason : 'sign_in')
       setState('blocked')
     }
     window.addEventListener('message', onMessage)
@@ -125,24 +136,26 @@ export function ArtifactFrame({
       {stopped && (
         <div className="artifact-frame__stop" role="status">
           <p className="artifact-frame__stop-text">
-            {state === 'failed'
-              ? 'The preview couldn’t load here.'
-              : reason === 'password'
-                ? 'It’s password-protected. Enter its password to read it.'
-                : 'Open it once to sign in on the reader, then the preview shows here.'}
+            {state === 'failed' ? 'The preview couldn’t load here.' : GATE_TEXT[reason]}
           </p>
-          {openHref &&
-            (state !== 'failed' && reason === 'password' ? (
-              <Button variant="secondary" size="small" asChild>
-                <a href={openHref}>Enter password</a>
-              </Button>
-            ) : (
-              <Button variant="secondary" size="small" asChild>
-                <a href={openHref} target="_blank" rel="noopener noreferrer">
-                  Open
-                </a>
-              </Button>
-            ))}
+          {state === 'blocked' && reason === 'no_access'
+            ? accessHref && (
+                <Button variant="secondary" size="small" asChild>
+                  <AppLink href={accessHref}>Request access</AppLink>
+                </Button>
+              )
+            : openHref &&
+              (state !== 'failed' && reason === 'password' ? (
+                <Button variant="secondary" size="small" asChild>
+                  <a href={openHref}>Enter password</a>
+                </Button>
+              ) : (
+                <Button variant="secondary" size="small" asChild>
+                  <a href={openHref} target="_blank" rel="noopener noreferrer">
+                    Open
+                  </a>
+                </Button>
+              ))}
         </div>
       )}
       {note && shown && <div className="artifact-frame__note">{note}</div>}

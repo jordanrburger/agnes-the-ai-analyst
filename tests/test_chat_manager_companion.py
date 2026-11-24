@@ -1050,7 +1050,6 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
         agent_id="a1",
         profile="agent-action",
         profile_context={"agent_id": "a1"},
-        is_co_session=False,
         sandbox_id="sbx-1",
         runner_pid=42,
         relay_protocol_version=None,

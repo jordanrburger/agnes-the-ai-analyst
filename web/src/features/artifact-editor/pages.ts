@@ -64,7 +64,7 @@ export async function draftPages(api: EditorApi, artifactId: string): Promise<Re
   for (;;) {
     const list = await api.mine(cursor)
     for (const copy of list.data) {
-      if (copy.artifact_id === artifactId && !copy.access_lost)
+      if (copy.artifact_id === artifactId && !copy.access_lost && copy.kind !== 'html')
         found.add(draftKey(copy.page_id ?? null))
     }
     if (!list.has_more || !list.next_cursor || list.next_cursor === cursor) break
@@ -82,7 +82,7 @@ export async function changedPages(
   for (;;) {
     const list = await api.mine(cursor)
     for (const copy of list.data) {
-      if (copy.artifact_id !== artifactId || copy.access_lost) continue
+      if (copy.artifact_id !== artifactId || copy.access_lost || copy.kind === 'html') continue
       if (copy.revision > 1 && copy.published_revision !== copy.revision)
         found.add(draftKey(copy.page_id ?? null))
     }

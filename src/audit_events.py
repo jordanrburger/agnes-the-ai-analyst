@@ -1048,6 +1048,14 @@ CATALOG: dict[str, AuditEvent] = {
     "push.device.remove": AuditEvent(
         "push.device.remove", "mutation", "A user removed one of their push notification devices."
     ),
+    "push.delivery.open": AuditEvent(
+        "push.delivery.open", "mutation", "A user opened a push notification on their registered device."
+    ),
+    "chat.cards_report.read": AuditEvent(
+        "chat.cards_report.read",
+        "read",
+        "An admin read how chat approvals and questions are answered: counts, times and answering clients.",
+    ),
     "phone.enrolment.start": AuditEvent(
         "phone.enrolment.start",
         "mutation",
@@ -2878,6 +2886,14 @@ CATALOG: dict[str, AuditEvent] = {
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
+    "data_package.quality_report.set": AuditEvent(
+        "data_package.quality_report.set",
+        "mutation",
+        "An externally computed quality report was stored for a data package, replacing the previous one.",
+    ),
+    "data_package.quality_report.delete": AuditEvent(
+        "data_package.quality_report.delete", "mutation", "A data package's stored quality report was removed."
+    ),
     "prompt.delete": AuditEvent(
         "prompt.delete", "mutation", "An admin-authored system prompt override was reset to its default."
     ),
@@ -4582,6 +4598,13 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
+    "artifact.review.trash": AuditEvent(
+        "artifact.review.trash",
+        "mutation",
+        "A content review request moved artifacts to the trash, or previewed it with dry_run "
+        "(params: dry_run, requested and the count of each per-item result; each actual move also writes "
+        "artifact.trash).",
+    ),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),
     "artifact.purge": AuditEvent(
         "artifact.purge", "mutation", "An artifact was permanently deleted (blobs enqueued for deletion)."
@@ -4604,7 +4627,21 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.share.update",
         "mutation",
         "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
-        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
+        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails; skipped and "
+        "checked_user_ids when a partial save left some people out).",
+    ),
+    "artifact.share.left_out": AuditEvent(
+        "artifact.share.left_out",
+        "mutation",
+        "A partial sharing save of an artifact left out everyone it would have given access, so nothing was changed "
+        "(params: skipped with ids and reasons, checked_user_ids, and the unchanged stored sharing — never emails).",
+    ),
+    "artifact.share.outcome_check": AuditEvent(
+        "artifact.share.outcome_check",
+        "read",
+        "Someone who may share an artifact checked who would get its live data under a sharing they were preparing. "
+        "Nothing was changed (params: user_ids of the people who would gain access, people, skipped, blockers, or the "
+        "error of a refused check — ids and counts only, never emails).",
     ),
     "artifact.access.ended": AuditEvent(
         "artifact.access.ended",
@@ -4663,6 +4700,16 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.working_copy.delete",
         "mutation",
         "A person deleted their private working copy in the web editor, with its unpublished text.",
+    ),
+    "artifact.working_copy.edit": AuditEvent(
+        "artifact.working_copy.edit",
+        "mutation",
+        "An edit was applied to a person's private working copy of an HTML artifact; nothing was published.",
+    ),
+    "artifact.working_copy.restore": AuditEvent(
+        "artifact.working_copy.restore",
+        "mutation",
+        "A person's private working copy of an HTML artifact was returned to the content of an earlier kept revision.",
     ),
     "artifact.working_copy.publish": AuditEvent(
         "artifact.working_copy.publish",
@@ -6131,6 +6178,11 @@ CATALOG: dict[str, AuditEvent] = {
         "computer.fallback",
         "mutation",
         "A conversation fell back to a temporary sandbox because the owner's computer was unavailable.",
+    ),
+    "computer.start_failed": AuditEvent(
+        "computer.start_failed",
+        "mutation",
+        "A conversation's turn could not run because the owner's computer could not be used.",
     ),
     "user.lookup": AuditEvent(
         "user.lookup",

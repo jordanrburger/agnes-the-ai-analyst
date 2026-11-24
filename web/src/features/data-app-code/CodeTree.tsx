@@ -3,7 +3,7 @@ import { ConfirmAction, ContentsTree, Note, pluralize, type ContentsItem } from 
 import { humanError } from '../../api/errorMessages'
 import type { CodeEntry } from './api'
 import { AddToDraftDialog, type PlannedUpload } from './AddToDraftDialog'
-import { AddMenu, CloneButton, NameDialog, RowMenu, type TreeAction } from './TreeMenus'
+import { AddMenu, NameDialog, RowMenu, type TreeAction } from './TreeMenus'
 import {
   collectDropped,
   describeCommitError,
@@ -73,7 +73,15 @@ function targetFolder(event: DragEvent<HTMLElement>): string {
   return slash < 0 ? '' : id.slice(0, slash)
 }
 
-export function CodeTree({ session }: { session: CodeSession }) {
+export function CodeTree({
+  session,
+  onOpened,
+  heading = true,
+}: {
+  session: CodeSession
+  onOpened?: () => void
+  heading?: boolean
+}) {
   const entries = session.tree.data?.entries
   const [action, setAction] = useState<TreeAction | null>(null)
   const [plan, setPlan] = useState<PlannedUpload | null>(null)
@@ -84,7 +92,7 @@ export function CodeTree({ session }: { session: CodeSession }) {
   )
   const existing = useMemo(() => new Set(live), [live])
   const limits = session.tree.data?.limits
-  const { resetError } = session
+  const { resetError, open } = session
   const stage = useCallback(
     (target: string, items: UploadItem[]) => {
       if (items.length === 0 || !limits) return
@@ -126,12 +134,15 @@ export function CodeTree({ session }: { session: CodeSession }) {
       root,
       '',
       session.openPath,
-      session.open,
+      (path: string) => {
+        open(path)
+        onOpened?.()
+      },
       new Set(Object.keys(session.buffers)),
       (path, isFolder) =>
         session.editable ? <RowMenu path={path} isFolder={isFolder} onAction={onAction} /> : null,
     )
-  }, [entries, session.openPath, session.open, session.buffers, session.editable, onAction])
+  }, [entries, session.openPath, open, session.buffers, session.editable, onAction, onOpened])
   const doomed = action?.kind === 'delete' ? action : null
   const doomedFiles = doomed
     ? doomed.isFolder
@@ -156,11 +167,17 @@ export function CodeTree({ session }: { session: CodeSession }) {
         void collectDropped(event.dataTransfer).then((dropped) => stage(target, dropped))
       }}
     >
-      <div className="tw:flex tw:items-center tw:justify-end tw:gap-2">
-        {session.viewing.kind === 'mine' ? <CloneButton session={session} /> : null}
-        {session.editable ? <AddMenu onAction={onAction} /> : null}
-      </div>
-      <ContentsTree label="Files" items={items} />
+      {heading || session.editable ? (
+        <div className="tw:flex tw:min-h-8 tw:items-center tw:justify-between tw:gap-2">
+          {heading ? (
+            <span className="tw:text-sm tw:font-medium tw:text-muted-foreground">Files</span>
+          ) : (
+            <span />
+          )}
+          {session.editable ? <AddMenu onAction={onAction} /> : null}
+        </div>
+      ) : null}
+      <ContentsTree label="Files" items={items} collapsed />
       {session.tree.data?.truncated ? (
         <Note tone="warn">Showing the first {pluralize(entries?.length ?? 0, 'file')}</Note>
       ) : null}

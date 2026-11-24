@@ -270,6 +270,23 @@ the assistant do not retry on their own; they ask you to try again in a minute. 
 update brought a new version of the page, a quiet note offers **Reload**; it saves your
 text first and never reloads with unsaved changes.
 
+Where your administrator has turned on editing on the page, a Markdown document you can
+edit by hand is edited right on its page. Click into the text and start typing: the page
+becomes your private copy, and the bar says **Unpublished changes** with where your typing
+stands (*Saving*, *Saved privately*), **Discard** and **Publish vN**. Undo, redo, rename,
+**Preview** and download move to the **...** menu. Select text to ask {{ brand }} to rewrite,
+shorten or make it formal; while {{ brand }} changes the page you can't type, and the words it
+changed are tinted for a moment. The **Comments** tab works on the text you are editing, and
+**Classic assistant** at the bottom of the {{ brand }} tab opens the older assistant
+(diagrams, slides, summary). Choosing an older version or comparing versions keeps your
+copy as it is; **Back to unpublished changes** returns to it. A document with draft pages, a
+page of a document and a new document still open in the editor. On an HTML page, an
+Editor can click a short piece of plain text, type the new words and press **Enter**
+(**Escape** puts the old words back); the change goes into the private copy and a
+**Changed · Undo** note lets you take it back. When the same words appear more than once,
+ask {{ brand }} to change them instead. Selecting text on an HTML page also offers
+**Rewrite**, **Shorten** and **Make formal**.
+
 An artifact you have unpublished changes in also shows the status
 **Unpublished changes** in the list, to you only; nobody else sees it, and it
 goes away when you publish or discard the working copy.
@@ -713,6 +730,29 @@ same dialog:
   closes the dialog when nothing changed. **More options** opens the full
   sharing section for passwords and access end dates.
 
+When the artifact's live data runs under a service account, the **Share** dialog
+and the inline **Sharing** section also say who will get the numbers:
+
+- Beside a person you pick: **Will see the data**, **Needs data approval** or
+  why they cannot be added. A person marked **Needs data approval** is someone
+  the service account may not serve. Their groups are never shown.
+- Above the list, once: what blocks the data for everyone, such as a group, the
+  public link or a person with access the account may not serve. Until that
+  changes nobody sees the data, also the people you add now. Where your admin
+  has turned on **Live data decided per person**, a person is not in this list:
+  only that person does not see the data, and everyone else keeps it.
+- **Save** adds everyone it can. People who need data approval are left out,
+  keep the access they had and stay listed with what to do: ask an admin to add
+  them to a group the account may serve. A group or Everyone the account may
+  not serve is still refused, and then nothing is saved. When nothing could be
+  saved, **Save** is disabled and says why. If the check fails, choose **Try
+  again** or save: saving checks it too.
+- A person whose account was deactivated is marked as unable to open it. Remove
+  an email that has no active account to save the rest.
+- The check covers the saved link settings, and saving checks everything again.
+  If someone else changes the sharing meanwhile, nothing is overwritten: the
+  list shows what is saved now with your changes kept, and you save again.
+
 Where focused artifact settings are enabled, **Share** takes you to the inline
 **Sharing** section. Choose who can open the document, add people or groups,
 and set their roles. **Save sharing** saves the requested changes; **Cancel**
@@ -924,6 +964,11 @@ decided. You ask only to read it; the owner chooses your role when sharing
 again for seven days. You can only ask while you are signed in and hold the
 current link; a link that was rotated no longer works for this.
 
+An admin can open the page of an artifact that is not shared with them to
+manage it, but cannot read its content. The artifact page, the quick look and
+the version comparison (**Side by side**) then say it isn't shared with you and offer
+**Request access**, which opens the same request page.
+
 When your administrator has turned on the Request access context, the page also
 shows who owns the artifact, who your request goes to and when the artifact was
 last updated. If the owner cannot take requests, the request goes to the
@@ -939,15 +984,17 @@ asked, their message and when. **Approve as Reader** gives them Reader access;
 
 Where the Share dialog is turned on, you choose the role instead: Reader,
 Commenter or Editor, then **Share**. You can also answer straight from the
-request email: **Share as Reader**, **Share as Commenter**, **Share as Editor**
-and **Decline** each open the request in {{ brand }} with that choice made, and
-one more click shares or declines. Nothing changes until you click, so a link
+request email: **Share as Reader**, **Decline**, and the **Commenter** and
+**Editor** links under them each open the request in {{ brand }} with that choice
+made, and one more click shares or declines. Nothing changes until you click, so a link
 that someone else opens, or a mail scanner follows, does nothing. If the
-request was already answered, the page says how. If you change the artifact's sharing so the
+request closes while you are answering it, {{ brand }} refreshes its status
+and removes the decision buttons. If the live-data account may not serve the requester, **Approve** is disabled with the reason and the request stays open; you can still decline it. If something blocks the live data for everyone, you can approve, and a warning says the person can open the artifact without the data. Approving someone whose earlier access ended opens the artifact again in the role you choose. The Inbox disables **Approve** the same way. If you change the artifact's sharing so the
 person can already open it, the request closes by itself. Opening the artifact
 to everyone or making it public counts too: a request email you received
 earlier then opens a page saying the person already had access. Admins see and can
 answer the requests of artifacts whose owner has been deactivated.
+To check or share from a terminal, use `agnes artifact share ARTIFACT --user EMAIL --check` (nothing is saved) and `--skip-uncovered` (save everyone the live data may serve and list the others).
 From a terminal, use `agnes artifact access-requests` (`approve --role commenter` gives a role other than Reader).
 
 To hand an artifact you own to someone else, offer it to them; it changes hands only when they accept
@@ -1268,7 +1315,11 @@ To see what can be changed, list the text of a version with `agnes artifact outl
 (without `--version` it lists the version readers see). Each line starts with a span id you can pass
 instead of the text: `--span <id> --span-new "Q4 revenue"`. Under it you see where the text sits: the
 enclosing elements, the nearest heading and, when the same words appear more than once, which occurrence
-it is and the text just before and after it. Anyone who can read the artifact can list it.
+it is and the text just before and after it. Anyone who can read the artifact can list it. Where knowledge
+spaces are turned on and you may read the source (Editors, and assistants with a content grant), each text
+also names the section of the page it belongs to, which you can read on its own with
+`agnes artifact page section <id> home <section>`. It is left out when the page's headings do not match its
+Markdown companion exactly.
 
 - `--base-version` is the newest version; it makes sure nobody published in the meantime.
 - `--from-version` picks the version whose page you edit. Leave it out to edit the newest one. To bring back
@@ -1290,6 +1341,18 @@ it is and the text just before and after it. Anyone who can read the artifact ca
 - The new version gets its own security review, like any other version.
 - If the answer was lost, repeat the command with the same idempotency key. You get the first receipt
   instead of a second version.
+
+### Editing into a working copy
+
+When your administrator has turned on the Agnes panel, `agnes artifact edit <id> --base-version 12 --old "Q3"
+--new "Q4" --to working-copy` changes a private working copy instead of publishing. Only you see it, readers
+keep seeing the published version, and every change is kept as a revision. Use `agnes artifact outline <id>
+--working-copy` to list its text, and `agnes artifact working-copy show <id>` to see its revision, the version
+it started from and whether a newer version exists. `agnes artifact working-copy publish <id>
+--expected-revision 3` makes it a new version and removes the copy; if someone published in the meantime it is
+refused unless you add `--overwrite`. `restore --revision 2 --expected-revision 3` brings an earlier revision
+back, and `discard` drops the copy. A working copy needs manage access to the artifact. On a Markdown artifact the working copy is your draft in the web editor (it needs the web editor turned on): Agnes changes it one line of text at a time, you can undo each change, and publishing it, or opening it in the editor to catch up with a newer version, works as for any draft. Add `--working-copy-id`
+(the id `working-copy show --json` prints) to `publish` so a retry after a success reports the same version.
 
 ### Composed artifacts: words, numbers and look kept apart
 
@@ -1514,7 +1577,11 @@ ways they can run:
   use. The account picker on the artifact's Data panel marks an account
   that cannot, and switching to shared (or publishing a new version) with
   it is refused and names the tables; an admin has to give the account
-  access to them.
+  access to them. The account may serve only the groups an admin chose for
+  it. Where **Live data decided per person** is on, a reader it may not serve
+  reads the document without the numbers while the others keep them; through
+  an agent, a team channel, monitoring or an app, everyone who can see the
+  answer has to be in one of those groups.
 - **Per reader** — each query runs as the person reading, so everyone sees
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
@@ -1528,6 +1595,10 @@ when live data is off, **Same for everyone** with the refresh status for
 shared data, or **Each reader sees their own** with data held or released
 for per-reader data. Selecting another mode does not change the saved
 settings until you choose **Save data settings**.
+
+When a password is set or changed on the link, pages that are already open
+stop getting live data at once, except for the owner and Editors; readers
+reload the page and enter the password to continue.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
@@ -1595,8 +1666,8 @@ that metric's numbers when someone opens a report (**Refresh when a reader opens
 a report** on the metric's page). The owner or an admin of a certified query
 can do the same on the certified query's page. Only numbers from approved
 metrics and from certified queries that are due are refreshed, a certified query
-only while its certification is current and its daily check is healthy, and
-never numbers from your own SQL.
+only while its certification is current and its daily check is healthy, or once
+after it was certified again, and never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -1625,11 +1696,19 @@ read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
 A query can also name a certified query by its slug, with fixed parameters.
-It needs a current certification to publish. A certified query that reads
-inputs from MCP tools cannot be used in an artifact yet: publishing it answers
-`certified_query_inputs_not_supported`, so use a certified query without
-inputs. Its number is marked
+It needs a current certification to publish. After that the report follows the
+query: when the query is changed and certified again, the report shows the new
+version at its next refresh, and nobody has to publish again. Until the new
+version has run, or while the changed query is not certified yet, its numbers
+are hidden, and so are they when the parameters stored in the report no longer
+fit (the error names the parameter). While an admin has metric governance turned
+off, the report does not take over a new certification. Its number is marked
 *verified* only while that certification stands and its daily check passes.
+When your admin has turned on MCP inputs for certified queries, a query that
+reads inputs from MCP tools works in a report that uses each reader's own
+access: {{ brand }} fetches those rows with the reader's own sign-in, and a reader
+who is not signed in to the source sees a link to connect instead of numbers.
+Such a query cannot be used with shared data.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
@@ -2233,8 +2312,8 @@ first. Put words in quotes to search for an exact phrase, and put a minus in
 front of a word (`-draft`) to leave out artifacts that contain it; a search with
 a minus still needs every other word.
 
-When your admin has also connected a search model, search understands what you
-mean, not only the words you typed: an artifact that answers your question in
+When better search is on, search understands what you
+mean (with the model built into the image, or the one your admin connected), not only the words you typed: an artifact that answers your question in
 other words still comes up, and the part of it that matched best is named under
 the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
@@ -2243,6 +2322,24 @@ shows at most 200 results. If the search model is not reachable, the search
 falls back to matching words and still answers. `agnes artifact list` says which
 way the search ran in a `search:` line above `source: server`, and `--json --envelope`
 carries it as `search_mode`, `reranked` and `partial`.
+
+For the first five results a second AI model, where your admin has connected one,
+re-reads up to eight matching passages of each artifact and names the one that
+answers best; the order of the artifacts stays the same. Where Pages are turned on,
+the matched section also carries its section address: `agnes artifact list` prints
+it on the `section:` line as `[sec_… @ revision N]`, and you or your assistant can
+open exactly that section of that revision with
+`agnes artifact page section <artifact> <page> <section-id> --version N` (page
+`home` for the home document). You get the address only where you may read the
+section's source: on the home document that takes Editor access, an admin's reach,
+or, for an agent, an explicit content grant from the owner. Otherwise the line says why there is none: `no_markdown`
+(no Markdown source), `too_many_sections`, `not_a_section` (the match is in the
+decision log or a Page description), `no_source_access`, `stale` (the search
+index is behind the document; it is reindexed and the address comes back on a later
+search; a match from an older version of the document is not shown at all) or `unavailable` (Pages are turned off, the search ran out of time,
+or the section cannot be addressed for now). The address points to
+that revision; it does not give access, and a replacement still checks the
+section's hash against the newest revision.
 
 On the web list, a search ranked this way says so above the results: **Ranked by
 meaning**, with what the search did beside it (how many vectors it compared and how
@@ -2332,7 +2429,8 @@ copies any of the four. In the command line the Knowledge map is
 - Every document has a **document menu**, opened from the round menu
   button (three lines) on the document. At the top it tells you the version, whether it is a
   draft or final, until when it is valid, whether reads are recorded and how
-  fresh its live data is. Below that: *Copy link* and *Comment*, then
+  fresh its live data is. Below that: *Copy link* (and, if you own the
+  document, *Share*, which opens the sharing dialog) and *Comment*, then
   *Present as slides*, *Version history* and *Download Markdown*, then
   **Ask {{ brand }}** (or *Open in {{ brand }} chat*) to ask questions about
   the document or have {{ brand }} work with its data — see the next
@@ -2479,6 +2577,11 @@ and recent comments, linked artifacts, the latest versions and the names of
 its live data queries. It sees only what you may see: comments that are
 hidden from you stay hidden, and query SQL is shown only to Editors. When
 there is more than fits, it is told what was left out and how to read it.
+The outline lists the same sections as the page outline (headings without text are left out): each heading as plain
+text with the character position where it starts in the Markdown, and, for
+people who may read the source (Editors, and assistants with a content grant),
+the section id to read that section on its own. A version without Markdown,
+such as an HTML page without a companion, has no headings in the outline.
 From a terminal:
 
 ```bash

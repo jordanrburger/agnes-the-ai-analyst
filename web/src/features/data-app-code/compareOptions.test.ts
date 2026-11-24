@@ -34,6 +34,21 @@ describe('compareOptions', () => {
     expect(options[3]?.label).toMatch(/^Deployed .+ \(aaaaaaa\)$/)
   })
 
+  it('leaves live out while the app has not been deployed', () => {
+    const options = compareOptions(
+      { kind: 'mine' },
+      {
+        drafts,
+        deployments: [],
+        behind: false,
+        mainAhead: false,
+        onDraft: true,
+        liveDeployed: false,
+      },
+    )
+    expect(options.map((option) => option.ref)).toEqual(['', 'demo--ann'])
+  })
+
   it('defaults live to the previous deployment', () => {
     const options = compareOptions(
       { kind: 'live' },

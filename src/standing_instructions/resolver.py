@@ -107,8 +107,7 @@ def _is_public_session(session: Any) -> bool:
     from src.source_access.session_origin import effective_origin
 
     return (
-        bool(getattr(session, "is_co_session", False))
-        or session_surface(session) in ("slack_thread", "teams_thread")
+        session_surface(session) in ("slack_thread", "teams_thread")
         or effective_origin(session) in PUBLIC_ORIGINS
     )
 
@@ -134,7 +133,7 @@ def is_human_session(session: Any) -> bool:
 
     if not getattr(session, "agent_id", None) or getattr(session, "profile", None):
         return False
-    if getattr(session, "is_co_session", False) or getattr(session, "delegated_from", None):
+    if getattr(session, "delegated_from", None):
         return False
     if session_surface(session) not in HUMAN_SURFACES:
         return False

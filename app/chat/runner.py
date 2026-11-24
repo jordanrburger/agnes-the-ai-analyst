@@ -362,6 +362,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_outline",
         "artifact_part_read",
+        "artifact_working_copy_get",
         "artifact_facets",
         "artifact_follow_list",
         "artifact_recent",
@@ -378,6 +379,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_links",
         "artifact_list",
         "artifact_nearby",
+        "artifact_review",
         "artifact_page_get",
         "artifact_page_links",
         "artifact_page_list",
@@ -390,6 +392,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_query",
         "artifact_read",
         "artifact_reads",
+        "artifact_share_check",
         "artifact_share_get",
         "artifact_starter_get",
         "artifact_tag_list",
@@ -567,15 +570,15 @@ _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
-    return frozenset(
-        {
-            _AGNES_MCP_SERVER_NAME,
-            _FOUNDATION_MCP_SERVER_NAME,
-            "agnes-delegation",
-            _WALLET_MCP_SERVER_NAME,
-            _BROWSER_MCP_SERVER_NAME,
-        }
-    )
+    names = {
+        _AGNES_MCP_SERVER_NAME,
+        _FOUNDATION_MCP_SERVER_NAME,
+        "agnes-delegation",
+        _WALLET_MCP_SERVER_NAME,
+    }
+    if _browser_active():
+        names.add(_BROWSER_MCP_SERVER_NAME)
+    return frozenset(names)
 
 
 def _mcp_config_files(workdir: Path) -> list[Path]:

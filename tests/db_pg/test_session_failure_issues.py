@@ -25,7 +25,7 @@ def pg_app(pg_engine_at_head, monkeypatch):
     db_pg.dispose()
     db_pg.get_engine()
     monkeypatch.setattr(job, "get_session_analysis_failure_issues_config", lambda: dict(CFG))
-    monkeypatch.setattr(job, "get_public_url", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(job, "get_public_link_base", lambda: "https://agnes.example.com")
     monkeypatch.setattr(job, "known_tool_names", lambda: KNOWN_TOOLS.__contains__)
     monkeypatch.setattr(job, "state_changing_tools", lambda: WRITE_TOOLS.__contains__)
     return pg_engine_at_head

@@ -12,7 +12,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ComputerTab } from '../computers/ComputerTab'
-import { COMPUTERS_KEY, useAgentComputer } from '../computers/api'
+import { COMPUTERS_KEY, computersAvailable, useAgentComputer } from '../computers/api'
 import { ComputerDock } from '../computers/ComputerDock'
 import { useDockedComputer } from '../computers/dock'
 import { AboutTab } from './AboutTab'
@@ -79,7 +79,8 @@ export function AgentPanel({
   const handoffsTab = handoffs !== undefined && shownChains(chains).length > 0
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
   const computer = useAgentComputer(agent.id)
-  const docked = useDockedComputer()
+  const dockedId = useDockedComputer()
+  const docked = computersAvailable() ? dockedId : null
   const [picked, setTab] = useState<PanelTab | null>(!runsTab ? 'about' : recipient ? null : 'runs')
   const asideWidth = useAsideWidth()
   const tab: PanelTab =

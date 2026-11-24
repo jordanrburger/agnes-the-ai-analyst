@@ -2876,8 +2876,8 @@ export function ArtifactsFiltersPage({
             }}
             onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}
-            onSaved={() => {
-              setShareTarget(null)
+            onSaved={({ leftOut }) => {
+              if (!leftOut) setShareTarget(null)
               void refresh()
             }}
           />

@@ -92,7 +92,6 @@ def _interactive(session: Any) -> bool:
     return bool(
         surface == "web"
         and effective_origin(session) == WEB_ORIGIN
-        and not session.is_co_session
         and not session.ephemeral
         and not session.archived
         and not session.memory_off

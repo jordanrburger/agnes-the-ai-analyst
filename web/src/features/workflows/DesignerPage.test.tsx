@@ -1,12 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  WORKFLOW_FIRST_ASK_MESSAGE as WORKFLOW_FIRST_ASK,
   WORKFLOW_FRAME_READY_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
   WORKFLOW_SESSIONS_MESSAGE,
   WORKFLOW_WORKING_COPY_MESSAGE,
 } from '../chat/workflowPropose'
-import { stepAsk, WORKFLOW_TURN_END_MESSAGE } from './designer'
+import {
+  handFirstAsk,
+  stepAsk,
+  WORKFLOW_SAVED_MESSAGE,
+  WORKFLOW_TURN_END_MESSAGE,
+} from './designer'
 import { DEFINITION_V2, SHOW, WF_ID } from './testing/fixtures'
 import { bodyOf, json, renderAt, requestsTo, stubFetch, type Handler } from './testing/harness'
 
@@ -146,6 +152,43 @@ describe('Designer conversations', () => {
     expect(src(region)).not.toContain('fresh')
   })
 
+  it('hands the first message of a new workflow to its frame, never in the address', async () => {
+    handFirstAsk(WF_ID, 'Every Monday, tell finance')
+    renderAt(PAGE, EDITING)
+    const region = await screen.findByRole('dialog', { name: 'Designer' })
+    expect(src(region)).toBe(FRAME)
+    const frame = region.querySelector('iframe')!
+    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const firstAsks = () =>
+      told.mock.calls.filter(([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK)
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    expect(firstAsks()).toEqual([
+      [
+        { type: WORKFLOW_FIRST_ASK, artifactId: WF_ID, text: 'Every Monday, tell finance' },
+        window.location.origin,
+      ],
+    ])
+    const toldFirst = (next: HTMLIFrameElement) => {
+      const spy = vi.spyOn(next.contentWindow!, 'postMessage')
+      post(next, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+      return spy.mock.calls.some(
+        ([data]) => (data as { type?: string }).type === WORKFLOW_FIRST_ASK,
+      )
+    }
+    fireEvent.click(within(region).getByRole('button', { name: /^New conversation/ }))
+    expect(src(region)).toBe(`${FRAME}&fresh=1`)
+    expect(toldFirst(region.querySelector('iframe')!)).toBe(false)
+    tell(region, true)
+    fireEvent.click(
+      await within(region).findByRole('button', { name: 'Show earlier conversation' }),
+    )
+    fireEvent.click(
+      within(region).getByRole('button', { name: 'Back to the current conversation' }),
+    )
+    expect(src(region)).toBe(FRAME)
+    expect(toldFirst(region.querySelector('iframe')!)).toBe(false)
+  })
+
   it('offers the earlier conversation once the chat has one, and goes back to the current one', async () => {
     const { region } = await openFrame()
     expect(within(region).queryByRole('button', { name: 'Show earlier conversation' })).toBeNull()
@@ -258,12 +301,25 @@ describe('Designer bridge', () => {
 describe('Restore version K', () => {
   const RESTORE = `/api/workflows/${WF_ID}/versions/1/restore`
   const withTarget = () => json({ ...SHOW, undo_target: 1 })
+  const designerSaved = (frame: HTMLIFrameElement) =>
+    act(() => post(frame, { type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }))
+
+  it('is offered only after the designer saved the head version', async () => {
+    const { frame } = await openFrame(`${PAGE}?designer=1`, {
+      [`GET /api/workflows/${WF_ID}`]: withTarget,
+    })
+    await screen.findByRole('button', { name: /Minimize the designer/ })
+    expect(screen.queryByRole('button', { name: /Restore version/ })).toBeNull()
+    designerSaved(frame)
+    expect(await screen.findByRole('button', { name: 'Restore version 1' })).toBeTruthy()
+  })
 
   it('asks the server to go back from the head it saw, and says so when someone saved first', async () => {
-    await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () => json({ detail: { error: 'stale_revision' } }, 409),
     })
+    designerSaved(frame)
     fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
     expect(
       await screen.findByText('Someone saved a newer version; look at it before going back.'),
@@ -273,7 +329,7 @@ describe('Restore version K', () => {
   })
 
   it('lists the problems of a version that no longer validates and saves nothing', async () => {
-    await openFrame(`${PAGE}?designer=1`, {
+    const { frame } = await openFrame(`${PAGE}?designer=1`, {
       [`GET /api/workflows/${WF_ID}`]: withTarget,
       [`POST ${RESTORE}`]: () =>
         json(
@@ -288,6 +344,7 @@ describe('Restore version K', () => {
           422,
         ),
     })
+    designerSaved(frame)
     fireEvent.click(await screen.findByRole('button', { name: 'Restore version 1' }))
     expect(await screen.findByText(/do\.0: No such action/)).toBeTruthy()
   })

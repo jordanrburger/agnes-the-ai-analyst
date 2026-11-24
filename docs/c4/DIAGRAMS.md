@@ -225,6 +225,7 @@ flowchart TB
   e_api -->|"Rate limits, caches, leases, notifications [in-process or Redis]"| e_coordination
   e_api -->|"Config overlay, uploads, clones, collection files and queued backend-switch…"| e_stateDisk
   e_api -->|"Queues jobs [job queue]"| e_worker
+  e_api -->|"MCP tools' chat, agent and session-file calls on an instance split into…"| e_gateway
   e_gateway -->|"Creates the docker sandbox; stdin and frame stream [HTTP]"| e_appsRunner
   e_gateway -->|"Starts the computer; runs the session; stdin and frame stream [HTTP]"| e_computersRunner
   e_gateway -->|"Runs a turn on the kai-agent engine [HTTP + SSE]"| e_kaiAgent
@@ -1791,7 +1792,7 @@ flowchart LR
   e_apiMcp -->|"Page, Space and agent content grant tools using the caller's bearer [HTTP]"| e_apiArtifactKnowledgeSpaces
   e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
   e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
-  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches as the reader through the reader-only…"| e_apiMcpSources
+  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches and the MCP inputs of certified query…"| e_apiMcpSources
   e_apiMarketplaceServer -->|"Narrows an agent caller to its scope [in-process]"| e_apiAgentAuthority
   e_apiMcp -->|"data_app_agent_info, data_app_views_list, data_app_view_read and…"| e_apiDataAppViews
   e_apiChatClient -->|"Runnable agents and agent memories [HTTPS]"| e_apiAgentsApi
@@ -1988,8 +1989,8 @@ flowchart LR
   e_apiArtifactsLiveData -->|"One JSON object per query for shared snapshots [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifactsLiveData -->|"Starts it per run over MCP fetches; typed rows and queries in on stdin…"| e_fetchSqlRunner
   e_apiArtifactsLiveData -->|"Queues artifacts-refresh [job queue]"| e_wkRuntime
-  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches as the reader through the reader-only…"| e_apiMcpSources
-  e_apiArtifactsLiveData -->|"Viewer-mode per-reader cache, the single-flight lease of a fetch run and its…"| e_coordination
+  e_apiArtifactsLiveData -->|"Runs viewer-mode MCP tool fetches and the MCP inputs of certified query…"| e_apiMcpSources
+  e_apiArtifactsLiveData -->|"Viewer-mode per-reader cache, the single-flight lease of a fetch or certified…"| e_coordination
   e_apiArtifactsLiveData -->|"artifact_data snapshot rows [SQL]"| e_appState
   e_apiArtifactsLiveData -->|"Refuses passthrough BigQuery in shared mode and view-as; withholds rows the…"| e_apiSourceAccess
   e_apiArtifactsLiveData -->|"Re-checks the viewer's table access on every serve [in-process]"| e_apiGrants
@@ -2447,11 +2448,12 @@ flowchart LR
   e_apiIssues -->|"Attachments and screenshots [File]"| e_stateDisk
   e_apiIssues -->|"issue_reports and comments, issue_triage, issue_responder_moves and…"| e_appState
   e_apiIssues -->|"Queues an issue-triage job with each new report while a rubric is on [job queue]"| e_wkProductJobs
-  e_apiPushDevices -->|"Device bindings, delivery ledger and signing keys in the vault [SQL]"| e_appState
+  e_apiPushDevices -->|"Device bindings, delivery ledger with first opens, the chat card report and…"| e_appState
   e_apiPushDevices -->|"push.apns settings and the push_notifications switch [in-process]"| e_apiConfig
   e_apiPushDevices -->|"Pending-card markers and the registration rate limit [in-process or Redis]"| e_coordination
   e_apiPushDevices -->|"Queues a push-deliver job per device [job queue]"| e_wkPush
   e_apiNotify -->|"enqueue_push entry point for push notifications [in-process]"| e_apiPushDevices
+  e_apiNotify -->|"Requests a push-inbox-drain job after an Inbox change [job queue]"| e_wkPush
   e_apiNotify -->|"Publishes notify:{user} [in-process or Redis]"| e_coordination
   e_apiNotify -->|"Sync-failure and issue-report posts to operator webhooks [HTTPS]"| e_webhookReceivers
   e_apiNotify -->|"Files reports and comments with a shared secret [HTTPS]"| e_supportTracker
@@ -3143,6 +3145,7 @@ flowchart LR
   e_apiOpsExport -->|"Queues the first run and manual runs as ops-export jobs [job queue]"| e_wkRuntime
   e_apiIssues -->|"Queues an issue-triage job with each new report while a rubric is on [job queue]"| e_wkProductJobs
   e_apiPushDevices -->|"Queues a push-deliver job per device [job queue]"| e_wkPush
+  e_apiNotify -->|"Requests a push-inbox-drain job after an Inbox change [job queue]"| e_wkPush
   e_apiWalletApi -->|"Queues wallet-catalog-sync on demand [job queue]"| e_wkProductJobs
   e_apiVoice -->|"Queues the post-call summary and the sweep [job queue]"| e_wkProductJobs
   e_wkRuntime -->|"Marks SharePoint-origin files and rechecks folder reindex caller access…"| e_apiSharepointAccess
@@ -3173,9 +3176,9 @@ flowchart LR
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [in-process or Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, agent-schedule-result-post, support-sync…"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry, agent-job-deliveries…"| e_wkDeliveries
-  e_wkRuntime -->|"push-deliver jobs [in-process]"| e_wkPush
+  e_wkRuntime -->|"push-deliver and push-inbox-drain jobs [in-process]"| e_wkPush
   e_wkPush -->|"One push request per device, alert or silent retract, signed with an ES256…"| e_apns
-  e_wkPush -->|"Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]"| e_appState
+  e_wkPush -->|"Devices, delivery ledger, pending Inbox notifications, artifacts, workflows…"| e_appState
   e_wkPush -->|"Reads presence and pending-card markers [in-process or Redis]"| e_coordination
   e_wkRuntime -->|"product-events flush, prune and backfill jobs [in-process]"| e_wkProductEventsJobs
   e_wkRuntime -->|"ops-export jobs [in-process]"| e_wkOpsExport

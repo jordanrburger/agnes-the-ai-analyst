@@ -149,6 +149,46 @@ final class ConversationModelTests: XCTestCase {
     return await condition()
   }
 
+  private func drafting(_ session: String, _ drafts: DraftStore) -> ConversationModel {
+    ConversationModel(
+      sessionID: session, readTarget: .main(agentSlug: "analyst"), api: FakeServer(),
+      onUnauthorized: {}, onRead: { _, _ in }, drafts: drafts)
+  }
+
+  func testAnUnsentDraftWaitsInItsConversationUntilItIsSent() {
+    let drafts = DraftStore()
+    drafting("a", drafts).draft = "for a"
+    let other = drafting("b", drafts)
+    XCTAssertEqual(other.draft, "")
+    other.draft = "for b"
+    let back = drafting("a", drafts)
+    XCTAssertEqual(back.draft, "for a")
+    XCTAssertEqual(drafting("a", DraftStore()).draft, "")
+
+    let sent = back.beginSubmission(text: "for a")
+    let unconfirmed = drafting("a", drafts)
+    XCTAssertEqual(unconfirmed.draft, "for a")
+    XCTAssertEqual(unconfirmed.notice, PhoneText.messageNotConfirmed)
+
+    let again = unconfirmed.beginSubmission(text: "for a")
+    back.handle(frame(#"{"type":"user_message_ack","client_msg_id":"\#(sent["client_msg_id"]!.stringValue!)"}"#))
+    unconfirmed.handle(
+      frame(#"{"type":"user_message_ack","client_msg_id":"\#(again["client_msg_id"]!.stringValue!)"}"#))
+    XCTAssertEqual(drafting("a", drafts).draft, "")
+    XCTAssertEqual(drafting("b", drafts).draft, "for b")
+  }
+
+  func testMovingADraftToATopicKeepsWhatWasTypedMeanwhile() {
+    let drafts = DraftStore()
+    let source = drafting("a", drafts)
+    source.draft = "carried"
+    source.draft = "carried and more"
+    drafts.clear("a", ifStill: "carried")
+    XCTAssertEqual(drafting("a", drafts).draft, "carried and more")
+    drafts.clear("a", ifStill: "carried and more")
+    XCTAssertEqual(drafting("a", drafts).draft, "")
+  }
+
   func testAMessageSavedButNotDeliveredStaysAndIsNotOfferedForResend() {
     let model = model(FakeServer())
     model.draft = "hello"
@@ -465,6 +505,7 @@ final class ConversationModelTests: XCTestCase {
   func testACloseOnlyRefusalUsesItsReason() async {
     let cases: [(String, Bool)] = [
       ("session_plugins_changed", true), ("session_awaiting_import", true), ("session_runtime_unavailable", false),
+      ("computer_start_failed", false),
     ]
     for (kind, permanent) in cases {
       for delivery in [ScriptedTransport.Delivery.receiveError, .delegateFirst, .delegateLater] {

@@ -13,7 +13,8 @@ class ArtifactRevisionOutlinesPgRepository:
 
     def get(self, page_id: str, revision: int, *, conn: Connection | None = None) -> dict[str, Any] | None:
         statement = sa.text(
-            "SELECT artifact_id, page_id, revision, status, source_sha256, parser_version, section_count, sections "
+            "SELECT artifact_id, page_id, revision, status, source_sha256, parser_version, section_count, sections, "
+            "source_kind, parser_settings "
             "FROM artifact_revision_outlines WHERE page_id = :page AND revision = :revision"
         )
         params = {"page": page_id, "revision": revision}
@@ -31,7 +32,8 @@ class ArtifactRevisionOutlinesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT o.page_id, o.revision, o.status, o.parser_version, o.section_count, o.sections "
+                        "SELECT o.artifact_id, o.page_id, o.revision, o.status, o.source_sha256, o.parser_version, "
+                        "o.section_count, o.sections, o.source_kind, o.parser_settings "
                         "FROM artifact_revision_outlines o "
                         "JOIN unnest(CAST(:pages AS varchar[]), CAST(:revisions AS int[])) AS k(page_id, revision) "
                         "ON k.page_id = o.page_id AND k.revision = o.revision"
@@ -81,6 +83,8 @@ class ArtifactRevisionOutlinesPgRepository:
         parser_version: int,
         section_count: int,
         sections: list[dict],
+        source_kind: str | None = None,
+        parser_settings: dict | None = None,
         replace_stale: bool = False,
     ) -> bool:
         if not self._revision_exists(conn, artifact_id, page_id, revision):
@@ -88,8 +92,10 @@ class ArtifactRevisionOutlinesPgRepository:
         conflict = (
             "DO UPDATE SET status = EXCLUDED.status, source_sha256 = EXCLUDED.source_sha256, "
             "parser_version = EXCLUDED.parser_version, section_count = EXCLUDED.section_count, "
-            "sections = EXCLUDED.sections, created_at = now() "
-            "WHERE o.parser_version <> EXCLUDED.parser_version OR o.status = 'too_many'"
+            "sections = EXCLUDED.sections, source_kind = EXCLUDED.source_kind, "
+            "parser_settings = EXCLUDED.parser_settings, created_at = now() "
+            "WHERE o.parser_version < EXCLUDED.parser_version "
+            "OR (o.parser_version = EXCLUDED.parser_version AND o.status = 'too_many')"
             if replace_stale
             else "DO NOTHING"
         )
@@ -97,8 +103,10 @@ class ArtifactRevisionOutlinesPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO artifact_revision_outlines AS o "
-                    "(artifact_id, page_id, revision, status, source_sha256, parser_version, section_count, sections) "
-                    "VALUES (:artifact, :page, :revision, :status, :sha, :parser, :count, CAST(:sections AS jsonb)) "
+                    "(artifact_id, page_id, revision, status, source_sha256, parser_version, section_count, sections, "
+                    "source_kind, parser_settings) "
+                    "VALUES (:artifact, :page, :revision, :status, :sha, :parser, :count, CAST(:sections AS jsonb), "
+                    ":kind, CAST(:settings AS jsonb)) "
                     f"ON CONFLICT (page_id, revision) {conflict}"
                 ),
                 {
@@ -110,6 +118,8 @@ class ArtifactRevisionOutlinesPgRepository:
                     "parser": parser_version,
                     "count": section_count,
                     "sections": json.dumps(sections),
+                    "kind": source_kind,
+                    "settings": json.dumps(parser_settings) if parser_settings is not None else None,
                 },
             ).rowcount
         )

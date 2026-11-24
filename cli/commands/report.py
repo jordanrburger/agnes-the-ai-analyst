@@ -3,17 +3,12 @@ from typing import Any
 
 import typer
 
-from cli.client import api_get, api_post, error_detail, error_detail_object
+from cli.client import api_get, api_post, error_detail
 
 report_app = typer.Typer(help="Report what an agent could not answer.")
 
 
 def _fail(resp) -> None:
-    detail = error_detail_object(resp)
-    code = detail.get("code") if isinstance(detail, dict) else None
-    if resp.status_code == 404 and code == "cant_answer_reports_disabled":
-        typer.echo("Error: Can't-Answer Reports are turned off on this instance.", err=True)
-        raise typer.Exit(1)
     if resp.status_code == 429:
         typer.echo(f"Not logged: {error_detail(resp)}", err=True)
         raise typer.Exit(1)

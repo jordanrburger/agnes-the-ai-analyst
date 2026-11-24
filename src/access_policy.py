@@ -36,9 +36,8 @@ no distinct caller is set (the owner running their own agent). A shared
 agent runs *as* its caller, so row policies filter by the caller's
 ``$user_email``/``$user_id``/``$user_groups``, never the owner's; an
 agent's declared scope narrows which tables it reaches, never who it
-reaches them as. A ``SessionPrincipal`` (co-drive, several live
-participants, no single identity) has nothing to bind and is refused
-outright rather than guessed.
+reaches them as. A principal with no single identity has nothing to
+bind and is refused outright rather than guessed.
 """
 
 from __future__ import annotations
@@ -100,9 +99,8 @@ class PoliciedRelation:
 
 
 class PolicyIdentityUnresolvable(Exception):
-    """The principal has no single identity to bind a policy against — a
-    co-drive ``SessionPrincipal`` (§12), or any other principal shape this
-    resolver does not recognize. Fails closed: an unrecognized principal is
+    """The principal has no single identity to bind a policy against — any
+    principal shape this resolver does not recognize (§12). Fails closed: an unrecognized principal is
     refused, never silently treated as passthrough or bound to a guess.
     """
 
@@ -565,7 +563,7 @@ def _resolve_identity(principal, *, table_id: str):
     the live group-membership read at all — ``policied_relation`` only
     calls it when the policy text needs it.
     """
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, MonitoringPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, MonitoringPrincipal
     from app.auth.human_caller import resolve_human_caller
 
     if isinstance(principal, MonitoringPrincipal):
@@ -575,12 +573,6 @@ def _resolve_identity(principal, *, table_id: str):
             principal.personal_user_id,
             principal.personal_email,
             lambda: _live_groups(principal.personal_user_id),
-        )
-    if isinstance(principal, SessionPrincipal):
-        raise PolicyIdentityUnresolvable(
-            f"table {table_id!r} has a per-user access policy; this session has "
-            "multiple participants and no single identity to bind it against -- "
-            "open the table in a solo session"
         )
     caller = resolve_human_caller(principal)
     if isinstance(principal, AgentPrincipal):

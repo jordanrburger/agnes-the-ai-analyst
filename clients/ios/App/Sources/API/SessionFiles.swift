@@ -32,6 +32,7 @@ extension AgnesAPI {
   func chatImageData(_ raw: String) async throws -> Data {
     guard let url = resolve(raw), RedirectGuard.sameOrigin(url, origin) else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
     request.timeoutInterval = timeout
     request.setValue("image/*", forHTTPHeaderField: "Accept")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
@@ -72,6 +73,7 @@ extension AgnesAPI {
     components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url, RedirectGuard.sameOrigin(url, origin) else { throw APIError.invalidResponse }
     var request = URLRequest(url: url)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
     request.timeoutInterval = max(timeout, 120)
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     let session = session

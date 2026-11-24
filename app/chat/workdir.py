@@ -855,9 +855,7 @@ class WorkdirManager:
         By default (``include_personal_override=True``) the user's personal
         ``CLAUDE.local.md`` is symlinked into the session dir alongside the
         shared workspace state, so regular per-user sessions carry the
-        analyst's personal overrides. Co-drive sessions never call this
-        method — they use :meth:`prepare_ephemeral_session_dir`, which
-        deliberately excludes ``CLAUDE.local.md`` (SR-6 protection).
+        analyst's personal overrides.
 
         When ``profile`` is set (authoring-agent sessions), the session is
         specialized: the workspace ``CLAUDE.md`` is replaced by the profile
@@ -947,7 +945,7 @@ class WorkdirManager:
         from app.chat.session_identity import content_principal
         from src.repositories import users_repo
 
-        if not session.agent_id and not session.is_co_session:
+        if not session.agent_id:
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         return content_principal(session, owner)
@@ -1009,22 +1007,25 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
-    def pin_session_to_docker(self, chat_id: str) -> None:
+    def _computer_plugin_clear_marker(self, chat_id: str) -> Path:
         validate_chat_session_id(chat_id)
-        root = self._data_dir / "native_runtime"
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        parent_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        return self._data_dir / "native_runtime" / f"{chat_id}.clear-computer-plugins"
+
+    def require_computer_plugin_clear(self, chat_id: str) -> None:
+        marker = self._computer_plugin_clear_marker(chat_id)
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            os.close(
-                os.open(f"{chat_id}.docker-only", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd)
-            )
+            os.close(os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd))
         finally:
             os.close(parent_fd)
 
-    def session_pinned_to_docker(self, chat_id: str) -> bool:
-        validate_chat_session_id(chat_id)
-        marker = self._data_dir / "native_runtime" / f"{chat_id}.docker-only"
+    def computer_plugin_clear_required(self, chat_id: str) -> bool:
+        marker = self._computer_plugin_clear_marker(chat_id)
         return marker.is_file() and not marker.is_symlink()
+
+    def computer_plugin_clear_done(self, chat_id: str) -> None:
+        self._computer_plugin_clear_marker(chat_id).unlink(missing_ok=True)
 
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
@@ -1383,62 +1384,6 @@ class WorkdirManager:
         # in the same directory and must not be guessable-apart by prefix.
         (skills_root / ".preview").write_text(safe, encoding="utf-8")
         return safe
-
-    def prepare_ephemeral_session_dir(
-        self,
-        chat_id: str,
-        participant_emails: list[str],
-        intersection: dict[str, frozenset[str]],
-        *,
-        reuse: bool = False,
-    ) -> Path:
-        """Fresh co-session workspace. NO symlinks to any personal workspace,
-        NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.
-        Only intersection-filtered .claude/skills entries are copied in."""
-        import shutil
-
-        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
-        root = self._data_dir / "ephemeral_sessions" / chat_id
-        if reuse and root.is_dir() and not root.is_symlink():
-            from app.chat.session_context import refresh_ephemeral_session_context
-
-            refresh_ephemeral_session_context(
-                root, self._bundled_template_dir, intersection.get("marketplace_plugin", frozenset())
-            )
-            return root
-        if root.exists():
-            shutil.rmtree(root)
-        (root / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
-        (root / ".claude" / "agents").mkdir(parents=True, exist_ok=True)
-        (root / "memory").mkdir(exist_ok=True)
-        (root / "work").mkdir(exist_ok=True)
-        # FIX 4 (H1): do NOT render the owner-scoped workspace prompt for the
-        # ephemeral co-drive path. The render_workspace_prompt callable is
-        # bound to a single user's identity (participant_emails[0] was the
-        # owner), so calling it would leak owner-scoped catalog metadata
-        # ({{tables}}, {{marketplaces}}) into the shared CLAUDE.md even when
-        # those resources are not in the intersection. Analysts use
-        # `agnes catalog` for discovery, which is intersection-gated. The
-        # static "# Co-drive session" header is always safe.
-        #
-        # TEAG-221: PERIOD_BOUND_RAILS carries no owner-scoped data (no
-        # template variables at all, unlike the rendered workspace prompt),
-        # so it is safe to append here — without it, a co-drive question
-        # about an open-ended period ("this year", "YTD") had no instruction
-        # telling the model to bound it to today rather than the calendar
-        # period's nominal end, the same gap the rest of this change closes
-        # for the default/persona/override paths.
-        from app.chat.agent_profile import PERIOD_BOUND_RAILS
-
-        (root / "CLAUDE.md").write_text("# Co-drive session\n" + PERIOD_BOUND_RAILS, encoding="utf-8")
-        allowed = intersection.get("marketplace_plugin", frozenset())
-        src_root = self._bundled_template_dir / ".claude" / "skills"
-        if src_root.exists():
-            for plug in allowed:
-                src = src_root / plug
-                if src.exists():
-                    shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
-        return root
 
     def existing_action_session_dir(self, chat_id: str) -> Path | None:
         _contained_session_dir(self._data_dir / "action_sessions", chat_id)

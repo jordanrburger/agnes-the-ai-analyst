@@ -195,7 +195,7 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
 
 
 def test_menu_js_discuss_link_has_no_target_blank():
-    """"Open in Agnes chat" navigates the top document rather than opening a
+    """ "Open in Agnes chat" navigates the top document rather than opening a
     new tab (spec §5.7, PM decision). It was also the workaround for a tab
     opened from the sandboxed document inheriting origin null, which
     ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab
@@ -1052,7 +1052,9 @@ def test_present_js_exit_removes_only_what_the_presenter_added():
         {"tag": "section", "id": "s1", "cls": "slide", "style": "color: red", "rect": [0, 0, 1600, 1200]},
         *_slides("s2"),
     ]
-    _, presenting, left = _present(body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author")
+    _, presenting, left = _present(
+        body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author"
+    )
     assert presenting["fitted"]["s1"]["scaled"] is True
     assert left["htmlClass"] == "author mine"
     assert left["fitted"]["s1"] == {"style": "color: red", "scaled": False, "scale": None, "tx": None, "ty": None}
@@ -1191,7 +1193,9 @@ def test_present_keeps_one_slide_at_a_time_for_a_turned_phone_a_horizontal_deck_
     (horizontal,) = _present(row, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
     assert horizontal["hidden"] == ["s2"]
 
-    (no_zoom,) = _present(_slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True)
+    (no_zoom,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True
+    )
     assert no_zoom["hidden"] == ["s2"]
     assert no_zoom["hint"] is False
     assert "width" not in (no_zoom["fitted"]["s1"]["style"] or "")
@@ -1481,6 +1485,35 @@ def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
         artifact=pub, actor=manager.actor, level="manage", user=manager.user, read_only=True
     )
     assert "data-manage" not in artifacts_reader._menu_tail(view_as_manager, _chat_request()).decode()
+
+
+def test_menu_tail_offers_sharing_only_to_an_owner(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "owner")
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    owner = ReaderContext(artifact=pub, actor={"id": "owner", "level": "owner"}, level="owner", user={"id": "owner"})
+    tag = artifacts_reader._menu_tail(owner, _chat_request()).decode()
+    assert f'data-sharing="{origin}/artifacts/pub_1#pd-share"' in tag
+    assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
+
+    manager = ReaderContext(artifact=pub, actor={"id": "m", "level": "manage"}, level="manage", user={"id": "m"})
+    assert "data-sharing" not in artifacts_reader._menu_tail(manager, _chat_request()).decode()
+
+    view_as_owner = ReaderContext(artifact=pub, actor=owner.actor, level="owner", user=owner.user, read_only=True)
+    assert "data-sharing" not in artifacts_reader._menu_tail(view_as_owner, _chat_request()).decode()
 
 
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):

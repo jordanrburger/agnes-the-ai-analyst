@@ -109,6 +109,7 @@ from src.models.chat_channels import (
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_card_facts import ChatCardFact
 from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -192,6 +193,7 @@ from src.models.source_access import (
 )
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
+from src.models.data_package_quality_reports import DataPackageQualityReport
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.monitoring import (
@@ -665,6 +667,7 @@ __all__ = [
     "IssueComment",
     "IssueCommentAttachment",
     "HomeLayout",
+    "DataPackageQualityReport",
     "HomePin",
     "NavPin",
     "MonitoringDeliveryReceipt",
@@ -847,6 +850,7 @@ __all__ = [
     "WorkerLoadMinute",
     "WorkerRouteMinute",
     "ProductEventsState",
+    "ChatCardFact",
     "PushDelivery",
     "PushDevice",
     "AgentInstructionArtifact",

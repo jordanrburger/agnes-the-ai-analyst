@@ -154,7 +154,42 @@ def _headline(title: str, phase: str, date: str) -> str:
     return f"“{title}” {verb} {date}"
 
 
-def _send_people(recipients: list[dict], headline: str, link: str, label: str = "Review expiry") -> list[str]:
+def _expiry_email(title: str, phase: str, expires_at: Any, now: datetime, link: str) -> tuple[str, str, str]:
+    from app.auth.email_templates import Calendar, Text, compose_email, days_phrase, human_day, human_moment
+
+    title = " ".join(title.split()) or "Untitled"
+    deadline = _utc(expires_at)
+    whole_day = deadline.time() == datetime.min.time()
+    if whole_day:
+        deadline = deadline - timedelta(days=1)
+    when = human_day(deadline) if whole_day else human_moment(deadline)
+    if phase == "expired":
+        subject = f"“{title}” expired"
+        status = f"Expired {when}"
+        note = "Change the expiry date if people still need it."
+    else:
+        subject = f"“{title}” expires {days_phrase((deadline.date() - now.date()).days)}"
+        status = f"Expires {when}"
+        until = f"the end of {when}" if whole_day else when
+        note = f"It stays available until {until}. Change the date if people still need it."
+    text, html_body = compose_email(
+        kind="Reminder",
+        preheader=note,
+        heading=subject,
+        blocks=[Calendar(deadline, title, status), Text(note, html.escape(note))],
+        cta=("Change expiry date", link),
+        why=f"You're getting this because you own or edit “{title}” and it has an expiry date.",
+    )
+    return subject, text, html_body
+
+
+def _send_people(
+    recipients: list[dict],
+    headline: str,
+    link: str,
+    label: str = "Review expiry",
+    email: tuple[str, str, str] | None = None,
+) -> list[str]:
     """Email and chat to each recipient; returns the channels that failed
     for anyone (``email``, ``chat``). A missing address or an unlinked chat
     is not a failure — and neither is SMTP simply not being configured on
@@ -168,13 +203,17 @@ def _send_people(recipients: list[dict], headline: str, link: str, label: str = 
     from src.artifacts import share_notify
 
     text = f"{headline}\n{label}: {link}"
-    body = f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">{html.escape(label)}</a></p>'
+    subject, email_text, body = email or (
+        headline,
+        text,
+        f'<p>{html.escape(headline)}</p><p><a href="{html.escape(link)}">{html.escape(label)}</a></p>',
+    )
     email_available = smtp_configured()
     email_failed = chat_failed = False
     for user in recipients:
         if email_available and user.get("email"):
             try:
-                ok = share_notify.send_user_email(user, headline, text, body)
+                ok = share_notify.send_user_email(user, subject, email_text, body)
             except Exception:
                 logger.warning("artifacts-expiry-reminders: email to %s raised", user.get("id"), exc_info=True)
                 ok = False
@@ -439,7 +478,8 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         )
         row_title, row_text = _inbox_row(title, notice["phase"], artifact["expires_at"], now)
         _publish_people(recipients, artifact["id"], notice["id"], row_title, row_text)
-        failed.extend(_send_people(recipients, headline, link))
+        email = _expiry_email(title, notice["phase"], artifact["expires_at"], now, link)
+        failed.extend(_send_people(recipients, headline, link, email=email))
     except Exception:
         logger.warning("artifacts-expiry-reminders: people delivery failed for %s", artifact["id"], exc_info=True)
         failed.append("people")

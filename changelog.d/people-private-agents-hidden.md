@@ -1,3 +1,0 @@
-### Changed
-- **Private agents are no longer counted or named for other people.** A person's card shows `private_agent_count` only to the person themself and to an admin with admin rights active, and `null` to everyone else. An agent-led unit whose lead agent you cannot see, and the agents under that lead, no longer appear in Units, search or Reporting lines. This replaces "counted, not named".
-- **People answers faster on a large company.** Opening a branch of Reporting lines, searching while typing, opening a unit and importing a directory no longer repeat work proportional to the whole company.

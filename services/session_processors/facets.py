@@ -48,7 +48,7 @@ from src.corporate_memory.capture import (
 )
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.repositories import session_classification_repo
-from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
+from src.session_analysis.extract import MIN_CALL_BUDGET_S, FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import (
@@ -95,21 +95,15 @@ PEER_ROLE = "other_session"
 #: an LLM call with no caller-side deadline of its own.
 _LLM_CALL_TIMEOUT_S = 120.0
 
-#: Below this much remaining tick budget the call is not started at all: the
-#: runner is about to stop visiting candidates anyway, and a five-second LLM
-#: call is a paid failure, not an answer. The raise leaves the session
-#: unprocessed, so the next tick picks it up first thing.
-_MIN_CALL_TIMEOUT_S = 5.0
-
 
 def _call_budget() -> float:
     deadline = TICK_DEADLINE.get()
     if deadline is None:
         return _LLM_CALL_TIMEOUT_S
     remaining = deadline - time.monotonic()
-    if remaining < _MIN_CALL_TIMEOUT_S:
+    if remaining < MIN_CALL_BUDGET_S:
         raise LLMTimeoutError(
-            f"facets: {remaining:.1f}s of the tick budget left, below the {_MIN_CALL_TIMEOUT_S:.0f}s floor; "
+            f"facets: {remaining:.1f}s of the tick budget left, below the {MIN_CALL_BUDGET_S:.0f}s floor; "
             "the session is retried next tick"
         )
     return min(_LLM_CALL_TIMEOUT_S, remaining)

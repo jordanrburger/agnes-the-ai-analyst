@@ -261,8 +261,9 @@ an admin, you get these sections below the app's header:
   of its secrets and when each changed, never a secret's value. Add or replace
   one (a secret's value field hides what you type and is cleared after saving)
   or delete one. A change reaches the app after its next deploy.
-- **Code** gives you a push address for the app's git repository and the
-  commands for a first push (below).
+- **Code** shows the app's files. On an app with no code yet it gives you a
+  push address for the app's git repository and the commands for a first push
+  (below); once it has code, **Clone…** gives the address.
 - **Deployments** lists every deploy, newest first, with its outcome and who
   started it. Open one (**Details**) to read a summary, the deploy check's
   findings and its log, add a note, approve it or revoke its approval, or
@@ -375,10 +376,26 @@ editing needs the owner, a collaborator or an admin. A file you edit is never
 changed on the running app: your edits go into a **draft** of the app, and the
 live app changes only when you publish.
 
+- **Where things are.** On the app's page the Code section starts closed, with
+  **Open the code** and how many files the app has and how many changed in your
+  draft. Opened, the code sits in one frame. Its bar holds whose code you are
+  looking at, Code and Changes with **Hide code** (the down arrow) right after
+  them, and on the right **Clone…**, **Full screen** (the arrows icon) and
+  **Publish**. The files are on the left, every folder closed except the one
+  holding the open file; a click on a folder's name or its arrow opens or
+  closes it. The open file is on the right with its name, Save and a ⋯ menu. In a narrow pane, **Files** switches between the list of files
+  and the open file.
+- **Full screen** (the arrows icon) opens the code on its own page: the files on
+  the left, the open file across the rest of the screen, and **Changes** in a
+  panel you open from the bar. **Exit full screen** (the inward arrows) returns
+  to the app's page with the same file open.
+- **Live** in the draft menu shows the deployed code read-only. Until the app has
+  been deployed there is nothing live to show, and the menu says so.
 - **Save** (⌘S) stores your edits in your draft. The first save on a live app
-  creates your draft and takes you to it. **Discard** drops the edits you have
-  not saved, and **Revert** puts one file back to how it was before your changes.
-  Reverting works per file, not per block.
+  creates your draft and takes you to it. In the file's ⋯ menu, **Discard edits
+  to this file** drops the edits you have not saved, and **Revert file** puts one
+  file back to how it was before your changes. Reverting works per file, not per
+  block.
 - **Files and folders.** The **+** menu adds a file or a folder; you can also
   upload files or whole folders, or drop them on the tree. Before an upload,
   **Add to draft** lists what will be added and skips `node_modules`, `.git`,
@@ -404,7 +421,8 @@ Live versions are named by when they were deployed and their short commit
 
 The **Your draft** menu switches between your draft, live and other people's
 drafts. Another person's draft and live open read-only; someone the app is only
-shared with sees live and nothing else. A draft preview runs next to the live
+shared with sees live and nothing else. The file you have open stays open when
+you switch, unless the code you switch to does not have it. A draft preview runs next to the live
 app and differs from it:
 
 | | Live app | Draft preview |

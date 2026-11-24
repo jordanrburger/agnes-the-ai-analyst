@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { editHref, editLabel, viewerGuestsEnabled, viewerMenu, type MenuHandlers } from './bar'
+import {
+  editHref,
+  editLabel,
+  editToolShown,
+  viewerGuestsEnabled,
+  viewerMenu,
+  type MenuHandlers,
+} from './bar'
 import type { ArtifactView } from './api'
 
 const artifact = {
@@ -211,5 +218,19 @@ describe('guests in the Share dialog', () => {
     expect(viewerGuestsEnabled(on, 'manage', true)).toBe(false)
     expect(viewerGuestsEnabled({ guests_enabled: false }, 'manage', false)).toBe(false)
     expect(viewerGuestsEnabled(undefined, 'manage', false)).toBe(false)
+  })
+})
+
+describe('edit entry beside the Agnes panel', () => {
+  const edit = (route: 'agnes' | 'editor' | 'sheet') => ({ state: 'edit', route }) as never
+
+  it('hides Edit when it would only open the Agnes panel a second time', () => {
+    expect(editToolShown(edit('agnes'), true)).toBe(false)
+    expect(editToolShown(edit('agnes'), false)).toBe(true)
+  })
+
+  it('keeps Edit for the editor and the sheet', () => {
+    expect(editToolShown(edit('editor'), true)).toBe(true)
+    expect(editToolShown(edit('sheet'), true)).toBe(true)
   })
 })

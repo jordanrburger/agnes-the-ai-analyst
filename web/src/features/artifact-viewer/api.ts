@@ -1,6 +1,9 @@
+import type { RequestOutcome } from '../artifact-detail/requestOutcome'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
+
+import { decideArtifactAccess } from '../artifact-access/api'
 
 export type ArtifactView = components['schemas']['ArtifactDetail']
 export type ViewerContext = components['schemas']['ArtifactViewerContext']
@@ -24,6 +27,7 @@ export interface AccessRequest {
   message?: string | null
   created_at?: string | null
   requester?: { name?: string | null; email?: string | null } | null
+  data_outcome?: RequestOutcome
 }
 
 export const VIEWER_KEYS = {
@@ -77,12 +81,7 @@ export function viewerApi(api: ApiClient, id: string) {
         ).then((page) => ({ list: page.items ?? page.data }))
       ).list ?? [],
     decide: (requestId: string, decision: 'approve' | 'decline') =>
-      unwrap(
-        api.POST('/api/artifacts/access-requests/{request_id}/decision', {
-          params: { path: { request_id: requestId } },
-          body: { decision },
-        } as never),
-      ),
+      decideArtifactAccess(api, requestId, decision),
     rename: (title: string) =>
       unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...path, body: { title } } as never)),
     trash: () => unwrap(api.DELETE('/api/artifacts/{artifact_id}', path as never)),

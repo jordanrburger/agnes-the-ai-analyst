@@ -748,12 +748,13 @@ def _directory_sweep_schedule() -> "str | None":
 
 def _computers_idle_sweep_schedule() -> "str | None":
     try:
+        from app.switches import switch_value
         from src.repositories import use_pg
 
-        if not use_pg():
+        if not use_pg() or not switch_value("computers"):
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no computers-idle-sweep row")
+        logger.exception("scheduler: could not read the computers switch; no computers-idle-sweep row")
         return None
     return "every 5m"
 
@@ -926,6 +927,18 @@ def _push_maintenance_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no push-maintenance row")
         return None
     return "every 5m"
+
+
+def _push_inbox_drain_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no push-inbox-drain row")
+        return None
+    return "every 1m"
 
 
 def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
@@ -1217,9 +1230,9 @@ def _session_topic_findings_schedule() -> "str | None":
 
 def _corpus_chunks_embed_schedule() -> "str | None":
     try:
-        from src.ingest.embeddings import embedding_extra_installed
+        from src.ingest.embeddings import embedding_source_available
 
-        installed = embedding_extra_installed()
+        installed = embedding_source_available()
     except Exception:
         logger.exception("scheduler: could not tell whether the embeddings extra is installed")
         return None
@@ -1532,6 +1545,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "push-maintenance": {
         "kind": "push-maintenance",
         "idempotency_key": "push-maintenance",
+    },
+    "push-inbox-drain": {
+        "kind": "push-inbox-drain",
+        "idempotency_key": "push-inbox-drain",
     },
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
@@ -2448,6 +2465,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["push-maintenance"],
+            )
+        )
+
+    push_inbox_drain_sched = _push_inbox_drain_schedule()
+    if push_inbox_drain_sched is not None:
+        jobs.append(
+            (
+                "push-inbox-drain",
+                push_inbox_drain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["push-inbox-drain"],
             )
         )
 

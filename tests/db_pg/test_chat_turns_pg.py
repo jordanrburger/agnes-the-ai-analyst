@@ -15,6 +15,7 @@ from src.repositories.chat_turns_pg import (
     FINALIZE_APPLIED,
     FINALIZE_FENCED,
     FINALIZE_UNTRACKED,
+    RESERVATION_CONCURRENCY_CAP,
     RESERVATION_FENCED,
     RESERVATION_OK,
     RESERVATION_OPEN_TURN,
@@ -633,16 +634,6 @@ def test_pending_admission_is_atomic_idempotent_and_never_claims_another_actor_r
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) "
-                "VALUES ('peer-seat', :chat, 'peer@x', 'peer-user', 'participant')"
-            ),
-            {"chat": chat_id},
-        )
-    conflict = _admit(repo, chat_id, "same-submit", actor="peer-user", email="peer@x")
-    assert (conflict.status, conflict.message_id, conflict.turn_id) == ("conflict", None, None)
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text(
                 "CREATE FUNCTION reject_pending_admission() RETURNS trigger LANGUAGE plpgsql AS $$ "
                 "BEGIN IF NEW.admission_payload->'dispatch' ? 'response_format' THEN "
                 "RAISE EXCEPTION 'synthetic rollback'; END IF; RETURN NEW; END $$"
@@ -812,6 +803,34 @@ def test_admission_caps_count_conversations_and_share_sequence_allocation_with_l
         conn.execute(sa.text("UPDATE users SET active = FALSE WHERE id = :actor"), {"actor": admission_actor})
     refused = _admit(repo, other_chat, "revoked")
     assert (refused.status, refused.message_id, refused.turn_id) == ("refused", None, None)
+
+
+def test_a_turn_no_live_owner_holds_frees_its_concurrency_slot(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "left-behind", A, generation)
+    other_chat = ChatSessionPgRepository(engine).create_session(user_email="u@x", surface=Surface.WEB).id
+    other_generation = repo.acquire_owner(other_chat, B, LEASE)
+
+    def reserve(turn_id):
+        return repo.reserve_turn(
+            other_chat, turn_id, B, other_generation, "sbx-2", "u@x", LEASE, concurrency_limit=1
+        ).status
+
+    assert reserve("while-owned") == RESERVATION_CONCURRENCY_CAP
+    _expire(engine, chat_id)
+    assert reserve("after-restart") == RESERVATION_OK
+    assert repo.get_turn(chat_id, "left-behind")["exec_state"] == "delivered"
+
+
+def test_a_turn_of_an_older_owner_generation_does_not_hold_a_slot(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "old-generation", A, generation)
+    _expire(engine, chat_id)
+    assert repo.acquire_owner(chat_id, B, LEASE) != generation
+    other_chat = ChatSessionPgRepository(engine).create_session(user_email="u@x", surface=Surface.WEB).id
+    other_generation = repo.acquire_owner(other_chat, B, LEASE)
+    reservation = repo.reserve_turn(other_chat, "next", B, other_generation, "sbx-2", "u@x", LEASE, concurrency_limit=1)
+    assert reservation.status == RESERVATION_OK
 
 
 def test_accepted_retry_and_answer_finalization_use_the_same_lock_order(repo, engine, chat_id, admission_actor):
