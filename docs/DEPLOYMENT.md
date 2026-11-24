@@ -1497,7 +1497,8 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Going back to one container** is the reverse: restore the `api` service,
   `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, set
   `AGNES_API_STREAM_UPSTREAM` to an empty value wherever it was set (the
-  `caddy` service of the overlay or `.env`), apply,
+  `caddy` service of the overlay or `.env`; on a managed VM, the source the
+  overlay is rendered from, applied so the VM renders it), apply,
   wait until the restored container itself is ready (`docker compose exec -T
   api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
   reach the replicas), recreate the proxy if the run did not
@@ -1542,12 +1543,12 @@ to spare. Separate replicas let Caddy choose a process per request.
   `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
   (one line of plain `host:port` addresses, no backticks) on the `caddy`
   service in the source the overlay is rendered from (a managed VM rewrites
-  both `.env` and the rendered overlay at boot, so set and clear it there),
-  and recreate it. Every request to the MCP transport then
-  goes to the replica with the fewest requests open on the stream aliases, and every other
-  request routed to `AGNES_API_UPSTREAM` to the replica with the fewest
-  requests open on those addresses. A replica that has just restarted then
-  draws the requests to this transport, long streams and short tool calls
+  both `.env` and the rendered overlay at boot, so set and clear it there and
+  apply that change so the VM renders it), and recreate it. Every request to the MCP transport then
+  goes to the available replica with the fewest requests open on the stream aliases, and every other
+  request routed to `AGNES_API_UPSTREAM` to the available replica with the fewest
+  requests open on those addresses. A replica that has just restarted then,
+  once available, draws the requests to this transport, long streams and short tool calls
   alike, until the stream-alias counts even out, so how much load still lands on it depends on how many
   MCP tool calls the deployment serves. Unset or empty,
   `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
