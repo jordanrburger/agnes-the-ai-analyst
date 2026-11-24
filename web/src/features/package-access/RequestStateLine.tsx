@@ -5,7 +5,13 @@ import type { PackageAccessRequest } from './api'
 
 type Shown = Pick<
   PackageAccessRequest,
-  'status' | 'requested_at' | 'decided_at' | 'receiver_request_id' | 'status_url' | 'decision_note'
+  | 'status'
+  | 'requested_at'
+  | 'decided_at'
+  | 'receiver_request_id'
+  | 'status_url'
+  | 'decision_note'
+  | 'form_url'
 >
 
 const WORDS: Record<string, string> = {
@@ -33,6 +39,11 @@ export function RequestStateLine({ request }: { request: Shown }) {
       {request.status_url ? (
         <AppLink href={request.status_url} external>
           Status
+        </AppLink>
+      ) : null}
+      {request.status === 'opened' && request.form_url ? (
+        <AppLink href={request.form_url} external>
+          Open request form
         </AppLink>
       ) : null}
       {request.status === 'declined' && request.decision_note ? (

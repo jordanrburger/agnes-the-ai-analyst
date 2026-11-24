@@ -43,6 +43,7 @@ export function ErrorPage({ error, api }: { error: PageError; api?: ApiClient })
             api={api}
             slug={reason.name}
             destination={reason.request_destination}
+            initial={reason.request}
           />
         ) : (
           <CopyRequest kind={reason.object_kind} name={reason.name} />

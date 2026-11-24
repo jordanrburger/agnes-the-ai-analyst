@@ -201,6 +201,7 @@ class DataPackageTableRequest(BaseModel):
     receiver_request_id: str | None = None
     status_url: str | None = None
     decision_note: str | None = None
+    form_url: str | None = None
 
 
 class DataPackageRequestAccess(BaseModel):
@@ -307,7 +308,9 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
         for table in tables:
             row = states.get(table["id"])
             if row is not None:
-                table["access_request"] = access_requests.public_request(row)
+                table["access_request"] = access_requests.public_request(
+                    row, access_requests.form_url(row, pkg, str(user.get("email") or ""))
+                )
 
     badges: list[str] = []
     created_at = pkg.get("created_at")

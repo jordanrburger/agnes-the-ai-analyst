@@ -36429,6 +36429,7 @@ export interface components {
             decided_at?: string | null;
             decision_note?: string | null;
             destination: "url" | "webhook";
+            form_url?: string | null;
             id: string;
             receiver_request_id?: string | null;
             requested_at?: string | null;
@@ -44008,6 +44009,7 @@ export interface components {
             kind: "not_shared";
             name: string;
             object_kind: string;
+            request?: components["schemas"]["PackageAccessRequestState"] | null;
             request_destination?: ("url" | "webhook") | null;
         };
         NoteCreateRequest: {
@@ -44974,6 +44976,7 @@ export interface components {
             decided_at?: string | null;
             decision_note?: string | null;
             destination: string;
+            form_url?: string | null;
             id: string;
             receiver_request_id?: string | null;
             requested_at?: string | null;

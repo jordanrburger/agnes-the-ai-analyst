@@ -6,6 +6,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.auth.agent_surface_parity import require_session_or_own_person_credential
 from app.auth.access import require_admin, require_resource_access
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -42,6 +43,7 @@ class PackageAccessRequestState(BaseModel):
     receiver_request_id: str | None = None
     status_url: str | None = None
     decision_note: str | None = None
+    form_url: str | None = None
 
 
 class PackageAccessRequestCreated(BaseModel):
@@ -54,7 +56,7 @@ class PackageAccessRequestCreated(BaseModel):
 def create_access_request(
     slug: str,
     body: PackageAccessRequestCreate,
-    user: Any = Depends(get_current_user),
+    user: Any = Depends(require_session_or_own_person_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
     """Ask the operator's own approval process for access to restricted tables of a data package.
@@ -63,7 +65,7 @@ def create_access_request(
     package itself and is accepted only for a package that is not shared with the caller. The reason is plain
     text of at most 500 characters. A destination of `url` answers the address to open; a destination of
     `webhook` delivers the request signed, and answers `502 access_request_delivery_failed` when the receiver
-    cannot be reached after three attempts. The request only reaches the operator; it never grants access. One
+    cannot be reached after three attempts. Only the reader's own browser session or own person credential can file it: a chat sandbox's credential is refused. The request only reaches the operator; it never grants access. One
     open request per reader, package and table: a repeat answers the existing one with `created` false.
     Answers `404 access_requests_off` while the switch is off or no destination is set up.
     """
@@ -98,7 +100,7 @@ def create_access_request(
         row, created, link = service.create_request(user=user, package=package, tables=tables, reason=reason)
     except RequestRefused as exc:
         raise _refuse(exc) from None
-    return {"request": service.public_request(row), "created": created, "url": link}
+    return {"request": service.public_request(row, link), "created": created, "url": link}
 
 
 def _require_restricted(package: dict, user: dict, tables: list[str]) -> None:

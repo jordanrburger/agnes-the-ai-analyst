@@ -314,6 +314,10 @@ class TestPackageAccessRequestsSmoke:
             "https://tickets.example.org/new?package=orders-pkg&table="
             f"{table_id}&who=analyst%40test.com&why=need%20it%20%26%20more"
         )
+        pat = c.post("/auth/tokens", json={"name": "cli"}, headers=a)
+        assert pat.status_code in (200, 201), pat.text
+        token_headers = {"Authorization": f"Bearer {pat.json()['token']}"}
+        assert c.post(url, json={"tables": [table_id]}, headers=token_headers).status_code == 403
         again = c.post(url, json={"tables": [table_id]}, headers=a).json()
         assert again["created"] is False and again["request"]["id"] == body["request"]["id"]
         assert self._detail(c, seeded_app_both)["tables"][0]["access_request"]["status"] == "opened"
