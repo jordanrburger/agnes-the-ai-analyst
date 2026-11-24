@@ -100565,13 +100565,13 @@
           "team_hint_group": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TeamHintGroupOut"
+                "$ref": "#/components/schemas/TeamHintKeptGroupOut"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -101066,13 +101066,13 @@
           "team_hint_group": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TeamHintGroupOut"
+                "$ref": "#/components/schemas/TeamHintKeptGroupOut"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -161031,6 +161031,36 @@
           "name"
         ],
         "title": "TeamHintGroupOut",
+        "type": "object"
+      },
+      "TeamHintKeptGroupOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why Agnes picked this group itself when the author is in several groups, such as the only one of them granted the proposal's memory domain. Null when the author is in only this group.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TeamHintKeptGroupOut",
         "type": "object"
       },
       "TeamsActivityAck": {

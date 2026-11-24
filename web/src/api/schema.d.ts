@@ -42744,7 +42744,7 @@ export interface components {
             target_kind: string;
             target_scope?: string | null;
             team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
-            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
+            team_hint_group?: components["schemas"]["TeamHintKeptGroupOut"] | null;
             title: string;
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             topic_findings?: components["schemas"]["MemoryProposalTopicFindingOut"][];
@@ -42805,7 +42805,7 @@ export interface components {
             target_kind: string;
             target_scope?: string | null;
             team_hint_choices?: components["schemas"]["TeamHintGroupOut"][];
-            team_hint_group?: components["schemas"]["TeamHintGroupOut"] | null;
+            team_hint_group?: components["schemas"]["TeamHintKeptGroupOut"] | null;
             title: string;
             topic?: components["schemas"]["MemoryProposalTopicOut"] | null;
             who_decides?: components["schemas"]["MemoryWhoDecidesOut"] | null;
@@ -51814,6 +51814,11 @@ export interface components {
         TeamHintGroupOut: {
             id: string;
             name: string;
+        };
+        TeamHintKeptGroupOut: {
+            id: string;
+            name: string;
+            reason?: string | null;
         };
         TeamsActivityAck: {
             ok: boolean;

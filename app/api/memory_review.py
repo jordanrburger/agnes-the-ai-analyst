@@ -355,6 +355,14 @@ class TeamHintGroupOut(BaseModel):
     name: str
 
 
+class TeamHintKeptGroupOut(TeamHintGroupOut):
+    reason: str | None = Field(
+        None,
+        description="Why Agnes picked this group itself when the author is in several groups, such as the only one "
+        "of them granted the proposal's memory domain. Null when the author is in only this group.",
+    )
+
+
 class MemoryPassedToOwnersOut(BaseModel):
     by: str = Field(..., description="The curator who passed it on.")
     at: str | None = None
@@ -385,10 +393,11 @@ class MemoryProposalSummaryOut(BaseModel):
     scope: str
     audience: str = Field(description="Deprecated: the same value as scope; removed in the next release.")
     audience_hint: str | None = None
-    team_hint_group: TeamHintGroupOut | None = Field(
+    team_hint_group: TeamHintKeptGroupOut | None = Field(
         None,
-        description="The group a proposal hinted as one team's knowledge was kept to, because its author is in only "
-        "that group. Null while the `memory_team_hint_scope` switch is off.",
+        description="The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, "
+        "when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null "
+        "while the `memory_team_hint_scope` switch is off.",
     )
     team_hint_choices: list[TeamHintGroupOut] = Field(
         default_factory=list,
@@ -1155,6 +1164,13 @@ def _team_group(raw: Any) -> dict[str, str] | None:
     return {"id": str(raw["id"]), "name": group_labels.group_label(str(raw["name"]))}
 
 
+def _kept_group(raw: Any) -> dict[str, str | None] | None:
+    group = _team_group(raw)
+    if group is None:
+        return None
+    return {**group, "reason": str(raw["reason"]) if raw.get("reason") else None}
+
+
 def _reaches_everyone(shared_with: Mapping[str, Any]) -> bool:
     from src.db import SYSTEM_EVERYONE_GROUP
 
@@ -1168,7 +1184,7 @@ def _team_hint_fields(row: Mapping[str, Any], scope: str, people: int, everyone:
         return {"team_hint_group": None, "team_hint_choices": [], "single_person_org_wide": False}
     payload = row.get("payload") or {}
     open_memory = row["status"] in OPEN_STATUSES and row["target_kind"] == TARGET_KIND_MEMORY
-    group = _team_group(payload.get(TEAM_HINT_GROUP_KEY))
+    group = _kept_group(payload.get(TEAM_HINT_GROUP_KEY))
     held = open_memory and scope == "all" and payload.get(SCOPE_HELD_KEY) is True
     choices = [g for g in map(_team_group, payload.get(TEAM_HINT_CHOICES_KEY) or []) if g] if held else []
     return {
