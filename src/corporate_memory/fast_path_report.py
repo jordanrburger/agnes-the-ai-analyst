@@ -113,7 +113,7 @@ def build(
             thread["best"] = max(thread["best"] or 0.0, float(row["score"]))
         if row.get("flagged"):
             thread["flagged"] = True
-        if row.get("analysed_at") is not None:
+        if row.get("analysed_at") is not None and row.get("analysis_status") != "covered":
             thread["analysed"].append(row)
     signals_by_thread: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for signal in learning:

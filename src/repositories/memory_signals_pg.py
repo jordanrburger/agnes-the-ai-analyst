@@ -937,6 +937,7 @@ class MemorySignalsPgRepository:
         key = f"memory_improve:{source}:{thread_id}"
         with self._engine.connect() as conn:
             held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}).scalar())
+            conn.commit()
             try:
                 yield held
             finally:

@@ -885,7 +885,17 @@ class _Run:
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         with signals_repo.conversation_claim(source=conversation["source"], thread_id=conversation["thread_id"]) as held:
-            if not held:
+            current = (
+                signals_repo.unconsumed_conversation(
+                    source=conversation["source"],
+                    thread_id=conversation["thread_id"],
+                    prompt_version=SIGNALS_PROMPT_VERSION,
+                    reader=MemoryReader.organisation(),
+                )
+                if held
+                else None
+            )
+            if current is None or current["updated_at"] != conversation["updated_at"]:
                 self.stats["claimed_elsewhere"] = self.stats.get("claimed_elsewhere", 0) + 1
                 return False
             return self._claimed_conversation(signals_repo, conversation, signals)

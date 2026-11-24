@@ -31,6 +31,7 @@ _INSERT = (
     "ON CONFLICT (source, thread_id, turn_index) DO NOTHING"
 )
 _KEY = "source = :source AND thread_id = :thread_id AND turn_index = :turn_index"
+COVERED = "covered"
 
 
 class FastPathDecisionsPgRepository:
@@ -77,6 +78,14 @@ class FastPathDecisionsPgRepository:
                     "status": status,
                     "signals": json.dumps(signals),
                 },
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE fast_path_decisions SET analysed_at = :at, analysis_status = :covered "
+                    "WHERE source = :source AND thread_id = :thread_id AND turn_index < :turn_index "
+                    "AND flagged AND analysed_at IS NULL"
+                ),
+                {"source": source, "thread_id": thread_id, "turn_index": turn_index, "at": at, "covered": COVERED},
             )
 
     def mark_improved(
