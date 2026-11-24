@@ -74,7 +74,7 @@ def notifications_show(
     notification_id: str = typer.Argument(..., help="The notification's id, as `agnes notifications list` prints it"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """Show one of your notifications. Server-only: the inbox is server app-state and is never pulled locally."""
+    """Show one of your notifications, read from the server."""
     resp = api_get(f"/api/notifications/{encode_segment(notification_id)}")
     if resp.status_code == 404:
         typer.echo(f"No notification '{notification_id}' in your inbox. See `agnes notifications list`.", err=True)
