@@ -1,5 +1,5 @@
 import { createFileRoute, useLocation } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArtifactsFiltersPage } from '../../features/artifacts-filters/ArtifactsFiltersPage'
 import {
   isHomePlace,
@@ -28,21 +28,15 @@ function ArtifactsFiltersRoute() {
   const me = bootstrap.user.id ? String(bootstrap.user.id) : null
   const { pathname, searchStr, state } = useLocation()
   const bareEntry = pathname === '/artifacts' && !searchStr
-  const locationKey = (state as { key?: string } | undefined)?.key ?? ''
-  const ownNavigation = useRef(false)
-  const chosenEntry = useRef<string | null>(null)
-  if (ownNavigation.current && bareEntry) {
-    chosenEntry.current = locationKey
-    ownNavigation.current = false
-  }
-  const entry = bareEntry && chosenEntry.current !== locationKey ? locationKey : null
+  const settled = (state as { artifactsPlace?: string } | undefined)?.artifactsPlace === 'all'
+  const entry = bareEntry && !settled
   const back = useMemo(
-    () =>
-      entry === null ? null : returnPlace(readRememberedPlace(me), { isAdmin, recentlyOpened }),
+    () => (entry ? returnPlace(readRememberedPlace(me), { isAdmin, recentlyOpened }) : null),
     [entry, me, isAdmin, recentlyOpened],
   )
   const [restoring, setRestoring] = useState<typeof back>(null)
   const routedBare = Object.keys(routed).length === 0
+  const allLink = Object.keys(routed).length === 1 && routed.view === 'all'
   const target = back ?? restoring
   const returning = target !== null && routedBare
   const search = useMemo(() => {
@@ -69,8 +63,15 @@ function ArtifactsFiltersRoute() {
     if (returning && back) {
       setRestoring(back)
       void navigate({ resetScroll: false, search: placeSearch(back), replace: true })
-    } else if (restoring && !routedBare) setRestoring(null)
-  }, [returning, back, restoring, routedBare, navigate])
+    } else if (entry && !back)
+      void navigate({
+        resetScroll: false,
+        search: {},
+        replace: true,
+        state: (prev) => ({ ...prev, artifactsPlace: 'all' }),
+      })
+    else if (restoring && !routedBare) setRestoring(null)
+  }, [returning, back, entry, restoring, routedBare, navigate])
   const place = placeOf(search)
   useEffect(() => {
     if (!returning && !legacy && isHomePlace(place)) rememberPlace(me, place)
@@ -85,7 +86,7 @@ function ArtifactsFiltersRoute() {
       client={api}
       search={search}
       currentUserId={bootstrap.user.id}
-      defaultEntry={bareEntry && !returning}
+      defaultEntry={(bareEntry || allLink) && !returning}
       isAdmin={bootstrap.user.is_admin}
       instanceName={bootstrap.instance.name}
       instanceSettings={bootstrap.artifacts}
@@ -96,14 +97,13 @@ function ArtifactsFiltersRoute() {
       recentlyOpened={recentlyOpened}
       onSearch={(next, options) => {
         const chosen = nextSearch(next)
-        if (!options?.replace && Object.keys(chosen).length === 0) {
-          ownNavigation.current = true
-          setRestoring(null)
-        }
+        const toAll = !options?.replace && Object.keys(chosen).length === 0
+        if (toAll) setRestoring(null)
         void navigate({
           search: chosen,
           replace: options?.replace ?? false,
           resetScroll: false,
+          ...(toAll ? { state: (prev) => ({ ...prev, artifactsPlace: 'all' }) } : {}),
         })
       }}
     />

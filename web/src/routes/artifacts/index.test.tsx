@@ -590,6 +590,13 @@ describe('ArtifactsFiltersPage', () => {
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
     expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^Mine/ }))
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    history.back()
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
   })
 
   it('Design systems open inside the page, and a new one is created from a side panel', async () => {
