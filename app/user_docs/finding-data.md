@@ -52,7 +52,7 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
-If your organization measures how well its packages are kept with its own quality tool, the package page also shows that tool's report: its score and grade in the facts under the title (rest the pointer on it for a summary), a section named after the tool with what limits the score, what would raise it and the full breakdown, and each table's own score in the table list. {{ brand }} only shows the report; the tool computes it, usually once a week, and the section says when it was measured. A package without a report shows none of this.
+If your organization measures how well its packages are kept with its own quality tool, and your admin has turned on quality reports, the package page also shows that tool's score in the facts under the title, named after the tool. Rest the pointer on it for a summary of its parts; click it for the full report: what the score is made of, the notice that limits it, recommendations, findings and when it was measured. Each table in the table list shows its own score, with a dashed ring when the score is provisional. {{ brand }} only shows the report; the tool computes it, usually once a week. A package the tool has not scored yet says Not scored yet.
 
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 

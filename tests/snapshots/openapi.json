@@ -56535,6 +56535,11 @@
               }
             ]
           },
+          "quality_reports_shown": {
+            "default": false,
+            "title": "Quality Reports Shown",
+            "type": "boolean"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
