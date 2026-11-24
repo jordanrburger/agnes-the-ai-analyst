@@ -655,7 +655,8 @@ def test_ws_disconnect_detaches_but_does_not_kill(fake_provider_client: TestClie
         loop.close()
 
 
-def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient):
+def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient, monkeypatch):
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
     mgr = fake_provider_client.app.state.chat_manager
     chat_id = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]

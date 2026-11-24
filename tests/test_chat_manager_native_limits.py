@@ -686,6 +686,7 @@ def test_a_paused_chat_on_a_computer_with_stale_plugins_respawns_there_once_its_
             monkeypatch.setattr(manager, "_computer_provider", computer)
             monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
             for renewal in ("renew_for_resume", "renew_prepared"):
                 original_renewal = getattr(manager._durable, renewal)
 
@@ -785,6 +786,7 @@ def test_stale_recovery_of_a_docker_chat_clears_the_agents_computer_and_moves_th
             monkeypatch.setattr(manager, "_computer_provider", computer)
             monkeypatch.setattr(manager, "_current_runtime", lambda *_: "docker")
             monkeypatch.setattr("src.computers.service.computer_for_run", lambda agent, user_id: box)
+            monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
             state.access["subscriptions"] = set()
             invalidate_etag_cache()
             if resume == "live":
