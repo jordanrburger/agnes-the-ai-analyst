@@ -20031,7 +20031,7 @@ def register_foundation_tools(
         limit: int = 200,
         working_copy: bool = False,
     ) -> dict:
-        """List the editable text spans of one version of an HTML artifact, paged (head when version is left out); any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; a composed version also lists its blocks and datasets. Never shows scripts or queries: an Editor reads those with artifact_read(representation="html") and artifact_data. When two spans have the same text, tell them apart by path, heading, before and after.
+        """List the editable text spans of one version of an HTML artifact, paged (head by default), each with where it sits on the page; any reader. Pass a span id to artifact_edit as {"op": "replace_text", "span": ID, "new": TEXT}; a composed version also lists its blocks and datasets. Never shows scripts or queries: an Editor reads those with artifact_read(representation="html") and artifact_data. When two spans have the same text, tell them apart by path, heading, before and after.
 
         Each span carries index (reading order), path (the enclosing
         elements, nearest last, such as body > div.card > p), heading (the
