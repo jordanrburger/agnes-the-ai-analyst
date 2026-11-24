@@ -1836,11 +1836,13 @@ def embed_gate_page(share_id: str, *, reason: str, parent_origin: str) -> str:
     """
     texts = {
         "password": "This artifact is password-protected. Open it once to unlock it on the reader host.",
+        "no_access": "This artifact isn't shared with you. Only people it's shared with can read it.",
         "unavailable": "This version's preview isn't available. Open the artifact to see it.",
     }
     text = texts.get(reason, "Open the artifact once to sign in on the reader host.")
+    titles = {"no_access": "No access", "unavailable": "Preview unavailable"}
     return _page(
-        "Preview unavailable" if reason == "unavailable" else "Sign in required",
+        titles.get(reason, "Sign in required"),
         _UNLOCK_CSS,
         f"""<div class="gate"><div class="card"><p>{html.escape(text)}</p></div></div>
 <script src="/_static/embed-gate.js" data-reason="{html.escape(reason, quote=True)}"

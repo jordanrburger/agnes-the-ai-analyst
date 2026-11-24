@@ -19,6 +19,7 @@ from src.ingest.collection_lock import (
     ensure_master_views,
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
+from src.ingest.embeddings import embedding_dimension
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
@@ -196,8 +197,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
     corpus_id = _live_corpus_id(file_id)
+    dim = embedding_dimension()
     for r in rows:
         r["corpus_id"] = corpus_id
+        if len(r.get("embedding") or ()) not in (0, dim):
+            del r["embedding"]
     n = chunks_repo.add_many(rows)
     return n, embedded
 

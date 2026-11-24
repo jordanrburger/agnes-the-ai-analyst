@@ -261,10 +261,16 @@ class SessionFacetsPgRepository:
             "reconcile_version",
             "agnes_release",
         )
+        keeps_stored_brain_use = sa.and_(
+            sa.func.coalesce(sa.func.json_typeof(insert.excluded.brain_definitions), "null") != "array",
+            insert.excluded.conversation_end == table.c.conversation_end,
+        )
         update_cols = {
             c.name: (
                 sa.case((keeps_stored_verdict, table.c[c.name]), else_=insert.excluded[c.name])
                 if c.name in verdict_cols
+                else sa.case((keeps_stored_brain_use, table.c[c.name]), else_=insert.excluded[c.name])
+                if c.name == "brain_definitions"
                 else insert.excluded[c.name]
             )
             for c in table.columns
@@ -655,6 +661,34 @@ class SessionFacetsPgRepository:
                     for r in conn.execute(by_source_stmt)
                 ],
             }
+
+    def brain_use(
+        self,
+        since: datetime | None,
+        source: str | None,
+        *,
+        started_by: str | None = None,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+    ) -> dict[str, Any]:
+        from src.session_analysis.brain_use import summarise
+
+        table = SessionFacet.__table__
+        stmt = sa.select(table.c.brain_definitions, table.c.task_succeeded, table.c.user_sentiment).where(
+            _not_private(),
+            table.c.is_probe.is_(False),
+            table.c.correct_refusal.isnot(True),
+            sa.func.json_typeof(table.c.brain_definitions) == "array",
+            *_audience_terms(started_by, user_id, agent_id),
+        )
+        if since is not None:
+            stmt = stmt.where(table.c.conversation_start >= since)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        with self._engine.connect() as conn:
+            return summarise(
+                (row.brain_definitions, row.task_succeeded, row.user_sentiment) for row in conn.execute(stmt)
+            )
 
     def audience(
         self,
@@ -1340,6 +1374,39 @@ class SessionFacetsPgRepository:
             .select_from(_with_paths(SessionFacet.__table__))
             .where(counted)
             .where(_not_private())
+            .where(SessionFacet.task_succeeded.is_(False))
+            .where(SessionFacet.correct_refusal.isnot(True))
+            .where(ended >= since)
+            .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
+    def data_gap_candidates(self, since: datetime) -> list[dict[str, Any]]:
+        facet = SessionFacet.__tablename__
+        ended = sa.func.coalesce(SessionFacet.conversation_end, SessionFacet.conversation_start).label("ended_at")
+        private = sa.literal_column(f"NOT ({not_private_sql(facet)})")
+        client = sa.literal_column(
+            f"(SELECT cs.client FROM client_sessions cs WHERE {facet}.source = 'analyst' "
+            f"AND cs.client_session_id = {facet}.thread_id ORDER BY cs.first_received_at, cs.id LIMIT 1)"
+        )
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.user_id,
+                ended,
+                private.label("private"),
+                _started_by().label("started_by"),
+                client.label("client"),
+                sa.case((private, None), else_=SessionFacet.task_label).label("task_label"),
+                sa.case((private, None), else_=SessionFacet.task_summary).label("task_summary"),
+                SessionFacet.tools_used,
+                SessionFacet.tool_error_count_by_name,
+                SessionFacet.failure_signatures,
+                sa.exists(sa.select(User.id).where(User.id == SessionFacet.user_id)).label("known_user"),
+            )
+            .where(SessionFacet.failure_type == "capability_gap")
             .where(SessionFacet.task_succeeded.is_(False))
             .where(SessionFacet.correct_refusal.isnot(True))
             .where(ended >= since)

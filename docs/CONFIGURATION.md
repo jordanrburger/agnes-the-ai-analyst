@@ -413,7 +413,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
 | Data source type (`keboola`/`bigquery`/`local`) — the one knob in this table where the overlay wins over env, not the reverse (D1 residual, 2026-08) | `DATA_SOURCE` (fallback only, consulted when `data_source.type` is unset) | `data_source.type` | `local` | `get_data_source_type()` |
-| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()` |
+| Public base URL (used by Slack bot to mint **absolute** `/slack/bind` magic-link + `/chat` deep links — request-less code paths can't synthesize a base URL otherwise; also the issue-report links in operator notifications and the issue connector API, which fall back to the request's host only when this is unset) | `PUBLIC_URL` | `server.public_url` | `AGNES_BASE_URL`, then `SERVER_URL`, each only as an absolute `http(s)://` URL (a bare `host:port` is skipped); unset when none applies (links degrade to root-relative) | `get_public_url()`; issue-report links use `get_public_link_base()`, the first source that is an absolute `http(s)` URL |
+| Gateway process origin for a process without the gateway role: its MCP tools' calls to gateway paths go there | — | `server.gateway_url` | unset: `agent_ask` goes to the public URL, other calls stay local; unused on a process that holds the gateway role | `app.roles.gateway_origin()` |
 | Inbound Slack transport (`http`/`socket`) | `SLACK_TRANSPORT` | `chat.slack.transport` | `http` | `get_slack_transport()` |
 | Chat LLM platform (`anthropic`/`vertex`/`gateway`/`main`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai); gateway sends chat to an Anthropic-compatible gateway the instance's owner runs, see [`llm-routing.md`](llm-routing.md#chat-through-an-llm-gateway); main (set only while `ai_settings_redesign` is on) sends chat to the `ai:` main provider when it is Anthropic or Vertex, with its key or its `ai.vertex.*`, see [`cloud-chat.md`](cloud-chat.md#llm-provider-the-main-provider) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
@@ -478,7 +479,7 @@ lexical+vector ranking this bounds.
 |------|----------------------|---------|----------|
 | Max chunks ranked per `GET /api/collections/search` (or the `/api/knowledge/search` chunk leg) request | `collections.search_max_chunks` | `25000` | `get_collections_search_max_chunks()` |
 | Minimum content-word score for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_lexical` | `0.3` | `_float_setting("min_lexical")` in `src/ingest/retrieval.py` |
-| Minimum cosine for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_cosine` | `0.58` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
+| Minimum cosine for a passage (needs `features.knowledge_search_relevance_floor`) | `knowledge.retrieval.min_cosine` | `0.5` for `bge-m3`, `0.58` for `bge-small` | `_float_setting("min_cosine")` in `src/ingest/retrieval.py` |
 
 Above the cap, the search runs over a SQL-side lexical prefilter + `LIMIT`
 instead of every chunk in the caller's accessible collections, and the
@@ -496,8 +497,11 @@ instance's own network. All keys live in the `search:` section, are editable in
 `/admin/server-config` (Integrations → Artifact search) and are read on every
 call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
 `.model` both empty, search ranks by meaning with the model built into the image
-(`bge-small-en-v1.5`, 384 dimensions, English only, on the CPU; re-ranking only when
+(`search.embeddings.builtin_model`: `bge-m3`, the default, 1024 dimensions and many languages, or the older English `bge-small`, 384 dimensions; on the CPU; re-ranking only when
 `search.reranker.*` is set); with only one of the two set, search stays word matching.
+The same source (the endpoint when `url` and `model` are set, else the built-in model) embeds Collections and artifacts, so one instance runs one model for them. Collections follow the endpoint with no switch; only artifact search waits for `better_search`. Personal and derived text (notes in the knowledge repository, corporate memory, session analysis) is always embedded by the built-in model in the process, so it never leaves the instance; with an endpoint of another vector length those vectors are not comparable with Collections vectors, which is intended. Changing
+`builtin_model` re-embeds stored texts in the background; a text whose vector has another length matches by words only until then.
+The frozen DuckDB backend always uses `bge-small`.
 `search.embeddings.model_revision` also applies to the built-in model: change it after an
 image update that ships new weights under the same name, and artifacts are indexed again. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
@@ -508,6 +512,7 @@ arrays and each app process ranks them in memory, up to
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
+| Built-in model of the image (`bge-m3` or `bge-small`) | `search.embeddings.builtin_model` | `bge-m3` |
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
@@ -521,6 +526,8 @@ arrays and each app process ranks them in memory, up to
 | Results re-ranked | `search.reranker.top_n` | `20` |
 | Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Failed calls in a row (1 to 100) to one model address before searches stop calling it and use words (the check `agnes admin search-models check` still calls it and shows the pause) | `search.breaker_failures` | `5` |
+| Seconds a paused model is skipped; then one call tries it again | `search.breaker_pause_seconds` | `30` |
 | Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
 | Lowest score, 0 to 1, a Nearby artifacts result needs to be shown (the share of the source it covers; a section's similarity at the section level); a value outside 0 to 1 is refused on save and ignored when read | `search.nearby_min_score` | `0.65` |
 | How similar two sections must be to count as copies of the same template text, 0.8 to 0.99 (section text starts with its document's title, so copies rarely reach 0.95); read on every indexing run | `search.nearby_template_similarity` | `0.90` |
@@ -531,8 +538,9 @@ To check the saved settings before the switch goes on, run `agnes admin search-m
 re-ranking model when set, once with a fixed sample text, using the stored key. Each part
 answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), `failed` with
 the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
-`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. The
-command exits 1 when the models are not ready.
+`search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
+failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model and, with the switch on, how many artifacts the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a reindex after an upgrade or a model change; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or
@@ -1212,6 +1220,8 @@ changed `push.apns.topic` reaches a phone only once it registers again.
 | Key ID for production (Release builds: TestFlight, App Store) and sandbox (Debug builds) | `push.apns.production_key_id`, `push.apns.sandbox_key_id` | empty (a phone of that environment is refused with `503 push_not_enabled`; the other environment is unaffected) | `apns_config()` |
 | Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
 | Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
+| Age in minutes after which an Inbox notification is no longer pushed (it stays in the Inbox); read on every drain | `push.inbox_max_age_minutes` | `30` | `inbox_max_age_minutes()` |
+| Inbox notifications pushed one by one to one phone within a minute; the rest arrive as one summary | `push.inbox_burst_limit` | `5` | `inbox_burst_limit()` |
 
 The `.p8` signing key of each environment is a vault row,
 `push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set

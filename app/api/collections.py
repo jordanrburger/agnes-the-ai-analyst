@@ -653,7 +653,7 @@ async def search_collections(
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
     turn_marks.note_files(r.get("file_id") for r in results)
-    payload: dict = {"results": results, "retrieval": retrieval_mode()}
+    payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,

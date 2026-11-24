@@ -212,7 +212,7 @@ function CodePane({
         (detail) => {
           if (cancelled) return
           if (switching && previewRef.current.state?.slug !== target) {
-            previewRef.current.open(target, detail.url)
+            previewRef.current.open(target, `/apps/${encodeURIComponent(target)}/`)
           }
           if (detail.state === 'running' || Date.now() - startedAt > RESTART_GIVE_UP_MS) finish()
           else timer = setTimeout(check, RESTART_POLL_MS)

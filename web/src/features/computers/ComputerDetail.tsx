@@ -203,6 +203,11 @@ export function ComputerDetail({
                         ) : null}
                         <Button
                           disabled={teach.start.isPending}
+                          disabledReason={
+                            computer.held_screen
+                              ? "Teaching records your own screen. Hand the agent's screen back first."
+                              : undefined
+                          }
                           onClick={() => teach.start.mutate(computer)}
                         >
                           Teach a task

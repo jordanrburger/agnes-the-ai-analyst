@@ -704,7 +704,7 @@ def _embed_gate_response(request: Request, share_id: str, reason: str) -> Respon
     refuses to be framed. The reader signs in by opening the artifact once.
     """
     parent = main_origin()
-    status = 404 if reason == "unavailable" else 401
+    status = 404 if reason in ("unavailable", "no_access") else 401
     response = HTMLResponse(pages.embed_gate_page(share_id, reason=reason, parent_origin=parent), status_code=status)
     if reason == "sign_in":
         response.headers["www-authenticate"] = _WWW_AUTHENTICATE
@@ -2415,7 +2415,14 @@ def _open_document(ctx: ReaderContext, number: int, *, source: str) -> Iterator[
     return _Primed(first, iterator)
 
 
-def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False, draft_load: str = "") -> bytes | None:
+def _data_tail(
+    ctx: ReaderContext,
+    number: int | None,
+    *,
+    screen: bool = False,
+    draft_load: str = "",
+    version: dict | None = None,
+) -> bytes | None:
     """The live-data helper tag and this reader's data token, or nothing.
 
     Minted here and only here, for a SIGNED-IN reader of an artifact that
@@ -2451,7 +2458,7 @@ def _data_tail(ctx: ReaderContext, number: int | None, *, screen: bool = False, 
             )
             return ("\n" + tag).encode("utf-8")
         return _bare()
-    version = _version_for_token(ctx, number)
+    version = version or _version_for_token(ctx, number)
     data_number = reader_version(pub)
     head = version if (version or {}).get("number") == data_number else _version_for_token(ctx, data_number)
     if not ctx.binding:
@@ -3840,12 +3847,12 @@ def version_embed(
         ctx, mode = redeemed
     else:
         ctx = resolve_reader_context(request, share_id, need="read")
-    _require_version_visibility(ctx, number)
+    version = _require_version_visibility(ctx, number)
     parent = main_origin()
-    readable = _readable_stream(ctx.artifact_id, number)
+    readable = _readable_stream(ctx.artifact_id, number, version)
     if readable is None:
         return _embed_gate_response(request, share_id, "unavailable")
-    stream = _delivered(_linked(readable, ctx.artifact, _version_source(ctx, number)), ctx, number)
+    stream = _delivered(_linked(readable, ctx.artifact, version.get("source_type")), ctx, number)
     head = (_passage_snippet() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
@@ -3859,11 +3866,13 @@ def version_embed(
     presence_tag = b""
     if mode == "ask":
         body = _chain(
-            body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
+            body,
+            (_data_tail(ctx, number, version=version) or b"")
+            + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8"),
         )
     elif mode == "view":
         tail = (
-            (_data_tail(ctx, number) or b"")
+            (_data_tail(ctx, number, version=version) or b"")
             + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
             + _view_frame_tail(ctx, parent)
         )
@@ -3954,9 +3963,9 @@ def _measured_tail(ctx: ReaderContext, request: Request, version_number: int, *,
     return notice + _engagement_tail(ctx, request, version_number, page_id=page_id)
 
 
-def _readable_stream(artifact_id: str, number: int) -> Iterator[bytes] | None:
+def _readable_stream(artifact_id: str, number: int, version: dict) -> Iterator[bytes] | None:
     try:
-        chunks = iter(_service().read_html(artifact_id, number))
+        chunks = iter(_service().read_html(artifact_id, number, version=version))
         first = next(chunks)
     except (KeyError, StopIteration):
         return None
@@ -4494,7 +4503,7 @@ def _embed_code_context(
         return refused
     level = reader_level(user, artifact)
     if level is None:
-        return refused
+        return "no_access"
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return "password"
     # Ask mode needs the gate to hold NOW, not only when the code was
@@ -6169,6 +6178,7 @@ async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DAT
         requested_by=ctx.user_id,
         http_request=request,
         raw_params=body.get("params"),
+        reader=ctx.user,
     )
     log_safe(
         user_id=ctx.user_id,
@@ -6197,7 +6207,7 @@ def data_filtered_run_result(
         from src.artifacts.code_review import hold_error
 
         raise hold_error(hold)
-    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request)
+    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request, reader=ctx.user)
     return _data_json(
         {**payload, "result_url": _run_result_url(ctx, name, run_key)},
         status_code=202 if payload["status"] == "running" else 200,
@@ -6373,7 +6383,7 @@ def numbers(
     items: list[dict] = []
     data_mode = artifact.get("data_mode") or "none"
     if data_mode == "shared":
-        require_audience(artifact)
+        require_audience(artifact, reader=ctx.user)
         if result:
             items = [runs.numbers_item(artifact, result, ctx.user)]
         else:

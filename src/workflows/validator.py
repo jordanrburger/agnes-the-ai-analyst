@@ -336,7 +336,7 @@ class _Walk:
     def warn(self, code: str, path: str, message: str) -> None:
         self.warnings.append(Issue(code, path, message))
 
-    def reference_ok(self, ref: Reference, scope: set[str], path: str) -> bool:
+    def reference_ok(self, ref: Reference, scope: set[str], path: str, fields: bool = True) -> bool:
         if ref.root == "bindings":
             if not ref.path or ref.path[0] not in self.bindings:
                 name = ref.path[0] if ref.path else ""
@@ -356,7 +356,7 @@ class _Walk:
                 self.reads_run_input = True
             return True
         if ref.root in scope:
-            return True
+            return self.output_field_ok(ref, path) if fields else True
         self.error(
             "unknown_reference",
             path,
@@ -364,9 +364,40 @@ class _Walk:
         )
         return False
 
-    def check_references(self, value: Any, scope: set[str], path: str) -> None:
+    def output_field_ok(self, ref: Reference, path: str) -> bool:
+        if ref.root in self.loop_schemas:
+            node, segments = self.loop_schemas[ref.root], ref.path
+        else:
+            node = self.step_schemas.get(ref.root)
+            if node is None or not ref.path or ref.path[0] != "output":
+                return True
+            segments = ref.path[1:]
+        for segment in segments:
+            if not isinstance(node, dict):
+                return True
+            properties = node.get("properties")
+            if node.get("type") == "object" and isinstance(properties, dict):
+                if segment in properties:
+                    node = properties[segment]
+                    continue
+                if node.get("additionalProperties") is False:
+                    fields = ", ".join(sorted(properties))
+                    self.error(
+                        "unknown_output_field",
+                        path,
+                        f"{ref.text}: there is no field {segment!r} here; the fields are {fields}",
+                    )
+                    return False
+                return True
+            if node.get("type") == "array" and segment.isdigit() and isinstance(node.get("items"), dict):
+                node = node["items"]
+                continue
+            return True
+        return True
+
+    def check_references(self, value: Any, scope: set[str], path: str, fields: bool = True) -> None:
         for ref in references_in(value):
-            self.reference_ok(ref, scope, path)
+            self.reference_ok(ref, scope, path, fields)
 
     def check_expression(self, value: Any, scope: set[str], path: str) -> None:
         try:
@@ -751,7 +782,7 @@ class _Walk:
                 return None
         return node, missing
 
-    def common(self, body: dict[str, Any], out: dict[str, Any], path: str, scope: set[str]) -> None:
+    def common(self, name: str, body: dict[str, Any], out: dict[str, Any], path: str, scope: set[str]) -> None:
         if "output_schema" in body:
             try:
                 compile_shorthand(body["output_schema"])
@@ -759,11 +790,22 @@ class _Walk:
             except ShorthandError as exc:
                 self.error("invalid_output_schema", f"{path}.output_schema", str(exc))
         if "checks" in body:
+            own = out.get("output_schema")
+            if own is not None:
+                self.step_schemas[name] = compile_shorthand(own)
             for index, check in enumerate(body["checks"]):
                 where = f"{path}.checks[{index}]"
-                self.check_references(check["validate"], scope, where)
+                try:
+                    refs = parse_expression(check["validate"], max_chars=None)
+                except ExpressionError:
+                    self.check_references(check["validate"], scope | {name}, where, fields=False)
+                else:
+                    for ref in refs:
+                        self.reference_ok(ref, scope | {name}, where)
                 if nests_too_deeply(check["validate"]):
                     self.error("invalid_expression", where, TOO_DEEP)
+            if own is not None:
+                self.step_schemas.pop(name, None)
             out["checks"] = copy.deepcopy(body["checks"])
 
     def agent_ref(self, value: str, path: str) -> str | None:
@@ -844,7 +886,7 @@ class _Walk:
             out["retry"] = {"max_attempts": 1, "backoff_seconds": 0, **body["retry"]}
         if "profile" in body:
             self.profile(body["profile"], slug, path, out, owner_email)
-        self.common(body, out, path, scope)
+        self.common(name, body, out, path, scope)
         return out
 
     def profile(
@@ -878,7 +920,7 @@ class _Walk:
                 f"{path}.call",
                 f"{tool!r} has no action contract; the available ones are listed by 'agnes workflow dsl' (MCP workflow_dsl)",
             )
-            self.common(body, out, path, scope)
+            self.common(name, body, out, path, scope)
             return out
         if contract.via == "agent_step":
             self.error("use_agent_step", f"{path}.call", f"{tool!r} is an agent step: write an 'agent' step instead")
@@ -979,7 +1021,7 @@ class _Walk:
         else:
             self.read_contracts.add(tool)
             self.read_sources.append((tool, self.source_input(contract, out["input"])))
-        self.common(body, out, path, scope)
+        self.common(name, body, out, path, scope)
         return out
 
     def check_input_shape(self, contract, input_value: dict[str, Any], path: str) -> None:
@@ -1337,6 +1379,11 @@ class _Walk:
             return
         found, schema = resolve(app, job)
         if not found:
+            self.warn(
+                "job_not_found",
+                f"{path}.input.job",
+                f"no deployed app {app!r} declares a job {job!r}; readiness refuses to activate until one does",
+            )
             return
         for name, message, kind in param_schema.literal_problems(schema, input_value.get("params")):
             where = f"{path}.input.params" + (f".{name}" if name else "")
@@ -1380,7 +1427,7 @@ class _Walk:
                 self.error(
                     "approval_required",
                     where,
-                    f"{contract.name} writes outside; declare approval: none, agent or person",
+                    f"{contract.name} writes outside; declare approval: none, agent($bindings.<name>) or person",
                 )
             return "none"
         if isinstance(raw, list) and not raw:
@@ -1397,7 +1444,7 @@ class _Walk:
                 self.error(
                     "invalid_approval",
                     where,
-                    f"{item!r} is not none, agent, person, agent($bindings.x), person($bindings.x) "
+                    f"{item!r} is not none, person, agent($bindings.x), person($bindings.x) "
                     "or agent($bindings.x) or person($bindings.y)",
                 )
                 continue
@@ -1421,6 +1468,13 @@ class _Walk:
                     continue
                 self.used_bindings.add(stage.binding)
                 entry["approver"] = stage.binding
+            elif mode == "agent":
+                self.error(
+                    "invalid_approval",
+                    where,
+                    "an agent approval names the agent that decides: agent($bindings.<name>)",
+                )
+                continue
             if stage.or_person and not self.escalation_ok(contract, stage, where):
                 continue
             parsed.append(entry)
@@ -1469,7 +1523,7 @@ class _Walk:
             self.error(
                 "invalid_output_schema", f"{path}.output_schema", "a human step answers with an object of named fields"
             )
-        self.common(body, out, path, scope)
+        self.common(name, body, out, path, scope)
         return out
 
     def kind_workflow(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
@@ -1486,7 +1540,7 @@ class _Walk:
         if "input" in body:
             self.check_references(body["input"], scope, f"{path}.input")
             out["input"] = copy.deepcopy(body["input"])
-        self.common(body, out, path, scope)
+        self.common(name, body, out, path, scope)
         return out
 
     def nest(self, ref: str, digest: str, path: str) -> None:

@@ -112,6 +112,7 @@ App/
     Push/
       PushRegistrar.swift           permission flow, per-server token registration with bounded retries, binding-based routing
       PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
+      PushActions.swift             notification categories and actions, the device owner check, reminder timing and content
       NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
       PushBindingKeychain.swift     one registration binding per server origin
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
@@ -128,6 +129,7 @@ App/
       SessionFiles.swift            authenticated download of a file the agent made, for the share sheet
     Library/
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
+      ReaderLinkGate.swift          whether a link activation in the reader may open something: a recent touch, the touched link, or a confirmation
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
@@ -245,7 +247,8 @@ it.
    Keychain, calls `unregisterForRemoteNotifications` so APNs stops delivering
    to the old device token even when the server delete fails offline (the
    next sign-in registers again), and says so when the server did not confirm
-   the revocation. Sign-out removes only the selected server; the app then
+   the revocation and keeps the retry record described under Push
+   notifications, with or without a push registration. Sign-out removes only the selected server; the app then
    shows another signed-in server, or the first sign-in after the last one.
    A `401` from any call expires only the account whose token got it.
 
@@ -259,7 +262,13 @@ again, or opens the iPhone's Settings once iOS has been told no.
 
 While signed in and allowed, every launch and foreground calls
 `registerForRemoteNotifications`; each device token (lowercase hex) is sent with
-`PUT /api/v1/me/push-devices {device_token, environment}`. The answer's
+`PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`
+(`capabilities` is `["structured_v1"]`; a server that refuses the two new fields
+with `400` or `422` gets the plain body at once). `alert_level` is
+**Notifications** in the account menu, `everything` or `needs_you`, kept per
+server and forgotten on sign-out and when another person signs in; the row shows only when the server's answer
+carries `alert_level`, a change registers again, and one that did not get
+through is sent on the next foreground. The answer's
 `{id, registration_generation}` is stored in the Keychain with the instance
 origin, the token id and the environment. `503 push_not_enabled` marks push
 unavailable for that instance and login (a new sign-in tries again); other
@@ -275,15 +284,19 @@ count, then, independently, `DELETE /api/v1/me/push-devices/{id}` and revoke
 the token (a failed delete never blocks the revocation), then remove only the
 delivered notifications issued under that binding (or, when a new sign-in to the
 same server got the same registration and generation back, only the older
-ones). When neither the delete nor the revocation reaches the server, the
-binding and the old token are kept, best effort, in a Keychain record per
-origin, registration and token, written before the account is removed; if it
-cannot be written, sign-out does not proceed and the app says so. The app
+ones). The old token, and the binding if there is one, are kept in a Keychain
+record per origin, registration and token, written before the account is removed; if it
+cannot be written, sign-out does not proceed and the app says so. Replacing a
+sign-in by signing in again writes the same record for the old token, best
+effort. Once the device is removed the retries only revoke the token. The app
 retries only on launch, foreground and device-token change (there is no timer
 while it stays open), no earlier than the
 record's next attempt time (`Retry-After`, otherwise exponential backoff from
-30 seconds up to an hour), until the server confirms or answers 401 or 404, and
-then clears that binding's delivered notifications. Only one retry run is in
+30 seconds up to an hour), until the server confirms the revocation, answers it
+with 401 or with 404 `Token not found` (the token has no row for this person, so
+it is unusable; any other 404 retries), the token expires, or 90 days pass since the
+first failed attempt. That binding's delivered notifications are cleared
+as soon as the device is removed or the token revoked. Only one retry run is in
 flight at a time, it reloads each record before attempting it, and it only
 removes its own record. Only the last sign-out calls
 `unregisterForRemoteNotifications` and clears every delivered notification and
@@ -326,7 +339,8 @@ timeout (below), only when the store cannot be opened or written does the
 original content go through and iOS shows that server's `aps.badge`. Once the
 computed badge has been published as the fallback, the extension reads the
 active rows once more; when the alert's binding is among them and
-they span two or more accounts, it sets the alert's subtitle to that binding's
+they span two or more accounts, it adds to the alert's subtitle (`phrase · host`,
+or the host alone when there is no phrase) that binding's
 account origin formatted like the account switcher (host, plus the port when
 it is not the default), taken from the store and never from the payload. With
 one account, or for an unknown or tombstoned binding, the subtitle stays as it
@@ -375,19 +389,61 @@ list (a plain web chat) is checked with `GET /api/chat/sessions/{id}/status`
 and opened at `{origin}/chat?session=<id>` in Safari; a `403` or `404` there
 shows a quiet message. A banner is suppressed in the foreground only
 while that exact session is on screen (`ConversationModel` reports the visible
-session, so the topic picker counts). Notifications carry no actions on the
-lock screen: deciding a card always happens in the conversation.
+session, so the topic picker counts); a notification without a conversation
+always shows.
+
+A notification without a `session_id` carries a `notification_id`: the app asks
+the account of the binding for `GET /api/notifications/{id}` and opens the row
+like a row of the Needs you tab, a chat card at its exact request. A row or
+conversation that is gone or refused, a row already resolved, or a server without
+that call, opens Needs you with a message. `inbox_summary` (no ids) opens Needs you
+without a check. The exact request is searched in the loaded and replayed items,
+then in up to ten older pages; when it is in none the app says so, and a search cut
+short by a slow or lost connection or a failed page starts again on recovery. Once something
+opened, the payload's `delivery_id` is reported once with `POST /api/v1/me/push-deliveries/opened`,
+and an update is marked read with `POST /api/notifications/{id}/read`, both best
+effort. A tap closes any sheet first.
+
+The app registers two categories. `AGNES_UPDATE` has no actions.
+`AGNES_NEEDS_YOU` has **Review** (foreground, the same as a tap) and **Remind me
+in 5 min** (no foreground); neither decides anything, deciding a card always
+happens in the conversation. A tap or Review on a needs-you notification (by
+category, or an approval or question of an older server) first runs
+`deviceOwnerAuthentication` with a 60-second reuse of a biometric device unlock,
+before the account is switched or the row fetched. A refusal opens nothing and
+shows **Try again**; a phone without a passcode skips the check. The check waits
+until the app is active. A tap that arrives before the app has restored its
+accounts, or while it is not active, is kept with its action, binding, generation
+and sign-in, and is dropped when that account signs out or its sign-in is
+replaced; the account is checked again after the check and after the lookup.
+
+**Remind me in 5 min** copies the alert into a local notification for the same
+binding and generation: after 5 minutes, or halfway to the payload's `deadline`
+when less than 10 minutes remain. With less than 60 seconds left nothing is
+scheduled and the notification is put back without a sound, as when scheduling
+fails; after the deadline it is dropped. Other copies of the same card are removed,
+and a card already retracted is not scheduled. While the Keychain is
+locked only a binding the badge store marks as signed out is refused, the rest is
+checked on the next foreground. A reminder, waiting or
+delivered, is removed by the same rules as the original: a retract, the
+foreground check, sign-out, a replaced sign-in or binding. Best effort: a phone
+that has not learnt of the resolution still shows it, and iOS may delay it.
 
 A card answered elsewhere, expired or cancelled is cleared best effort. A
-silent push (`content-available`) with `agnes_kind: "retract"`, `request_id`
-and `chat_id` removes the delivered notifications whose `request_id` matches;
+silent push (`content-available`) with `agnes_kind` or `kind` `"retract"` and a
+`notification_id` removes the notifications of that inbox row whose
+`notification_generation` is not newer than its own (absent on either side: any); with `request_id`
+and `chat_id` it removes the delivered notifications whose `request_id` matches;
 if a notification of that conversation carries no `request_id`, it is removed
 when the conversation's turn has ended. On every foreground the app also
 checks each conversation that still has a delivered approval or question
 notification (up to ten per foreground, the least recently checked first, so
 every conversation is reached) with `GET /api/chat/sessions/{id}/status` and removes
 them when its `state` is `idle` (a card only waits inside a running turn) or
-the conversation answers `404`. iOS may delay or drop silent pushes, so a stale
+the conversation answers `404`. A notification of an inbox row is checked the
+same way (up to ten rows) with `GET /api/notifications/{id}` and removed when the
+row is resolved, read or gone (`404 notification_not_found`; any other `404`
+removes nothing). A card that came back during the check stays. iOS may delay or drop silent pushes, so a stale
 notification can stay until the next foreground.
 
 ### Needs you
@@ -399,9 +455,28 @@ server's order (most recent activity first), on appear, on pull to refresh, on
 every foreground and when a notification arrives while the app is open. A row
 whose `resolved_at` is set or whose `needs_you` is false is left out. Reading a
 row changes nothing on the server; it leaves the list only when the work is
-handled. The tab badge and the app icon badge are `needs_you` from
-`GET /api/notifications/unread-count`, or the number of rows when that call
-fails.
+handled. The tab badge, the app icon and the per-server counts are
+`needs_you_badge` from `GET /api/notifications/unread-count`, or `needs_you_new`
+on a server without it. A reading is dropped when its `needs_you_new_as_of` is
+older than the known one, or, without it, when its request started earlier than
+the applied one, so a slow refresh never brings a count back over a newer zero;
+a count read after `POST /api/notifications/seen` is kept even when the person
+switched server meanwhile. Only the selected server is marked seen.
+
+The account menu shows each server's count in its title (`host (3)`; a menu does
+not render a second line). Other servers with new items are rows at the top of
+Needs you, with the number the icon uses; a tap switches to that server. Rows the
+number meant have a dot: those that arrived (`created_at`, or `visible_after` when
+later) after the last seen time, at most as many as the count, and not the
+admin queue roll-ups the number leaves out (`admin_queue` rows whose `target_type`
+is `admin_queue` or equals `target_id`; a single queue request has its own id). `POST /api/notifications/seen` still follows
+`needs_you_new`, so opening the tab clears the web bell too. The API gives no
+seen time, so the app keeps it per server and person, from the count's `as_of`
+(the phone's clock without one), also after a visit with nothing new. Without a seen
+time, or on a server without `needs_you_badge`, there are no dots. A count of zero
+before the person opened the tab (seen elsewhere) removes them. Dots belong to rows on screen when the count was read (a later page adds none) and
+stay after the number clears, until the person leaves the tab. The tab takes only
+an accepted reading.
 
 A tapped row opens by its `kind` and `url` (resolved against the origin,
 `https` only). Only a plain artifact read opens natively: an artifact link opens
@@ -450,18 +525,20 @@ REST (bearer personal access token, JSON):
 | `POST /api/chat/sessions/{id}/ticket` | a single-use, 60-second WebSocket ticket (`ws_url`, `turn_in_flight`) for every connection attempt |
 | `GET /api/artifacts?view=all\|mine\|shared&include_trashed=false&limit=50&offset=…&sort=updated` or `&q=…&sort=relevance` | the Artifacts tab (`data[]`: `id`, `title`, `owner_name`, `effective_updated_at`/`updated_at`, `cover_url`, `is_space`, `search_snippet`, `best_section`; `total`), paged by `offset` |
 | `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages` | `head_version` and the reader `url`; the Pages (`kind != home`, their `head_version` and `reader_url`); a failing Pages call means no Pages |
-| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other link opens in Safari. Try again mints a new code |
-| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari, `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
+| `POST /api/artifacts/{id}/embed-codes {versions:[n], purpose:"view", page_id?}` | a one-time code (`codes["n"]`, 120 s); `409 artifact_viewer_disabled` or `422` retries with `purpose:"embed"`. The web view loads `{url}/v/{n}/embed?c=…` (`&view=1` for a view code) or `{url}/pages/{page}/v/{n}/embed?c=…`, top level, in a non-persistent data store with no script bridge; only the reader host stays in it, a link to another artifact opens it in the app, any other `https`, `mailto` or `tel` link opens outside (an `http` link does nothing). WebKit reports a script's `a.click()` as `.linkActivated`, so `ReaderLinkGate` also requires a still, single-finger touch that ended in the web view within the last two seconds; one touch authorises one navigation, in any frame, and in-document fragments need none. An activation without a touch opens nothing, except that while VoiceOver, Switch Control or a hardware keyboard is in use, or once after a long press (its **Open** action), the app asks in a native alert naming the destination host; after Cancel it does not ask again until a real tap or long press or a new document load. A tap anywhere in the artifact authorises one Page or artifact link within those two seconds. Before a touched link leaves the app, `TouchedLink` reads, in the isolated `.defaultClient` content world, the `href` of the link under the touch (open shadow roots included); only the same absolute URL opens directly. Anything else (a button, a link in a frame, a moved element, a failed lookup or one over 300 ms) asks in the same alert, at most once per tap. A Page, version or artifact link tapped inside the reader that cannot be opened in the app also asks in that alert before it opens in Safari. Voice Control has no public state to read, so a link it activates without a touch opens nothing. Try again mints a new code |
+| `GET /api/artifacts/by-share/{share_id}`, `GET /api/artifacts/by-code/{words}`, then `GET /api/artifacts/{id}`, `GET /api/artifacts/{id}/pages`, `GET /api/artifacts/{id}/versions/{n}` or `GET /api/artifacts/{id}/pages/{page}/versions`, `GET /api/artifacts/{id}/space-index?limit=1` | a tapped artifact link (in an agent's answer, a card, or inside an artifact) is resolved and checked before the app pushes its reader onto the current tab, so the reader is pushed only when it can load. Shapes: `https://<any host>/p/{share}[/pages/{page}][/v/{n}][#fragment]` by share id (inside an artifact only on the reader host or the instance), `https://<instance>/a/{words}` by its words, `https://<instance>/artifacts/open?share=…` by share id and `https://<instance>/artifacts/{id}[?page=…][&version=…\|&page_version=…]` by id. A share id or words lookup is always followed by the detail call, because `by-code` also answers a public-link holder whom the detail refuses. The Page, the fragment and the version carry over: the Page must be in the Pages list, a version must be live (`state == "live"` on the home document's `versions/{n}`, a Page's versions list, which lists only live versions), and the embed code is minted for that exact version. A Home Page link to a Space whose `home_mode` is `index` (the generated member list, served only at `/p/{share}`, with no embed route) pushes the reader with the native Space index in place of the web view; only `404 artifact_knowledge_spaces_disabled`, `404 artifact_space_reader_disabled` or `404 not_found` "no such Space" from `space-index` means an ordinary home, any other refusal opens the link in Safari. The same Space opened from the Artifacts tab shows the same native index. A missing artifact, Page or version, or any other failure, opens the original link in Safari (from inside the reader only after the **Open** alert), `401` signs out; a result that arrives after Back, a newer tap or sign-out is dropped. A user-activated link to another artifact inside the artifact's frame opens the reader the same way instead of loading in the frame. Other `/p/{share}/…` routes (`/versions`, `/review`, `/raw`) and a readable link of another instance stay in Safari. Back to a reader lower in the stack keeps its loaded document and reading position; only Try again, a Page switch or a link to another version or section reloads it. A link inside the artifact to its own Page or version sets the pinned version from the link, and a link without one shows the latest; a named version (or a Page missing from the loaded list) is checked first the same way (Pages list, live version), and a failed check keeps the current document and asks before it opens the link in Safari; a link to its own Home Page while `home_mode` is `index`, and Home Page from the menu, show the native index. Share and the Safari button use the reader link of what is on screen, with `/v/{n}` when a version is pinned |
 | `GET {cover_url}` | covers, requested only when the image is on the instance's own host (with the bearer token); a cover on another host, such as an app subdomain, shows the kind tile |
 | `GET /api/artifacts/{id}/space-index?limit=50&offset=…&include_locked=true` | the native Space index shown instead of the web view when the home is `index`: `title`, `groups[{label, items[{id, title, summary, cover_url, updated_at, locked, request_access_url}]}]`, `next_offset`. A section per group label (no header for a `null` label), rows look like Artifacts rows; the item's `cover_url` is on the reader host, so an unlocked item with a cover loads `GET /api/artifacts/{id}/cover?w=480` from the instance through the same cover loader instead, and a locked item has none; paging asks for `next_offset` when the last row appears, a later page continues its group and never repeats an item, and a refresh drops a page still in flight. An unlocked item pushes the reader for its `id` onto the same tab, so Back returns to the index; a locked item shows a lock and opens its `https` `request_access_url` in Safari, never the reader. `401` signs out through the same token check as every screen |
 | embed response status | a main-frame answer outside 2xx is cancelled and shown natively: `401` without `WWW-Authenticate` is the password gate ("Open in Safari"), `401` with it means the code was not accepted (Try again), anything else is the failure state |
 | `GET /api/data-apps?view=all\|mine\|shared&q=…` | the Apps tab (bare list: `name`, `effective_description`, `owner_name`, `state_label`, `reachable`, `url`, `kind`, `external_url`, `cover_url`); a reachable app's `url`, resolved against the origin and `https` only, opens in Safari, which does not share the app's sign-in, so Safari may ask the person to sign in to the instance once |
 | every REST call and cover | a redirect to another scheme, host or port loses the `Authorization` header; a redirect off `https` is refused (`RedirectGuard`, a per-task delegate, so an injected `URLSession` keeps working) |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
-| `PUT /api/v1/me/push-devices {device_token, environment}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
+| `X-Agnes-Client: iphone` on every REST call | which client answered, for measurement only |
+| `GET /api/notifications/{id}`, `POST /api/v1/me/push-deliveries/opened {delivery_id}` | the row behind a notification; the tap report. A server without them: Needs you with a message; no report |
+| `PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
 | `GET /api/chat/sessions/{id}/status` | `state` (`idle` clears the conversation's delivered card notifications) |
 | `GET /api/notifications?section=needs_you&limit=100` | the Needs you tab (`items[]`: `id`, `kind`, `title`, `body`, `url`, `reason`, `created_at`, `resolved_at`, `needs_you`) |
-| `GET /api/notifications/unread-count` | the badge (`needs_you`) |
+| `GET /api/notifications/unread-count` | the badge (`needs_you_badge`, else `needs_you_new`; `needs_you_new_as_of`) |
 
 Errors are normalized from `detail.code`, `detail.kind`, a top-level `error`
 or a string `detail`:
@@ -529,7 +606,9 @@ the login changed is discarded, retries are bounded and honor `Retry-After`, sig
 before any network call and still revokes when the delete fails, authorization is requested only when
 not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
-opens. `BadgeStoreTests` covers the badge store: an older count is ignored, a
+opens. `PushActionsTests` covers Review and Remind: a cancelled check, no passcode, an account replaced or
+signed out during the check, a tap kept across restore, reminder timing and every way a reminder is cancelled,
+old payloads, an unknown row and the per-server setting. `BadgeStoreTests` covers the badge store: an older count is ignored, a
 tombstoned binding stays ignored, the icon sums active bindings only, an
 unknown, tombstoned or incomplete push shows the store total instead of its own
 badge, an unseeded row stays out of the sum and is seeded on activation, a

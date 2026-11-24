@@ -116,6 +116,7 @@ work — that is worse than not having the flag.
 | `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry worker-load` | the per-route, event-loop and database pool numbers are recorded by the server's own processes as server app-state, never pulled locally; text output ends with `source: server` and JSON carries `origin: server`. |
+| `agnes admin cards report` | how chat approvals and questions were answered is recorded by the server as server app-state, never pulled locally; text output ends with `source: server` and JSON carries `origin: server`. |
 | `agnes admin telemetry identities` | client identities and their session counts are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry claims` | the telemetry batches it decodes are stored only on the server and are never pulled locally; text output ends with `source: server`. |
 

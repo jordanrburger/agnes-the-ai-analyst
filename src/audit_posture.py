@@ -468,6 +468,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/me/phone-pin": "phone.pin.set",
     "PUT /api/v1/me/push-devices": "push.device.register",
     "DELETE /api/v1/me/push-devices/{device_id}": "push.device.remove",
+    "POST /api/v1/me/push-deliveries/opened": "push.delivery.open",
     "PUT /api/admin/push-secrets/{environment}": "push.secret.set",
     "DELETE /api/admin/push-secrets/{environment}": "push.secret.clear",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
@@ -917,6 +918,7 @@ POSTURE: dict[str, str] = {
     "PUT /apps/{slug}/{path:path}": "data_app.proxy_mutation",
     # -- app.api.data_packages -------------------------------------------------
     "DELETE /api/admin/data-packages/{pkg_id}": "data_package.delete",
+    "DELETE /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.delete",
     "DELETE /api/admin/data-packages/{pkg_id}/tables/{table_id}": "data_package.remove_table",
     "DELETE /api/admin/data-packages/{pkg_id}/tools/{tool_id}": "data_package.remove_tool",
     "POST /api/admin/data-packages": "data_package.create",
@@ -924,6 +926,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/data-packages/{pkg_id}/tables": "data_package.add_table",
     "POST /api/admin/data-packages/{pkg_id}/tools": "data_package.add_tool",
     "PUT /api/admin/data-packages/{pkg_id}": "data_package.update",
+    "PUT /api/admin/data-packages/{pkg_id}/quality-report": "data_package.quality_report.set",
     # -- app.api.db_state ------------------------------------------------------
     "POST /api/admin/db/cancel/{job_id}": "db_migration.cancel",
     "POST /api/admin/db/migrate": "db_migration.start",
@@ -1194,6 +1197,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.sharing -------------------------------------------------------
     "PUT /api/sharing/{resource_type}/{resource_id}": "sharing.state_update",
     "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
+    "POST /api/sharing/artifact/{artifact_id}/outcome": "artifact.share.outcome_check",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
     "POST /api/teams/bind": "teams.bind",
@@ -2135,6 +2139,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
+    "GET /api/notifications/{notification_id}": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
     # attention feed above and the per-agent `/schedules` below.
     "GET /api/v1/agent-schedules": "exempt:self",
@@ -3149,6 +3154,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/quiet": "telemetry.quiet.read",
     "GET /api/admin/telemetry/health": "telemetry.health.read",
     "GET /api/admin/telemetry/worker-load": "telemetry.worker_load.read",
+    "GET /api/admin/cards/report": "chat.cards_report.read",
     "GET /api/me/telemetry": "exempt:self",
     "GET /{full_path:path}": "exempt:ui_support",
     "GET /api/v1/help-records": "help_record.list_read",
@@ -3454,6 +3460,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-topics-fit": "job.run",
     "session-taxonomy-name": "job.run",
     "session-failure-issues": "session_analysis.failure_issue.filed",
+    "session-data-requests": "session_analysis.data_request.filed",
     "session-failure-signatures-backfill": "job.run",
     "issue-triage": "job.run",
     "issue-triage-sweep": "job.run",
@@ -3556,6 +3563,7 @@ JOB_POSTURE: dict[str, str] = {
     "voice-call-sweep": "job.run",
     "push-deliver": "job.run",
     "push-maintenance": "job.run",
+    "push-inbox-drain": "job.run",
     "knowledge-repository-relabel-sweep": "job.run",
     "capability-evidence": "job.run",
     "directory-sweep": "directory.sweep",
@@ -3783,6 +3791,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_ingest_status": "telemetry.ingest_status.read",
     "admin_telemetry_health": "telemetry.health.read",
     "admin_telemetry_worker_load": "telemetry.worker_load.read",
+    "admin_cards_report": "chat.cards_report.read",
     "admin_telemetry_identities": "telemetry.identities.read",
     "admin_telemetry_required": "telemetry.required.read",
     "admin_telemetry_quiet": "telemetry.quiet.read",
@@ -4203,6 +4212,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # precise action in each case, these name the primary one.
     "artifact_settings": "artifact.settings.update",
     "artifact_share_get": "exempt:ui_support",
+    "artifact_share_check": "artifact.share.outcome_check",
     "artifact_unshare": "artifact.share.update",
     "artifact_password": "artifact.password.set",
     "artifact_rotate_link": "artifact.link.rotate",

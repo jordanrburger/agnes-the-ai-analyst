@@ -175,7 +175,7 @@ function mount(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { history }
+  return { history, router, queryClient, api }
 }
 
 function listRequests() {
@@ -272,6 +272,26 @@ describe('ArtifactsFiltersPage', () => {
       }
     },
   )
+
+  it('the All link from Home uses the first page Home prepared', async () => {
+    document.cookie = 'agnes_ident=original; path=/'
+    try {
+      const { router, queryClient, api } = mount({}, '/artifacts?watching=true')
+      await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+      handlers.set('GET /api/artifacts', (request) => {
+        const response = json({ data: [artifact('early', 'Early artifact', 'final')], total: 1 })
+        response.headers.set('X-Agnes-Ident', 'original')
+        return new URL(request.url).searchParams.get('watching') ? listHandler()(request) : response
+      })
+      await prepareArtifactsFirstPage(queryClient, api, 'original', false)
+      const before = listRequests().length
+      await router.navigate({ to: '/artifacts', search: { view: 'all' } as never })
+      expect(await screen.findByText('Early artifact')).toBeInTheDocument()
+      expect(listRequests()).toHaveLength(before)
+    } finally {
+      document.cookie = 'agnes_ident=; Max-Age=0; path=/'
+    }
+  })
 
   it('draws a long list in batches and the rest on Load more', async () => {
     const many = Array.from({ length: 60 }, (_, i) =>
@@ -522,12 +542,78 @@ describe('ArtifactsFiltersPage', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(title)
   })
 
+  it('opens on the place you used last, and All stays All once you pick it', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount()
+    await waitFor(() => expect(history.location.search).toContain('view=mine'))
+    expect(activeView()).toHaveTextContent('Mine')
+    expect(listRequests().some((p) => p.get('view') === 'all')).toBe(false)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^All(?! on)/ }))
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('all')
+  })
+
+  it('keeps a link that already says what to show, and never restores a place you cannot open', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=shared')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Shared with me'))
+    expect(linked.history.location.search).toBe('?view=shared')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'instance')
+    const { history } = mount()
+    await screen.findByText('Rough notes')
+    expect(history.location.search).toBe('')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+  })
+
+  it('a plain Artifacts link from another view still opens the place you used last', async () => {
+    const user = userEvent.setup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history, router } = mount({}, '/artifacts?watching=true')
+    await waitFor(() => expect(activeView()).toHaveTextContent('Watching'))
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    const all = within(views).getByRole('link', { name: /^All(?! on)/ })
+    expect(all.getAttribute('href')).toBe('/artifacts?view=all')
+    await user.click(all)
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    await router.navigate({ to: '/artifacts', search: { watching: true } })
+    await router.navigate({ to: '/artifacts' })
+    await waitFor(() => expect(activeView()).toHaveTextContent(/^All(?! on)/))
+    expect(history.location.search).toBe('')
+  })
+
+  it('an All link opens All, and a create-only visit leaves your place alone', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const linked = mount({}, '/artifacts?view=all')
+    await screen.findByText('Rough notes')
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    expect(linked.history.location.search).toBe('?view=all')
+    cleanup()
+    window.localStorage.setItem('agnes.artifacts-filters.place.u-me', 'mine')
+    const { history } = mount({}, '/artifacts?new=1')
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
+  })
+
   it('Back returns to the previous place', async () => {
     const user = userEvent.setup()
     const { history } = mount()
     await screen.findByText('Rough notes')
     await user.click(screen.getAllByRole('link', { name: /^Watching/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('watching=true'))
+    history.back()
+    await waitFor(() => expect(history.location.search).toBe(''))
+    expect(activeView()).toHaveTextContent(/^All(?! on)/)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    await user.click(within(views).getByRole('link', { name: /^Mine/ }))
+    await waitFor(() => expect(history.location.search).toBe('?view=mine'))
+    expect(window.localStorage.getItem('agnes.artifacts-filters.place.u-me')).toBe('mine')
     history.back()
     await waitFor(() => expect(history.location.search).toBe(''))
     expect(activeView()).toHaveTextContent(/^All(?! on)/)

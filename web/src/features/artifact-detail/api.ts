@@ -1,3 +1,5 @@
+import type { CheckBody } from '../share-dialog/outcome'
+import { postShareCheck } from '../share-dialog/useShareCheck'
 import type { ApiClient } from '../../api/client'
 import { irreversible, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
@@ -280,6 +282,15 @@ export const artifactDetailApi = (api: ApiClient) => ({
       if (page.length < ACCESS_REQUEST_PAGE) return all
     }
   },
+  pendingAccessRequest: async (requestId: string): Promise<AccessRequestItem[]> =>
+    (
+      await unwrap(
+        api.GET('/api/artifacts/access-requests', {
+          params: { query: { request_id: requestId } },
+        }),
+      )
+    ).items,
+  checkSharing: (id: string, body: CheckBody) => postShareCheck(api, id, body),
   decideAccessRequest: (requestId: string, decision: 'approve' | 'decline', level?: string) =>
     decideArtifactAccess(api, requestId, decision, { level }),
   accessRequest: (requestId: string) =>

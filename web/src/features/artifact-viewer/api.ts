@@ -1,6 +1,8 @@
+import type { RequestOutcome } from '../artifact-detail/requestOutcome'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { readArtifact, readArtifactForViewer } from '../../artifactOpen'
 
 import { decideArtifactAccess } from '../artifact-access/api'
 
@@ -26,6 +28,7 @@ export interface AccessRequest {
   message?: string | null
   created_at?: string | null
   requester?: { name?: string | null; email?: string | null } | null
+  data_outcome?: RequestOutcome
 }
 
 export const VIEWER_KEYS = {
@@ -52,12 +55,8 @@ function errorText(error: unknown, response: Response): string {
 export function viewerApi(api: ApiClient, id: string) {
   const path = { params: { path: { artifact_id: id } } }
   return {
-    artifact: () =>
-      unwrap<ArtifactView>(
-        api.GET('/api/artifacts/{artifact_id}', {
-          params: { path: { artifact_id: id }, query: { include: 'viewer' } },
-        } as never),
-      ),
+    artifact: () => unwrap<ArtifactView>(readArtifact(api, id)),
+    firstArtifact: () => unwrap<ArtifactView>(readArtifactForViewer(api, id)),
     versions: async (): Promise<VersionList> => {
       const page = await unwrap<{ data: VersionRow[]; reader_version?: number | null }>(
         api.GET('/api/artifacts/{artifact_id}/versions', path as never),

@@ -44,9 +44,7 @@ QUESTION_ASK_WINDOW = timedelta(days=7)
 def _summary(result: Any) -> dict[str, int | str]:
     if not isinstance(result, Mapping):
         return {}
-    return {
-        str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)
-    }
+    return {str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)}
 
 
 def _in_window(job: Mapping, since: datetime) -> bool:
@@ -73,9 +71,9 @@ def _stage(kind: str, counts: Mapping[str, Mapping[str, int]], since: datetime) 
 
 
 def _embeddings() -> dict:
-    from src.ingest.embeddings import embedding_capability
+    from src.ingest.embeddings import builtin_capability
 
-    available = bool(embedding_capability())
+    available = bool(builtin_capability())
     return {"available": available, "fallback": None if available else LEXICAL_FALLBACK}
 
 
@@ -189,9 +187,7 @@ def reread_evidence(since: datetime) -> dict[str, int]:
     out = {"kept": 0, "withdrawn": 0}
     cursor = None
     while True:
-        rows, cursor = audit_repo().query(
-            action_in=list(REREAD_ACTIONS), since=since, cursor=cursor, limit=REREAD_PAGE
-        )
+        rows, cursor = audit_repo().query(action_in=list(REREAD_ACTIONS), since=since, cursor=cursor, limit=REREAD_PAGE)
         for row in rows:
             field = REREAD_ACTIONS.get(str(row.get("action")))
             count = _params(row).get(field) if field else None
@@ -217,7 +213,11 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         "days": days,
         "stages": [_stage(kind, counts, since) for kind in STAGE_KINDS],
         "cost": [
-            {"purpose": row.get("key"), "calls": int(row.get("calls") or 0), "cost_usd": float(row.get("cost_usd") or 0)}
+            {
+                "purpose": row.get("key"),
+                "calls": int(row.get("calls") or 0),
+                "cost_usd": float(row.get("cost_usd") or 0),
+            }
             for row in cost
         ],
         "check_budget_usd": budget["budget_usd"],

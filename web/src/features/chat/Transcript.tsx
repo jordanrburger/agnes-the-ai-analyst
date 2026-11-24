@@ -19,6 +19,7 @@ import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { questionBefore } from './answerHandoff'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
+import { openSetupIndex } from './openSetup'
 import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
@@ -55,9 +56,11 @@ export interface TranscriptProps {
   onContinue: (() => void) | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  onAskAgainMessage?: ((clientMsgId: string) => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
   suggest: Suggest | null
+  setupChoices?: boolean
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
@@ -131,9 +134,11 @@ export const Transcript = ({
   onContinue,
   onFeedback,
   onAskAgain,
+  onAskAgainMessage = null,
   decisionHandlers,
   notes,
   suggest,
+  setupChoices = false,
   artifactCards,
   scheduleProposals,
   settingsChanges,
@@ -233,6 +238,10 @@ export const Transcript = ({
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
+  const setupAt = useMemo(
+    () => (setupChoices ? openSetupIndex(state.items) : -1),
+    [setupChoices, state.items],
+  )
   const anchor = useRef({ first: '', height: 0 })
   const wasAnswering = useRef(false)
   const answerLive = isAnswering(state)
@@ -300,7 +309,9 @@ export const Transcript = ({
               ? null
               : item.notice.resendId
                 ? () => onRetry(item.notice.resendId ?? '')
-                : onAskAgain
+                : item.notice.askAgainId && onAskAgainMessage
+                  ? () => onAskAgainMessage(item.notice.askAgainId ?? '')
+                  : onAskAgain
           }
         />
       )
@@ -349,6 +360,7 @@ export const Transcript = ({
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          setupSuggest={index === setupAt && suggest ? suggest : undefined}
           viewAsk={viewAsk}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}

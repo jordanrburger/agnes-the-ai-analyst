@@ -177,6 +177,7 @@ the files. Never edit an export to change content; publish instead.
 | `artifact_settings(visibility=)` | `agnes artifact visibility ID instance\|public` | `PUT /api/artifacts/{id}/visibility` | owner |
 | `artifact_share` | `agnes artifact share ID --group GROUP_ID\|--user EMAIL --level L` | `PUT /api/sharing/artifact/{id}` | owner, admin |
 | `artifact_unshare` | `agnes artifact share ID --remove GROUP_ID\|--remove-user EMAIL` | `PUT /api/sharing/artifact/{id}` | owner, admin |
+| `artifact_share_check` | `agnes artifact share ID --user EMAIL --check` | `POST /api/sharing/artifact/{id}/outcome` | owner, admin |
 | `artifact_share_get` | `agnes artifact share ID` | `GET /api/sharing/artifact/{id}` | owner, admin |
 | `artifact_password` | `agnes artifact password ID [--clear]` | `PUT` / `DELETE /api/artifacts/{id}/password` | owner |
 | `artifact_rotate_link` | `agnes artifact rotate-link ID` | `POST /api/artifacts/{id}/rotate-link` | owner |

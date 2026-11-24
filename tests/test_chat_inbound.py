@@ -752,6 +752,38 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
+    def test_a_message_forwarded_to_a_paused_computer_session_is_refused_once_computers_are_off(
+        self, two_gateways, monkeypatch
+    ):
+        from app.chat.manager import SessionState
+
+        mgr_a, mgr_b = two_gateways
+
+        async def _run():
+            _as_gateway(monkeypatch, "gw-a")
+            chat_id, handle_a = await _spawn_owned_session(mgr_a)
+            live = mgr_a._live[chat_id]
+            socket = live.sinks[0].sink
+            monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+            live.provider_kind = "computer"
+            live.state = SessionState.PAUSED
+
+            def refusals():
+                frames = [call.args[0] for call in socket.send_json.await_args_list]
+                return [f for f in frames if f.get("type") == "error" and f.get("kind") == "computers_disabled"]
+
+            _as_gateway(monkeypatch, "gw-b")
+            await mgr_b.send_user_message(chat_id, "after the switch")
+            _as_gateway(monkeypatch, "gw-a")
+            assert await _wait_until(lambda: bool(refusals()))
+            assert refusals()[0]["persisted"] is True
+            assert live.state == SessionState.PAUSED
+            assert _stdin_texts(handle_a) == []
+
+            await mgr_a.kill(chat_id, reason="test_done")
+
+        asyncio.run(_run())
+
     def test_forwarded_reply_origin_seats_one_teams_sink_on_owner(self, two_gateways, monkeypatch):
         from services.teams_bot.sink import TeamsSinkBridge
 

@@ -9,6 +9,10 @@ enum ReadOnlyWayForward {
 struct ConversationView: View {
   @Bindable var model: ConversationModel
   var wayForward: ReadOnlyWayForward?
+  var focusRequestID: String? = nil
+  var onFocusMissing: () -> Void = {}
+  @State private var focusedRequestID: String?
+  @State private var searchedRequestID: String?
   @Environment(\.scenePhase) private var scenePhase
   @FocusState private var composerFocused: Bool
   @State private var atBottom = true
@@ -113,6 +117,7 @@ struct ConversationView: View {
               .onChange(of: geometry.size.height) { _, height in
                 viewportHeight = height
                 follow(proxy: proxy)
+                revealFocus(proxy: proxy)
                 updateAtBottom()
               }
               .onChange(of: geometry.size.width) { old, _ in
@@ -137,6 +142,16 @@ struct ConversationView: View {
         .onChange(of: tailKey) { _, _ in
           guard !model.loadingEarlier else { return }
           follow(proxy: proxy)
+        }
+        .onChange(of: focusBlockID, initial: true) { _, block in
+          focusCard(block, proxy: proxy)
+        }
+        .task(id: focusRequestID) {
+          guard let focusRequestID, focusRequestID != searchedRequestID else { return }
+          let result = await model.locateCard(focusRequestID)
+          guard !Task.isCancelled, result != .unknown else { return }
+          searchedRequestID = focusRequestID
+          if result == .missing { onFocusMissing() }
         }
         .onChange(of: model.sendCount) { _, _ in
           scrollToBottom(proxy: proxy)
@@ -200,6 +215,31 @@ struct ConversationView: View {
   private func follow(proxy: ScrollViewProxy) {
     guard restoring == nil, place.follows else { return }
     proxy.scrollTo(Self.bottomID, anchor: .bottom)
+  }
+
+  private var focusBlockID: String? {
+    guard let focusRequestID, focusRequestID != focusedRequestID else { return nil }
+    return ToolSteps.blocks(from: model.items).first { block in
+      if case .item(let item) = block { return item.card?.requestID == focusRequestID }
+      return false
+    }?.id
+  }
+
+  private func focusCard(_ block: String?, proxy: ScrollViewProxy) {
+    guard let block else { return }
+    focusedRequestID = focusRequestID
+    place.moves += 1
+    place.focus(block)
+    guard #available(iOS 18.0, *) else {
+      proxy.scrollTo(block, anchor: .center)
+      return
+    }
+    beginRestore(place.hold(.block(block, fraction: 0.5)), proxy: proxy)
+  }
+
+  private func revealFocus(proxy: ScrollViewProxy) {
+    guard restoring == nil, let focused = place.visibleFocus else { return }
+    proxy.scrollTo(focused)
   }
 
   private func widthChanged(proxy: ScrollViewProxy) {
@@ -317,6 +357,7 @@ final class TranscriptPlace {
   private var settling: Task<Void, Never>?
   private var interacting = false
   private var leftByUser = false
+  private(set) var focused: String?
   var loaderShown = false
   var moves = 0
 
@@ -331,6 +372,7 @@ final class TranscriptPlace {
   }
 
   func record(atBottom: Bool, height: CGFloat) {
+    if atBottom { focused = nil }
     if interacting {
       leftByUser = !atBottom
     } else if atBottom {
@@ -345,7 +387,11 @@ final class TranscriptPlace {
 
   func userScroll(_ active: Bool) {
     interacting = active
-    if active { moves += 1 }
+    if active {
+      moves += 1
+      if focused != nil { leftByUser = true }
+      focused = nil
+    }
     settling?.cancel()
     settling = nil
     settleSoon()
@@ -353,12 +399,22 @@ final class TranscriptPlace {
 
   var follows: Bool {
     guard #available(iOS 18.0, *) else { return atBottom }
-    return !interacting && !leftByUser
+    return !interacting && !leftByUser && focused == nil
+  }
+
+  var visibleFocus: String? {
+    guard let focused, let frame = frames[focused], frame.maxY > 0, frame.minY < height else { return nil }
+    return focused
+  }
+
+  func focus(_ id: String) {
+    focused = id
   }
 
   func followBottom() {
     leftByUser = false
     interacting = false
+    focused = nil
   }
 
   func hold() -> Target? {
@@ -397,7 +453,7 @@ final class TranscriptPlace {
   }
 
   func settle(now: Date = Date()) {
-    let left = leftByUser ? 0 : Self.grace - now.timeIntervalSince(lastAtBottom)
+    let left = leftByUser || focused != nil ? 0 : Self.grace - now.timeIntervalSince(lastAtBottom)
     settled = Self.target(frames: frames, atBottom: atBottom || left > 0, height: height)
     if !atBottom, left > 0 { settleSoon(after: left) }
   }

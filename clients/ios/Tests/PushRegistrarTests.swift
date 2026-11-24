@@ -55,8 +55,11 @@ final class FakePushBackend: PushBackend, @unchecked Sendable {
   private(set) var entered = false
   private var gate: CheckedContinuation<Void, Never>?
 
-  func registerPushDevice(token: String, environment: String) async throws -> PushRegistration {
+  private(set) var levels: [AlertLevel] = []
+
+  func registerPushDevice(token: String, environment: String, alertLevel: AlertLevel) async throws -> PushRegistration {
     calls += 1
+    levels.append(alertLevel)
     entered = true
     if gated {
       await withCheckedContinuation { gate = $0 }
@@ -240,6 +243,21 @@ final class PushRegistrarTests: XCTestCase {
     XCTAssertTrue(revoked.revoked)
     XCTAssertFalse(revoked.deviceRemoved)
     XCTAssertEqual(order, ["delete", "revoke"])
+  }
+
+  func testOnlyConfirmationOrAnUnusableTokenEndsTheRevocation() async {
+    func revoked(_ error: APIError) async -> Bool {
+      await PushTeardown.run(deviceID: nil, deleteDevice: { _ in }, revoke: { throw error }).revoked
+    }
+    let refused = await revoked(.unauthorized)
+    let body = Data(#"{"detail":"Token not found"}"#.utf8)
+    let gone = await revoked(APIError.normalize(status: 404, body: body, retryAfter: nil))
+    let missing = await revoked(.server(status: 404, code: "Not Found", message: nil))
+    let offline = await revoked(.transport("offline"))
+    XCTAssertTrue(refused)
+    XCTAssertTrue(gone)
+    XCTAssertFalse(missing)
+    XCTAssertFalse(offline)
   }
 
   func testAuthorizationIsRequestedOnlyWhenNotDetermined() async {

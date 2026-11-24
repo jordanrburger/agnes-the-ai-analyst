@@ -1,5 +1,6 @@
 import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ChatAbout } from '../../patterns/askHandoff'
+import { localTimeZone } from '../../patterns/moment'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
   QUIESCE_COPY,
@@ -974,6 +975,7 @@ export const createChatStream = (deps: StreamDeps) => {
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
+    const timeZone = localTimeZone()
     try {
       const frame: UserMsgWire = {
         type: 'user_msg',
@@ -985,6 +987,7 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
         ...(context.about ? { about: context.about } : {}),
         ...(context.workingCopy ? { working_copy: context.workingCopy } : {}),
+        ...(timeZone ? { timezone: timeZone } : {}),
       }
       if (current.admissionReady) {
         earlyPending.add(clientMsgId)

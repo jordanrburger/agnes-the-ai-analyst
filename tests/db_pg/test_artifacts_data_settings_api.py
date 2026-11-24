@@ -256,7 +256,7 @@ def test_get_data_hides_sql_below_manage(monkeypatch):
             raise AssertionError("SQL looked up for a reader")
 
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub, **kw: None)
     out = api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None)
     assert out["queries"] == [{"name": "one"}]
 
