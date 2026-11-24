@@ -327,3 +327,14 @@ def test_notes_are_ranked_with_the_floor_and_mode_of_the_built_in_model(monkeypa
     for available, mode in ((True, "hybrid"), (False, "lexical_only")):
         monkeypatch.setattr("src.ingest.retrieval.builtin_capability", lambda available=available: available)
         assert (retrieval.retrieval_mode(), retrieval.retrieval_mode(builtin=True)) == ("hybrid", mode)
+
+
+def test_a_collection_query_falls_back_to_words_and_recovers_when_the_endpoint_answers_again(embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    served, _ = embedding_endpoint
+    served["mode"] = "error"
+    assert embeddings.embed_query("q") is None
+
+    served["mode"] = "ok"
+    assert embeddings.embed_query("q") == pytest.approx([8**-0.5] * 8)
