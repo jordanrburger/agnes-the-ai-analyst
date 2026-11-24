@@ -157,6 +157,9 @@ def test_only_a_change_by_someone_else_counts_as_updated_since_you_opened(env, p
     assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
     _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=5)
     assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
+    _sql(pg_engine, "UPDATE artifacts SET head_mode = 'pinned', head_version = 0 WHERE id = :id", id=pub["id"])
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _sql(pg_engine, "UPDATE artifacts SET head_mode = 'latest', head_version = 1 WHERE id = :id", id=pub["id"])
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),

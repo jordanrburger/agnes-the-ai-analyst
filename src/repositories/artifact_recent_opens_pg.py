@@ -196,7 +196,7 @@ class ArtifactRecentOpensPgRepository:
         principal_ids: list[str],
         principal_agent_id: str | None,
     ) -> list[dict[str, Any]]:
-        from src.repositories.artifacts_pg import ArtifactsPgRepository
+        from src.repositories.artifacts_pg import _HEAD_VERSION_JOIN, _VERIFIABLE_NUMBERS_SQL, ArtifactsPgRepository
 
         visible, params, _personal = ArtifactsPgRepository._list_view_where(
             user_id,
@@ -220,10 +220,12 @@ class ArtifactRecentOpensPgRepository:
             params["after_at"], params["after_id"] = after
         sql = f"""
             SELECT r.artifact_id, r.last_opened_at, r.title_seen, r.opened_share_id,
-                   p.title, p.share_id, p.status, p.updated_at, u.name AS owner_name, u.email AS owner_email
+                   p.title, p.share_id, p.status, p.updated_at, u.name AS owner_name, u.email AS owner_email,
+                   {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers
               FROM artifact_recent_opens r
               JOIN artifacts p ON p.id = r.artifact_id
               LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
              WHERE {where} AND {visible}
              ORDER BY r.last_opened_at DESC, r.artifact_id DESC
              LIMIT :limit
@@ -240,12 +242,15 @@ class ArtifactRecentOpensPgRepository:
              WHERE r.user_id = :uid
                AND r.artifact_id = ANY(CAST(:ids AS TEXT[]))
                AND (EXISTS (SELECT 1 FROM artifact_versions v
+                              JOIN artifacts a ON a.id = v.artifact_id
                              WHERE v.artifact_id = r.artifact_id
+                               AND (a.head_mode IS DISTINCT FROM 'pinned' OR v.number = a.head_version)
                                AND v.finalized_at > r.last_opened_at + make_interval(secs => :grace)
                                AND v.author_user_id IS DISTINCT FROM r.user_id)
                     OR EXISTS (SELECT 1 FROM artifact_page_versions pv
                                  JOIN artifact_pages cp ON cp.id = pv.page_id
                                 WHERE cp.artifact_id = r.artifact_id AND cp.kind = 'page'
+                                  AND cp.trashed_at IS NULL
                                   AND pv.finalized_at > r.last_opened_at + make_interval(secs => :grace)
                                   AND pv.author_user_id IS DISTINCT FROM r.user_id))
         """
