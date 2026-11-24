@@ -279,12 +279,15 @@ Without `roles/bigquery.readSessionUser`, the BigQuery connection test
 but the rebuild that creates a remote table's view fails with `BigQuery Storage
 Read API permission denied while creating a read session`, and a materialized
 table fails the same way at its first sync. The table stays registered; after
-granting the role, the next successful registry rebuild creates a remote
-table's view, and the next sync fills a materialized table.
+granting the role, rebuild the registry to create a remote table's view
+(`POST /api/admin/registry/rebuild` when BigQuery is the primary data source,
+otherwise register another remote BigQuery table without `defer_rebuild`), and
+run `agnes admin sync <table>` to fill a materialized table.
 
-Without `serviceusage.services.use` on the billing project, every query fails
-with 403 `USER_PROJECT_DENIED` ("Caller does not have required permission to
-use project"). In testing, a service account created in the billing project
+Without `serviceusage.services.use` on the billing project, BigQuery rejects
+every request made as the service account with 403 `USER_PROJECT_DENIED`
+("Caller does not have required permission to use project"); Agnes reports it
+as `cross_project_forbidden` with HTTP 502. In testing, a service account created in the billing project
 had that permission without an extra grant, and one created in another project
 did not.
 
