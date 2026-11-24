@@ -1,6 +1,7 @@
 import './patterns.css'
 import './agents.css'
 import './knowledge.css'
+import './askDock.css'
 
 export const ARCHETYPES = [
   'IndexPage',
@@ -499,6 +500,22 @@ export {
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { Segmented } from './Segmented'
+export {
+  SetupCard,
+  SetupCopyChip,
+  SetupHint,
+  SetupLayout,
+  SetupMockRows,
+  SetupMockTerminal,
+  SetupPreview,
+  SetupPrompts,
+  SetupSteps,
+  type SetupMockLine,
+  type SetupMockRow,
+  type SetupStep,
+  type SetupStepStatus,
+  type SetupStepsProps,
+} from './SetupSteps'
 export { useLookNext } from './look'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export { SignInStatus } from './SignInStatus'

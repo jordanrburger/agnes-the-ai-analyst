@@ -160,7 +160,7 @@ def _request_with_bearer(token: str) -> Request:
     )
 
 
-@pytest.mark.parametrize("typ", ["co_session", "agent_session"])
+@pytest.mark.parametrize("typ", ["agent_session"])
 def test_multi_party_chat_tokens_classify_as_chat_credentials(e2e_env, typ):
     from app.auth.dependencies import non_interactive_credential_kind
 
@@ -175,11 +175,9 @@ def test_multi_party_chat_tokens_classify_as_chat_credentials(e2e_env, typ):
 
 def test_restricted_principal_gets_a_403_not_a_crash(e2e_env):
     from app.auth.dependencies import require_session_token
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
-    principal = SessionPrincipal(
-        session_id="chat_x", participant_user_ids=["u1"], participant_emails=["u1@test.com"], intersection={}
-    )
+    principal = AgentPrincipal(session_id="chat_x", agent_id="agent-restricted", owner_user_id="u1", owner_email="u1@test.com", intersection={})
     browser_jwt = create_access_token(user_id="u1", email="u1@test.com")
 
     with pytest.raises(HTTPException) as exc:

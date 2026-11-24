@@ -479,21 +479,25 @@ export function ViewerPage<T>({
                 onPanelChange(null)
               }}
               title={active.label}
-              tabs={{
-                label: 'Side panel',
-                value: active.value,
-                onChange: (value) => onPanelChange(value),
-                items: tabs.map((t) => ({
-                  value: t.value,
-                  label: t.count ? (
-                    <>
-                      {t.label} <span className="viewer-page__tab-count">{t.count}</span>
-                    </>
-                  ) : (
-                    t.label
-                  ),
-                })),
-              }}
+              tabs={
+                tabs.length > 1
+                  ? {
+                      label: 'Side panel',
+                      value: active.value,
+                      onChange: (value) => onPanelChange(value),
+                      items: tabs.map((t) => ({
+                        value: t.value,
+                        label: t.count ? (
+                          <>
+                            {t.label} <span className="viewer-page__tab-count">{t.count}</span>
+                          </>
+                        ) : (
+                          t.label
+                        ),
+                      })),
+                    }
+                  : undefined
+              }
               footer={active.footer}
             >
               {active.body}

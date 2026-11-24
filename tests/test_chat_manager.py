@@ -3355,123 +3355,6 @@ def test_broadcast_dead_sink_sweep_triggers_detach_policy(manager: ChatManager):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize("current_protocol", [False, True])
-def test_resume_from_row_co_session_uses_ephemeral_dir(manager: ChatManager, monkeypatch, current_protocol):
-    """Cold-start resume of a co-session must rebuild the ephemeral
-    grant-intersection workspace (SR-6), not a personal one.
-
-    A cold-start ``_resume_from_row`` call whose row's ``relay_protocol_version``
-    is unknown/legacy (NULL — e.g. a pre-Tier-1-migration row, simulated here
-    by nulling the column after ``set_sandbox_ref`` stamps it) goes through
-    the fresh-spawn path (``_spawn_live``) per AC-G-resume-legacy, not
-    ``provider.resume()``. That path shares the same co-session ephemeral-dir
-    selection this test guards."""
-    import app.chat.manager as manager_mod
-
-    monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
-
-    async def _run():
-        s = await manager.create_session(user_email="owner@x", surface=Surface.WEB)
-        manager._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
-        manager._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
-        manager._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
-        manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-co", runner_pid=42)
-        if current_protocol:
-            assert manager._repo.confirm_runner_protocol(
-                s.id, sandbox_id="sbx-co", runner_pid=42, version=RELAY_PROTOCOL_VERSION
-            )
-
-        bundled = manager._workdir_mgr._bundled_template_dir / ".claude" / "skills"
-        for name in ("fixture/old", "fixture/current"):
-            (bundled / name).mkdir(parents=True)
-            (bundled / name / "SKILL.md").write_text(name)
-        prepare = manager._workdir_mgr.prepare_ephemeral_session_dir
-        existing = prepare(s.id, ["owner@x", "peer@x"], {"marketplace_plugin": frozenset({"fixture/old"})})
-        original_inode = existing.stat().st_ino
-        output = existing / "work" / "saved.csv"
-        output.write_text("value\n42\n")
-        journal = existing / ".agnes-runtime" / "copilot" / "session-state" / "session" / "events.jsonl"
-        journal.parent.mkdir(parents=True)
-        journal.write_text('{"type":"session.start"}\n')
-        (existing / ".claude" / "skills" / "fixture" / "local").mkdir()
-        (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").write_text("session skill")
-        (existing / ".claude" / "rules").mkdir()
-        (existing / ".claude" / "rules" / "local.md").write_text("session rule")
-        (existing / "memory" / "note.md").write_text("shared note")
-        (existing / "CLAUDE.md").write_text("stale context")
-        handle = FakeHandle()
-        manager._provider.spawn = AsyncMock(return_value=handle)
-        refreshed = []
-
-        async def resume(**kwargs):
-            assert refreshed == [s.id]
-            assert existing.stat().st_ino == original_inode
-            assert output.read_text() == "value\n42\n"
-            return handle
-
-        manager._provider.resume = AsyncMock(side_effect=resume)
-        monkeypatch.setattr(
-            "src.grant_intersection.compute_grant_intersection",
-            lambda emails, conn=None: {"marketplace_plugin": frozenset({"fixture/current"})},
-        )
-        monkeypatch.setattr(
-            "src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: {"id": "u1"})
-        )
-        monkeypatch.setattr("src.repositories.chat_session_participants_repo", lambda: manager._repo)
-
-        def export(identity, destination):
-            from app.auth.session_principal import SessionPrincipal
-
-            assert isinstance(identity, SessionPrincipal)
-            assert sorted(identity.participant_emails) == ["owner@x", "peer@x"]
-            assert identity.intersection == {"marketplace_plugin": frozenset({"fixture/current"})}
-            destination.mkdir(parents=True)
-            (destination / "scoped.txt").write_text("current")
-            return ["current"]
-
-        manager._workdir_mgr._export_marketplace = export
-        publish = manager._workdir_mgr.refresh_session_marketplace
-
-        def refresh_marketplace(session, directory):
-            publish(session, directory)
-            assert (directory / ".claude" / "agnes-marketplace" / "scoped.txt").read_text() == "current"
-            refreshed.append(session.id)
-
-        eph = MagicMock(wraps=prepare)
-        personal = MagicMock()
-        monkeypatch.setattr(manager._workdir_mgr, "prepare_ephemeral_session_dir", eph)
-        monkeypatch.setattr(manager._workdir_mgr, "prepare_session_dir", personal)
-        refresh = MagicMock(side_effect=refresh_marketplace)
-        monkeypatch.setattr(manager._workdir_mgr, "refresh_session_marketplace", refresh)
-
-        session = manager._repo.get_session(s.id)
-        live = await manager._resume_from_row(session)
-        assert live is not None
-        eph.assert_called_once()
-        personal.assert_not_called()
-        refresh.assert_called_once_with(session, existing)
-        assert (existing / ".claude" / "skills" / "fixture" / "current" / "SKILL.md").read_text() == "fixture/current"
-        assert not (existing / ".claude" / "skills" / "fixture" / "old").exists()
-        assert (existing / "CLAUDE.md").read_text().startswith("# Co-drive session\n")
-        if current_protocol:
-            assert eph.call_args.kwargs == {"reuse": True}
-            assert existing.stat().st_ino == original_inode
-            assert output.read_text() == "value\n42\n"
-            assert (existing / ".claude" / "skills" / "fixture" / "local" / "SKILL.md").read_text() == "session skill"
-            assert (existing / ".claude" / "rules" / "local.md").read_text() == "session rule"
-            assert (existing / "memory" / "note.md").read_text() == "shared note"
-            manager._provider.resume.assert_awaited_once()
-        else:
-            assert eph.call_args.kwargs == {"reuse": True}
-            assert output.read_text() == "value\n42\n"
-            manager._provider.resume.assert_not_awaited()
-        assert journal.read_text() == '{"type":"session.start"}\n'
-        assert sorted(live.participant_emails) == ["owner@x", "peer@x"]
-        await manager.kill(s.id, reason="test_done")
-
-    asyncio.run(_run())
-
-
 # ---------------------------------------------------------------------------
 # Tier 1: restart-invariant sandbox reuse (relay_protocol_version column)
 # ---------------------------------------------------------------------------
@@ -3524,7 +3407,6 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
                 "AGNES_INSTANCE_BRAND_SHORT": "Agnes",
                 "AGNES_APPROVALS": "on",
-                "AGNES_CO_SESSION": "",
                 "AGNES_APPROVAL_TIMEOUT_REPLY": "",
             },
         )
@@ -5169,35 +5051,6 @@ class TestRestoreContext:
 
         asyncio.run(_run())
 
-    def test_sr11_departed_participant_turns_omitted(self, manager: ChatManager):
-        """SR-11: a departed co-session participant's user turns must not be
-        restored into the fresh runner's context; assistant turns stay (they
-        were already visible to every remaining participant)."""
-
-        async def _run():
-            s = await manager.create_session(user_email="owner@x", surface=Surface.WEB)
-            # Co-session flag lives on the row; participants carry membership.
-            manager._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
-            manager._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
-            manager._repo.add_session_participant(session_id=s.id, user_email="guest@x", user_id="u2", role="member")
-            manager._repo.append_message(session_id=s.id, role="user", content="owner question", sender_email="owner@x")
-            manager._repo.append_message(
-                session_id=s.id, role="user", content="guest secret question", sender_email="guest@x"
-            )
-            manager._repo.append_message(session_id=s.id, role="assistant", content="shared answer")
-            manager._repo.remove_participant(s.id, "guest@x")
-
-            sess = manager._repo.get_session(s.id)
-            ctx = manager._build_restore_context(sess)
-            assert ctx is not None
-            assert "owner question" in ctx
-            assert "guest secret question" not in ctx, "departed participant's turn leaked into restored context"
-            assert "shared answer" in ctx
-            archive = manager.engine_history_archive(s.id)
-            assert archive and "owner question" in archive and "shared answer" in archive
-            assert "guest secret question" not in archive
-
-        asyncio.run(_run())
 
     def test_crash_respawn_redelivers_trailing_unanswered_question(self, manager: ChatManager, monkeypatch):
         """A crash mid-turn leaves a persisted user turn with no assistant
@@ -8970,47 +8823,6 @@ def test_resume_from_row_on_an_engine_provider_does_not_resolve_a_native_persona
     asyncio.run(run())
 
 
-def test_resume_from_row_on_an_engine_provider_prepares_the_co_session_dir_only_after_resume(tmp_path, monkeypatch):
-    """main's order for the engine provider: the ephemeral co-session dir is
-    rebuilt fresh AFTER a successful resume, and a failed resume prepares
-    nothing. The reuse-before-resume refresh is a docker-only behaviour."""
-
-    async def run():
-        mgr = _make_pause_manager(tmp_path)
-        provider = _EngineShapedProvider()
-        mgr._provider = provider
-        monkeypatch.setattr(
-            "src.grant_intersection.compute_grant_intersection",
-            lambda emails, conn=None: {"marketplace_plugin": frozenset()},
-        )
-        s = await mgr.create_session(user_email="owner@x", surface=Surface.WEB)
-        mgr._repo._conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [s.id])
-        mgr._repo.add_session_participant(session_id=s.id, user_email="owner@x", user_id="u1", role="owner")
-        mgr._repo.add_session_participant(session_id=s.id, user_email="peer@x", user_id="u2", role="collaborator")
-        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
-        prepared: list[dict] = []
-        real_prepare = mgr._workdir_mgr.prepare_ephemeral_session_dir
-
-        def prepare(chat_id, emails, inter, **kwargs):
-            prepared.append(dict(kwargs))
-            return real_prepare(chat_id, emails, inter)
-
-        monkeypatch.setattr(mgr._workdir_mgr, "prepare_ephemeral_session_dir", prepare)
-
-        provider.fail_resume = True
-        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
-        assert prepared == []
-
-        provider.fail_resume = False
-        mgr._repo.set_sandbox_ref(s.id, sandbox_id=f"kai-engine:{s.id}", runner_pid=0)
-        live = await mgr._resume_from_row(mgr._repo.get_session(s.id))
-        assert live is not None
-        assert prepared == [{}]
-        await mgr.kill(s.id, reason="test_done")
-
-    asyncio.run(run())
-
-
 def test_release_allocated_sandbox_releases_an_engine_sandbox_even_when_its_close_fails(tmp_path):
     """main's contract for the engine provider: a permanent delete must not
     be blocked by an engine that is unreachable. The destroy is attempted,
@@ -9411,22 +9223,6 @@ def test_repeated_handoff_restores_new_files_without_contacting_kai(tmp_path, mo
     asyncio.run(run())
 
 
-def test_shared_workspace_survives_fresh_preparation_across_runtimes(tmp_path, monkeypatch):
-    from app.chat import runtime_handoff
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    mgr = _make_pause_manager(tmp_path)
-    from dataclasses import replace
-
-    session = replace(mgr._repo.create_session(user_email="co@example.test", surface=Surface.WEB), is_co_session=True)
-    root = mgr._prepare_co_session_dir(session, [session.user_email], {})
-    (root / "work/result.csv").write_text("preserved")
-    runtime_handoff.note_native_runtime_entry(session.id)
-    mgr._provider.provides_own_credentials = True
-    assert mgr._prepare_co_session_dir(session, [session.user_email], {}) == root
-    assert (root / "work/result.csv").read_text() == "preserved"
-
-
 def test_channel_workspace_refresh_preserves_data_without_following_instruction_link(tmp_path):
     mgr = _make_pause_manager(tmp_path)
     workdirs = mgr._workdir_mgr
@@ -9744,3 +9540,89 @@ def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provide
 
     monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
     assert vertex_background_env(provider) == expected
+
+
+class TestAssistantFrameStampingIsFailSoft:
+    def _manager(self, repo):
+        manager = ChatManager.__new__(ChatManager)
+        manager._repo = repo
+        return manager
+
+    def _live(self):
+        return SimpleNamespace(
+            turn_buffer=[], chat_id="chat-1", user_email="a@example.com", profile="default", pending_turns=[]
+        )
+
+    def _frame(self):
+        return {"type": "assistant_message", "content": "hi"}
+
+    def test_a_failing_history_read_leaves_the_answer_unstamped(self):
+        def fail(chat_id):
+            raise RuntimeError("no database connection is free")
+
+        manager = self._manager(SimpleNamespace(list_recent_messages=fail))
+        frame = self._frame()
+        frame["sources"] = {"claims": [{"kind": "table", "ref": "stale"}]}
+        asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        assert frame["content"] == "hi"
+        assert "sources" not in frame
+        assert frame["artifacts"] == []
+
+    def test_a_failing_record_stamp_keeps_the_rest_and_drops_unresolved_claims(self):
+        manager = self._manager(SimpleNamespace(list_recent_messages=lambda chat_id: []))
+
+        def fail(live, sources):
+            raise RuntimeError("no database connection is free")
+
+        manager._attach_record_sources = fail
+        frame = self._frame()
+        frame["content"] = "answer\n```sources\ntable: orders\nmemory: km_1\ndecision: dec_1\nartifact: art_1\n```"
+        asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        kinds = {c["kind"] for c in frame["sources"]["claims"]}
+        assert kinds == {"table"}
+        assert frame["artifacts"] == []
+
+    def test_a_failing_document_link_lookup_does_not_skip_artifact_stamping(self):
+        manager = self._manager(SimpleNamespace(list_recent_messages=lambda chat_id: []))
+        frame = self._frame()
+        frame["content"] = "answer\n```sources\ndocument: report.pdf\n```"
+
+        async def fail(sources, user_email):
+            raise RuntimeError("no database connection is free")
+
+        with patch("app.chat.manager._resolve_document_links_off_loop", fail):
+            asyncio.run(manager._stamp_assistant_frame(self._live(), frame))
+        assert any(c["kind"] == "document" for c in frame["sources"]["claims"])
+        assert frame["artifacts"] == []
+
+
+def test_an_answer_is_broadcast_and_persisted_when_stamping_cannot_read_history(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+        await manager.send_user_message(s.id, "hello")
+
+        def fail(chat_id):
+            raise RuntimeError("no database connection is free")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        with patch.object(manager._repo, "list_recent_messages", fail):
+            live.handle.emit({"type": "assistant_message", "content": "Hi", "tokens_in": 1, "tokens_out": 1})
+            await _wait_until(lambda: not live.turn_in_flight)
+
+        answers = [f for f in ws.sent if f.get("type") == "assistant_message"]
+        assert [f["content"] for f in answers] == ["Hi"]
+        assert "sources" not in answers[0]
+        stored = [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+        assert [m.content for m in stored] == ["Hi"]
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())

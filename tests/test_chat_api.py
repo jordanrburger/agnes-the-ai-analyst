@@ -655,6 +655,23 @@ def test_ws_disconnect_detaches_but_does_not_kill(fake_provider_client: TestClie
         loop.close()
 
 
+def test_ws_stream_tells_a_computer_start_while_the_socket_is_open(fake_provider_client: TestClient):
+    mgr = fake_provider_client.app.state.chat_manager
+    chat_id = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        seen = [ws.receive_json()]
+        while seen[-1].get("steering_supported") is None:
+            seen.append(ws.receive_json())
+        assert not any(f.get("computer_starting") for f in seen)
+        mgr.__dict__.setdefault("_computer_spawns", set()).add(chat_id)
+        try:
+            frame = ws.receive_json()
+        finally:
+            mgr.__dict__["_computer_spawns"].discard(chat_id)
+    assert (frame["type"], frame.get("heartbeat"), frame.get("computer_starting")) == ("ready", True, True)
+
+
 def test_ws_stream_closes_4503_on_coordination_unavailable(fake_provider_client: TestClient, monkeypatch):
     """A coordination backend blip (e.g. Redis unreachable) during ticket
     consume must close the WS with 4503, not propagate an uncaught
@@ -729,7 +746,6 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     assert calls["n"] == 2
 
 
-@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
 @pytest.mark.parametrize(
     ("client_msg_id", "expected_id"),
     [
@@ -738,30 +754,20 @@ def test_ws_stream_answers_delivery_failed_on_an_unexpected_send_error(fake_prov
     ],
 )
 def test_ws_stream_acks_a_persisted_submit_with_its_client_msg_id(
-    fake_provider_client: TestClient, monkeypatch, joiner, client_msg_id, expected_id
+    fake_provider_client: TestClient, monkeypatch, client_msg_id, expected_id
 ):
     from contextlib import ExitStack
-
-    from app.api.chat import _issue_ticket
 
     app = fake_provider_client.app
     repo = app.state.chat_repo
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
-    sender = "driver@example.com" if joiner else TEST_USER["email"]
+    sender = TEST_USER["email"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
 
     with ExitStack() as sockets:
         ws = sockets.enter_context(fake_provider_client.websocket_connect(ws_url))
         assert ws.receive_json()["type"] == "ready"
-        if joiner:
-            monkeypatch.setattr("app.api.chat.mark_driven_by_foreign_principal", lambda _chat_id: None)
-            repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
-            ticket = _issue_ticket(chat_id, sender)
-            ws = sockets.enter_context(
-                fake_provider_client.websocket_connect(f"/api/chat/sessions/{chat_id}/join?ticket={ticket}")
-            )
-            assert ws.receive_json()["type"] == "ready"
         ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": client_msg_id})
         frame = _receive_delivery_frame(ws)
         rows = repo.list_messages(chat_id)
@@ -2883,8 +2889,7 @@ def test_create_session_refuses_two_uploads_with_the_same_name(api_client, carri
     assert _session_count(api_client) == before
 
 
-@pytest.mark.parametrize("joiner", [False, True], ids=["owner", "co-driver"])
-def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch, joiner):
+def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):
     import asyncio
     from threading import Event
 
@@ -2895,11 +2900,9 @@ def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(a
     repo = api_client.app.state.chat_repo
     mgr = api_client.app.state.chat_manager
     chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-    sender = "driver@example.com" if joiner else TEST_USER["email"]
-    if joiner:
-        repo.add_session_participant(session_id=chat_id, user_email=sender, user_id="driver", role="participant")
+    sender = TEST_USER["email"]
     ticket = _issue_ticket(chat_id, sender)
-    route = "join" if joiner else "stream"
+    route = "stream"
     entered = Event()
     release = Event()
     calls = []

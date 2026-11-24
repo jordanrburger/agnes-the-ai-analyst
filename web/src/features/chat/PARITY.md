@@ -188,7 +188,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
 - [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
 - [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
-- [x] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
+- [x] Store options: "Save to your Library" (locked on; named after where it lands, Plugins when that destination is on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button (same naming); error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
 - [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field)
 - [x] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
 - [x] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
@@ -200,7 +200,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
 - [x] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
 - [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
-- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip; a co-drive refusal waits for slice 5)
+- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip)
 - [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
 - [x] PDF conversion badge as a StatusMark, one shape per state: Converting to PDF (spinner, info), Converted to PDF (no shape, success), PDF conversion failed (octagon, destructive), Not converted to PDF and PDF conversion unavailable (triangle, warning); no tinted pill — `chat_conversion_badge.js` (#5341) (React: `ConversionMark` over `StatusMark`)
 - [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
@@ -225,7 +225,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Suggested actions and agent picker
 
-- [x] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer` (decided: chips disabled while the answer streams instead of a composer lock; the composer reconnect hold is the PromptInput busy state)
+- [x] "Suggested actions" under an answer; a click sends it (a suggestion with blanks, or the pencil's "Edit before asking", fills the composer instead), held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer` (decided: chips disabled while the answer streams instead of a composer lock; the composer reconnect hold is the PromptInput busy state)
 - [x] Accepting a suggestion is recorded on send — `_recordNextActionAccept` (decided: recorded when the send is handed to the session, not after the socket confirms)
 - [x] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu` (shown above the composer on the new-chat state until the slice 6 hero takes it; a single agent renders as static identity)
 - [x] "Filter agents" input — `#chat-agent-select-filter` (decided: always shown, it carries the typed search)
@@ -353,35 +353,29 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Agent panel, agent conversation, runs
 
-- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane; shown only while `agent_panel` is on, as the island gate did, from the bootstrap `flags.guards.agent_panel`)
+- [x] "Agent panel" header button — `[data-agent-panel-toggle]`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane; shown only while `agent_panel` is on, as the island gate did, from the bootstrap `flags.guards.agent_panel`)
 - [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (its body, now `features/agent-panel/PanelBody.tsx`, is the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
-- [x] Switching agents in the embedded pane: the Agents page posts `agnes:open-agent-conversation` / `agnes:open-session` to the frame — `chat.js` message handler (React: `ConversationPane` reloads the frame on the picked agent or topic, so no message can be lost while the frame loads)
-- [x] Embedded pane handshake: the frame posts `agnes:agent-panel-ready` on load; the Agents page answers with `agnes:agent-context` (agent row, schedules, topics) and `agnes:agent-panel-state` {open} — island `agent-conversation`, removed (React: `useAgentPage`)
-- [x] Header actions reach the Agents page: `agnes:agent-panel` {open}, `agnes:run-details` {runId, inChat}, `agnes:agent-share`, `agnes:agent-look`, `agnes:agent-save-template`, `agnes:agent-duplicate`, `agnes:agent-delete` {agentId} — island `agent-conversation` (React: `useAgentPage`, `agentPageMenu`, `openRunDetails`)
-- [x] `agnes:agent-header-shown` {agentId} once the header shows the agent, so the Agents page lifts its "Opening the conversation" cover — `AgentConversation` (React: `useHeaderShownReport`; without it the cover waits out its 6 s timeout)
-- [x] `agnes:history-painted` {chatId} after the first transcript paint, which releases the Agents page and history rail paint gates — `loadAndRenderHistory` (React: `useHistoryPaintedReport`, also after an embedded new chat's landing paints)
-- [x] `agnes:agent-conversation-session` {agentId, sessionId, pinned} whenever the shown conversation or its pinned state changes (history pick, new chat, back to current, topic) — `AgentConversation` (React: `useSessionReport`, `shownSession`)
-- [x] `agnes:agent-schedules-changed` {agentId} after a schedule proposal card is confirmed or declined, so the Agents page reloads that agent's schedules and the agents index — new in React, no Jinja counterpart (`schedule-proposals/actions.tsx` sends it; `ConversationPane` checks origin, source and agentId)
-- [x] `agnes:agent-panel-focus` from the Agents page focuses the panel toggle after the panel closes — `AgentConversation` (React: `useAgentPage` focuses `AgentPanelButton`; `ConversationPane` waits until the closing panel hands focus back to the frame, and `ChatLayout` keeps the conversation mounted across the phone width so the button survives a docked panel closing)
-- [x] Rail refresh reaches the Agents page from the frame (`agnes:agent-conversations-updated` on the parent document, `railAgents.reload()` in the parent) — `chat.js` (React: `reloadRail` reloads the parent's chat history and dispatches the event on a same-origin parent's document, which reloads its agents rail and topic lists)
+- [x] Switching agents in the embedded pane: the Agents page posts `agnes:open-agent-conversation` / `agnes:open-session` to the frame — `chat.js` message handler (decided: no frame; the Agents page renders the conversation inline (`ConversationPane` → `AgentChat` → `ChatPage`) and keeps the last four mounted)
+- [x] Embedded pane handshake: the frame posts `agnes:agent-panel-ready` on load; the Agents page answers with `agnes:agent-context` (agent row, schedules, topics) and `agnes:agent-panel-state` {open} — island `agent-conversation`, removed (decided: no messages; the page hands the agent row, schedules, topics version and panel state to the inline conversation through `AgentConversationHost`)
+- [x] Header actions reach the Agents page: `agnes:agent-panel` {open}, `agnes:run-details` {runId, inChat}, `agnes:agent-share`, `agnes:agent-look`, `agnes:agent-save-template`, `agnes:agent-duplicate`, `agnes:agent-delete` {agentId} — island `agent-conversation` (React: `AgentConversationHost` callbacks, `agentPageMenu`, `openAgentRunDetails`)
+- [x] `agnes:agent-header-shown` {agentId} once the header shows the agent, so the Agents page lifts its "Opening the conversation" cover — `AgentConversation` (decided: dropped; the inline conversation gets the agent row with its first render, so there is no cover)
+- [x] `agnes:history-painted` {chatId} after the first transcript paint, which releases the Agents page and history rail paint gates — `loadAndRenderHistory` (React: `useHistoryPaintedReport` calls the host's `onHistoryPainted`)
+- [x] `agnes:agent-conversation-session` {agentId, sessionId, pinned} whenever the shown conversation or its pinned state changes (history pick, new chat, back to current, topic) — `AgentConversation` (React: `useSessionReport` calls the host's `onSession`, `shownSession`)
+- [x] `agnes:agent-schedules-changed` {agentId} after a schedule proposal card is confirmed or declined, so the Agents page reloads that agent's schedules and the agents index — new in React, no Jinja counterpart (`schedule-proposals/actions.tsx` calls the host's `onSchedulesChanged`; `ConversationPane` checks the agent)
+- [x] `agnes:agent-panel-focus` from the Agents page focuses the panel toggle after the panel closes — `AgentConversation` (React: when the closing panel leaves focus nowhere, `ConversationPane` focuses the shown conversation's `[data-agent-panel-toggle]`; `ChatLayout` keeps the conversation mounted across the phone width so the button survives a docked panel closing)
+- [x] Rail refresh reaches the Agents page from the frame (`agnes:agent-conversations-updated` on the parent document, `railAgents.reload()` in the parent) — `chat.js` (React: `reloadRail` reloads the rails; an inline conversation also dispatches the event on its own document, and a framed chat still reaches a same-origin parent)
 - [x] `agnes:prefetch` and `agnes:agent-list-shown` from the Agents page — `chat.js`, `AgentConversation` (decided: dropped; React already keeps recently opened conversations in the query cache, and the thread header no longer changes with the list's visibility, so `ConversationPane` stops sending both)
 - [x] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards` (the `agent-conversation` RunCard, polled 20 s or 5 s while one works)
 - [x] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
-- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation, then shows the run once its runs load: `useTopicFirstShowRun`)
+- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (React: the host's `showRun` request; a topic first opens the main conversation, then shows the run once its runs load: `useTopicFirstShowRun`)
 - [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
 - [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time; decided, new look only (`useLookNext`; the current look keeps 42%): `ChatLayout` sizes the pane by kind, previews (artifact, deck, app) at half the chat area and details (citation, files, agent) at 400px, keeps a dragged width per kind for the session, lines the pane's first row up with the 56px thread header without a hairline, widens the conversation's side gutter to 24px while a pane is open, and below 1280px holds the rail in icon mode while a preview is open, the same `data-rail-hold` the agent builder uses)
 
-## Slice 5 — co-presence and voice
+## Slice 5 — voice
 
-### Co-presence
-
-- [x] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence` (React: `useParticipants` renders the frame like Jinja; neither head gets one today because no server code sends `session_participants` — the frame is declared in `app/chat/frames.py` only)
-- [x] "Co-drive" pill — `renderCoPresence`
 - [x] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`) (`MessageBubble` `author`, already in `UserMessage`)
-- [x] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
-- [x] A co-driver's frames never settle this tab's pending message — `handleFrame` (the stream settles a submit only on the ack, nack or error carrying this tab's own `client_msg_id`; tested)
 
 ### Voice
 

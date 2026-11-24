@@ -42,7 +42,6 @@ ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED = frozenset(
         "personal_memory_capture",
         "report_actions",
         "semantic_annotations",
-        "session_analysis_failure_issues",
         "standing_instructions",
         "telemetry_session_download",
         "voice_calls",

@@ -14,7 +14,9 @@ When you start a chat and leave, {{ brand }} can tell your iPhone the moment som
 - **Needs your approval** - the agent wants to run something that waits for your yes or no.
 - **Needs your answer** - the agent asked you a question and is waiting.
 
-The push notification shows the agent's name and one of those three lines. It never shows what you asked or what the agent wrote; open the chat to read it. It is not kept in your [Inbox](/inbox).
+The push notification shows the agent's name and one of those lines, followed by the chat's title, for example "Needs your approval · Q3 revenue report". A long title is shortened, and a chat that has no title yet, or that read a Personal Knowledge Repository, shows the line alone. When no title could be generated for a chat, its title is the start of the first message you wrote, so the push notification can show part of what you asked. It never shows the agent's answers, its questions or the commands it wants to run; open the chat to read them.
+
+The chat title is visible on the lock screen unless you hide it there: in the iPhone's Settings, under Notifications, set **Show Previews** to **When Unlocked** or **Never** (for all apps, or for the {{ brand }} app only). The lock screen then shows only that a notification arrived. The push notification itself is not kept in your [Inbox](/inbox), but an approval or question that waits on you is also listed in Needs you there until it is answered.
 
 ## When you get one
 
@@ -33,6 +35,7 @@ after your first sign-in; if you said no, turn notifications on for the app in
 the iPhone's Settings.
 
 - Tapping a push notification opens that chat, or the topic inside it.
+- Each push notification sets the number on the app icon to your count of new Needs you items in your [Inbox](/inbox), even while the app is closed.
 - While you have that chat open in the app, no banner is shown for it.
 - A push notification that does not belong to your current sign-in on the
   phone is ignored, so signing out or signing in as someone else never opens a

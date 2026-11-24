@@ -1,4 +1,4 @@
-caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, choosing among several api replicas the one with the fewest requests in flight; forward_auth to /check-access guards parquet downloads." "Caddy" {
+caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay publishes the app's port 8000 on the host loopback only, for the host telemetry collector; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes the surfaces that need a chat manager or one process (chat, notifications, Slack, Teams, the agent session API, the legacy MCP SSE transport) to the gateway and everything else to the api, picking one of several api replicas at random, except the MCP connector's long-lived transport paths, which go to the replica with the fewest requests in flight; forward_auth to /check-access guards parquet downloads." "Caddy" {
     tags "Infrastructure"
 }
 
@@ -86,7 +86,7 @@ computersHost = container "Computers host setup" "scripts/ops/agnes-computers-ho
     tags "Infrastructure"
 }
 
-computer = container "Computer" "Owned by a person, one per agent by default plus the owner's own (up to computers.max_per_owner): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
+computer = container "Computer" "Owned by a person and shared by their agents by default, with more only up to computers.max_per_owner (default 1): an Incus virtual machine or system container from the agnes-computer image with Docker, a desktop and browser, and the in-sandbox runner executing the owner's agent sessions as the agent user. Persistent: its home volume survives hibernation and Reset; Remove deletes it. Holds no model credential: model calls go through the broker." "Incus" {
     tags "Ephemeral"
 }
 

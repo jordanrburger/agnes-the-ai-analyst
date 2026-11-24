@@ -68,7 +68,6 @@ def _private_chat(thread_id: str) -> bool:
     session = chat_session_repo().get_session(thread_id)
     return (
         session is not None
-        and not session.is_co_session
         and not session.memory_off
         and _typed_by_its_owner(session)
     )

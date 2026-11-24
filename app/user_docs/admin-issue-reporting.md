@@ -76,15 +76,17 @@ plus a rubric. With it, your teams answer reports without being admins and
 mark duplicates; without it, only admins answer other people's reports. It
 costs one AI call per report on your instance's AI key.
 
-**Failure reports** is the setting **File recurring tool failures as issue
-reports** (`session_analysis.failure_issues.enabled`) under
-[Knowledge & memory › Advanced › Session analysis](/admin/server-config/knowledge#setting-session-analysis-failure-issues-enabled),
-and needs session analysis on. It is your call. With it, {{ brand }} files a
-report from `system:session-analysis` when the same one of its own errors or
-the same failing tool comes back across several people's conversations: one
-report per error or tool, a conversation in one report only, and a comment
-when more fail the same way. What a person lacked (data, access, a
-connection) is not filed: see [Session analysis](/admin/session-analysis). The
+**Failure reports** come with session analysis: wherever it is on,
+{{ brand }} files a report from `system:session-analysis` when the same one of
+its own errors or the same failing tool comes back across several people's
+conversations: one report per error or tool, a conversation in one report
+only, and a comment when more fail the same way. What a person lacked (data,
+access, a connection) is not filed: see [Session analysis](/admin/session-analysis).
+Neither is an action that changes something and was refused because the run
+had nobody to approve it, since that is the approval working as designed; a
+lookup refused that way is still filed. Without a support tracker configured,
+the reports stay in [Issue reports](/admin/issues); an issues webhook, if you
+set one (`issues.webhook_url`), still gets its short summary of each. The
 report holds only the error's code, the tools, who started the conversations
 and counts, never what was said; people with Transcript access open each
 conversation from its panel. It never goes to the support team while super
@@ -180,7 +182,8 @@ Your operator does the setup. Tell them:
 2. **Your coordinators:** a group name and the people in it.
 3. **Your teams:** for each, a name, its people, and what it takes and does
    not take.
-4. **Whether you want triage and failure reports.**
+4. **Whether you want triage.** Failure reports need no decision: they come
+   with session analysis.
 
 They then create the groups, write the rubric, turn triage on and check the
 first reports with you. Groups are explained in

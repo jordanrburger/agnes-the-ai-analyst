@@ -437,7 +437,7 @@ def test_chat_scope_mint_sites_carry_the_claim(fresh_db, monkeypatch):
     from src.repositories import users_repo
 
     users_repo().create(id="chat-user", email="chat@test.com", name="Chat")
-    session = SimpleNamespace(is_co_session=False, agent_id=None, user_email="chat@test.com")
+    session = SimpleNamespace(agent_id=None, user_email="chat@test.com")
     monkeypatch.setattr(broker_mod, "chat_session_repo", lambda: SimpleNamespace(get_session=lambda _sid: session))
     claims = verify_token(broker_mod._mint_identity_jwt("sess-1"))
     assert claims["scope"] == "chat"

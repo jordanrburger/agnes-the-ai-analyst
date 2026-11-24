@@ -1360,6 +1360,12 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
+def get_agent_data_app_access_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_data_app_access"))
+
+
 def get_unsaved_changes_guard_enabled() -> bool:
     from app.switches import switch_value
 
@@ -3055,6 +3061,12 @@ def get_mcp_source_url_strict() -> bool:
     return feature_enabled("mcp", "source_url_strict", env_var="AGNES_MCP_SOURCE_URL_STRICT", default=False)
 
 
+def get_connect_page_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
+
+
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
@@ -4551,6 +4563,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
             hi=timeout_hi,
         ),
         http_retries=_sensitivity_int("http", "retries"),
+        http_gzip=bool(switch_value("session_sensitivity_http_gzip")),
         actions=_sensitivity_actions(),
         erase_hold_days=get_session_sensitivity_hold_days(),
         owner_reads_restricted=coerce_flag_value(
@@ -4846,10 +4859,6 @@ SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
 
 def get_session_analysis_failure_issues_config() -> dict | None:
     if get_session_analysis_config() is None:
-        return None
-    from app.switches import switch_value
-
-    if not switch_value("session_analysis_failure_issues"):
         return None
     return {
         key: clamped_int(

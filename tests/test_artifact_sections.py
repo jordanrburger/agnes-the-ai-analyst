@@ -5,9 +5,11 @@ import pytest
 from src.artifacts import sections as S
 from src.artifacts.errors import ArtifactError
 
+PLAIN = {"math": False}
+
 
 def _ids(text: str, base: list[dict] | None = None, forced: dict[int, str] | None = None, revision: int = 1):
-    parsed = S.parse(text)
+    parsed = S.parse(text, PLAIN)
     ids = S.reconcile(parsed, base or [], forced or {}, "ap_page", revision)
     return parsed, ids, S.rows_of(parsed, ids)
 
@@ -18,7 +20,7 @@ def _by_heading(rows: list[dict], heading: str) -> list[dict]:
 
 def test_parse_follows_the_renderer_not_a_line_scanner():
     text = "intro\n# A\nx\n#\ny\n<div>\n# fake\n</div>\n\nSetext\n======\nz\n```\n# code\n```\n"
-    found = S.parse(text)
+    found = S.parse(text, PLAIN)
     assert [(s.level, s.heading) for s in found] == [(0, ""), (1, "A"), (1, ""), (1, "Setext")]
     assert found[1].end == found[2].start
     assert text[found[3].start : found[3].heading_end] == "Setext\n======\n"
@@ -27,7 +29,7 @@ def test_parse_follows_the_renderer_not_a_line_scanner():
 
 def test_bom_and_crlf_offsets_are_code_points_of_the_exact_source():
     text = "﻿# Hidden\r\n\r\n# B\r\nz\r\n## C\r\nc"
-    found = S.parse(text)
+    found = S.parse(text, PLAIN)
     assert [s.heading for s in found] == ["", "B", "C"]
     assert text[found[1].start : found[1].end] == "# B\r\nz\r\n## C\r\nc"
     assert found[2].parent == 1
@@ -37,28 +39,35 @@ def test_sizes_are_bytes_and_hashes_cover_the_exact_utf8_slice():
     import hashlib
 
     text = "# Čau\nžluťoučký\n"
-    only = S.parse(text)[0]
+    only = S.parse(text, PLAIN)[0]
     assert only.size == len(text.encode("utf-8")) != len(text)
     assert only.sha256 == hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def test_html_and_non_utf8_sources_have_no_sections_and_a_big_page_is_too_many(monkeypatch):
-    assert S.outline_of(b"<h1>x</h1>", "html").status == S.NO_SOURCE
-    assert S.outline_of(b"# ok\xff", "markdown").status == S.NO_SOURCE
+    assert S.outline_of(b"<h1>x</h1>", None, PLAIN).status == S.NO_SOURCE
+    assert S.outline_of(b"# ok\xff", S.MARKDOWN, PLAIN).status == S.NO_SOURCE
     monkeypatch.setattr(S, "max_sections", lambda: 2)
-    over = S.outline_of(b"# a\n# b\n# c\n", "markdown")
+    over = S.outline_of(b"# a\n# b\n# c\n", S.MARKDOWN, PLAIN)
     assert (over.status, over.section_count, over.sections) == (S.TOO_MANY, 3, ())
+
+
+def test_a_heading_plain_text_comes_from_its_inline_tokens():
+    found = S.parse("## **Revenue**\nx\n## `cost` &amp; *margin*\n## [Plan](https://x.test)  2\n", PLAIN)
+    assert [section.plain for section in found] == ["Revenue", "cost & margin", "Plan 2"]
+    assert found[0].heading == "**Revenue**"
+    assert S.rows_of(found, ["a", "b", "c"])[0]["plain"] == "Revenue"
 
 
 def test_replacing_a_section_keeps_every_other_byte_and_adds_the_missing_line_ending():
     text = "﻿\r\n# A\r\nold\r\n## A1\r\nkid\r\n# B\r\nkeep\r\n# C\r\nlast"
     parsed, _, rows = _ids(text)
     index = next(i for i, row in enumerate(rows) if row["heading"] == "A")
-    spliced, check = S.splice(text, rows, index, "# A2\r\nnew\r\n## A1\r\nkid2")
+    spliced, check = S.splice(text, rows, index, "# A2\r\nnew\r\n## A1\r\nkid2", PLAIN)
     assert spliced == "﻿\r\n# A2\r\nnew\r\n## A1\r\nkid2\r\n# B\r\nkeep\r\n# C\r\nlast"
     assert [s.heading for s in check] == [s.heading for s in parsed[:index]] + ["A2", "A1", "B", "C"]
     last = next(i for i, row in enumerate(rows) if row["heading"] == "C")
-    assert S.splice(text, rows, last, "# C\r\nend")[0].endswith("# B\r\nkeep\r\n# C\r\nend")
+    assert S.splice(text, rows, last, "# C\r\nend", PLAIN)[0].endswith("# B\r\nkeep\r\n# C\r\nend")
 
 
 @pytest.mark.parametrize(
@@ -75,16 +84,16 @@ def test_a_replacement_that_would_change_the_neighbours_is_refused(replacement):
     text = "# A\nold\n# B\nkeep\n"
     _, _, rows = _ids(text)
     with pytest.raises(ArtifactError) as raised:
-        S.splice(text, rows, 0, replacement)
+        S.splice(text, rows, 0, replacement, PLAIN)
     assert raised.value.code == "section_boundary_broken"
 
 
 def test_the_intro_is_replaced_without_a_heading():
     text = "intro\n# A\nx\n"
     _, _, rows = _ids(text)
-    assert S.splice(text, rows, 0, "new intro")[0] == "new intro\n# A\nx\n"
+    assert S.splice(text, rows, 0, "new intro", PLAIN)[0] == "new intro\n# A\nx\n"
     with pytest.raises(ArtifactError):
-        S.splice(text, rows, 0, "# heading\n")
+        S.splice(text, rows, 0, "# heading\n", PLAIN)
 
 
 def test_a_renamed_section_gets_a_new_id_for_a_new_heading_with_the_old_name():
@@ -156,13 +165,13 @@ def test_a_page_over_the_cap_is_refused_before_any_section_record_is_built(monke
         raise AssertionError("sections were built for a page over the cap")
 
     monkeypatch.setattr(S, "build", never)
-    over = S.outline_of(("# A\n" * 5000).encode(), "markdown")
+    over = S.outline_of(("# A\n" * 5000).encode(), S.MARKDOWN, PLAIN)
     assert (over.status, over.section_count) == (S.TOO_MANY, 5000)
 
 
 def test_nested_headings_get_their_boundaries_and_parents_in_one_pass():
     text = "# a\n## b\n### c\n## d\n# e\n"
-    found = S.parse(text)
+    found = S.parse(text, PLAIN)
     assert [(s.heading, s.parent, s.end) for s in found] == [
         ("a", None, text.index("# e")),
         ("b", 0, text.index("## d")),

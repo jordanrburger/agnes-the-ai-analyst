@@ -109,7 +109,6 @@ function Harness({ target }: { target: PanelTarget }) {
       forms={forms}
       catalogueState="ready"
       onClose={() => {}}
-      designer={{ ask: vi.fn() }}
       readOnly
     />
   )

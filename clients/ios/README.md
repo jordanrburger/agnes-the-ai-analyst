@@ -24,7 +24,8 @@ instance at `/documentation/iphone-app`.
 
 ## Build
 
-Requirements: Xcode 16 or later (Xcode 26 or later to upload to TestFlight) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+Requirements: Xcode 27.1 or later (the CI image's default is 27.1, and uploads to
+TestFlight require it) and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 **2.46.0** (the version CI installs, pinned by checksum in
 `.github/workflows/ios-app.yml`; `project.yml` refuses older versions).
 
@@ -107,31 +108,38 @@ App/
   Info.plist, Assets.xcassets      display name "Agnes", URL scheme, app icon
   Sources/
     AgnesPhoneApp.swift             entry point, RootView (signed out / signed in)
-    AppModel.swift                  session state, sign-in, sign-out, 401 handling, tab and navigation path, push routing
+    AppModel.swift                  signed-in servers and the selected one, sign-in, sign-out, 401 handling, tab and navigation path, push routing, badge sum
     Push/
-      PushRegistrar.swift           permission flow, token registration with bounded retries, the binding in the Keychain
+      PushRegistrar.swift           permission flow, per-server token registration with bounded retries, binding-based routing
       PushModels.swift              binding, payload checks, environment, tap routing, retract matching, sign-out sequence
       NotificationReconciler.swift  removes delivered card notifications on a retract push and on every foreground
-      PushBindingKeychain.swift     the registration binding next to the session
+      PushBindingKeychain.swift     one registration binding per server origin
       SystemPushCenter.swift        UserNotifications and UIApplication behind the PushSystem and NotificationTray seams
     NeedsYou/
       NeedsYouModel.swift           the Needs you rows, the badge count, and where a tapped row opens
     Auth/
       SignInCallback.swift          PKCE, the sign-in attempt, typed-instance and callback validation
       WebSignIn.swift               ASWebAuthenticationSession wrapper
-      SessionKeychain.swift         the session in the Keychain (this device only)
+      SessionKeychain.swift         one account per server origin in the Keychain (this device only), the one-time move of the old single session
     API/
       AgnesAPI.swift                REST client (URLSession, async/await, bearer token)
       APIError.swift                typed errors and their normalization
       LibraryModels.swift           artifact, Page and app rows, decoded tolerantly
+      SessionFiles.swift            authenticated download of a file the agent made, for the share sheet
     Library/
       ArtifactReading.swift         embed URL, reader-host check, search snippet runs, relative times
     Live/
       ChatFrameAdapter.swift        WebSocket chat frames -> AgnesCore AGUIEvent + transport signals
       ChatSocket.swift              URLSessionWebSocketTask wrapper
       ConversationModel.swift       one conversation: history, socket, recovery, composer, cards
-    Views/                          SwiftUI screens, the compact Markdown renderer, cards, palette
-Entitlements/                       aps-environment: development (Debug), production (Release)
+      AnswerExtras.swift            sources, files, artifact cards and suggestion blanks read from frames and history
+    Views/                          SwiftUI screens, cards, palette
+      Chat/                         the answer renderer: Markdown blocks, SVG and diagram figures, charts, code, chips
+  Resources/
+    pele.global.js                  Pele 1.10.1 (MIT, pele-LICENSE.txt), the Mermaid renderer the web uses
+NotificationService/                the notification service extension: applies agnes_badge to the badge store, adds the server label
+Shared/                             compiled into the app and the extension: SQLite badge store, push badge parsing
+Entitlements/                       aps-environment: development (Debug), production (Release); App Group on the app and the extension
 Tests/                              AgnesPhoneTests
 ```
 
@@ -141,9 +149,39 @@ The transport-independent chat code is shared with the macOS app through the
 `InteractiveCardDecoder`, `AgentConversationRow`/`AgentThreadRow`,
 `AgentMarkdownParser`, `Vocabulary` and `AgnesPalette`. The macOS
 `AgentMarkdownView` is AppKit-flavoured and not shared; the app renders
-`AgentMarkdownParser` blocks with its own small SwiftUI renderer.
+`AgentMarkdownParser` blocks with its own SwiftUI renderer.
 
-The signed-in screen is `MainTabView`: one `NavigationStack` per tab. On
+An agent answer goes through the same steps as the web's `AnswerMarkdown`:
+`AnswerText.prepared` strips trailer fences, repairs icon tokens, turns a
+standalone raw `<svg>` document into an `svg` fence and, while streaming,
+holds back an open diagram or trailer fence; `AgentMarkdownParser.parse(_:rich:)`
+then adds pictures, images, task lists and nested list and quote blocks
+(macOS keeps the plain parse). SVG is reduced by `SvgSanitizer` (SVG elements
+only, no scripts, `foreignObject`, styles, animation, event handlers or
+non-fragment links, ids scoped) and drawn in a `WKWebView` with JavaScript
+off, no base URL and a `default-src 'none'` content security policy. Mermaid
+is rendered by the bundled Pele in a bare `JavaScriptCore` context (no DOM,
+no network) and its SVG goes through the same sanitizer. Flint charts are
+drawn natively with Swift Charts.
+
+The signed-in screen is `MainTabView`: one `NavigationStack` per tab. In a
+regular-width window (the open iPhone Duo, a large iPhone in landscape) Needs
+you, Agents and Artifacts show their list beside that stack:
+`ListDetailView` keeps one `NavigationStack` with the same path and the same
+pushed screens in both widths and only moves the list between the stack's root
+and its own column, so a fold never recreates an open conversation.
+The list itself is rebuilt in its other place on a
+fold: `ListPlace` scrolls it back to its top row, and its search text, filter and
+sign-out dialog live on the parent. `NavigationSplitView` is not used: on iOS 27.1 its collapse breaks going back
+from a screen pushed inside the detail column. The column split follows the
+division the system reserves at the hinge (`reservedRegions(kind: .division)`,
+iOS 27.1). The transcript does not use `defaultScrollAnchor(.bottom)` for size changes: on
+iOS 27 it moves by the lazy stack's estimated height and can end past the last
+message, which shows an empty transcript. `ConversationView.follow` scrolls to the
+end instead, without animation, until the reader scrolls away. `TranscriptPlace` remembers where the transcript was and restores it
+when the width changes (iOS 18 or later); a drag, a send
+or Latest cancels it. Unsent drafts live in `DraftStore`, in memory, per sign-in
+and session. On
 sign-in it asks `GET /api/artifacts?limit=1` and `GET /api/data-apps?view=mine`
 once; a tab whose answer is `404`, or `403` with a code containing
 `disabled`, is hidden, any other answer shows it (and the tab shows its own
@@ -153,14 +191,35 @@ in Safari** and rows that open instance pages (Settings, Inbox, Library,
 Knowledge, Workflows, Channels, Documentation, What's new) in Safari, each
 path resolved against the origin and `https` only, and **Sign out**.
 
-`AppModel` is the one place where a session starts (`signIn`) and ends
-(`signOut`, `expire`), a login revision guards every async result, the
-selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
-path of `AgentRoute` (agent slug, name, optional topic id) with
+`AppModel` is the one place where an account starts (`signIn`, also from
+**Add server** in the profile menu) and ends (`signOut`, `expire`). The app can
+be signed in to several servers; an account is a canonical origin, its session
+and a credential generation (a UUID, new on every sign-in), stored as one
+Keychain item per origin, and the selected origin is remembered across
+launches. The old single `session` item and its push binding move into this
+layout once, on the first launch of this build, without signing out. Only the
+selected account has a UI: switching rebuilds the whole signed-in view tree
+(its identity is origin, credential generation and login revision), so view
+state, cover caches and sockets of the previous server are dropped, and a login
+revision guards every async result of the UI. Background work (push
+registration, badge counts, teardown, 401) carries its own account and
+credential generation instead: a `401` expires only the account whose token got
+it, and nothing of an old credential touches a new sign-in of the same server.
+The selected tab is `AppModel.tab`, and the Agents tab's navigation is a value
+path of `ScreenRoute` (an `AgentRoute`, agent slug, name and optional topic
+id, or an `ArtifactRoute`) with
 `AppModel.open(_:)` to switch to the Agents tab and jump to one. Push
-notifications hook in there: `AppModel` starts a `PushRegistrar` for each
-login, invalidates it at once on sign-out and 401, and turns a tapped
-notification into an `AgentRoute`. When the Keychain cannot be read because
+notifications hook in there: one `PushRegistrar` owns the permission and the
+device token for the whole app and keeps one registration and binding per
+account; a tapped notification is routed by its `registration_id` and
+`registration_generation`, which must match an active binding exactly (an
+unknown or stale one is ignored without any network call), switches to that
+server when needed and becomes an `AgentRoute`. A link to an artifact opens in
+the account of its server: the link's origin, or for a `/p/<share>` reader
+link the account whose reader origin (`origin` of `GET /api/page-data/artifacts`)
+it is on, or else a reader host seen in that account's artifacts for exactly
+one account; anything else opens in Safari. Every entry point (links in
+answers, artifacts and Needs you) resolves the account first. When the Keychain cannot be read because
 the phone is locked (`errSecInteractionNotAllowed`, for instance when a silent
 push cold-starts the app), the app waits in a locked phase: it neither signs
 out nor clears notifications, and reads the session again at launch, on
@@ -186,8 +245,9 @@ it.
    Keychain, calls `unregisterForRemoteNotifications` so APNs stops delivering
    to the old device token even when the server delete fails offline (the
    next sign-in registers again), and says so when the server did not confirm
-   the revocation. A `401`
-   from any call signs the app out and offers to sign in again.
+   the revocation. Sign-out removes only the selected server; the app then
+   shows another signed-in server, or the first sign-in after the last one.
+   A `401` from any call expires only the account whose token got it.
 
 ### Push notifications
 
@@ -210,9 +270,100 @@ counts it toward the hourly registration quota), and at once when the device
 token or the login changed, unless one is already in flight, so a registration
 of a previous account that the server committed late is still overwritten.
 
-Sign-out and 401 first drop the local binding, the delivered notifications and
-the app icon badge, then, independently, `DELETE /api/v1/me/push-devices/{id}`
-and revoke the token; a failed delete never blocks the revocation.
+Sign-out and 401 of one server first drop its local binding and its badge
+count, then, independently, `DELETE /api/v1/me/push-devices/{id}` and revoke
+the token (a failed delete never blocks the revocation), then remove only the
+delivered notifications issued under that binding (or, when a new sign-in to the
+same server got the same registration and generation back, only the older
+ones). When neither the delete nor the revocation reaches the server, the
+binding and the old token are kept, best effort, in a Keychain record per
+origin, registration and token, written before the account is removed; if it
+cannot be written, sign-out does not proceed and the app says so. The app
+retries only on launch, foreground and device-token change (there is no timer
+while it stays open), no earlier than the
+record's next attempt time (`Retry-After`, otherwise exponential backoff from
+30 seconds up to an hour), until the server confirms or answers 401 or 404, and
+then clears that binding's delivered notifications. Only one retry run is in
+flight at a time, it reloads each record before attempting it, and it only
+removes its own record. Only the last sign-out calls
+`unregisterForRemoteNotifications` and clears every delivered notification and
+the badge. A new device token is registered with every signed-in server
+independently. Delivered cards are reconciled per server with that server's
+API, and a retract push is applied only when its binding is active (while the
+Keychain is locked, only the card with the same registration ID, generation,
+request and chat is removed). The icon badge is the sum of the latest known new Needs you counts
+of all signed-in servers, refreshed on every foreground with bounded
+concurrency; the **Needs you** tab shows the selected server's count, and only
+the selected server is marked seen, while its list is on screen.
+
+The icon badge also stays current while the app is closed. Every alert push
+carries `agnes_badge` (that server's new Needs you count) and
+`agnes_badge_as_of` (the database time the count was read, epoch
+milliseconds) with `mutable-content: 1`, and the notification service
+extension `AgnesNotificationService` (bundle id
+`com.keboola.agnes.ios.notification-service`, embedded in the app) applies it
+to a small badge store before iOS shows the alert. The store is SQLite in the
+App Group container `group.com.keboola.agnes.ios`, shared by the app and the
+extension (`Shared/BadgeStore.swift`, compiled into both), with one row per
+push binding: registration id, generation, account origin, count, `as_of`
+and a tombstone flag; the count stays unknown until the first reading arrives.
+No tokens or other secrets go there. Each operation opens its own connection in
+WAL mode with a busy timeout, runs in one `BEGIN IMMEDIATE` transaction and
+closes, so the app and the extension never lose each other's writes. Every
+store call of the app runs inside a background task assertion (ended by its
+expiration handler at the latest), so iOS does not
+suspend the app in the middle of a transaction while it holds the file lock
+(which iOS punishes by terminating it); when the app is already in the
+background with less than two seconds left, the call is skipped. A count is
+applied only when its `as_of` is newer than the stored one and the binding is
+not tombstoned; the icon is the sum over active bindings with a known count.
+The extension is network-free. For a known, active binding it applies the
+count and sets the notification's badge to the new sum. For an unknown or
+tombstoned binding, or a push without the fields (an older server), it does
+not apply anything but still sets the badge to the current sum, so a late push
+of a signed-out server cannot put its own `aps.badge` on the icon. Apart from a
+timeout (below), only when the store cannot be opened or written does the
+original content go through and iOS shows that server's `aps.badge`. Once the
+computed badge has been published as the fallback, the extension reads the
+active rows once more; when the alert's binding is among them and
+they span two or more accounts, it sets the alert's subtitle to that binding's
+account origin formatted like the account switcher (host, plus the port when
+it is not the default), taken from the store and never from the payload. With
+one account, or for an unknown or tombstoned binding, the subtitle stays as it
+arrived. If the extension runs out of time (`serviceExtensionTimeWillExpire`)
+before the computed badge has been published as the fallback, the original
+content goes through; once it has been published, a timeout delivers the
+computed badge and skips only the label. Foreground
+alerts are system banners of the same extension-modified content, so they
+carry the same label. The app activates a binding in the store
+when a push registration succeeds, seeding the count from its latest reading
+of that server (with its `as_of`) and tombstoning the older bindings of the
+same account; a binding loaded from the Keychain at launch is added if it is
+missing but never brought back from a tombstone (only the server confirming the
+same registration and generation again, which it does only for the same
+person, does that). It tombstones a binding before it removes it locally on
+sign-out, expiry or replacement, so a push still in flight cannot bring the
+count back. A failed store write is retried once and then logged without
+blocking sign-out; at launch and on every foreground the app tombstones every
+active row that is not a current binding, which repairs a lost tombstone, and
+again reactivates a binding the server confirmed in this run when that write
+was skipped or failed. A store call is also skipped when the app is not active
+and iOS refuses the background task. The
+app applies its foreground counts from `GET /api/notifications/unread-count`
+(`needs_you_new`, `needs_you_new_as_of`) through the same rule. Removing a
+delivered notification never lowers a count; a retract carries none. An
+account without an active push binding (for example on a server with push
+off) gets a count-only row keyed by its origin, written only by the app from
+its foreground readings with the same `as_of` rule, counted in the store total
+the extension shows, tombstoned on sign-out and expiry, and retired in the same
+transaction that activates the account's first binding, which takes over its
+count and `as_of` unless the app's own reading is newer, so an account is never
+counted twice; signing in again to the same server starts the row from an
+unknown count. The extension never writes a count-only row. An account whose
+row has no count yet adds its in-memory count. The app opens the store lazily,
+on its first guarded call, never when it is constructed. When the App Group container is unavailable (for example a
+build signed without the entitlement), the app falls back to the in-memory sum
+and the extension changes nothing.
 
 A notification is acted on only when its `registration_id` and
 `registration_generation` equal the stored binding of the current login. The
@@ -378,7 +529,13 @@ the login changed is discarded, retries are bounded and honor `Retry-After`, sig
 before any network call and still revokes when the delete fails, authorization is requested only when
 not determined, and a tap resolves to a topic. `NotificationReconcilerTests` covers a retract removing only
 its own card, foreground reconciliation keeping answers and busy conversations, and where a Needs you row
-opens. Everything else is verified by running the app.
+opens. `BadgeStoreTests` covers the badge store: an older count is ignored, a
+tombstoned binding stays ignored, the icon sums active bindings only, an
+unknown, tombstoned or incomplete push shows the store total instead of its own
+badge, an unseeded row stays out of the sum and is seeded on activation, a
+stored binding does not undo a tombstone while a registration does, the
+foreground repair of a lost tombstone, the fallback without the App Group
+container, and sign-out tombstoning the binding before it is removed. Everything else is verified by running the app.
 
 ## TestFlight
 
@@ -394,17 +551,31 @@ runs for a pull request.
    choose.
 2. **App ID with Push Notifications.** In the Apple Developer account, Identifiers,
    make sure `com.keboola.agnes.ios` is an explicit App ID and has the
-   **Push Notifications** capability enabled. Without it the archive cannot
+   **Push Notifications** capability enabled. Without it the export cannot
    be signed with `aps-environment`. Only that capability is needed; leave
    **Broadcast Capability** off (it is for Live Activities broadcast
    channels, which the app does not use). Enabling the capability
    invalidates the App ID's existing provisioning profiles; the workflow's
    cloud signing (`-allowProvisioningUpdates`) creates new ones on the next
    build, and a local Xcode build with automatic signing does the same.
-3. **Team API key.** In App Store Connect, Users and Access, Integrations, App
+3. **Notification extension and App Group.** Register the App Group
+   `group.com.keboola.agnes.ios` (Identifiers, App Groups), the explicit App ID
+   `com.keboola.agnes.ios.notification-service`, and enable **App Groups** with
+   that group on both App IDs. Cloud signing can create a missing App ID and
+   switch the capability on, but it is not reliable at creating a new group
+   container and assigning it, so do this by hand once before the first
+   archive with the extension. The workflow archives without a certificate and
+   signs the archive ad hoc with the entitlements files, so a run does not add
+   an Apple Development certificate to the account (the account allows only
+   a limited number). The export signs both bundles with the cloud-managed
+   distribution certificate. The workflow stops before the upload when the app
+   or the extension lacks the group, or the app lacks the production
+   `aps-environment`. An embedded framework or another extension needs its own
+   signing line in that step.
+4. **Team API key.** In App Store Connect, Users and Access, Integrations, App
    Store Connect API, Team Keys: create a key with the **Admin** role (cloud
    signing needs it). Download the `.p8` once; note the key id and the issuer id.
-4. **GitHub environment.** In the repository settings create the environment
+5. **GitHub environment.** In the repository settings create the environment
    `ios-testflight`, restrict deployment to the `main` branch and `v*` tags,
    and add the secrets `IOS_ASC_KEY_P8_BASE64` (`base64 -i AuthKey_XXXX.p8`),
    `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` and `IOS_TEAM_ID` (the 10-character
@@ -416,8 +587,8 @@ Actions, **iOS TestFlight**, **Run workflow**, branch `main` (or a `v*` tag).
 Or `gh workflow run ios-testflight.yml --ref main`. The version is the
 `pyproject.toml` version; the build number is
 `<run id / 1000000>.<run id % 1000000>.<attempt>`, so a re-run is a new build.
-The workflow needs a macOS runner with Xcode 26 or later and the iOS 26 SDK
-(an Apple requirement for uploads); the app itself still targets iOS 17.
+The workflow needs a macOS runner with Xcode 27.1 or later and the iOS 27.1 SDK
+(an older SDK runs windowed on the iPhone Duo); the app itself still targets iOS 17.
 
 The job is done when the upload is accepted. App Store Connect then processes
 the build, which can take several minutes; testers see it only afterwards.

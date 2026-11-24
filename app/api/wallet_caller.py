@@ -130,7 +130,7 @@ def _agent_session(request: Request, user: Any) -> WalletCaller:
     except HTTPException:
         raise CallerNotResolved("wallet_requires_agent") from None
     session = chat_session_repo().get_session(session_id)
-    if session is None or getattr(session, "is_co_session", False):
+    if session is None:
         raise CallerNotResolved("wallet_requires_agent")
     agent_id = user.agent_id if isinstance(user, AgentPrincipal) else getattr(session, "agent_id", None)
     if not agent_id:

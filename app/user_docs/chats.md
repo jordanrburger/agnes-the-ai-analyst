@@ -382,6 +382,14 @@ keeps arriving below. Press **Retry** to load the earlier messages again; if
 an answer is still being written, they load once it finishes. {{ brand }} also
 tries again by itself after each answer finishes.
 
+### If the model for a chat can't be confirmed
+
+When the model a chat uses cannot be confirmed at the moment you send a
+message, {{ brand }} may check once more. If it still cannot be confirmed, that
+message is not run: the chat shows that the answer could not be finished, and
+you can send the message again. The chat itself keeps working, and the next
+message tries the model again.
+
 ### If the server restarts while an answer is being written
 
 On an instance with durable answers on, which is the default when {{ brand }} runs on
@@ -402,10 +410,13 @@ A conversation you come back to after a while keeps working when the plugins
 you have were updated or changed in the meantime: {{ brand }} starts it on a
 fresh sandbox with your current plugins, and it continues where you left off.
 Files the conversation wrote are kept; software it installed may have to be
-installed again. A conversation stops and asks you to start a new one when its
+installed again. A conversation whose agent works on a computer continues on that
+computer: {{ brand }} removes the plugins it installed in the computer's home folder
+and starts the conversation there again with your current plugins, keeping the
+computer's files. If that cleanup cannot be confirmed, your message is not answered
+and the chat says so; send it again in a minute. A conversation stops and asks you to start a new one when its
 plugins cannot be matched to your current plugin access, for example when they
-change while it is still active, or when it runs on your computer or is
-co-driven with someone else.
+change while it is still active.
 
 ### If the sandbox stops while an answer is being written
 
@@ -415,6 +426,10 @@ keeps what the stopped sandbox had done, marked "The sandbox stopped at this
 point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
+
+With durable answers on, an answer whose sandbox stops does not continue by
+itself: it ends as interrupted, the text written before the stop may not be
+kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
@@ -555,7 +570,7 @@ up.
 
 - **Search** by title, agent name or where the conversation happened.
 - **Tabs** pick which conversations you see: **Active** (the default),
-  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  **Pinned** once you have some, **Archived**, or **All**.
   Search looks inside the open tab and offers to show matches from All.
 - **Filter** narrows by agent or by where the conversation happened, when
   there is more than one.
@@ -579,8 +594,6 @@ Labels on a row tell you more about it:
 | Label | Meaning |
 |---|---|
 | Archived | Put away; restore it from the archived view. |
-| Shared with you | A shared (co-drive) conversation someone else owns and invited you into. Only its owner can pin, rename, archive or delete it. |
-| Shared | A shared conversation of yours that other people have joined. |
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
@@ -747,6 +760,10 @@ writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
 
+To open an existing report or dashboard, ask for it by title or by a few
+words you remember. {{ brand }} searches the artifacts you can read and
+links to the match. If several titles fit, you can choose one in the chat.
+
 If your instance has [Artifacts](/documentation/artifacts) turned on,
 {{ brand }} can read a published document in a chat, query its live data,
 comment on it or publish a new version of it. The conversation shows this
@@ -796,16 +813,12 @@ in two places:
   page the same artifacts head the agent panel's **Files** tab, above the
   conversation's files and the files from its runs.
 
-Both only ever show an artifact you are allowed to open. In a shared
-(co-drive) conversation an artifact appears only if everyone in it can read
-it; otherwise nothing about it — not even its title — is shown.
+Both only ever show an artifact you are allowed to open; otherwise nothing
+about it — not even its title — is shown.
 
 ## Sharing a conversation
 
-Other users cannot open your conversations. A shared (co-drive)
-conversation is a new, separate conversation that everyone in it can see;
-it carries over only the original conversation's title, not its messages.
-Admins, or on an instance that uses super admin mode only the people given
+Other users cannot open your conversations. Admins, or on an instance that uses super admin mode only the people given
 Transcript access, can read conversation transcripts — see
 [Privacy and your data](/documentation/privacy-and-your-data). To share what
 you found:

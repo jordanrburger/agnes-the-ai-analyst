@@ -3,27 +3,52 @@ import XCTest
 
 @testable import AgnesPhone
 
-final class FakeSessionStore: SessionStoring {
-  var session: AuthSession?
+final class FakeAccountStore: AccountStoring {
+  var accounts: [Account]
+  var selected: String?
   var locked = false
-  private(set) var wipes = 0
+  private(set) var removals: [String] = []
 
-  init(session: AuthSession?) {
-    self.session = session
+  init(sessions: [AuthSession] = [], selected: String? = nil) {
+    accounts = sessions.map { Account(session: $0, credential: "stored-\($0.tokenID)") }
+    self.selected = selected
   }
 
-  func load() -> SessionLoad {
+  convenience init(session: AuthSession?) {
+    self.init(sessions: session.map { [$0] } ?? [])
+  }
+
+  var session: AuthSession? { accounts.first?.session }
+
+  func load() -> AccountsLoad {
     if locked { return .unavailable }
-    return session.map(SessionLoad.session) ?? .none
+    return .accounts(accounts, selected: selected)
   }
-  func save(_ session: AuthSession) -> Bool {
-    self.session = session
+  func save(_ account: Account) -> Bool {
+    accounts.removeAll { $0.origin == account.origin }
+    accounts.append(account)
     return true
   }
-  func wipe() {
-    wipes += 1
-    session = nil
+  func remove(origin: String) {
+    removals.append(origin)
+    accounts.removeAll { $0.origin == origin }
   }
+  func select(_ origin: String?) {
+    selected = origin
+  }
+}
+
+final class FakePendingStore: PendingUnregisterStoring {
+  var records: [String: PendingUnregister] = [:]
+  var failsSaves = false
+
+  func loadAll() -> [PendingUnregister] { records.values.sorted { $0.key < $1.key } }
+  func save(_ pending: PendingUnregister) -> Bool {
+    guard !failsSaves else { return false }
+    records[pending.key] = pending
+    return true
+  }
+  func remove(_ pending: PendingUnregister) { records[pending.key] = nil }
 }
 
 final class HangingTeardown: @unchecked Sendable {
@@ -48,34 +73,42 @@ final class AppModelSignOutTests: XCTestCase {
     expiresAt: nil)
 
   private func makeModel(
-    teardown: HangingTeardown, store: FakeSessionStore, system: FakePushSystem? = nil, tray: FakeTray? = nil
+    teardown: HangingTeardown, store: FakeAccountStore, system: FakePushSystem? = nil, tray: FakeTray? = nil
   ) -> AppModel {
     let push = PushRegistrar(
       system: system ?? FakePushSystem(status: .authorized), makeBackend: { _ in FakePushBackend() },
       store: FakePushStore(), environment: "sandbox",
       defaults: UserDefaults(suiteName: "AppModelSignOutTests-\(UUID().uuidString)")!)
     return AppModel(
-      push: push, reconciler: NotificationReconciler(tray: tray ?? FakeTray()), sessions: store,
-      teardown: { _, _ in await teardown.run() })
+      push: push, reconciler: NotificationReconciler(tray: tray ?? FakeTray()), accounts: store,
+      teardown: { _, _ in TeardownResult(confirmed: await teardown.run()) }, pendingUnregisters: FakePendingStore())
   }
 
   func testALockedKeychainAtLaunchNeitherSignsOutNorClearsNotifications() async {
-    let store = FakeSessionStore(session: session)
+    let store = FakeAccountStore(session: session)
     store.locked = true
     let system = FakePushSystem(status: .authorized)
     let tray = FakeTray()
     tray.cards = [
-      DeliveredCard(identifier: "n1", sessionID: "s1", requestID: "r1", kind: "approval"),
-      DeliveredCard(identifier: "n2", sessionID: "s2", requestID: "r2", kind: "answer"),
+      DeliveredCard(
+        identifier: "n1", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-1", generation: 1),
+      DeliveredCard(
+        identifier: "n2", sessionID: "s2", requestID: "r2", kind: "answer", registrationID: "dev-1", generation: 1),
+      DeliveredCard(
+        identifier: "n3", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-9", generation: 1),
+      DeliveredCard(
+        identifier: "n4", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-1", generation: 2),
+      DeliveredCard(
+        identifier: "n5", sessionID: nil, requestID: "r1", kind: "approval", registrationID: "dev-1", generation: 1),
     ]
     let model = makeModel(teardown: HangingTeardown(), store: store, system: system, tray: tray)
 
     XCTAssertEqual(model.phase, .locked)
-    XCTAssertEqual(store.wipes, 0)
+    XCTAssertEqual(store.removals, [])
     XCTAssertEqual(system.clearedDelivered, 0)
     XCTAssertEqual(system.unregistrations, 0)
 
-    await model.retract(RetractPayload(requestID: "r1", chatID: "s1"))
+    await model.retract(RetractPayload(requestID: "r1", chatID: "s1", registrationID: "dev-1", generation: 1))
     XCTAssertEqual(tray.removed, ["n1"])
     XCTAssertFalse(model.resumeIfLocked())
     XCTAssertEqual(model.phase, .locked)
@@ -83,27 +116,27 @@ final class AppModelSignOutTests: XCTestCase {
     store.locked = false
     XCTAssertTrue(model.resumeIfLocked())
     XCTAssertEqual(model.session, session)
-    XCTAssertEqual(store.wipes, 0)
+    XCTAssertEqual(store.removals, [])
     XCTAssertEqual(system.clearedDelivered, 0)
   }
 
   func testOnlyALockedKeychainReadsAsUnavailable() {
-    XCTAssertEqual(SessionKeychain.outcome(status: errSecInteractionNotAllowed, data: nil), .unavailable)
-    XCTAssertEqual(SessionKeychain.outcome(status: errSecItemNotFound, data: nil), .none)
-    XCTAssertEqual(SessionKeychain.outcome(status: errSecSuccess, data: Data("junk".utf8)), .none)
-    let data = try! JSONEncoder().encode(session)
-    XCTAssertEqual(SessionKeychain.outcome(status: errSecSuccess, data: data), .session(session))
+    XCTAssertEqual(KeychainItems.outcome(status: errSecInteractionNotAllowed, data: nil), .unavailable)
+    XCTAssertEqual(KeychainItems.outcome(status: errSecItemNotFound, data: nil), .none)
+    let data = Data("x".utf8)
+    XCTAssertEqual(KeychainItems.outcome(status: errSecSuccess, data: data), .data(data))
   }
 
-  func testSigningOutUnregistersTheDeviceFromApnsAtOnce() async {
+  func testSigningOutTheLastServerUnregistersTheDeviceFromApnsAtOnce() async {
     let hang = HangingTeardown()
     let system = FakePushSystem(status: .authorized)
-    let model = makeModel(teardown: hang, store: FakeSessionStore(session: session), system: system)
+    let model = makeModel(teardown: hang, store: FakeAccountStore(session: session), system: system)
     XCTAssertEqual(system.unregistrations, 0)
 
     await model.signOut()
 
     XCTAssertEqual(system.unregistrations, 1)
+    XCTAssertEqual(system.clearedDelivered, 1)
     XCTAssertNil(model.session)
     while hang.calls == 0 { await Task.yield() }
     hang.finish(false)
@@ -112,7 +145,7 @@ final class AppModelSignOutTests: XCTestCase {
 
   func testSigningOutCompletesLocallyWhileTheServerHangs() async {
     let hang = HangingTeardown()
-    let store = FakeSessionStore(session: session)
+    let store = FakeAccountStore(session: session)
     let model = makeModel(teardown: hang, store: store)
     XCTAssertNotNil(model.session)
 
@@ -121,7 +154,7 @@ final class AppModelSignOutTests: XCTestCase {
     XCTAssertNil(model.session)
     XCTAssertEqual(model.phase, .signedOut(notice: nil))
     XCTAssertNil(store.session)
-    XCTAssertNil(model.push.binding)
+    XCTAssertTrue(model.push.bindings.isEmpty)
 
     while hang.calls == 0 { await Task.yield() }
     hang.finish(false)
@@ -129,20 +162,21 @@ final class AppModelSignOutTests: XCTestCase {
     XCTAssertEqual(model.phase, .signedOut(notice: PhoneText.signOutNotConfirmed))
   }
 
-  func testAStaleUnauthorizedAnswerDoesNotSignOutTheNextAccount() async {
+  func testAStaleUnauthorizedAnswerDoesNotSignOutTheNextLoginOfTheSameServer() async {
     let hang = HangingTeardown()
-    let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))
-    let first = model.loginRevision
+    let model = makeModel(teardown: hang, store: FakeAccountStore(session: session))
+    let first = model.selectedAccount!
     await model.signOut()
     let next = AuthSession(
       origin: "https://agnes.example.com", token: "other", tokenID: "tok-2", email: "b@example.com",
       expiresAt: nil)
     model.adopt(next)
 
-    model.expireIfCurrent(first)
+    model.expire(origin: first.origin, credential: first.credential)
     XCTAssertEqual(model.session, next)
 
-    model.expireIfCurrent(model.loginRevision)
+    let current = model.selectedAccount!
+    model.expire(origin: current.origin, credential: current.credential)
     XCTAssertEqual(model.phase, .signedOut(notice: PhoneText.sessionExpired))
     while hang.calls == 0 { await Task.yield() }
     hang.finish(true)
@@ -151,7 +185,7 @@ final class AppModelSignOutTests: XCTestCase {
 
   func testALateUnauthorizedAnswerForTheOldTokenKeepsTheNewAccount() async {
     let hang = HangingTeardown()
-    let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))
+    let model = makeModel(teardown: hang, store: FakeAccountStore(session: session))
     let oldAPI = model.api!
     await model.signOut()
     let next = AuthSession(
@@ -171,7 +205,7 @@ final class AppModelSignOutTests: XCTestCase {
 
   func testAnExpiredLoginDoesNotCallTheServer() {
     let hang = HangingTeardown()
-    let model = makeModel(teardown: hang, store: FakeSessionStore(session: session))
+    let model = makeModel(teardown: hang, store: FakeAccountStore(session: session))
 
     model.expire(rejecting: model.api!)
 

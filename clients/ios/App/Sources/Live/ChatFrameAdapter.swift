@@ -12,6 +12,7 @@ enum TransportSignal: Equatable, Sendable {
   case cancelled
   case questionAnswerRefused(requestID: String, reason: String?)
   case sessionRefused(kind: String, message: String?, clientMsgID: String?, persisted: Bool)
+  case activity(kind: String, tool: String?)
 }
 
 enum ChatFrameOutput: Equatable, Sendable {
@@ -23,7 +24,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
   private static let cardRequestTypes: Set<String> = ["approval_request", "question_request"]
   private static let cardResolutionTypes: Set<String> = ["approval_resolved", "question_resolved"]
   static let sessionRefusalKinds: Set<String> = [
-    "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import",
+    "session_runtime_unavailable", "session_plugins_changed", "session_awaiting_import", "computer_start_failed",
   ]
 
   private(set) var lastSeq = 0
@@ -56,7 +57,13 @@ struct ChatFrameAdapter: Equatable, Sendable {
       return [event(.textDelta(text), ["type": .string("TEXT_MESSAGE_CONTENT"), "delta": .string(text)])]
     case "assistant_message":
       let content = frame["content"]?.stringValue ?? ""
-      return [event(.textEnd(content), ["type": .string("TEXT_MESSAGE_END"), "content": .string(content)])]
+      var raw: [String: JSONValue] = ["type": .string("TEXT_MESSAGE_END"), "content": .string(content)]
+      if let sources = frame["sources"], !sources.isNull { raw["sources"] = sources }
+      if let artifacts = frame["artifacts"], !artifacts.isNull { raw["artifacts"] = artifacts }
+      return [event(.textEnd(content), raw)]
+    case "activity":
+      guard let kind = frame["kind"]?.stringValue, !kind.isEmpty else { return [] }
+      return [.signal(.activity(kind: kind, tool: frame["tool"]?.stringValue))]
     case "tool_call":
       let name = frame["tool"]?.stringValue ?? "tool"
       let args = frame["args"]

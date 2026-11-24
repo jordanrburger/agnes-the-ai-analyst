@@ -22,6 +22,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
+from app.version import APP_VERSION
 from src.models.agents import Agent
 from src.models.rbac import User
 from src.models.session_facets import SessionFacet
@@ -33,6 +34,7 @@ from src.repositories.session_taxonomy_pg import (
     not_private_sql,
     started_by_sql,
 )
+from src.session_analysis.reconcile import RECONCILE_VERSION
 from src.session_analysis.record import MULTI_TURN_MIN_TURNS
 from src.session_telemetry.clients import STORED_CLIENTS
 
@@ -43,6 +45,11 @@ MAX_PAGE = 500
 
 
 _FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
+
+
+def _verdict_provenance() -> dict[str, Any]:
+    return {"reconcile_version": RECONCILE_VERSION, "agnes_release": APP_VERSION}
+
 
 UNPLACED = "__unplaced__"
 
@@ -204,7 +211,7 @@ class SessionFacetsPgRepository:
         ``conversation_end`` moving backwards, which no supported path does.
         """
         table = SessionFacet.__table__
-        insert = pg_insert(table).values(**row)
+        insert = pg_insert(table).values(**{**row, **_verdict_provenance()})
 
         # The VERDICT and the FACETS have different freshness clocks, and this
         # is the verdict's.
@@ -251,6 +258,8 @@ class SessionFacetsPgRepository:
             # a refused write still lower the row's recorded feedback version,
             # and the next equally-stale write would then compare as fresh.
             "feedback_seen_at",
+            "reconcile_version",
+            "agnes_release",
         )
         update_cols = {
             c.name: (
@@ -387,6 +396,7 @@ class SessionFacetsPgRepository:
                 # The feedback version this verdict was computed from — what
                 # later writers order themselves against.
                 feedback_seen_at=feedback_seen_at,
+                **_verdict_provenance(),
             )
             .returning(table.c.thread_id)
         )

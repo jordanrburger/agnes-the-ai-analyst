@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys, changed_words
+import pytest
+
+from src.artifacts.visual_diff import MAX_KEY_CHARS, block_texts, changed_keys, changed_words, removed_words
 
 BASE = """
 <html><head><style>p { color: red }</style><script>var x = "<p>no</p>";</script></head>
@@ -64,6 +66,65 @@ def test_keys_are_truncated():
 
 def test_garbage_input_never_raises():
     assert changed_keys("<p><li><td>unclosed", "<<<>>></p></p>") == ["unclosed"]
+
+
+@pytest.mark.parametrize(
+    ("new", "old", "expected"),
+    [
+        (
+            "<p>Revenue grew ten percent</p>",
+            "<p>Revenue fell sharply ten percent</p>",
+            {"Revenue grew ten percent": [{"old": "fell sharply", "new": "grew", "before": "Revenue"}]},
+        ),
+        (
+            "<p>kept</p><p>tail</p>",
+            "<p>kept</p><p>gone block</p><p>tail</p>",
+            {"tail": [{"old": "gone block", "new": "", "before": ""}]},
+        ),
+        (
+            "<p>a</p><p>b</p>",
+            "<p>a</p><p>b</p><p>cut at end</p>",
+            {"b": [{"old": "cut at end", "new": "", "before": ""}]},
+        ),
+        (
+            "<p>Revenue grew ten percent and more.</p>",
+            "<p>Revenue grew ten percent</p>",
+            {
+                "Revenue grew ten percent and more.": [
+                    {"old": "", "new": "and more.", "before": "Revenue grew ten percent"}
+                ]
+            },
+        ),
+        (
+            "<p>Hello there world</p>",
+            "<p>Hello there</p>",
+            {"Hello there world": [{"old": "", "new": "world", "before": "Hello there"}]},
+        ),
+        (
+            "<p>Brand new block</p><p>Revenue is 4% now</p>",
+            "<p>Revenue is 3% now</p>",
+            {"Revenue is 4% now": [{"old": "3%", "new": "4%", "before": "Revenue is"}]},
+        ),
+        ("<p>same</p>", "<p>same</p>", {}),
+        (
+            "<p>same " + "n" * 2100 + "</p>",
+            "<p>same " + "o" * 2100 + "</p>",
+            {("same " + "n" * 2100)[:MAX_KEY_CHARS]: [{"old": "same " + "o" * 1995, "new": "", "before": ""}]},
+        ),
+    ],
+    ids=[
+        "replaced-words",
+        "deleted-block",
+        "deleted-at-end",
+        "trailing-words-in-a-block",
+        "trailing-word-after-anchor",
+        "new-block-before-an-edited-one",
+        "unchanged",
+        "oversize-block-falls-back-whole",
+    ],
+)
+def test_removed_words_follow_the_diff_opcodes(new, old, expected):
+    assert removed_words(new, old) == expected
 
 
 def test_changed_number_in_a_sentence_marks_only_that_word():

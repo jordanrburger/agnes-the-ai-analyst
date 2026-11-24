@@ -284,6 +284,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="connect_page",
+        purpose="rollout",
+        issue=7851,
+        introduced="2026-11-18",
+        config_keys=("features", "connect_page"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The /connect page, "Use <brand> in your AI tool": a short setup for Claude, Claude Code, other '
+            "tools and the terminal. On: the Help menu entry, the Getting started checklist step, the "
+            "first sign-in landing of a person who has not been onboarded and every old link to /home#connect "
+            "lead to /connect, and the welcome tour no longer starts by itself on /chat (Restart getting "
+            "started still runs it). Off: those keep leading to the Set up your tools section of /home and "
+            "the welcome tour starts on a first visit as before. Live, read per request."
+        ),
+    ),
+    Switch(
         name="sharepoint_site_registration",
         purpose="rollout",
         issue=7693,
@@ -629,7 +650,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A connected-service tool that an admin marked read-only by hand (Admin > MCP tools, mutating off) "
+            "A connected-service tool that an admin marked read-only by hand (Admin > MCP sources > a source > "
+            "Registered tools for this source, Mark read-only) "
             "runs without an approval card in chat, both with a person present and in runs nobody watches. A tool whose read-only mark came only from its own server, a tool two connections "
             "expose under the same name, and a call that shares with everyone or publicly still ask. Needs the Postgres "
             "app-state backend: an instance on the legacy DuckDB backend does not store the admin's mark, so "
@@ -1736,6 +1758,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_sensitivity_http_gzip",
+        purpose="config",
+        config_keys=("session_analysis", "sensitivity", "http", "gzip"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session sensitivity HTTP provider: send each rating request gzip-compressed, with "
+            "`Content-Encoding: gzip`, so a long session fits under the provider's request size limit. "
+            "Turn it on only when the provider accepts gzip; until then every request fails."
+        ),
+    ),
+    Switch(
         name="session_analysis_clustering",
         purpose="kill",
         config_keys=("session_analysis", "clustering", "enabled"),
@@ -1798,26 +1836,6 @@ SWITCHES: tuple[Switch, ...] = (
             "404 and the page hides the snapshots. The success history since launch "
             "(`/history`) and the trend ranges are not gated. Needs `session_analysis` on. "
             "Postgres-only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="session_analysis_failure_issues",
-        purpose="rollout",
-        introduced="2026-10-14",
-        config_keys=("session_analysis", "failure_issues", "enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Files recurring platform failures (Agnes's own error codes, such as an approval nobody "
-            "could answer or a link to an internal host) and tool failures found by session "
-            "analysis as issue reports (/admin/issues), mirrored to the support tracker when one is "
-            "configured. One report per code or tool, each conversation in one report only, with "
-            "later failing conversations added as comments. Capability gaps are not filed. Needs "
-            "`session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
         ),
     ),
     Switch(
@@ -1955,28 +1973,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="memory_group_scoped_knowledge",
-        purpose="rollout",
-        issue=6527,
-        introduced="2026-11-04",
-        default_on_since="2026-11-18",
-        config_keys=("features", "memory_group_scoped_knowledge"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Groups listed in `corporate_memory_v2.knowledge_groups` keep their own knowledge: a new proposal from "
-            "someone in exactly one of them is scoped to that group and matched only against what that group can "
-            "receive, and memory checks can run for it. An author in several listed groups waits for a person. An "
-            "author in none stays organization-wide, and admins are told on the proposal and in Loop health. Off, or "
-            "with no groups listed: proposals reach everyone their domains allow, as before. Needs "
-            "`corporate_memory_v2` on. Read when a batch of signals starts."
-        ),
-    ),
-    Switch(
         name="memory_team_hint_scope",
         purpose="rollout",
         issue=7101,
@@ -1995,7 +1991,7 @@ SWITCHES: tuple[Switch, ...] = (
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
-            "lists groups, only those count, and while `memory_group_scoped_knowledge` is on that switch decides. "
+            "lists groups, the listed groups decide instead. "
             "Off: proposals reach everyone their domains allow, as before. Needs `corporate_memory_v2` on. Read "
             "when a batch of signals starts and on each Review request."
         ),
@@ -2017,9 +2013,8 @@ SWITCHES: tuple[Switch, ...] = (
             "are on: the check reads what that group's members receive (items for everyone plus that group's), "
             "and nothing from other groups or anyone's personal notes. A group that was deleted or has no active "
             "members is never checked as everyone: the check ends with `audience_group_unavailable` and the "
-            "proposal waits for a person (`group_unavailable`). Off: a group item is checked only while "
-            "`memory_group_scoped_knowledge` or `memory_team_hint_scope` is on, as before. Read on every check "
-            "and recheck."
+            "proposal waits for a person (`group_unavailable`). Off: a group item is checked while its group exists, "
+            "as before. Read on every check and recheck."
         ),
     ),
     Switch(
@@ -4623,7 +4618,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflows work without being visible: the engine, schedules, actions and signed triggers "
             "run as with agent_workflows on, while agent_workflows stays off. Non-admins get 404 on "
-            "every workflow surface; admins see only instance workflows (owned by the Agnes system "
+            "every workflow surface; admins see only service workflows (owned by the Agnes system "
             "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
             "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
             "artifact access as with the switch off. Off by default. Read on every request."
@@ -4896,6 +4891,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_agnes_panel",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-19",
+        config_keys=("features", "artifact_agnes_panel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Edit with Agnes: an Editor or an agent acting for one applies edit operations to a private working "
+            "copy of an HTML artifact that only that Editor sees, instead of publishing a version. Readers keep "
+            "seeing the published version until the Editor publishes the working copy as a new version, restores "
+            "an earlier revision of it, or discards it. A Markdown artifact is edited the same way when "
+            "artifact_web_editor is on: Agnes changes the Editor's draft in the web editor, one text change at a "
+            "time, and each change can be undone. With it on, the artifact viewer is the editor: an Editor edits a "
+            "whole Markdown document on its page and retypes short plain text on an HTML page into the same "
+            "private copy, with quick Rewrite, Shorten and Make formal on a selection. Requires artifact_viewer and "
+            "artifact_content_and_design_separation. Off: the working copy routes answer 404 "
+            "artifact_agnes_panel_disabled, edits cannot target a working copy, and existing working copies are "
+            "kept unseen."
+        ),
+    ),
+    Switch(
         name="better_search",
         purpose="rollout",
         issue=2982,
@@ -4909,8 +4930,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
-            "With an embedding model under search.embeddings, also ranks by meaning over heading sections "
-            "and falls back to word matching when the model is unavailable."
+            "Also ranks by meaning over heading sections, with the embedding model under search.embeddings or, when none is set, "
+            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
         ),
     ),
     Switch(
@@ -6111,6 +6132,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_word_order_key",
+        purpose="rollout",
+        issue=7949,
+        introduced="2026-11-20",
+        config_keys=("features", "graph_word_order_key"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds one more rule to graph_write_time_resolution and graph_auto_reconcile: a name of three or more "
+            "words joins the Knowledge Graph Node whose name differs only in which word it starts from, such as "
+            '"Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Swapped inner words never match, a type '
+            "whose ontology marks a person's name never uses it, and different values of an Identifying Attribute "
+            "still turn the match into a Graph Review Item. It does nothing unless one of those two switches is on. "
+            "Off: no word-order key is written or looked up. Postgres only."
+        ),
+    ),
+    Switch(
         name="agent_git_github_app",
         purpose="rollout",
         issue=2762,
@@ -6575,6 +6617,41 @@ SWITCHES: tuple[Switch, ...] = (
             "A draft of a bound app reads as its owner. Off: binding answers `409 data_app_service_identity_disabled`; "
             "an app already bound keeps running as its account and an admin can still unbind it. Postgres only. "
             "Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_data_app_access",
+        purpose="rollout",
+        issue=7567,
+        introduced="2026-11-16",
+        config_keys=("features", "agent_data_app_access"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents read what a hosted data app shows. An app declares read-only named views (and optional tabs) in "
+            "`agnes-config/views.json`; `GET /api/data-apps/{slug}/views` lists them and `POST "
+            "/api/data-apps/{slug}/views/{view}/read` runs one with bound parameters, a row cap and the access of "
+            "the principal the caller acts as: a person asking is that person, a schedule runs as the agent's "
+            "owner, and the app's data identity (owner, viewer or service account) decides whose reach applies, "
+            "always narrowed by the agent's own scope. Every read is audited as `data_app.agent_view_read` "
+            "without the rows. An app can also declare actions an agent calls through Agnes (`POST "
+            "/api/data-apps/{slug}/actions/{action}/call`), which calls the app with a signed viewer assertion "
+            "and the identity headers the app declares, set from the verified person and never by the agent, "
+            "audited as `data_app.agent_action_call`. The owner or an Admin who reaches the app turns agent "
+            "access on per app and may limit it to chosen agents (`403 agent_not_allowed` for the others). The "
+            "switch covers the agent access routes, the views, actions and agent info of the CLI and MCP tools, "
+            "and the Ask bar's reads. It also covers Open in Agnes: a hosted data app opens inside the Agnes page "
+            "(left menu kept) at `/apps/view/{slug}` from the app page's menu, framed under the per-app preview "
+            "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
+            "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
+            "or one tab of an app, to the left menu, per person, at most 12 (`GET/POST /api/nav-pins` and `DELETE "
+            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). Off: all of them answer "
+            "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
+            "every request."
         ),
     ),
     Switch(

@@ -474,6 +474,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (GET) and enqueue (POST); `/api/jobs/{job_id}` is the detail view.
     "/api/jobs": ("admin jobs list", "admin_jobs_list"),
     "/api/jobs/{job_id}": ("admin jobs show", "admin_job_get"),
+    "/api/admin/scheduler/jobs": ("admin jobs scheduled", "admin_scheduled_jobs"),
     # DuckLake analytics-backend migration (wave-2G Task 6).
     "/api/admin/analytics/migrate": ("admin analytics migrate", "admin_analytics_migrate"),
     # Knowledge-artifact packaging (K3, #798). TCRD-296 synthesis C.15
@@ -542,6 +543,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
     "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
     "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
+    "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
+    "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
+    "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
+    "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -574,6 +579,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `share` command rather than a bespoke one.
     "/api/sharing/groups": ("groups list", "data_app_share_get"),
     "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
+    "/api/sharing/artifact/{artifact_id}/outcome": ("artifact share", "artifact_share_check"),
     # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
     # reporting-step1-design.md) — "report a problem" from any surface.
     # REST (app/api/issues.py) + CLI (`agnes issue ...` / `agnes admin issue
@@ -702,6 +708,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/visits": ("artifact visits", "artifact_visits"),
     "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
+    "/api/artifacts/{artifact_id}/nearby": ("artifact nearby", "artifact_nearby"),
+    "/api/artifacts/review": ("artifact review", "artifact_review"),
+    "/api/artifacts/review/trash": ("artifact review-trash", "artifact_review_trash"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
     "/api/artifacts/{artifact_id}/space-index": ("artifact space index", "artifact_space_index"),
@@ -741,6 +750,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}/outline": ("artifact outline", "artifact_outline"),
     "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": ("artifact part", "artifact_part_read"),
     "/api/artifacts/{artifact_id}/look-lock": ("artifact lock", "artifact_lock"),
+    "/api/artifacts/{artifact_id}/working-copy": ("artifact working-copy show", "artifact_working_copy_get"),
+    "/api/artifacts/{artifact_id}/working-copy/publish": (
+        "artifact working-copy publish",
+        "artifact_working_copy_publish",
+    ),
+    "/api/artifacts/{artifact_id}/working-copy/restore": (
+        "artifact working-copy restore",
+        "artifact_working_copy_restore",
+    ),
     "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
         "artifact page convert-media",
         "artifact_page_convert_media",
@@ -1741,6 +1759,15 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/data-apps/{slug}/agent-access/sync": (
+        "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
+        "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
+    ),
+    "/api/workflows/{artifact_id}/edits/propose": (
+        "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
+        "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "
+        "a CLI never holds"
+    ),
     "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/{group_id}": _UNIT_GROUPS_REASON,
@@ -1758,6 +1785,11 @@ _EXEMPT: dict[str, str] = {
         "Directory import job route — CLI-reachable via `agnes directory import`, deliberately never "
         "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
         "agent run never holds; the admin tools are `admin_directory_import_plan` and `admin_directory_import_apply`"
+    ),
+    "/api/directory/sources/{source}/absences": (
+        "Absences import job route — CLI-reachable via `agnes directory import-absences`, deliberately never "
+        "MCP-exposed: it answers only to a service account token scoped `directory-import:<source>`, which an "
+        "agent run never holds; the admin tool is `admin_directory_absences_import`"
     ),
     "/api/admin/artifact-guests/challenge-key/rotate": (
         "write-only vault action that replaces the guest sign-in key server-side and never returns it, "
@@ -3251,6 +3283,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
     "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
+    "/api/nav-pins": "caller's own pinned apps and app tabs in the left menu - a web-only arrangement of the rail, not data an agent reads or changes",
+    "/api/nav-pins/{pin_id}": "removes one of the caller's own pinned apps or tabs from the left menu - rail arrangement only, web only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/home/pins/metric": "pins a semantic-layer metric to the caller's own Home from the Add numbers dialog - Home page only",
     "/api/me/home/metrics/{metric_id}": "one metric value for a Home tile - the CLI and MCP already read metrics and run their SQL through the query surfaces",
@@ -3529,6 +3563,12 @@ _EXEMPT: dict[str, str] = {
         "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' "
         "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
         "one (same reasoning as `/api/admin/kai/e2b-key`)"
+    ),
+    "/api/admin/search/check": (
+        "an admin setup diagnostic of the saved search models: one call to each configured model host "
+        "with a fixed sample text and the stored API key. CLI-reachable via `agnes admin search-models "
+        "check`, deliberately never MCP-exposed - an agent-invokable probe would make the instance "
+        "send its key to a configured host on demand, and setting models up is an operator task"
     ),
     "/api/admin/kai/e2b-key": (
         "the Kai agent engine's E2B API key presence/set/clear — write-only vault "

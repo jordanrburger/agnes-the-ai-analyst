@@ -231,7 +231,7 @@ describe('access end dates in the artifact dialog', () => {
     expect(m.people.map((p) => p.name)).toEqual(['Ana', 'Olga'])
     expect(needsSharingSave(m)).toBe(false)
     const removed = removePerson(open(), 'u1')
-    expect(withArrivals(removed, STATE)).toBe(removed)
+    expect(withArrivals(removed, STATE)).toEqual(removed)
   })
 
   it('refreshes the role and end of a person nobody touched here', () => {
@@ -255,10 +255,42 @@ describe('access end dates in the artifact dialog', () => {
     }
     const edited = setPersonLevel(open(), 'u1', 'contribute')
     const m = withArrivals(edited, later)
-    expect(m).toBe(edited)
     expect(m.people[0]?.level).toBe('contribute')
+    expect(m.peopleAtOpen[0]?.level).toBe('manage')
     const ended = setPersonEnds(open(), 'u1', null)
-    expect(withArrivals(ended, later)).toBe(ended)
+    expect(withArrivals(ended, STATE)).toEqual(ended)
+  })
+
+  it('keeps what this dialog still wants when someone else changed the sharing', () => {
+    const mine = addPerson(
+      addPerson(addGroup(removePerson(open(), 'u1'), 'g_ops'), {
+        id: 'u2',
+        email: 'bo@example.test',
+        name: 'Bo',
+        level: 'manage',
+      }),
+      { id: 'u4', email: 'ed@example.test', name: 'Ed', level: 'read' },
+    )
+    const m = withArrivals(mine, {
+      group_ids: ['everyone'],
+      users: [
+        ...STATE.users,
+        { user_id: 'u2', email: 'bo@example.test', name: 'Bo', level: 'read', ends_at: null },
+        { user_id: 'u3', email: 'cy@example.test', name: 'Cy', level: 'contribute', ends_at: null },
+      ],
+      group_ends: {},
+      share_generation: 7,
+    })
+    expect(m.people.map((p) => [p.name, p.level])).toEqual([
+      ['Bo', 'manage'],
+      ['Ed', 'read'],
+      ['Cy', 'contribute'],
+    ])
+    expect(m.granted).toEqual(['everyone'])
+    expect(desiredGroupIds(m)).toEqual(['everyone', 'g_ops'])
+    expect(m.generation).toBe(7)
+    const stale = withArrivals(m, { ...STATE, share_generation: 6 })
+    expect(stale).toBe(m)
   })
 
   it('sends only the group ends that changed, Everyone under its literal key', () => {

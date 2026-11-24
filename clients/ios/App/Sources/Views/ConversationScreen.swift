@@ -22,6 +22,7 @@ struct ConversationScreen: View {
       if let model {
         ConversationView(model: model, wayForward: wayForward)
           .id(model.sessionID)
+          .environment(\.chat, ChatEnvironment(api: api, sessionID: model.sessionID))
       } else if let error {
         VStack(spacing: 12) {
           Text(error)
@@ -101,7 +102,7 @@ struct ConversationScreen: View {
     if topicsAvailable, mainSessionID != nil {
       Menu {
         Button {
-          select(sessionID: mainSessionID)
+          select(sessionID: mainSessionID, drafts: app.drafts(for: api))
         } label: {
           threadLabel(PhoneText.mainConversation, selected: model?.sessionID == mainSessionID, unread: false)
         }
@@ -109,7 +110,7 @@ struct ConversationScreen: View {
           Section {
             ForEach(topics) { topic in
               Button {
-                select(sessionID: topic.sessionID)
+                select(sessionID: topic.sessionID, drafts: app.drafts(for: api))
               } label: {
                 threadLabel(topic.displayTitle, selected: model?.sessionID == topic.sessionID, unread: topic.unread)
               }
@@ -144,19 +145,23 @@ struct ConversationScreen: View {
   }
 
   private func load() async {
+    guard let drafts = app.drafts(for: api) else { return }
     error = nil
     do {
       let mainID = try await api.ensureConversation(agentSlug: route.slug)
       mainSessionID = mainID
       await refreshTopics()
+      guard !Task.isCancelled, app.drafts === drafts else { return }
       if model == nil {
-        select(sessionID: route.threadID ?? mainID)
+        select(sessionID: route.threadID ?? mainID, drafts: drafts)
       }
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
     } catch let apiError as APIError {
+      guard !Task.isCancelled else { return }
       error = apiError.userMessage
     } catch {
+      guard !Task.isCancelled else { return }
       self.error = APIError.transport(error.localizedDescription).userMessage
     }
   }
@@ -175,13 +180,13 @@ struct ConversationScreen: View {
     }
   }
 
-  private func select(sessionID: String?) {
-    guard let sessionID, sessionID != model?.sessionID else { return }
+  private func select(sessionID: String?, drafts: DraftStore?) {
+    guard let drafts, let sessionID, sessionID != model?.sessionID else { return }
     model?.suspend()
     let target: AgentThreadTarget = sessionID == mainSessionID ? .main(agentSlug: route.slug) : .topic(topicID: sessionID)
     let expire = { [app, api] in app.expire(rejecting: api) }
     let onRead = onRead
-    let setVisible = app.setSessionVisible
+    let setVisible = app.visibilityReporter()
     model = ConversationModel(
       sessionID: sessionID, readTarget: target, api: api,
       onUnauthorized: { expire() },
@@ -193,29 +198,39 @@ struct ConversationScreen: View {
           }
         }
       },
-      onVisibilityChange: { session, visible in setVisible(session, visible) })
+      onVisibilityChange: { session, visible in setVisible(session, visible) },
+      drafts: drafts)
   }
 
   private func createTopic() async {
     let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     let carried = carriedDraft
+    let source = model?.sessionID
     newTitle = ""
     carriedDraft = nil
-    guard !title.isEmpty else { return }
+    guard !title.isEmpty, let drafts = app.drafts(for: api) else { return }
     do {
       let topic = try await api.createTopic(agentSlug: route.slug, title: title)
+      guard app.drafts === drafts else { return }
       await refreshTopics()
+      guard app.drafts === drafts else { return }
       if !topics.contains(where: { $0.sessionID == topic.sessionID }) { topics.insert(topic, at: 0) }
-      select(sessionID: topic.sessionID)
-      if model?.sessionID == topic.sessionID { model?.adoptDraft(carried) }
+      select(sessionID: topic.sessionID, drafts: drafts)
+      if model?.sessionID == topic.sessionID {
+        model?.adoptDraft(carried)
+        if let carried, let source { drafts.clear(source, ifStill: carried) }
+      }
     } catch APIError.unauthorized {
       app.expire(rejecting: api)
     } catch APIError.topicsDisabled {
+      guard app.drafts === drafts else { return }
       topicsAvailable = false
       topicError = APIError.topicsDisabled.userMessage
     } catch let apiError as APIError {
+      guard app.drafts === drafts else { return }
       topicError = apiError.userMessage
     } catch {
+      guard app.drafts === drafts else { return }
       topicError = APIError.transport(error.localizedDescription).userMessage
     }
   }

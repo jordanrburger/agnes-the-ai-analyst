@@ -40,6 +40,7 @@ work — that is worse than not having the flag.
 |---|---|
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes app code ls\|show\|diff` | An app's code lives in its repository on the server and is never pulled locally; text output ends with `source: server`. |
 | `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
@@ -70,6 +71,8 @@ work — that is worse than not having the flag.
 | `agnes admin directory main-source show\|preview`, `only-in-provider`, `provider-notices` | the main source, its preview and the Review lists are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes artifact nearby` | the section index it compares lives on the server and is built from artifacts, their Pages and their access rules, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact review` | artifacts, their links, readership and Space membership are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact import` and `agnes artifact import-status` | the import runs on the server and its operation record, progress and report are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -92,6 +95,7 @@ work — that is worse than not having the flag.
 | `agnes admin memory use-report` | memory usage rows, session analysis facets and the chat answers it reads are app-state on the server, never pulled locally; text output ends with `source: server`. |
 | `agnes admin memory use-judge\|use-judge-result` | the judge is a server job over memory usage, session analysis facets and chat answers, and its result is that job's app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app jobs list\|runs\|show` | an app's jobs and their runs are server app-state, never pulled locally; text output ends with `source: server`. |
+| `agnes app views list\|read` | an app's declared views are read from its deployed version and run on the server against governed data, never locally; text output ends with `source: server`. |
 | `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin product-events status\|export` | the product-event outbox, its delivery state and the presence of the receiver's credentials are server app-state, never pulled locally; `status` output ends with `source: server`. |
 | `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |

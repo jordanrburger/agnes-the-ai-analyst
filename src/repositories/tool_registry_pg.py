@@ -328,3 +328,16 @@ class ToolRegistryPgRepository:
                 params,
             ).first()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT tool_id FROM tool_grants WHERE group_id = ANY(:gids) "
+                    "AND COALESCE(allow_mutating, FALSE) = TRUE"
+                ),
+                {"gids": list(group_ids)},
+            ).all()
+        return {r[0] for r in rows}

@@ -116,7 +116,7 @@ def _refusal(
     from src.workflows import exposure
 
     if exposure.is_instance_workflow(workflow) and not exposure.is_instance_admin(person):
-        return "instance_admin_only", "Only an admin runs an instance workflow."
+        return "instance_admin_only", "Only an admin runs a service workflow."
     if activation is None:
         return (
             "not_activated",

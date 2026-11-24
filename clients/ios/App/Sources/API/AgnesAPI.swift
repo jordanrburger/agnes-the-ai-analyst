@@ -30,12 +30,24 @@ struct HistoryPage: Equatable, Sendable {
   let nextCursor: String?
   let agentPostSeq: Int?
   var parts: [String: [JSONValue]] = [:]
+  var extras: [String: JSONValue] = [:]
+  var artifacts: JSONValue?
 
   static func decode(_ value: JSONValue) -> HistoryPage {
     var parts: [String: [JSONValue]] = [:]
+    var extras: [String: JSONValue] = [:]
+    var newestArtifacts: (createdAt: String, value: JSONValue)?
     let messages = (value["messages"]?.arrayValue ?? []).enumerated().map { index, message in
       let id = message["id"]?.stringValue ?? "history-\(index)"
       if let list = message["parts"]?.arrayValue { parts[id] = list }
+      var extra: [String: JSONValue] = [:]
+      if let sources = message["sources"], !sources.isNull { extra["sources"] = sources }
+      if let files = message["files"], !files.isNull { extra["files"] = files }
+      if !extra.isEmpty { extras[id] = .object(extra) }
+      if let list = message["artifacts"], list.arrayValue != nil {
+        let createdAt = message["created_at"]?.stringValue ?? ""
+        if newestArtifacts == nil || createdAt >= newestArtifacts!.createdAt { newestArtifacts = (createdAt, list) }
+      }
       return ChatHistoryMessage(
         id: id,
         role: message["role"]?.stringValue ?? "",
@@ -48,7 +60,9 @@ struct HistoryPage: Equatable, Sendable {
       messages: messages,
       nextCursor: value["next_cursor"]?.stringValue,
       agentPostSeq: value["agent_post_seq"]?.intValue,
-      parts: parts)
+      parts: parts,
+      extras: extras,
+      artifacts: newestArtifacts?.value)
   }
 }
 
@@ -72,6 +86,19 @@ struct PushRegistration: Equatable, Sendable {
 protocol PushBackend: Sendable {
   func registerPushDevice(token: String, environment: String) async throws -> PushRegistration
   func deletePushDevice(id: String) async throws
+}
+
+protocol NeedsYouBackend: Sendable {
+  func needsYou(before cursor: String?, limit: Int) async throws -> NeedsYouPage
+  func needsYouNewCount() async throws -> Int?
+  func markNeedsYouSeen() async throws
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading?
+}
+
+extension NeedsYouBackend {
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    try await needsYouNewCount().map { NeedsYouCountReading(count: $0) }
+  }
 }
 
 protocol ConversationBackend: Sendable {
@@ -117,7 +144,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: ConversationBackend, PushBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend {
   let origin: URL
   let token: String?
   let session: URLSession
@@ -398,8 +425,21 @@ struct AgnesAPI: ConversationBackend, PushBackend {
     return NeedsYouPage.decode(try await send("GET", "/api/notifications", query: query))
   }
 
-  func needsYouCount() async throws -> Int? {
-    try await send("GET", "/api/notifications/unread-count")["needs_you"]?.intValue
+  func needsYouNewCount() async throws -> Int? {
+    try await needsYouNewCountReading()?.count
+  }
+
+  func needsYouNewCountReading() async throws -> NeedsYouCountReading? {
+    NeedsYouCount.reading(try await send("GET", "/api/notifications/unread-count"))
+  }
+
+  func markNeedsYouSeen() async throws {
+    _ = try await send("POST", "/api/notifications/seen")
+  }
+
+  func artifactsReaderOrigin() async throws -> URL? {
+    let value = try await send("GET", "/api/page-data/artifacts")
+    return ReaderOrigin.parse(value["origin"]?.stringValue)
   }
 
   static func socketURL(_ raw: String, origin: URL) -> URL? {

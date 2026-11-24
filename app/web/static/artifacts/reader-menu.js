@@ -490,6 +490,10 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   if (manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0) {
     manageUrl = "";
   }
+  var sharingUrl = script.getAttribute("data-sharing") || "";
+  if (sharingUrl.indexOf("https:") !== 0 && sharingUrl.indexOf("http:") !== 0) {
+    sharingUrl = "";
+  }
   var editUrl = script.getAttribute("data-edit") || "";
   if (editUrl.indexOf("https:") !== 0 && editUrl.indexOf("http:") !== 0) {
     editUrl = "";
@@ -822,6 +826,12 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   var actionCount = 0;
   var copy = null;
   var field = null;
+  if (sharingUrl) {
+    var sharingLink = el("a", "pubmenu-action", "Share");
+    sharingLink.href = sharingUrl;
+    actions.appendChild(sharingLink);
+    actionCount += 1;
+  }
   if (!isHidden("copy_link")) {
     copy = el("button", "pubmenu-action", "Copy link");
     copy.type = "button";

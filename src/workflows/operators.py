@@ -81,7 +81,7 @@ def resolve_operator(
         stopping = operation in STOP_OPERATIONS
         if operation in INSTANCE_ADMIN_OPERATIONS and exposure.is_instance_admin(principal, stopping=stopping):
             return Operator(user_id, artifact_id, owner, "instance_admin")
-        raise NotEligible("only an admin operates an instance workflow")
+        raise NotEligible("only an admin operates a service workflow")
     if owner is not None and user_id == owner:
         return Operator(user_id, artifact_id, owner, "owner")
     if operation not in DEPUTY_OPERATIONS:

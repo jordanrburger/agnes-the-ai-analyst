@@ -132,3 +132,82 @@ def test_sequential_calls_reuse_one_connection_to_the_model(monkeypatch):
     finally:
         server.shutdown()
         search_models._shutdown()
+
+
+@pytest.mark.parametrize(
+    ("url", "model", "extra", "expected"),
+    [
+        ("", "", True, "builtin"),
+        ("", "", False, None),
+        ("http://models.internal/v1/embeddings", "BAAI/bge-m3", True, "endpoint"),
+        ("http://models.internal/v1/embeddings", "", True, None),
+        ("", "BAAI/bge-m3", True, None),
+    ],
+)
+def test_the_embedding_source_is_the_endpoint_when_set_else_the_built_in_model(
+    monkeypatch, url, model, extra, expected
+):
+    keys = {("embeddings", "url"): url, ("embeddings", "model"): model}
+    monkeypatch.setattr(search_models, "_value", lambda *k: keys.get(k))
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: extra)
+
+    config = search_models.embeddings_config()
+
+    if expected is None:
+        assert config is None
+        return
+    assert config.builtin is (expected == "builtin")
+    assert (config.dimensions, config.fingerprint.split("|")[2] == "builtin") == (
+        (384, True) if expected == "builtin" else (1024, False)
+    )
+
+
+class _Model:
+    def __init__(self, size: int) -> None:
+        self.size = size
+
+    def encode(self, texts, **kwargs):
+        return [[0.5] * self.size for _ in texts]
+
+
+@pytest.fixture
+def built_in(monkeypatch):
+    import src.ingest.embeddings as local
+
+    monkeypatch.setattr(local, "_model", _Model(384))
+    monkeypatch.setattr(search_models, "_WARM", threading.Event())
+    monkeypatch.setattr(search_models, "_FAILED", threading.Event())
+    return local, search_models.EmbeddingsConfig(url="", model="m", dimensions=384, timeout_ms=300, batch=2)
+
+
+def test_the_built_in_model_embeds_for_indexing_and_for_a_query_and_refuses_a_wrong_size(built_in):
+    local, config = built_in
+
+    assert [len(v) for v in search_models.embed(config, ["a", "b", "c"])] == [384, 384, 384]
+
+    with pytest.raises(search_models.SearchModelSkipped):
+        search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    _wait_until(search_models._WARM.is_set)
+    pending = search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    assert len(pending.result()) == 384
+    _wait_until(lambda: _free_slots() == search_models.MODEL_CALL_SLOTS)
+    assert _free_slots() == search_models.MODEL_CALL_SLOTS
+
+    local._model = _Model(3)
+    with pytest.raises(search_models.SearchModelError):
+        search_models.embed(config, ["a"])
+
+
+def test_a_built_in_model_that_cannot_load_is_reported_as_an_error_not_as_loading(built_in):
+    local, config = built_in
+    local._model = False
+
+    with pytest.raises(search_models.SearchModelError):
+        search_models.embed(config, ["a"])
+    with pytest.raises(search_models.SearchModelSkipped):
+        search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    _wait_until(search_models._FAILED.is_set)
+
+    with pytest.raises(search_models.SearchModelError) as refused:
+        search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    assert not isinstance(refused.value, search_models.SearchModelSkipped)

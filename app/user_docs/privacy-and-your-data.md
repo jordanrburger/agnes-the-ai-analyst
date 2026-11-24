@@ -277,10 +277,7 @@ super admin can change its decision.
 
 - **You.** Your chats are listed in [Chats](/chats), and your uploaded
   sessions are in the [Activity center](/me/activity).
-- **People in a shared conversation.** A shared (co-drive) conversation is
-  a separate conversation that everyone in it can see; it starts from only
-  the original conversation's title, not its messages. Anyone you send a
-  copied transcript to can read what you copied. See
+- **People you send a copied transcript to.** They can read what you copied. See
   [Chats, files and sharing](/documentation/chats).
 - **Admins, or the people your organization gave Transcript access.** By
   default every admin can read web chat and uploaded Claude Code transcripts

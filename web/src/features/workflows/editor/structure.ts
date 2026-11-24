@@ -186,10 +186,10 @@ export function kindMenu(options: KindMenuOptions): OverflowMenuItem[] {
   )
   const actions = actionItems(offered, held, catalogue.action_groups ?? [], instance, onPick)
   if (instance) {
-    if (!root) return unavailable('An instance workflow keeps all its steps in one list.')
+    if (!root) return unavailable('A service workflow keeps all its steps in one list.')
     if (actions.length === 0)
       return unavailable(
-        'An instance workflow only starts its granted job, and this Agnes offers no job to start.',
+        'A service workflow only starts its granted job, and this Agnes offers no job to start.',
       )
     return actions
   }

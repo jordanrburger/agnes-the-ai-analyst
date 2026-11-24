@@ -3230,12 +3230,6 @@ class TestIsChatSessionCredential:
         token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
-    def test_co_session_token(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
-        from app.auth.dependencies import is_chat_session_credential
-
-        token = mint_co_session_jwt("chat_abc")
-        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
     def test_agent_session_token(self, e2e_env):
         from app.auth.access import mint_agent_session_jwt
@@ -3245,17 +3239,17 @@ class TestIsChatSessionCredential:
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
 
     def test_access_token_cookie(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
+        from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
 
-        token = mint_co_session_jwt("chat_abc")
+        token = mint_agent_session_jwt("chat_abc")
         assert is_chat_session_credential(_request_with(cookies={"access_token": token})) is True
 
     def test_bad_signature_is_not_a_chat_credential(self, e2e_env):
-        from app.auth.access import mint_co_session_jwt
+        from app.auth.access import mint_agent_session_jwt
         from app.auth.dependencies import is_chat_session_credential
 
-        head, body, sig = mint_co_session_jwt("chat_abc").split(".")
+        head, body, sig = mint_agent_session_jwt("chat_abc").split(".")
         forged = f"{head}.{body}.{'A' * len(sig)}"
         assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {forged}"})) is False
 
@@ -3421,7 +3415,6 @@ class TestIsMcpConnectorCredential:
             ("session", {"scope": "chat"}, False),
             ("session", {}, False),
             ("pat", {"scope": "mcp-oauth"}, False),
-            ("co_session", {"scope": "mcp-oauth"}, False),
             ("agent_session", {"scope": "mcp-oauth"}, False),
         ],
     )

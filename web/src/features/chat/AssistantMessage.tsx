@@ -1,13 +1,7 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
-import {
-  ChatAnswerFrame,
-  ChatProcess,
-  ChatSuggestions,
-  ChatThinking,
-  useLookNext,
-} from '../../patterns'
+import { ChatAnswerFrame, ChatSuggestions, ChatThinking, useLookNext } from '../../patterns'
 import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
 import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
@@ -298,14 +292,12 @@ export const AssistantMessage = ({
         items={actions}
         disabled={suggest.disabled}
         onPick={(text) =>
-          next && suggest.onSendAction && !resolveBlanks(text)
+          suggest.onSendAction && !resolveBlanks(text)
             ? suggest.onSendAction(text, message.turnId ?? null)
             : suggest.onPick(text, message.turnId ?? null)
         }
         onEdit={
-          next && suggest.onSendAction
-            ? (text) => suggest.onPick(text, message.turnId ?? null)
-            : undefined
+          suggest.onSendAction ? (text) => suggest.onPick(text, message.turnId ?? null) : undefined
         }
       />
     ) : null
@@ -319,9 +311,7 @@ export const AssistantMessage = ({
   const processBlock = (
     <>
       {processSteps.length > 0 && !message.id.startsWith('local-') && (
-        <ChatProcess>
-          <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
-        </ChatProcess>
+        <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
       )}
     </>
   )

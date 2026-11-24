@@ -825,6 +825,7 @@ from app.api.admin_data_app_files_secrets import router as admin_data_app_files_
 from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_directory import router as admin_directory_router
+from app.api.admin_directory_absences import job_router as directory_absences_job_router
 from app.api.admin_directory_absences import router as admin_directory_absences_router
 from app.api.admin_unit_groups import router as admin_unit_groups_router
 from app.api.admin_directory_imports import job_router as directory_import_job_router
@@ -851,6 +852,7 @@ from app.api.admin_memory_notes import router as admin_memory_notes_router
 from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
+from app.api.admin_scheduler import router as admin_scheduler_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_push_secrets import router as admin_push_secrets_router
 from app.api.admin_reports import router as admin_reports_router
@@ -980,7 +982,6 @@ from app.api.chat_channels import admin_router as chat_channels_admin_router
 from app.api.chat_channels import agent_router as chat_channels_agent_router
 from app.api.chat_channels import router as chat_channels_router
 from app.api.chat_citation import router as chat_citation_router
-from app.api.chat_copresence import router as chat_copresence_router
 from app.api.chat_session_files import router as chat_session_files_router
 from app.api.chat_uploads import router as chat_uploads_router
 from app.api.claude_md import router as claude_md_router
@@ -1021,6 +1022,7 @@ from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.api.data_apps_query_cost import router as data_apps_query_cost_router
 from app.api.data_apps_secrets import router as data_apps_secrets_router
 from app.api.data_apps_tables import router as data_apps_tables_router
+from app.api.data_apps_views import router as data_apps_views_router
 from app.api.data_apps_usage import router as data_apps_usage_router
 from app.api.data_packages import router as data_packages_router
 from app.api.db_state import router as db_state_router
@@ -1047,6 +1049,7 @@ from app.api.home_brief import router as home_brief_router
 from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
+from app.api.nav_pins import router as nav_pins_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -1195,6 +1198,7 @@ from app.api.workflow_runs import router as workflow_runs_router
 from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
 from app.api.workflow_triggers import router as workflow_triggers_router
+from app.api.workflows import designer_router as workflow_designer_router
 from app.api.workflows import router as workflows_router
 from app.api.workflows_authority import router as workflows_authority_router
 from app.api.workflows_authority import safety_router as workflows_safety_router
@@ -4283,6 +4287,7 @@ def create_app() -> FastAPI:
     app.include_router(directory_import_job_router)
     app.include_router(admin_directory_sources_router)
     app.include_router(admin_directory_absences_router)
+    app.include_router(directory_absences_job_router)
     app.include_router(admin_directory_review_router)
     app.include_router(admin_directory_sync_router)
     app.include_router(admin_people_router)
@@ -4302,6 +4307,7 @@ def create_app() -> FastAPI:
     app.include_router(scim_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)
+    app.include_router(admin_scheduler_router)
     app.include_router(admin_graph_router)
     app.include_router(admin_graph_legacy_router)  # retired /api/admin/facts/* — one release
     app.include_router(source_discovery_admin_router)
@@ -4448,6 +4454,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
+    app.include_router(workflow_designer_router)
     app.include_router(workflows_router)
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
@@ -4525,7 +4532,6 @@ def create_app() -> FastAPI:
     app.include_router(chat_uploads_router)
     app.include_router(chat_session_files_router)
     app.include_router(chat_citation_router)
-    app.include_router(chat_copresence_router)
     app.include_router(slack_router)
     app.include_router(teams_router)
     app.include_router(admin_chat_router)
@@ -4538,6 +4544,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_computer_router)
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
+    app.include_router(nav_pins_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
@@ -4567,6 +4574,7 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_router)
     app.include_router(data_apps_jobs_router)
     app.include_router(data_apps_tables_router)
+    app.include_router(data_apps_views_router)
     app.include_router(data_apps_files_router)
     app.include_router(data_apps_code_router)
     app.include_router(data_apps_secrets_router)

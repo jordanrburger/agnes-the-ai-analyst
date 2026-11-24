@@ -161,6 +161,13 @@ def _run(delivery: dict):
     return run_push_deliver({"delivery_id": delivery["id"], "arm_generation": delivery["arm_generation"]})
 
 
+def _db_ms() -> int:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return int(conn.execute(sa.text("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")).scalar())
+
+
 def _sql(statement: str, **params) -> None:
     from src.db_pg import get_engine
 
@@ -311,13 +318,26 @@ def test_a_revoked_pat_disables_its_devices_and_the_send_time_check_refuses_with
     assert _device(other_device)["disabled_at"] is not None
 
 
+def _needs_you_item(user_id: str, event_key: str) -> None:
+    from app.notifications import record_in_inbox
+
+    record_in_inbox(user_id, {"kind": "agent_question", "title": "Waiting on you", "event_key": event_key})
+
+
 def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     device_id = _register(client, pat).json()["id"]
     session = _session_for("analyst@test.com")
+    _needs_you_item("analyst1", "badge:1")
+    _needs_you_item("analyst1", "badge:2")
+    _needs_you_item("admin1", "badge:3")
+    needs_you_new = client.get("/api/notifications/unread-count", headers=_bearer(pat)).json()["needs_you_new"]
+    assert needs_you_new == 2
     assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 120)) == 1
+    before = _db_ms()
     assert _run(_one_delivery())["status"] == "sent"
+    after = _db_ms()
 
     request = apns_calls.calls[0]
     assert request.url.host == "api.sandbox.push.apple.com"
@@ -340,6 +360,83 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
     assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
+    assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
+    as_of = body["agnes_badge_as_of"]
+    assert body["agnes_badge"] == needs_you_new and isinstance(as_of, int) and before <= as_of <= after
+
+
+def test_the_alert_body_names_the_conversation_when_it_has_a_title(pg_only, store_key, apns_calls):
+    from src.repositories import chat_session_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    titled = _session_for("analyst@test.com")
+    long_title = "  Q3   revenue\nreport " + " ".join(["quarterly"] * 12)
+    chat_session_repo().set_title(titled, long_title)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, titled, "turn-1")) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    prefix = "Answered \u00b7 "
+    text = body["aps"]["alert"]["body"]
+    assert text.startswith(prefix + "Q3 revenue report quarterly") and text.endswith("quarterly\u2026")
+    assert len(text) - len(prefix) <= 80
+
+    untitled = _session_for("analyst@test.com")
+    chat_session_repo().set_title(untitled, "Untitled chat")
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, untitled, "appr-1", 120)) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == untitled]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[1].content)
+    assert body["aps"]["alert"]["body"] == "Needs your approval"
+
+    unclippable = _session_for("analyst@test.com")
+    chat_session_repo().set_title(unclippable, "\u0301" * 100)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, unclippable, "turn-2")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == unclippable]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[2].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
+
+    repository_marked = _session_for("analyst@test.com")
+    chat_session_repo().set_title(repository_marked, "Private repository plan")
+    chat_session_repo().mark_repository_touched([repository_marked])
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, repository_marked, "turn-3")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == repository_marked]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[3].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
+
+
+def test_an_agent_that_no_longer_resolves_keeps_the_conversation_title(pg_only, store_key, apns_calls):
+    from src.repositories import chat_session_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    chat_session_repo().set_title(session, "Q3 revenue report")
+    _sql("UPDATE chat_sessions SET agent_id = :agent WHERE id = :id", agent="agent-gone", id=session)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    alert = json.loads(apns_calls.calls[0].content)["aps"]["alert"]
+    assert alert == {"title": "Agnes", "body": "Answered \u00b7 Q3 revenue report"}
+
+
+def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
+    _sql("ALTER TABLE notification_inbox_seen RENAME TO notification_inbox_seen_hidden")
+    try:
+        assert _run(_one_delivery())["status"] == "sent"
+    finally:
+        _sql("ALTER TABLE notification_inbox_seen_hidden RENAME TO notification_inbox_seen")
+    body = json.loads(apns_calls.calls[0].content)
+    assert "badge" not in body["aps"] and body["aps"]["alert"]["body"] == "Answered"
+    assert "agnes_badge" not in body and "agnes_badge_as_of" not in body
 
 
 def test_a_duplicate_event_sends_once_and_answers_in_one_session_coalesce(pg_only, store_key, apns_calls):
@@ -432,6 +529,7 @@ def test_a_card_resolved_after_its_push_was_sent_gets_a_silent_retract_even_whil
     assert body["aps"] == {"content-available": 1, "thread-id": alert["aps"]["thread-id"]}
     assert body["agnes_kind"] == "retract" and body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["registration_id"] == device_id
+    assert "agnes_badge" not in body and "agnes_badge_as_of" not in body
 
 
 def test_no_retract_is_queued_or_sent_while_push_notifications_are_switched_off(pg_only, store_key, apns_calls):
@@ -593,7 +691,6 @@ def test_the_answered_hook_fires_for_a_completed_turn_and_not_for_cancelled_fail
         return SimpleNamespace(
             chat_id=session,
             user_email="analyst@test.com",
-            participant_emails=[],
             surface=Surface.WEB.value,
             sinks=[],
             channel_seat=False,

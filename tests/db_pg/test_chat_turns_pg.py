@@ -633,16 +633,6 @@ def test_pending_admission_is_atomic_idempotent_and_never_claims_another_actor_r
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO chat_session_participants (id, session_id, user_email, user_id, role) "
-                "VALUES ('peer-seat', :chat, 'peer@x', 'peer-user', 'participant')"
-            ),
-            {"chat": chat_id},
-        )
-    conflict = _admit(repo, chat_id, "same-submit", actor="peer-user", email="peer@x")
-    assert (conflict.status, conflict.message_id, conflict.turn_id) == ("conflict", None, None)
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text(
                 "CREATE FUNCTION reject_pending_admission() RETURNS trigger LANGUAGE plpgsql AS $$ "
                 "BEGIN IF NEW.admission_payload->'dispatch' ? 'response_format' THEN "
                 "RAISE EXCEPTION 'synthetic rollback'; END IF; RETURN NEW; END $$"

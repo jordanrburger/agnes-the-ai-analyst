@@ -1,6 +1,6 @@
 ---
 title: The {{ brand }} app for iPhone
-summary: Talk to your agents from your iPhone, see what needs you, get notified, read artifacts and open apps - sign in to this instance, open a conversation or a topic, answer approvals and stop an answer.
+summary: Talk to your agents from your iPhone, see what needs you, get notified, read artifacts and open apps - sign in to this server, open a conversation or a topic, answer approvals and stop an answer.
 section: Using Agnes in your tools
 order: 26
 requires: agent_conversations
@@ -24,6 +24,15 @@ when you are away from your computer. It does a few things well:
 - lists the artifacts you can open and shows them in the app, read only;
 - lists the apps you can open and opens them in Safari.
 
+On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
+**Agents** and **Artifacts** show their list beside what you chose. An artifact
+opens beside the **Needs you** list; an approval or a question waiting in a chat
+opens its conversation in **Agents**. Opening or closing the iPhone Duo keeps what you were
+doing: the conversation, the message you were typing, an answer being written
+and the artifact you were reading. A message you typed but did not send also
+waits for you when you go to another conversation and back, until you close the
+app, switch servers or sign out.
+
 Everything else - your Library, editing or sharing artifacts, managing apps,
 team channels, the rest of your Inbox and settings - stays on the web. It
 needs iOS 17 or later.
@@ -31,16 +40,16 @@ needs iOS 17 or later.
 ## Installing the app
 
 The app is distributed through TestFlight. Ask the person who runs this
-instance for an invitation or a public TestFlight link, open it on your
+server for an invitation or a public TestFlight link, open it on your
 iPhone, install Apple's TestFlight app if you do not have it, and install
 {{ brand }} from there. New builds arrive through TestFlight the same way.
 
 ## Signing in
 
-1. Open the app and type the address of this instance, for example
+1. Open the app and type the address of this server, for example
    `{{ server_url }}`. The address must start with `https`; the app adds it
    when you leave it out.
-2. Press **Sign in**. A browser sheet opens on this instance. Sign in there if
+2. Press **Sign in**. A browser sheet opens on this server. Sign in there if
    you are asked to, and approve the request **Authorize the {{ brand }} iPhone
    app**. Only approve it if you just pressed **Sign in** in the app.
 3. The sheet closes and the app opens on **Needs you**.
@@ -49,6 +58,33 @@ Approving creates a personal access token named *Agnes iPhone*, valid for 90
 days, and keeps it in the iPhone's keychain, on this device only. When it
 expires, or when the server no longer accepts it, the app returns to the
 sign-in screen and asks you to sign in again.
+
+## Several servers
+
+The app can stay signed in to more than one {{ brand }} server at once, for
+example your company's server and a test server. Open the account menu
+(your profile icon) on the Needs you, agents, artifacts or apps list: under
+**Servers** it lists every server you are signed in to, with your account
+and the number of new items waiting on you there. Choose one to switch to it;
+the app then shows that server only, from its **Needs you** tab. **Add
+server** asks for the address of another server and signs you in the same
+way as the first time; signing in again to a server you already use
+replaces that sign-in.
+
+Notifications arrive from every server you are signed in to. Each one shows
+under its title the address of the server it came from; with a single server
+this line is left out. Tapping one switches to its server and opens the conversation. The number on the app
+icon adds up the new items of all your servers; the number on the **Needs
+you** tab counts only the server on screen. The icon stays current while
+the app is closed: each notification brings its server's latest number, and
+the icon adds it to the others. A notification that never reaches the phone
+cannot update it, so the app also refreshes every server's number each time
+you open it. A link to an artifact opens in the app for the server it
+belongs to, switching to it if needed; a link the app cannot place opens in
+Safari.
+
+If you used the app before this version, you stay signed in to your server
+and keep its notifications after the update.
 
 ## Notifications
 
@@ -65,10 +101,10 @@ where its card is waiting; you answer there, never from the lock screen. A
 notification for a chat you started on the web, outside an agent, opens that
 chat in Safari. While
 you are looking at the same conversation the app does not show a banner for
-it. Notifications only arrive from an instance whose administrator has set
+it. Notifications only arrive from a server whose administrator has set
 them up; see [Push notifications on your iPhone](/documentation/push-notifications).
-When you sign out, the app stops receiving them and clears the ones on screen,
-even when the phone is offline at that moment.
+When you sign out of a server, the app stops receiving its notifications
+and clears the ones it sent, even when the phone is offline at that moment.
 
 When an approval or question is answered somewhere else - on the web, on
 another phone - or times out, the app removes its notification. This is best
@@ -82,12 +118,18 @@ locked takes only that notification with it; the others stay.
 The **Needs you** tab is the first one. It lists the work still waiting on
 you, the same as the **Needs you** section of your Inbox on the web, newest
 first; pull it down to refresh it, and scroll down to load older items. The
-number on the tab and on the app icon is how many items wait on you.
+number on the tab and on the app icon counts only the items that arrived or
+came back since you last opened the tab, like the bell on the web, so it
+clears when you open **Needs you** while the items stay listed.
 
 - An item that only points to an artifact to read opens the artifact in the app.
-- Everything you have to act on - a question from an agent, a request for
-  access to your artifact, an offer to take over an artifact, workflow
-  approvals and tasks - opens in Safari, where the controls to answer it are.
+- An approval or a question waiting in a chat opens that agent's conversation
+  or topic in the app, where you answer it. A chat that is not an agent
+  conversation, or any chat while agent conversations are off, opens in Safari.
+- Everything else you have to act on - a question from an agent working on a
+  background task, a request for access to your artifact, an offer to take
+  over an artifact, workflow approvals and tasks - opens in Safari, where the
+  controls to answer it are.
 
 Opening or reading an item does not clear it: it leaves the list once the work
 is handled, by you or by someone else. When nothing waits on you the tab says
@@ -98,7 +140,7 @@ is handled, by you or by someone else. When nothing waits on you the tab says
 Choose an agent in the list to open your main conversation with it. Pull the
 list down to refresh it.
 
-- **Topics.** If topics are on for this instance, the agent's name in the header
+- **Topics.** If topics are on for this server, the agent's name in the header
   of the conversation is a menu: choose **Main conversation** or one of your
   open topics, or **New topic…** to start one with a title. A dot marks a topic
   with something you have not read. See
@@ -116,8 +158,55 @@ list down to refresh it.
   question, a card appears in the conversation. Your answer is sent once; the
   card shows that it is on its way until the agent confirms it.
 - **Older messages.** Scroll to the top to load earlier messages.
+- **Latest.** While an answer is being written the conversation follows it.
+  Scroll up to read something earlier and it stays where you are; tap
+  **Latest** to jump back to the newest message.
+- **What the agent is doing.** While you wait, the line under the
+  conversation says what the agent is busy with, for example *Looking up
+  data…*, or *Thinking…*.
 
 Opening a conversation marks what you have read, the same way as on the web.
+
+### What an answer can show
+
+Answers look the way they do on the web:
+
+- **Pictures, diagrams and charts.** A picture the agent draws (SVG), a
+  Mermaid diagram and a chart show as the picture itself, not as code. Tap a
+  picture or diagram to see it full screen and pinch to zoom; press and hold
+  it, or use the copy button, to copy its source. A chart has buttons to
+  open it larger and to copy its data, which pastes as columns in Sheets
+  and Excel. Pictures and diagrams are drawn on the iPhone, without loading
+  anything from the internet. A diagram the app cannot draw shows its code
+  instead.
+- **Images.** An image stored on this instance shows in the answer. An image
+  from another site is shown as a link with its description; tap it to open
+  it in Safari.
+- **Text.** Task lists show their checkboxes, lists keep the paragraphs and
+  code inside them, and code blocks have a copy button and colours for SQL,
+  Python, JavaScript and TypeScript, JSON, shell and YAML. Small icons the
+  agent puts in its text show as icons.
+- **Suggested next steps.** Under the newest answer, tap a suggestion to send
+  it as your next message. A suggestion with a gap to fill in goes to the
+  message box instead, so you can finish it first.
+- **Sources.** An answer that names its sources ends with a short line, for
+  example *3 sources · 1 assumption*. Tap it to see what the answer used,
+  what it named without checking, and the assumptions it made.
+- **Files.** Files the agent made in the answer are listed under it. Tap one
+  to download it and share it or save it to Files.
+- **Artifacts.** When the agent creates an artifact or publishes a new
+  version, a card shows its title and version; tap it to read the artifact
+  in the app. The artifacts the conversation worked with are also listed
+  above the message box.
+
+Your own messages show what came with them as small labels - attached
+artifacts, uploaded files, a quoted passage, the item you asked about - with
+only your words in the bubble.
+
+Some parts of an answer still appear only on the web: generated views, answer
+summary cards, tables and key numbers inside the steps, and the cards for
+schedules, settings changes, secrets, connections, workflows, created agents
+and hand-offs.
 
 ## Reading artifacts
 
@@ -133,7 +222,10 @@ reader link, and the Safari button opens it in Safari. Reading in the app is
 read only: comments, Ask Agnes, editing and sharing settings stay on the web.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
-to; tap **Back** to return to where you were. The share button and the Safari
+to; tap **Back** to return to where you were. A link to an artifact on
+another of your servers switches the app to that server and opens the
+artifact there; **Back** then stays on that server, so use the account menu to
+switch back. The share button and the Safari
 button then use that version too. A Space that opens on its list of
 artifacts shows that list in the app, whether you choose it in the
 **Artifacts** tab, follow a link to it or pick its **Home Page** from the
@@ -151,7 +243,7 @@ note with **Open in Safari**, where they unlock it with the password.
 
 The **Apps** tab lists the apps you can open, with the same **All**, **Mine**
 and **Shared with me** choice and a **Search apps** box. Choosing an app opens
-it in Safari. The first time, Safari may ask you to sign in to this instance:
+it in Safari. The first time, Safari may ask you to sign in to this server:
 the app's sign-in is not shared with Safari, so you sign in there once, the
 same way as on your computer. An app
 that is stopped, failed or not deployed yet is shown greyed out with its
@@ -160,15 +252,15 @@ whose address does not start with `https` is also shown greyed out: the
 iPhone app opens only `https` addresses, so open that app from your computer.
 
 The **Artifacts** and **Apps** tabs appear only when artifacts or apps are on
-for this instance.
+for this server.
 
 ## More
 
 The **More** tab shows the account you are signed in with and this
-instance's address. **Open {{ brand }} in Safari** opens the instance's home
+server's address. **Open {{ brand }} in Safari** opens the server's home
 page; the rows under **On the web** open Settings, your Inbox, your Library,
 Knowledge, Workflows, Channels, the Documentation and What's new in Safari
-with one tap. Safari may ask you to sign in to this instance once, because the
+with one tap. Safari may ask you to sign in to this server once, because the
 app's sign-in is not shared with Safari. **Sign out** is at the bottom.
 
 ## When the connection drops
@@ -184,7 +276,7 @@ plugin access has changed. The app then keeps the conversation readable but turn
 off the message box, shows the server's explanation above it and stops trying to
 reconnect. Start a new topic, from the notice or from the topics menu, to keep working
 with the same agent; a message the server did not take moves with you into that new
-topic. If topics are switched off on your instance, an administrator needs to turn
+topic. If topics are switched off on your server, an administrator needs to turn
 them on before you can start a new conversation with this agent in the app. When the
 server only could not start the conversation this time, the app shows why and stops
 retrying on its own; tap **Retry** when you want to try again.
@@ -193,22 +285,36 @@ retrying on its own; tap **Retry** when you want to try again.
 
 Choose **Sign out** in the **More** tab, or open the account menu (your
 profile icon) on the Needs you, agents, artifacts or apps list and choose
-**Sign out**. The app
-asks the server to revoke its token and removes it from the iPhone either way.
-It also tells iOS to stop delivering notifications to the app until you sign
-in again.
+**Sign out** (**Sign out of** the server, when you use several). It signs
+you out of the server on screen only. The app
+asks the server to revoke its token and removes it from the iPhone either way,
+together with that server's notifications; the other servers stay signed
+in and keep notifying you. When you sign out of the last one, the app tells
+iOS to stop delivering notifications until you sign in again and returns to
+the first sign-in screen. If the app cannot save what it needs to finish
+signing out, it says **Could not sign out** and stays signed in to that server;
+try again. If you sign out of a server while the phone is
+offline, or the server cannot be reached, that server may keep sending
+notifications for a while. The app asks it again to stop each time you open
+it or bring it back to the foreground, waiting longer between attempts, until
+the server confirms; while you have the app open it
+does not show those notifications and it clears the ones from that server when
+it next tries. This is best effort: if notifications from a server you signed
+out of keep arriving, revoke the app's token on that server's
+[Settings › API & CLI](/settings/api) page or remove the phone as described in
+[Push notifications on your iPhone](/documentation/push-notifications).
 If the server could not confirm the revocation, the app tells you; revoke the
 token yourself on [Settings › API & CLI](/settings/api), under **Personal
 access tokens**.
 
 ## If something does not work
 
-- **Agents are off on this instance.** Agent profiles or agent conversations
+- **Agents are off on this server.** Agent profiles or agent conversations
   are switched off; ask an administrator.
 - **You do not have access to chat.** Your account can sign in but is not
   allowed to chat; ask an administrator for access. Signing in again does not
   change this.
-- **Topics are missing.** Topics are switched off on this instance; your main
+- **Topics are missing.** Topics are switched off on this server; your main
   conversation with each agent still works.
 
 ## Tips

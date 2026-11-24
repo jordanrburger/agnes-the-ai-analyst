@@ -447,7 +447,7 @@ def authorize_run(
     if level is None and not deputy:
         raise RunRefused("run_not_found", "no such run", 404)
     if exposure.is_instance_owner(root["owner_user_id"]) and not exposure.is_instance_admin(user, stopping=True):
-        raise RunRefused("insufficient_level", "only an admin operates an instance workflow", 403)
+        raise RunRefused("insufficient_level", "only an admin operates a service workflow", 403)
     submitted_by_other = root["trigger_kind"] == "form" and root["initiator_user_id"] != root["owner_user_id"]
     if not (
         at_least(level, "manage")

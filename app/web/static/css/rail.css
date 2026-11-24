@@ -4908,3 +4908,18 @@ html[data-ui-layout="rail"] .rail-agent-channels-label {
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover):not(:focus-within) {
     color: var(--ds-text-muted);
 }
+
+html[data-ui-layout="rail"] .rail .rail-nav-pinned {
+    margin-top: 12px;
+}
+html[data-ui-layout="rail"] .rail .rail-pinned-hd {
+    padding: 0 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ds-text-secondary, inherit);
+}
+html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-pinned-hd {
+    display: none;
+}

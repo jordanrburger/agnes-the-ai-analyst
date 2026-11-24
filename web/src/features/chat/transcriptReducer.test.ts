@@ -26,6 +26,25 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('says the computer is starting only while the server says so, and why it could not', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(starting.computerStarting).toBe(true)
+    expect(
+      run([frame({ type: 'ready', steering_supported: true })], starting).computerStarting,
+    ).toBe(false)
+    const reason =
+      'Your computer could not start: the host that runs computers is not reachable right now.'
+    const failed = run(
+      [frame({ type: 'error', kind: 'computer_start_failed', message: reason })],
+      starting,
+    )
+    expect(failed.computerStarting).toBe(false)
+    expect(notices(failed)).toEqual([expect.objectContaining({ text: reason })])
+  })
+
   it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
     const state = run([
       { type: 'send', clientMsgId: 'q1', text: 'First question', at: 'now' },

@@ -150,6 +150,28 @@ def test_decide_signal_tags_the_call_and_passes_the_timeout():
     assert fake.calls[0]["timeout_s"] == 12.0
 
 
+def test_a_decision_that_thinks_past_3000_tokens_is_one_call_not_three():
+    import json
+    from unittest.mock import MagicMock, patch
+
+    from connectors.llm.anthropic_provider import AnthropicExtractor
+
+    reply_cut_at_3000_on_prod = 3001
+
+    def create(**kwargs):
+        fits = kwargs["max_tokens"] >= reply_cut_at_3000_on_prod
+        block = MagicMock(text=json.dumps(_reply()) if fits else '{"action": "upd')
+        return MagicMock(content=[block], stop_reason="end_turn" if fits else "max_tokens")
+
+    with patch("connectors.llm.anthropic_provider.anthropic.Anthropic") as client_cls:
+        client_cls.return_value.messages.create.side_effect = create
+        extractor = AnthropicExtractor(api_key="sk-ant-test", model="claude-sonnet-5")
+        decision = decide_signal(SIGNAL, RANKED, DOMAINS, extractor)
+
+    assert client_cls.return_value.messages.create.call_count == 1
+    assert (decision.action, decision.fallback) == ("update", False)
+
+
 def test_a_transient_error_propagates():
     with pytest.raises(LLMRateLimitError):
         decide_signal(SIGNAL, RANKED, DOMAINS, Fake(LLMRateLimitError("slow down")))

@@ -342,6 +342,25 @@ def disk_guard_verdict(*, free_bytes: int) -> tuple[str, str]:
     return "ok", ""
 
 
+_APP_FIXTURES = frozenset({"_shared_seeded_app", "seeded_app_fresh", "bq_access"})
+_APP_IMPORT = _re.compile(r"\b(?:from|import) app\.main\b|import_module\(\s*[\"']app\.main[\"']|\bcreate_app\b")
+
+
+def _source_mentions_app(path) -> bool:
+    return _APP_IMPORT.search(path.read_text(encoding="utf-8", errors="ignore")) is not None
+
+
+def _needs_app(session) -> bool:
+    return any(_APP_FIXTURES.intersection(item.fixturenames) for item in session.items) or any(
+        _source_mentions_app(path) for path in {item.path for item in session.items}
+    )
+
+
+def pytest_collection_finish(session):
+    if not session.config.option.collectonly and _needs_app(session):
+        import app.main  # noqa: F401
+
+
 def pytest_sessionstart(session):
     """Check headroom once, in the controller, before any test runs."""
     # xdist workers inherit the controller's verdict — checking per worker would
@@ -593,6 +612,17 @@ def _restore_cli_process_env():
             os.environ.pop(name, None)
         else:
             os.environ[name] = value
+
+
+@pytest.fixture
+def isolated_process_state():
+    environ = dict(os.environ)
+    cwd = os.getcwd()
+    yield
+    os.chdir(cwd)
+    for name in set(os.environ) - set(environ):
+        del os.environ[name]
+    os.environ.update(environ)
 
 
 @pytest.fixture(autouse=True)

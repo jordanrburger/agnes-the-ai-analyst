@@ -28,7 +28,9 @@ Other topologies — a hand-built role split that points `AGNES_API_UPSTREAM`
 on one process — pass the startup guards when their prerequisites hold, but
 nothing in this repository ships them. A hand-built split that needs several
 api processes runs them as single-process replicas listed in
-`AGNES_API_UPSTREAM`, which Caddy balances per request by requests in flight
+`AGNES_API_UPSTREAM`, among which Caddy picks one at random per request, except the MCP
+connector's long-lived transport paths, which go to the replica with the fewest
+requests in flight
 ([`DEPLOYMENT.md`](DEPLOYMENT.md#several-single-process-api-replicas)), rather
 than as one container with `UVICORN_WORKERS > 1`.
 
@@ -904,9 +906,33 @@ answering cards and the first-answer rule work with the switch off.
    device binding, the registering PAT, the user, the person's access to the
    session, the delivery's expiry, the pending-card marker and the person's
    presence before it sends an alert through Apple's push service
-   (`src/push/apns.py`). The alert carries the agent's name and a fixed line,
-   never message content. Answer alerts (`answer`) and the Computer take-over
-   alert (`hand`) use the same path.
+   (`src/push/apns.py`). The alert carries the agent's name, a fixed line and
+   the conversation title, never the agent's answers, questions or commands:
+   the body is the fixed line, then ` · ` and the session's current title
+   with whitespace collapsed and clipped to 80 characters at a word boundary
+   (a grapheme boundary when there is none) with an ellipsis, or the fixed
+   line alone when the session has no title, still has the untitled default,
+   clips to nothing, cannot be read, or carries the repository mark
+   (`knowledge_repository_touched_at`, withheld as agent posting withholds it
+   from Slack). When no title was generated the
+   stored title is the start of the person's first message
+   (`app/chat/auto_title.py`), so the alert can show part of what they asked.
+   A failed agent-name lookup only turns the alert title into `Agnes`; the
+   body keeps the conversation title. Answer alerts (`answer`) and the Computer take-over
+   alert (`hand`) use the same path. Every alert sets `aps.badge` to the
+   recipient's `needs_you_new`, read at send time through the same count as
+   `GET /api/notifications/unread-count`; when that read fails the alert goes
+   out without a badge. Every alert also sets `aps.mutable-content: 1` and
+   carries the same count at the top level as `agnes_badge`, with
+   `agnes_badge_as_of`, the database statement time in epoch milliseconds of
+   the query that counted it (`statement_timestamp()` in the same `SELECT`), so
+   an app signed in to several servers can keep the newest count per server and
+   show their sum; when the count read fails, both fields are left out.
+   `GET /api/notifications/unread-count` returns the same value as
+   `needs_you_new_as_of`. The retract carries no badge fields:
+   its send is queued independently of the Inbox resolution and could read the
+   count before that resolution is written, so the app reconciles the count
+   when it becomes active.
 3. *Answer from any surface.* A person's answer reaches
    `ChatManager.deliver_approval_decision` or `deliver_question_answer`, from
    the chat WebSocket or from `POST /api/v1/sessions/{session_id}/approvals/{request_id}`
@@ -935,6 +961,35 @@ answering cards and the first-answer rule work with the switch off.
    `chat_id`; the app removes the matching notification. A card alert that is
    sent after its card closed is followed by a retract as well.
 
+6. *Needs you.* Independently of push (no switch, no device, no presence
+   check), `ChatCardInbox` (`app/chat/card_inbox.py`) mirrors each open card
+   into the Inbox of the person who drives the turn, resolved the same way as
+   push (`_turn_actor_email`, an active human user) and frozen when the card
+   arrives. Channel seats and `api`-surface sessions get none. The row is kind
+   `chat_approval` or `chat_question`, `target_type` `chat_card`,
+   `target_id` `{chat_id}:{approval|question}:{request_id}`, event key
+   `chatcard:` plus the target id, and links to `/chat?session={chat_id}`. It
+   is written at once with an absolute `visible_after` (card arrival + 5 s) and
+   `expires_at` (card arrival + `timeout_seconds`, or 30 minutes), and closed by
+   `resolve_target_notifications` on the same resolved frames and kill retirement
+   that retract push, and on the teardown after this gateway lost the chat to a
+   takeover (`Conversation ended`). The hooks only schedule work: insert and
+   close of one card run in order on one task chain, off the event loop. A
+   closure is recorded in memory at once, with the time it was seen, which is
+   the `resolved_at` the row gets however late the write lands; an insert that
+   has not reached its write is skipped, and a closed card is never written
+   again while its tombstone lasts: until the card's own `expires_at`, at least
+   30 minutes, after which it could not be shown anyway. Tombstones past that
+   time are dropped in expiry order; a hard cap of 65536 is only a safety valve
+   and drops the soonest-expiring first. The inbox list and every count leave
+   out a row before `visible_after` and after `expires_at`, judged at the time it
+   was resolved for a handled row, so a card answered in the grace never shows
+   and an expired one never becomes an unread update; a handled card stays in
+   Updates.
+   After a gateway crash an open row stays until `expires_at`; nothing reconciles
+   it sooner. A background push cannot change the app's badge, so a retract
+   leaves the badge as it was until the app refreshes.
+
 **Where state lives.**
 
 | State | Where | Lifetime |
@@ -943,6 +998,7 @@ answering cards and the first-answer rule work with the switch off.
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
 | Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
 | First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
+| An open chat card in Needs you (`notifications` rows of kind `chat_approval` / `chat_question`, columns `visible_after`, `expires_at` from migration `0629_notification_visibility`) | Postgres; the per-card order and closure tombstones in the memory of the gateway that runs the chat (each kept until its card's expiry, at least 30 minutes; safety cap 65536) | the inbox retention; hidden after `expires_at` |
 | Idempotency of a workflow approval or human task decision | `idempotency_key` and `idempotency_fingerprint` on the `workflow_approvals` / `workflow_human_tasks` row (migration `0628_decision_idempotency`) | the row's |
 
 Workflow approvals and human tasks are decided on their row in one transaction,
@@ -1766,6 +1822,34 @@ own namespace, so nothing else is affected). Deleting the app itself does
 an orphaned declaration (the app row already gone) once there is no owner
 left to authorize against.
 
+### Agent access to data apps
+
+Behind the `agent_data_app_access` rollout switch, an agent reads what a hosted app shows and
+may write through it, without opening its web page. The app's owner (or an Admin who reaches
+it) turns agent access on per app, chooses every agent or a list of agents, and syncs the app's
+description: `agnes-config/views.json` read at the app's deployed version (`deployed_sha`), with
+`about`, `metrics`, `charts`, `tabs`, read-only `views` and `actions`. The state lives in
+`data_app_agent_access`.
+
+- **Reads** run a declared view through the catalog query path
+  (`POST /api/data-apps/{slug}/views/{view}/read`) as the principal the caller acts as: the
+  person who asked, or the agent's owner for a schedule; the app's data identity picks whose
+  reach applies (`owner`, `viewer`, `service_account`), always intersected with the agent's own
+  scope (`resolve_acting_identity`; the rule is in [`agents.md`](agents.md)).
+- **Writes** call a declared action (`POST /api/data-apps/{slug}/actions/{action}/call`): Agnes
+  calls the app's container itself with a signed `X-Agnes-Viewer` assertion for the person and
+  the identity headers the app declares in `identity_headers`, filled from the verified identity
+  and repeated in the assertion's `hdr` claim so the app can verify them. An agent can set none
+  of them. Only an app that runs in a container Agnes runs is reachable this way; an app behind
+  another platform's proxy needs that proxy to accept a verified person from Agnes first.
+- Surfaces: REST, `agnes app agent-info | agent-access | views | actions`, and the MCP tools
+  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
+  Every read and call is audited without rows, parameters or answers.
+
+An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
+Ask bar answers a question from a chat that reads the app through these views, and a person
+can pin an app or a tab to the left menu.
+
 ### App-owned files
 
 A hosted app can also store files - the images of a content app, an attached
@@ -2426,6 +2510,7 @@ load-bearing.
 | Concern | Where | Contract |
 |---|---|---|
 | Convert to markdown | `src/ingest/convert.py`, `pdf_structure.py`, `scan_ocr.py` | bytes + filename → markdown; knows nothing about the source. Office formats of a Collections upload go through the same call (`src/ingest/text_extract.py`); an uploaded PDF is read there by Docling or pypdf, and one with no text layer reaches `scan_ocr.transcribe_upload_scan` from `src/ingest/runner.py` only with the `library_upload_scan_ocr` switch and `extraction.scan_ocr.enabled` on |
+| Document to text and vectors | `src/ingest/document.py` | `SourceDocument` (text or a file, plus its type) → `extract_document` → `ExtractResult`, and `embed_chunks` → one vector per chunk, in slices with a hook run before each; knows no source and no collection, so an adapter that has a document from anywhere (a Markdown or HTML page, an Office file) calls these and stores the result itself. `src/ingest/runner.py` calls the same pieces for a collection file |
 | Anonymize | `src/anonymization*.py` | markdown → redacted markdown, fail-closed; per-scope flag decided by the caller |
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |

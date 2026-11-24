@@ -1,3 +1,4 @@
+import { ChatProcess } from '../../patterns'
 import { HandRequestStep, isHandRequestTool } from '../computers/HandRequestStep'
 import type { ToolPart } from './model'
 import { inlineAgentOutputOn } from './inlineAgentOutput'
@@ -30,13 +31,13 @@ export const StepRun = (props: {
   ) : (
     <StepGroup {...props} parts={rest} />
   )
-  if (hands.length === 0) return group
+  if (hands.length === 0) return group ? <ChatProcess>{group}</ChatProcess> : null
   return (
-    <>
+    <ChatProcess>
       {group}
       {hands.map((part) => (
         <HandRequestStep key={part.tool_use_id} args={part.args} />
       ))}
-    </>
+    </ChatProcess>
   )
 }

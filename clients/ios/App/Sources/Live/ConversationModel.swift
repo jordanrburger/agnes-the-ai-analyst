@@ -35,18 +35,22 @@ final class ConversationModel {
   private(set) var loaded = false
   private(set) var notice: String?
   private(set) var loadError: String?
-  private(set) var pending: PendingSubmission?
+  private(set) var pending: PendingSubmission? { didSet { saveDraft() } }
   private(set) var turnNotice: String?
   private(set) var readOnly: String?
   private(set) var stopped: String?
   private(set) var sendCount = 0
   private(set) var finishCount = 0
-  var draft = ""
+  private(set) var activity: (kind: String, tool: String?)?
+  private(set) var conversationArtifacts: [ConversationArtifactRow] = []
+  var draft = "" { didSet { saveDraft() } }
 
   @ObservationIgnored private let api: any ConversationBackend
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored private let onRead: (String, Int) -> Void
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
+  @ObservationIgnored private let drafts: DraftStore?
+  @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
   @ObservationIgnored private var socket: ChatSocket?
@@ -68,7 +72,7 @@ final class ConversationModel {
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
-    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }
+    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil
   ) {
     self.sessionID = sessionID
     self.readTarget = readTarget
@@ -76,6 +80,18 @@ final class ConversationModel {
     self.onUnauthorized = onUnauthorized
     self.onRead = onRead
     self.onVisibilityChange = onVisibilityChange
+    self.drafts = drafts
+    if let slot = drafts?.open(sessionID) {
+      draftOwner = slot.owner
+      draft = slot.restored?.text ?? ""
+      if slot.restored?.unconfirmed == true { notice = PhoneText.messageNotConfirmed }
+    }
+  }
+
+  private func saveDraft() {
+    let text = draftIsBlank ? pending?.text : draft
+    let unconfirmed = draftIsBlank || notice == PhoneText.messageNotConfirmed
+    drafts?.save(text.map { DraftStore.Entry(text: $0, unconfirmed: unconfirmed) }, for: sessionID, owner: draftOwner)
   }
 
   static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import"]
@@ -83,6 +99,50 @@ final class ConversationModel {
   private var halted: Bool { readOnly != nil || stopped != nil }
 
   var awaitsOutput: Bool { ToolSteps.awaitsOutput(items, turnActive: turnRunning) }
+
+  var activityLabel: String { ActivityLabel.label(kind: activity?.kind, tool: activity?.tool) }
+
+  var suggestionItemID: String? {
+    guard !turnRunning, pending == nil, readOnly == nil,
+      let answer = items.lastIndex(where: { $0.kind == .agent && !$0.isOpen })
+    else { return nil }
+    let lastUser = items.lastIndex(where: { $0.kind == .user }) ?? -1
+    guard answer > lastUser, !items[answer].actions.isEmpty else { return nil }
+    return items[answer].id
+  }
+
+  func sendSuggestion(_ text: String) {
+    if let resolved = AnswerExtras.resolvedBlanks(text) {
+      prefill(resolved)
+      return
+    }
+    guard canSendSuggestion else {
+      if draftIsBlank {
+        draft = text
+      } else {
+        notice = PhoneText.messageNotSent
+      }
+      return
+    }
+    send(text: text, fromDraft: false)
+  }
+
+  private var draftIsBlank: Bool {
+    draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  func prefill(_ text: String) {
+    draft = Self.draft(draft, adding: text)
+  }
+
+  static func draft(_ current: String, adding text: String) -> String {
+    let kept = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    return kept.isEmpty ? text : current + "\n\n" + text
+  }
+
+  private var canSendSuggestion: Bool {
+    readOnly == nil && connection == .connected && pending == nil && !turnRunning
+  }
 
   var canSend: Bool {
     readOnly == nil && connection == .connected && pending == nil && !turnRunning
@@ -121,7 +181,11 @@ final class ConversationModel {
   }
 
   func send() {
-    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    send(text: draft, fromDraft: true)
+  }
+
+  private func send(text raw: String, fromDraft: Bool) {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, readOnly == nil else { return }
     guard pending == nil else {
       notice = PhoneText.oneAtATime
@@ -131,19 +195,19 @@ final class ConversationModel {
       notice = PhoneText.offline
       return
     }
-    let frame = beginSubmission(text: text)
+    let frame = beginSubmission(text: text, clearDraft: fromDraft)
     Task {
       do { try await socket.send(frame) } catch { self.abandonPending() }
     }
   }
 
-  func beginSubmission(text: String) -> JSONValue {
+  func beginSubmission(text: String, clearDraft: Bool = true) -> JSONValue {
     let clientMsgID = UUID().uuidString.lowercased()
     let itemID = "local-\(clientMsgID)"
     items.append(TranscriptItem(id: itemID, kind: .user, role: "user", text: text, isUnconfirmed: true))
     pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text)
-    draft = ""
     notice = nil
+    if clearDraft { draft = "" }
     turnNotice = nil
     reducer.beginTurn()
     turnOpID = itemID
@@ -216,6 +280,14 @@ final class ConversationModel {
       guard message.role == "assistant" else {
         result.append(TranscriptItem(historyMessage: message))
         continue
+      }
+      let start = result.count
+      defer {
+        if let extra = page.extras[message.id],
+          let answer = result[start...].lastIndex(where: { $0.kind == .agent })
+        {
+          result[answer].raw = extra
+        }
       }
       let interruption = interruption(of: message)
       if let parts = page.parts[message.id],
@@ -313,13 +385,15 @@ final class ConversationModel {
       case "tool":
         guard let tool = part["tool"]?.stringValue, !tool.isEmpty else { continue }
         let id = "\(message.id)-step-\(index)"
+        let tags = part["tool_use_id"]?.stringValue.map { [ToolSteps.toolUseTag($0)] } ?? []
         result.append(
-          TranscriptItem(id: id, kind: .activity, role: ToolSteps.callRole, text: tool, isPersisted: true, raw: part["args"]))
+          TranscriptItem(
+            id: id, kind: .activity, role: ToolSteps.callRole, text: tool, isPersisted: true, tags: tags, raw: part["args"]))
         if let output = part["result"], !output.isNull {
           result.append(
             TranscriptItem(
               id: id + "-result", kind: .activity, role: ToolSteps.resultRole, text: "Tool result", isPersisted: true,
-              raw: output))
+              tags: tags, raw: output))
         }
       default:
         continue
@@ -391,6 +465,7 @@ final class ConversationModel {
     }
     loaded = true
     loadError = nil
+    if let artifacts = AnswerExtras.conversationArtifacts(page.artifacts) { conversationArtifacts = artifacts }
     if let seq = page.agentPostSeq { snapshotSeq = seq }
     acknowledgeIfShown()
   }
@@ -532,8 +607,8 @@ final class ConversationModel {
     guard let pending else { return }
     self.pending = nil
     items.removeAll { $0.id == pending.itemID }
-    if draft.isEmpty { draft = pending.text }
     notice = PhoneText.messageNotConfirmed
+    if draftIsBlank { draft = pending.text }
   }
 
   private func abandonSendingCards() {
@@ -598,6 +673,9 @@ final class ConversationModel {
     switch event {
     case .textDelta, .toolCallStart, .toolCallEnd:
       turnRunning = true
+      activity = nil
+    case .textEnd, .runFinished:
+      activity = nil
     default:
       break
     }
@@ -607,11 +685,40 @@ final class ConversationModel {
       return
     }
     _ = reducer.apply(event, opID: turnOpID, raw: raw, to: &items)
+    pairToolResult(event, raw: raw)
+    if case .textEnd = event { attachAnswerExtras(raw) }
     if case .runFinished = event { finishTurn() }
+  }
+
+  private func pairToolResult(_ event: AGUIEvent, raw: JSONValue) {
+    switch event {
+    case .toolCallStart, .toolCallEnd:
+      guard let toolUseID = raw["tool_use_id"]?.stringValue, !toolUseID.isEmpty, let last = items.indices.last,
+        items[last].kind == .activity
+      else { return }
+      items[last].tags.append(ToolSteps.toolUseTag(toolUseID))
+    default:
+      return
+    }
+  }
+
+  private func attachAnswerExtras(_ raw: JSONValue) {
+    if let artifacts = AnswerExtras.conversationArtifacts(raw["artifacts"]) { conversationArtifacts = artifacts }
+    guard let sources = raw["sources"], let id = reducer.turnAgentItemID,
+      let index = items.firstIndex(where: { $0.id == id })
+    else { return }
+    var extra = items[index].raw?.objectValue ?? [:]
+    extra["sources"] = sources
+    items[index].raw = .object(extra)
+    items[index].revision += 1
   }
 
   private func apply(_ signal: TransportSignal) {
     switch signal {
+    case .activity(let kind, let tool):
+      guard !halted else { return }
+      turnRunning = true
+      activity = (kind, tool)
     case .ready(let inFlight):
       guard !halted else { return }
       failedAttempts = 0
@@ -637,7 +744,7 @@ final class ConversationModel {
         notice = PhoneText.savedNotDelivered
       } else {
         items.removeAll { $0.id == pending.itemID }
-        if draft.isEmpty { draft = pending.text }
+        if draftIsBlank { draft = pending.text }
         notice = Self.refusalText(reason: reason, message: message)
       }
       if turnOpID == pending.itemID {
@@ -666,7 +773,7 @@ final class ConversationModel {
           savedNotDelivered = true
         } else {
           items.removeAll { $0.id == pending.itemID }
-          if draft.isEmpty { draft = pending.text }
+          if draftIsBlank { draft = pending.text }
         }
       }
       refuse(kind: kind, message: message)
@@ -744,6 +851,7 @@ final class ConversationModel {
   private func finishTurn(announce: Bool = true) {
     flushTask?.cancel()
     flushTask = nil
+    activity = nil
     _ = reducer.finishTurn(opID: turnOpID ?? "", tags: [], markPersisted: true, items: &items)
     turnOpID = nil
     turnRunning = false

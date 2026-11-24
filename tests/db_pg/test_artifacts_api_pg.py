@@ -1025,6 +1025,9 @@ def test_knowledge_bundle_keeps_hidden_comments_from_a_reader(state_backend, see
     headings = bundle["outline"]["headings"]
     assert [(h["level"], h["text"]) for h in headings] == [(1, "Q3"), (2, "Revenue")]
     assert all(text[h["offset"] :].startswith("#" * h["level"] + " " + h["text"]) for h in headings)
+    assert all("id" not in h and "parent_id" not in h for h in headings)
+    assert all(h["id"].startswith("sec_") for h in owner_view["outline"]["headings"])
+    assert bundle["outline"]["status"] == "ok" and bundle["outline"]["revision"] == 1
     assert bundle["artifact"]["latest_version"] == 1 and bundle["as_of"]["head_version"] == 1
 
 

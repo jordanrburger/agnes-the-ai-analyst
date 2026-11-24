@@ -1497,8 +1497,8 @@ to spare. Separate replicas let Caddy choose a process per request.
   checks, both on the `caddy` service:
   `AGNES_API_UPSTREAM=api1:8000 api2:8000 … apiN:8000` and
   `AGNES_API_FAIL_DURATION=3s`. Every proxy that uses `AGNES_API_UPSTREAM`
-  picks the replica with the fewest requests in flight (`lb_policy
-  least_conn`), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
+  picks an available replica at random (`lb_policy random`), except the MCP
+  connector's transport paths (see below), and with a non-zero `AGNES_API_FAIL_DURATION` leaves out for
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
@@ -1508,8 +1508,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   response headers; Caddy's load balancer does not fail a POST that was
   already sent over to another replica. The parquet
   download check and the hosted data apps proxy have no retry window. `AGNES_API_FAIL_DURATION` defaults to `0s`
-  (off), and with the default single upstream `least_conn` has nothing to
-  choose from, so a deployment without replicas behaves as before.
+  (off), and with the default single upstream the policy has nothing to
+  choose from, so a deployment without replicas still sends every request to
+  the same upstream address with the same retry settings.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
@@ -1530,9 +1531,20 @@ to spare. Separate replicas let Caddy choose a process per request.
 - **Metrics stay per process**: replicas are labelled by their container
   hostname and process id, as workers were.
 
-Long-lived requests (MCP streams, server-sent events) count as requests in
-flight on their replica, so `least_conn` sends new requests elsewhere. The MCP
-connector at `/api/mcp/http` is stateless, so any replica serves any request.
+The MCP connector's transport paths (`/api/mcp/http`, `/api/mcp/http/` and
+`/api/mcp/http/mcp`) hold requests open for hours, so on the primary and
+legacy domains every request on them, short tool calls included, goes to the replica with the fewest requests in
+flight (`lb_policy least_conn`), which spreads those streams evenly. Caddy
+counts requests in flight per replica address across all proxies, so the
+open streams, about forty per replica on a busy instance, dominate that
+count. For other requests that Caddy forwards to the api replicas, it
+therefore picks an available replica at random: a replica that has just restarted lost its streams, has the
+lowest count, and would otherwise receive nearly every new request until
+clients reconnect their streams to it, which overloads it for tens of
+minutes. The connector's other endpoints under `/api/mcp/http/` are spread at random too,
+for example registration, token exchange and revocation. On a legacy domain
+its authorization requests are redirected to the primary domain first. The
+connector is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
 the proxy sends both to the gateway upstream with the other surfaces that
@@ -2335,7 +2347,11 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call those paths without Caddy, so on a process
+without the gateway role they go to `server.gateway_url`
+(`config/instance.mtier.yaml` sets `http://gateway:8000`); with it empty,
+only `agent_ask` leaves the process, through the public URL, which then
+has to be reachable from inside the instance. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

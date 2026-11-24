@@ -50,6 +50,7 @@ from src.process_restart import (
     supervisor_detected,
 )
 from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
+from src.scheduler_outcomes import classify, newest
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -118,6 +119,90 @@ def _persist_last_run(last_run: dict[str, "str | None"]) -> None:
             os.replace(tmp, _LAST_RUN_PATH)
     except Exception:
         logger.warning("scheduler: could not persist last_run to %s (non-fatal)", _LAST_RUN_PATH, exc_info=True)
+
+
+_STATUS_PATH = _LAST_RUN_PATH.with_name("scheduler_status.json")
+_STATUS_VERSION = 1
+_STATUS_ERROR_MAX = 300
+_status_lock = threading.Lock()
+_status: dict = {"rows": [], "outcomes": {}, "failures": {}}
+_call_detail = threading.local()
+
+
+def _short_error(text: str) -> str:
+    folded = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return folded[: _STATUS_ERROR_MAX - 1] + "…" if len(folded) > _STATUS_ERROR_MAX else folded
+
+
+def _status_row(row: tuple) -> dict:
+    name, schedule, endpoint, method = row[:4]
+    body = row[5] if len(row) > 5 else None
+    entry = {"name": name, "schedule": schedule, "endpoint": endpoint, "method": method}
+    if isinstance(body, dict) and isinstance(body.get("kind"), str):
+        entry["kind"] = body["kind"]
+    return entry
+
+
+def _load_status() -> None:
+    try:
+        if not _STATUS_PATH.exists():
+            return
+        stored = json.loads(_STATUS_PATH.read_text())
+        with _status_lock:
+            for key in ("outcomes", "failures"):
+                value = stored.get(key)
+                if isinstance(value, dict):
+                    _status[key] = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, dict)}
+    except Exception:
+        logger.warning("scheduler: could not read %s; starting from no outcomes", _STATUS_PATH, exc_info=True)
+
+
+def _on_disk() -> dict:
+    try:
+        if _STATUS_PATH.exists():
+            stored = json.loads(_STATUS_PATH.read_text())
+            return stored if isinstance(stored, dict) else {}
+    except Exception:
+        logger.debug("scheduler: could not read %s before writing it", _STATUS_PATH, exc_info=True)
+    return {}
+
+
+def _persist_status() -> None:
+    try:
+        with _status_lock:
+            stored = _on_disk()
+            for key in ("outcomes", "failures"):
+                _status[key] = newest(_status[key], stored.get(key))
+            payload = {
+                "version": _STATUS_VERSION,
+                "process": _process_identity(),
+                "seen_at": datetime.now(UTC).isoformat(),
+                "rows": list(_status["rows"]),
+                "outcomes": dict(_status["outcomes"]),
+                "failures": dict(_status["failures"]),
+            }
+            _STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _STATUS_PATH.with_suffix(f".json.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(payload))
+            os.replace(tmp, _STATUS_PATH)
+    except Exception:
+        logger.warning("scheduler: could not persist its status to %s (non-fatal)", _STATUS_PATH, exc_info=True)
+
+
+def _report_rows(jobs: list) -> None:
+    with _status_lock:
+        _status["rows"] = [_status_row(row) for row in jobs]
+    _persist_status()
+
+
+def _record_outcome(name: str, at: str, ok: bool, status: "int | None", error: "str | None") -> None:
+    state = classify(ok, status, error)
+    entry = {"at": at, "ok": ok, "status": status, "error": error, "state": state}
+    with _status_lock:
+        _status["outcomes"][name] = entry
+        if state == "failed":
+            _status["failures"][name] = entry
+    _persist_status()
 
 
 API_URL = os.environ.get("API_URL", "http://localhost:8000")
@@ -2757,6 +2842,7 @@ def _call_api(
     token = _get_auth_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    _call_detail.value = None
     try:
         if method == "POST":
             resp = httpx.post(url, headers=headers, timeout=timeout_sec, json=json_body)
@@ -2764,11 +2850,14 @@ def _call_api(
             resp = httpx.get(url, headers=headers, timeout=timeout_sec)
         if resp.status_code < 400:
             logger.info(f"Job {endpoint}: {resp.status_code}")
+            _call_detail.value = (resp.status_code, None)
             return True
         else:
             logger.warning(f"Job {endpoint}: HTTP {resp.status_code} - {resp.text[:200]}")
+            _call_detail.value = (resp.status_code, _short_error(f"HTTP {resp.status_code}: {resp.text[:200]}"))
             return False
     except Exception as e:
+        _call_detail.value = (None, _short_error(f"{type(e).__name__}: {e}"))
         logger.error(
             "Job %s failed: %s",
             endpoint,
@@ -2994,6 +3083,8 @@ def run():
         return
 
     last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
+    _load_status()
+    _report_rows(jobs)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
@@ -3072,6 +3163,7 @@ def run():
         if time.monotonic() >= next_reconcile:
             next_reconcile = time.monotonic() + RECONCILE_INTERVAL_SECONDS
             reconcile_tick(jobs, last_run, reconcile_state)
+            _report_rows(jobs)
         time.sleep(tick)
 
     if _restart_requested:
@@ -3118,14 +3210,22 @@ def _run_job(
     ``json_body`` (default None) is forwarded to ``_call_api`` unchanged —
     set only for the four enqueue-migrated jobs (see ``_ENQUEUE_BODIES``).
     """
+    _call_detail.value = None
+    ok = False
     try:
-        _call_api(endpoint, method, timeout, json_body=json_body)
+        ok = bool(_call_api(endpoint, method, timeout, json_body=json_body))
+    except Exception as exc:
+        _call_detail.value = (None, _short_error(f"{type(exc).__name__}: {exc}"))
+        raise
     finally:
         last_run[name] = now_iso
         # Persist so this run survives a scheduler restart/recreate (see
         # _LAST_RUN_PATH). Best-effort — never blocks the tick loop's
         # bookkeeping on a disk error.
         _persist_last_run(last_run)
+        detail = getattr(_call_detail, "value", None)
+        status, error = detail if detail else (None, None if ok else "The call failed.")
+        _record_outcome(name, now_iso, ok, status, error)
         with in_flight_lock:
             in_flight.discard(name)
 

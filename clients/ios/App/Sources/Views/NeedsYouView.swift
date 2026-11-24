@@ -5,17 +5,22 @@ import UIKit
 struct NeedsYouView: View {
   @Environment(AppModel.self) private var app
   let session: AuthSession
-  @State private var path: [ArtifactRoute] = []
+  var revision: Int? = nil
+  @State private var path: [ScreenRoute] = []
   @State private var opener = ArtifactLinkOpener()
   @State private var confirmingSignOut = false
   @State private var signingOut = false
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     let model = app.needsYou
-    NavigationStack(path: $path) {
+    ListDetailView(
+      path: $path, firstRow: model.items.first?.id, emptyText: PhoneText.pickNeedsYou, emptySymbol: "bell"
+    ) {
       List {
         content(model)
       }
+      .listStyle(.insetGrouped)
       .scrollContentBackground(.hidden)
       .background(Paper.canvas)
       .navigationTitle(PhoneText.needsYouTitle)
@@ -24,19 +29,36 @@ struct NeedsYouView: View {
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
-      .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
       .overlay(alignment: .top) {
         if opener.resolving { ResolvingBadge() }
       }
-      .navigationDestination(for: ArtifactRoute.self) { route in
-        if let api = app.api {
-          ArtifactScreen(route: route, api: api)
-        }
+    } detail: { route in
+      if let api = app.api, case .artifact(let artifact) = route {
+        ArtifactScreen(route: artifact, api: api)
       }
     }
-    .environment(\.pushArtifact) { route in path.append(route) }
+    .environment(\.pushArtifact) { route in path.append(.artifact(route)) }
     .tint(Paper.action)
-    .onDisappear { opener.cancel() }
+    .signOutConfirmation(isPresented: $confirmingSignOut, signingOut: $signingOut)
+    .onAppear { app.setNeedsYouListShowing(listShowing, revision: revision) }
+    .onChange(of: listShowing) { _, showing in
+      app.setNeedsYouListShowing(showing, revision: revision)
+      if showing { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: path.first) { _, _ in
+      if sizeClass == .regular { Task { await app.needsYouListShownAgain(afterSheet: false) } }
+    }
+    .onChange(of: app.push.explainerVisible) { _, visible in
+      if !visible { Task { await app.needsYouListShownAgain(afterSheet: true) } }
+    }
+    .onDisappear {
+      app.setNeedsYouListShowing(false, revision: revision)
+      opener.cancel()
+    }
+  }
+
+  private var listShowing: Bool {
+    sizeClass == .regular || path.isEmpty
   }
 
   @ViewBuilder
@@ -61,7 +83,7 @@ struct NeedsYouView: View {
           Button {
             act(on: item)
           } label: {
-            NeedsYouRowView(item: item, external: opensInSafari(item))
+            NeedsYouRowView(item: item, external: opensInSafari(item)).keepsListPlace(item.id)
           }
           .listRowBackground(Paper.surface)
           .onAppear {
@@ -77,17 +99,20 @@ struct NeedsYouView: View {
 
   private func opensInSafari(_ item: NeedsYouItem) -> Bool {
     guard let api = app.api else { return true }
-    if case .web = NeedsYouAction.of(item, api: api) { return true }
+    if case .web = NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) { return true }
     return false
   }
 
   private func act(on item: NeedsYouItem) {
     guard let api = app.api else { return }
-    switch NeedsYouAction.of(item, api: api) {
-    case .artifact(let link, let url):
-      opener.open(link, url: url, app: app) { route in path.append(route) }
+    switch NeedsYouAction.of(item, api: api, classify: { app.linkTarget(for: $0)?.link }) {
+    case .artifact(_, let url):
+      opener.open(url, app: app) { route in path = [.artifact(route)] }
     case .web(let url):
       UIApplication.shared.open(url)
+    case .conversation(let sessionID):
+      let webURL = item.url.flatMap(api.resolve)
+      Task { await app.openConversation(sessionID: sessionID, webURL: webURL) }
     case .unavailable:
       return
     }
@@ -117,7 +142,7 @@ struct NeedsYouRowView: View {
             .foregroundStyle(Paper.textSecondary)
             .lineLimit(3)
         }
-        Text(metaLine([item.reason, RelativeStamp.text(item.createdAt)]))
+        Text(metaLine([kindLabel, item.reason, RelativeStamp.text(item.createdAt)]))
           .font(.system(size: 13))
           .foregroundStyle(Paper.textMuted)
           .lineLimit(1)
@@ -136,9 +161,18 @@ struct NeedsYouRowView: View {
     .accessibilityHint(external ? PhoneText.appOpensInSafari : "")
   }
 
+  private var kindLabel: String? {
+    switch item.kind {
+    case NeedsYouItem.chatApprovalKind: PhoneText.needsYouChatApproval
+    case NeedsYouItem.chatQuestionKind: PhoneText.needsYouChatQuestion
+    default: nil
+    }
+  }
+
   private var symbol: String {
     switch item.kind {
-    case NeedsYouItem.questionKind: "questionmark.bubble"
+    case NeedsYouItem.questionKind, NeedsYouItem.chatQuestionKind: "questionmark.bubble"
+    case NeedsYouItem.chatApprovalKind: "hand.raised"
     case "workflow_approval": "checkmark.seal"
     case "workflow_task", "workflow_consent_request": "flowchart"
     case let kind where kind.hasPrefix("artifact_"): "doc.text"

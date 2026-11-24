@@ -400,7 +400,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     """The collection ids the caller may access (fail-closed).
 
     Resolves the set **once** via ``accessible_collection_ids`` (admin -> None
-    => every collection; ``SessionPrincipal`` co-session callers get their
+    => every collection; restricted principals get their
     intersection set; other non-admins get granted collections plus the ones
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.

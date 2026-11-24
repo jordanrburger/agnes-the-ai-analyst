@@ -398,7 +398,9 @@ def access_overview(
     accounts = users_repo()
     owners = accounts.get_by_ids(owner_ids)
     service_owner_ids = (
-        {account["id"] for account in accounts.list_service_accounts()} if owner_ids and use_pg() else set()
+        {account["id"] for account in accounts.list_service_accounts()}
+        if owner_ids and use_pg() and switches.switch_value(OWNED_GROUPS_SWITCH)
+        else set()
     )
     groups = []
     for g in groups_rows:

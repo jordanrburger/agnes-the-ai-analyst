@@ -68,15 +68,13 @@ The sites you sign in to on **Your screen** reach your agents. **Take control** 
 
 ## Your agents' computers
 
-Each of your agents gets its own computer the first time it needs one, named after the agent, and keeps it: what one agent installs or leaves running does not get in the way of another. **My computer** stays yours, for conversations that are not with one of your agents; your default agent works on **My computer** too. The agent's computer appears on [Computers](/computers) next to yours. From the command line, `agnes agent computer <agent>` shows it, `agnes agent computer start <agent>` and `agnes agent computer hibernate <agent>` wake it or put it to sleep, and `agnes agent computer assign <agent> --computer <id>` (or `--own`, `--none`) chooses it.
-
-When you already have as many computers as your admin allows, or the host that runs computers is short of space, a new agent works on **My computer** instead.
-
-To let several agents work on one computer, assign them to it. In a chat you can ask the agent to use another computer of yours, its own again, or none; the change is made at once and the chat shows it with **Undo**, like any other change to an agent's settings. With no computer assigned, the agent gets its own again on its next run.
+Your agents share your computer, **My computer**: every agent you own works on it unless you give it another one, and it is created the first time one of them needs it. Your default agent and conversations without an agent use it too. From the command line, `agnes agent computer <agent>` shows the computer an agent works on, `agnes agent computer start <agent>` and `agnes agent computer hibernate <agent>` wake it or put it to sleep, and `agnes agent computer assign <agent> --computer <id>` (or `--own`, `--none`) chooses it.
 
 ## More computers and assigning agents
 
-You can have more than one computer, up to the limit your admin sets. Choose **New computer** and give it a name.
+By default you have one computer. Your admin can let you have more, for example so that an agent that reaches sensitive sign-ins or files works apart from the others. When you are at your limit, **New computer**, **+ New computer for this agent** and asking an agent in a chat to get its own computer are refused with a message that says so; your agents keep sharing the computer you have. If you already had more computers than the limit, you keep them all and they keep working; you just cannot add another.
+
+To give an agent a computer of its own, choose **+ New computer for this agent** in the agent's panel, or `agnes agent computer assign <agent> --own`; it is named after the agent. In a chat you can ask the agent to use another computer of yours, its own, or none; the change is made at once and the chat shows it with **Undo**, like any other change to an agent's settings. With no computer assigned, the agent works on **My computer** again.
 
 To assign agents on the Computers page, open the computer, **Agents**, **Assign…** and pick the agents; an agent's page shows **Runs on** with the computer's name and a link to change it. From the command line: `agnes computer assign <agent> --computer <id>`. You can assign only agents you own, and only to your own computers. Scheduled runs of an assigned agent execute on that computer too.
 
@@ -94,7 +92,7 @@ An admin can set the instance to delete computers that stay asleep for a number 
 
 ## When the computer is unavailable
 
-If the computer cannot be reached, for instance because the host that runs computers is down or full, a conversation does not fail. It runs in a temporary sandbox instead, and the first reply starts with this notice: "Your computer is unavailable right now, so this conversation runs in a temporary sandbox without its files and services." Nothing from that conversation is kept on the computer; start the conversation again once the computer is back.
+A conversation whose agent works on a computer always runs on that computer. While it waits for the computer, the chat shows **Starting your computer…**. If the computer cannot start, the message is not answered and the chat says why and what to do, for example: "Your computer could not start: the host that runs computers is already running as many as it allows. Try again once one of them has gone to sleep, or ask an admin to raise the limit." Other reasons are a host that cannot be reached, a computer that did not get ready in time, or one that failed to start. Reload the page and send it again once the computer can start; the conversation keeps its history.
 
 ## Teach a task
 

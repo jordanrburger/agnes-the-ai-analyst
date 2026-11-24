@@ -53,6 +53,7 @@ export interface AppJobChoices {
   jobs: readonly { name: string; words?: string; ownSchedule: boolean; params?: unknown }[]
   loading: boolean
   grant: (app: string, job: string) => ReactNode
+  appHelp: (help: string, app: string) => ReactNode
 }
 
 export interface ControlContext {
@@ -92,9 +93,13 @@ function appJobControl(
         label: base.label,
         required: base.required,
         options: withCurrent(options, current),
-        help: choices.loading
-          ? 'Loading the apps that run as a service account…'
-          : `${base.help} Only apps bound to an active service account are listed.`,
+        help: (values: FormValues) =>
+          choices.loading
+            ? 'Loading the apps that run as a service account…'
+            : choices.appHelp(
+                `${base.help} Only apps bound to an active service account are listed.`,
+                textOf(values[name]),
+              ),
         problems: ctx.problems(key),
       },
       key,
@@ -818,7 +823,7 @@ function approvalControl(field: EditorField, source: Obj, ctx: ControlContext): 
       parsed.mode === '' || parsed.mode === 'none'
         ? 'Nobody'
         : plainValue('approval', current, ctx.definition),
-      'An instance workflow starts its granted job without an approval.',
+      'A service workflow starts its granted job without an approval.',
     )
   const contract = contractOf(source, ctx)
   const needsPerson = contract?.requires_person_approval === true

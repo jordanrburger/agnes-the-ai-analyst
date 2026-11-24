@@ -16,11 +16,10 @@ type AccessSearch = {
   elsewhere?: boolean
 }
 
-const DIALOGS = new Set<string>(['new', 'edit', 'grant'])
-
 function validateSearch(raw: Record<string, unknown>): AccessSearch {
   const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
-  const dialog = text(raw.dialog)
+  const open = text(raw.open) ?? text(raw.group)
+  const { dialog } = raw
   const resource = text(raw.resource) ?? ''
   const elsewhere =
     text(raw.lens) === 'simulate' ||
@@ -29,10 +28,11 @@ function validateSearch(raw: Record<string, unknown>): AccessSearch {
     resource.startsWith('table:')
   return {
     elsewhere: elsewhere || undefined,
-    open: text(raw.open) ?? text(raw.group),
+    open,
     view: raw.view === 'service-managed' ? raw.view : undefined,
     q: text(raw.q),
-    dialog: dialog && DIALOGS.has(dialog) ? (dialog as Dialog) : undefined,
+    dialog:
+      dialog === 'new' || (open && (dialog === 'edit' || dialog === 'grant')) ? dialog : undefined,
     capability: text(raw.capability) === BUILD_APPS ? BUILD_APPS : undefined,
   }
 }

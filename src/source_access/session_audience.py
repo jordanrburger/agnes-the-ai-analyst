@@ -10,12 +10,10 @@ from src.source_access.session_origin import (
     AGENT_EXCHANGE_ORIGIN,
     ALLOWED_ORIGINS,
     LEGACY_SURFACE_ORIGINS,
-    REFUSED_ORIGINS,
 )
 
 logger = logging.getLogger(__name__)
 
-SHARED_ORIGIN = "shared"
 
 REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
 REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm", "teams_dm"}
@@ -227,13 +225,6 @@ def session_private_refusal(user_id: str | None = None, session_id: str | None =
 
 def refuse_if_private(session_id: str, user_id: str | None = None) -> None:
     if is_private(session_id):
-        raise session_private_refusal(user_id, session_id)
-
-
-def mark_shared(session_id: str, user_id: str | None = None) -> None:
-    from src.repositories import chat_session_repo
-
-    if not chat_session_repo().mark_shared(session_id, SHARED_ORIGIN, keep=tuple(sorted(REFUSED_ORIGINS))):
         raise session_private_refusal(user_id, session_id)
 
 
