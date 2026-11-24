@@ -1147,9 +1147,24 @@ def _pending_repair_marker_text(repaired: list[str], deferred: set[str]) -> str:
     return marker
 
 
-def _indexes_the_revision_defers(conn: sa.Connection, module: Any) -> set[str]:
+def _upgrade_recording_deferred_indexes(module: Any, deferred: set[str]) -> Callable[[], None]:
     rule = getattr(module, "deferred_indexes", None)
-    return set() if rule is None else set(rule(conn))
+    if rule is None:
+        return module.upgrade
+
+    def record_what_the_upgrade_defers(bind: sa.Connection) -> set[str]:
+        names = set(rule(bind))
+        deferred.update(names)
+        return names
+
+    def upgrade() -> None:
+        module.deferred_indexes = record_what_the_upgrade_defers
+        try:
+            module.upgrade()
+        finally:
+            module.deferred_indexes = rule
+
+    return upgrade
 
 
 def _schema_gap_names(diff: Any) -> tuple[str, list[str]]:
@@ -1290,9 +1305,10 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
         already_repaired, deferred = _pending_repair_marker(conn)
         for rev_id in apply_ids:
             module = script.get_revision(rev_id).module
-            deferred |= _indexes_the_revision_defers(conn, module)
             migration_ctx = MigrationContext.configure(conn, environment_context=EnvironmentContext(config, script))
-            _run_revision_skipping_existing_objects(migration_ctx, rev_id, module.upgrade)
+            _run_revision_skipping_existing_objects(
+                migration_ctx, rev_id, _upgrade_recording_deferred_indexes(module, deferred)
+            )
 
         repaired = [*already_repaired, current]
         conn.execute(
