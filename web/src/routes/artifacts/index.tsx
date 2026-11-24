@@ -36,7 +36,8 @@ function ArtifactsFiltersRoute() {
   )
   const [restoring, setRestoring] = useState<typeof back>(null)
   const routedBare = Object.keys(routed).length === 0
-  const allLink = Object.keys(routed).length === 1 && routed.view === 'all'
+  const allLink =
+    pathname === '/artifacts' && new URLSearchParams(searchStr).toString() === 'view=all'
   const target = back ?? restoring
   const returning = target !== null && routedBare
   const search = useMemo(() => {
