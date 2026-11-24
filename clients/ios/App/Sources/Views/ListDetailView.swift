@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum ScreenRoute: Hashable, Sendable {
   case agent(AgentRoute)
@@ -128,6 +129,21 @@ private enum ListPlaceSpace {
   static let name = "list-place"
 }
 
+private struct CommentsColumnKey: EnvironmentKey {
+  static let defaultValue: CommentsColumn? = nil
+}
+
+extension EnvironmentValues {
+  var commentsColumn: CommentsColumn? {
+    get { self[CommentsColumnKey.self] }
+    set { self[CommentsColumnKey.self] = newValue }
+  }
+}
+
+extension UISearchTextField {
+  @objc fileprivate func endSearchEditing() { resignFirstResponder() }
+}
+
 struct ListDetailView<Sidebar: View, Detail: View>: View {
   @Binding var path: [ScreenRoute]
   let firstRow: String?
@@ -138,13 +154,19 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var split = ColumnSplit(listLength: ColumnSplit.maxListWidth, gap: 1)
   @State private var place = ListPlace()
+  @State private var column = CommentsColumn()
 
   var body: some View {
     let columns = sizeClass == .regular
     let layout = columns && split.vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     layout {
       if columns {
-        NavigationStack { list.ignoresSafeArea(.container, edges: split.vertical ? [] : .trailing) }
+        let edges: Edge.Set = split.vertical ? [] : .trailing
+        NavigationStack { list.ignoresSafeArea(.container, edges: edges) }
+          .accessibilityHidden(column.shown != nil)
+          .overlay {
+            if let panel = column.shown { CommentsContent(panel: panel, container: .column, edges: edges) }
+          }
           .frame(width: split.vertical ? nil : split.listLength, height: split.vertical ? split.listLength : nil)
         Paper.border
           .frame(width: split.vertical ? nil : 1, height: split.vertical ? 1 : nil)
@@ -168,6 +190,13 @@ struct ListDetailView<Sidebar: View, Detail: View>: View {
       }
     }
     .background(Paper.canvas.ignoresSafeArea())
+    .environment(\.commentsColumn, columns ? column : nil)
+    .onChange(of: path, initial: true) { _, path in column.pathChanged(path) }
+    .onChange(of: column.shown != nil) { _, shown in
+      if shown {
+        UIApplication.shared.sendAction(#selector(UISearchTextField.endSearchEditing), to: nil, from: nil, for: nil)
+      }
+    }
     .onChange(of: sizeClass) { _, _ in place.hold() }
     .onGeometryChange(for: ColumnSplit.self, of: ColumnSplit.read) { split = $0 }
   }

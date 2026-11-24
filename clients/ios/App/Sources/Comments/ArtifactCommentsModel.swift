@@ -2,6 +2,12 @@ import AgnesCore
 import Foundation
 import Observation
 
+struct CommentAsk: Equatable {
+  let threadID: String
+  let action: CommentAction
+  var version: Int?
+}
+
 @MainActor
 @Observable
 final class ArtifactCommentsModel: Identifiable {
@@ -22,6 +28,9 @@ final class ArtifactCommentsModel: Identifiable {
   @ObservationIgnored private let drafts: CommentDraftScope?
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored var onPosted: (PassageAnchor?) -> Void = { _ in }
+  @ObservationIgnored var onSent: (PassageAnchor?) -> Void = { _ in }
+  var asking: CommentAsk?
+  var askNote = ""
   @ObservationIgnored private var composers: [ComposerKey: CommentComposer] = [:]
   @ObservationIgnored private var generation = 0
 
@@ -93,7 +102,10 @@ final class ArtifactCommentsModel: Identifiable {
       shown: target, threadID: threadID, backend: backend, drafts: drafts,
       ready: { [weak self] in self?.listing != nil },
       onPosted: { [weak self] in
-        if threadID == nil { self?.onPosted(anchor) }
+        if threadID == nil {
+          self?.onPosted(anchor)
+          if self?.composers[key]?.hasText == false { self?.onSent(anchor) }
+        }
         await self?.reload()
       },
       onRefused: { [weak self] in await self?.reload() },
