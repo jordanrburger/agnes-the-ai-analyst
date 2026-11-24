@@ -126,7 +126,97 @@ def test_open_from_the_artifact_page_lists_with_details(env, pg_engine):
     assert item["title"] == "Travel policy"
     assert item["web_url"] == f"/artifacts/{pub['id']}"
     assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
+    assert item["cover_source"] == "generated"
+    assert item["cover_url"].startswith(f"/api/artifacts/{pub['id']}/cover?h=")
+    assert item["content_kind"] == "document"
+    assert item["owner_user_id"] == OWNER_ID and item["changed_since_opened"] is False
     assert _list(env, "owner")["items"] == []
+
+
+def _age(pg_engine, artifact_id: str, *, opened_minutes: int, published_minutes: int) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_recent_opens SET last_opened_at = now() - make_interval(mins => :m) "
+                "WHERE artifact_id = :a"
+            ),
+            {"a": artifact_id, "m": opened_minutes},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET finalized_at = now() - make_interval(mins => :m) WHERE artifact_id = :a"
+            ),
+            {"a": artifact_id, "m": published_minutes},
+        )
+
+
+def test_only_a_change_by_someone_else_counts_as_updated_since_you_opened(env, pg_engine):
+    pub = _create(env)
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=20)
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=5)
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
+            {"a": pub["id"], "u": READER_ID},
+        )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=10)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
+            {"a": pub["id"], "u": OWNER_ID},
+        )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+
+
+def test_a_publication_behind_a_pin_is_not_an_update(env, pg_engine):
+    pub = _create(env)
+    c, owner = env["c"], env["owner"]
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "pinned", "number": 1}, headers=owner).status_code
+        == 200
+    )
+    c.post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Travel policy\n\nv2", "base_version": 1},
+        headers=owner,
+    )
+    assert r.status_code in (200, 201), r.text
+    _sql(
+        pg_engine,
+        "UPDATE artifact_recent_opens SET last_opened_at = now() - interval '10 minutes' WHERE artifact_id = :id",
+        id=pub["id"],
+    )
+    _sql(
+        pg_engine,
+        "UPDATE artifact_versions SET finalized_at = now() - interval '20 minutes' WHERE artifact_id = :id AND number = 1",
+        id=pub["id"],
+    )
+    _sql(
+        pg_engine,
+        "UPDATE artifact_versions SET finalized_at = now() - interval '5 minutes' WHERE artifact_id = :id AND number = 2",
+        id=pub["id"],
+    )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    assert c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "latest"}, headers=owner).status_code == 200
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
+
+
+def test_a_captured_screenshot_is_the_recent_preview(env, pg_engine, monkeypatch):
+    from tests.db_pg.test_artifact_previews_pg import _render_next
+
+    monkeypatch.setattr("app.render.previews.kick", lambda: None)
+    pub = _create(env)
+    assert _render_next() == "rendered"
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    [item] = _list(env, "reader")["items"]
+    assert item["cover_source"] == "rendered"
+    image = env["c"].get(item["cover_url"], headers=env["reader"])
+    assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
 
 
 def test_clear_wins_over_an_open_that_started_before_it(env, pg_engine):
@@ -261,7 +351,7 @@ def test_a_public_link_open_stays_accessible_until_the_link_rotates(env, pg_engi
     [item] = _list(env, "reader")["items"]
     assert item["accessible"] is True
     assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
-    assert "web_url" not in item and "owner_name" not in item
+    assert "web_url" not in item and "owner_name" not in item and "cover_url" not in item
     _sql(pg_engine, "UPDATE artifacts SET share_id = 'rotated123' WHERE id = :id", id=pub["id"])
     [item] = _list(env, "reader")["items"]
     assert item["accessible"] is False and "reader_url" not in item

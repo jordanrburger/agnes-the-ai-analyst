@@ -117,4 +117,99 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(classify("http://artifacts.example.com/p/s1"))
     XCTAssertNil(classify("https://agnes.example.com/agents"))
   }
+
+  func testAPageAliasOpensItsPageAtTheRequestedVersionAndOnlyAMissingPageFallsBack() async throws {
+    let link = ArtifactLink(ref: .share("s1"), pageID: "ap_old", version: 1, comment: .list)
+    let alias = try await LinkedPage.resolve("ap_old", listed: ["ap_new"]) { .page("ap_new") }
+    XCTAssertEqual(
+      try link.landing(on: alias), ArtifactLink(ref: .share("s1"), pageID: "ap_new", version: 1, comment: .list))
+    let home = try await LinkedPage.resolve("ap_home", listed: ["ap_new"]) { .home }
+    XCTAssertEqual(try link.landing(on: home), ArtifactLink(ref: .share("s1"), version: 1, comment: .list))
+    let named = try await LinkedPage.resolve("home", listed: []) { throw APIError.invalidResponse }
+    XCTAssertEqual(named, .home)
+    let listed = try await LinkedPage.resolve("ap_new", listed: ["ap_new"]) { throw APIError.invalidResponse }
+    XCTAssertEqual(listed, .page("ap_new"))
+    let gone = try await LinkedPage.resolve("ap_old", listed: []) {
+      throw APIError.server(status: 404, code: "not_found", message: nil)
+    }
+    XCTAssertEqual(try link.landing(on: gone), ArtifactLink(ref: .share("s1"), comment: .list))
+    XCTAssertThrowsError(try ArtifactLink(ref: .share("s1"), pageID: "ap_old").landing(on: gone))
+    let failures: [APIError] = [
+      .transport("offline"), .unauthorized,
+      .server(status: 404, code: "artifact_knowledge_spaces_disabled", message: nil),
+    ]
+    for failure in failures {
+      do {
+        _ = try await LinkedPage.resolve("ap_old", listed: []) { throw failure }
+        XCTFail("swallowed")
+      } catch {
+        XCTAssertEqual(error as? APIError, failure)
+      }
+    }
+    do {
+      _ = try await LinkedPage.resolve("ap_old", listed: []) { .page("ap_unlisted") }
+      XCTFail("unlisted")
+    } catch APIError.invalidResponse {
+      return
+    }
+  }
+
+  func testACommentLinkToAVersionThatIsGoneOpensTheLatestButAnotherFailureIsKept() async throws {
+    let live = try await ArtifactLinkResolver.liveVersion(3) {}
+    XCTAssertEqual(live, 3)
+    for error in [APIError.invalidResponse, .server(status: 404, code: "not_found", message: nil)] {
+      let gone = try await ArtifactLinkResolver.liveVersion(3) { throw error }
+      XCTAssertNil(gone)
+    }
+    do {
+      _ = try await ArtifactLinkResolver.liveVersion(3) { throw APIError.unauthorized }
+      XCTFail("swallowed")
+    } catch APIError.unauthorized {
+      return
+    }
+  }
+
+  func testACommentLinkNamesItsThreadAndNeverReachesThePageAsAFragment() {
+    let origin = URL(string: "https://agnes.example.com")!
+    func classify(_ raw: String) -> ArtifactLink? { ArtifactLink.classify(URL(string: raw)!, origin: origin) }
+    let reader = "https://artifacts.example.com/p/s1"
+    let own = "https://agnes.example.com/artifacts/a1"
+    let thread = ArtifactLink(ref: .share("s1"), comment: .thread("t1"))
+    XCTAssertEqual(classify(reader + "/review#rv-thread-t1"), thread)
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/review#rv-reply-r1"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .reply("r1")))
+    XCTAssertEqual(classify(reader + "/review"), ArtifactLink(ref: .share("s1"), comment: .list))
+    XCTAssertEqual(classify(reader + "/review#rv-thread-%22x"), ArtifactLink(ref: .share("s1"), comment: .list))
+    XCTAssertNil(classify(reader + "/review/x"))
+    XCTAssertEqual(classify(own + "?comments=1#rv-thread-t1"), ArtifactLink(ref: .id("a1"), comment: .thread("t1")))
+    XCTAssertEqual(classify(own + "?comments=1"), ArtifactLink(ref: .id("a1"), comment: .list))
+    XCTAssertEqual(classify(own + "#intro"), ArtifactLink(ref: .id("a1"), fragment: "intro"))
+    XCTAssertEqual(classify(reader + "#rv-thread-t1"), thread)
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/v/3/review#rv-thread-t1"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 3, comment: .thread("t1")))
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/v/3/review"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 3, comment: .list))
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/review?v=9"), ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .list))
+    XCTAssertEqual(
+      classify(reader + "/review?v=4#rv-reply-r1"), ArtifactLink(ref: .share("s1"), version: 4, comment: .reply("r1")))
+    XCTAssertEqual(
+      classify(reader + "/v/4/review"), ArtifactLink(ref: .share("s1"), version: 4, comment: .list))
+    XCTAssertNil(classify(reader + "/pages/pg_2/v/0/review"))
+    XCTAssertNil(classify(reader + "/v/4/review/frame"))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/open?share=s1&page=pg_2&page_version=3&comments=1#rv-thread-t1"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 3, comment: .thread("t1")))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/a/red-fox#rv-thread-t1"),
+      ArtifactLink(ref: .words("red-fox"), comment: .thread("t1")))
+    let policy = ReaderPolicy(readerURL: reader, initial: URL(string: reader + "/v/1/embed"))
+    let link = URL(string: reader + "/review#rv-thread-t1")!
+    XCTAssertEqual(
+      policy.decide(ReaderNavigationRequest(url: link, mainFrame: true, userActivated: true)), .openArtifact(thread))
+    XCTAssertEqual(policy.decide(ReaderNavigationRequest(url: link, mainFrame: true, userActivated: false)), .cancel)
+  }
 }

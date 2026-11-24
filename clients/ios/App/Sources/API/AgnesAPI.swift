@@ -145,7 +145,7 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
-struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend {
+struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
   static let pushCapabilities = ["structured_v1"]
@@ -336,6 +336,13 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
     ArtifactPageInfo.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
   }
 
+  func linkedPage(artifactID: String, ref: String) async throws -> LinkedPage {
+    let value = try await send("GET", "/api/artifacts/\(Self.segment(artifactID))/pages/\(Self.segment(ref))")
+    if value["kind"]?.stringValue == "home" { return .home }
+    guard let id = value["id"]?.stringValue, !id.isEmpty else { throw APIError.invalidResponse }
+    return .page(id)
+  }
+
   func embedCode(artifactID: String, version: Int, pageID: String?) async throws -> EmbedCode {
     do {
       return try await mintEmbedCode(artifactID: artifactID, version: version, pageID: pageID, purpose: .view)
@@ -362,6 +369,80 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
       throw APIError.invalidResponse
     }
     return EmbedCode(code: code, purpose: purpose)
+  }
+
+  func comments(artifactID: String, pageID: String?) async throws -> CommentListing {
+    var query = [URLQueryItem(name: "origin", value: "comment")]
+    if let pageID { query.append(URLQueryItem(name: "page_id", value: pageID)) }
+    let value = try await send("GET", Self.commentsPath(artifactID), query: query)
+    guard let listing = CommentListing.decode(value) else { throw APIError.invalidResponse }
+    return listing
+  }
+
+  func allComments(artifactID: String) async throws -> CommentListing {
+    let query = [URLQueryItem(name: "origin", value: "comment"), URLQueryItem(name: "all_pages", value: "true")]
+    let value = try await send("GET", Self.commentsPath(artifactID), query: query)
+    guard let listing = CommentListing.decode(value) else { throw APIError.invalidResponse }
+    return listing
+  }
+
+  func comment(artifactID: String, threadID: String) async throws -> CommentThread {
+    let value = try await send("GET", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))")
+    guard let thread = CommentThread.decode(value) else { throw APIError.invalidResponse }
+    return thread
+  }
+
+  func postComment(_ target: CommentTarget, body: String, mentions: [String]) async throws {
+    var fields: [String: JSONValue] = [
+      "body": .string(body), "version": .number(Double(target.version)),
+    ]
+    if let pageID = target.pageID { fields["page_id"] = .string(pageID) }
+    if let anchor = target.anchor {
+      fields["selector"] = .object([
+        "exact": .string(anchor.exact), "prefix": .string(anchor.prefix), "suffix": .string(anchor.suffix),
+      ])
+    }
+    if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
+    _ = try await send("POST", Self.commentsPath(target.artifactID), body: .object(fields))
+  }
+
+  func postReply(artifactID: String, threadID: String, body: String, mentions: [String]) async throws {
+    var fields: [String: JSONValue] = ["body": .string(body)]
+    if !mentions.isEmpty { fields["mentions"] = .array(mentions.map(JSONValue.string)) }
+    _ = try await send(
+      "POST", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))/replies", body: .object(fields))
+  }
+
+  func setCommentStatus(
+    artifactID: String, threadID: String, status: CommentStatus, addressedIn: Int?, note: String?
+  ) async throws {
+    var fields: [String: JSONValue] = ["status": .string(status.rawValue)]
+    if let addressedIn { fields["addressed_in_version"] = .number(Double(addressedIn)) }
+    if let note { fields["note"] = .string(note) }
+    _ = try await send(
+      "PATCH", "\(Self.commentsPath(artifactID))/\(Self.segment(threadID))", body: .object(fields))
+  }
+
+  func mentionable(artifactID: String, query: String, threadID: String?) async throws -> [CommentPerson] {
+    var items = [URLQueryItem(name: "q", value: query)]
+    if let threadID { items.append(URLQueryItem(name: "thread", value: threadID)) }
+    let value = try await send("GET", "\(Self.commentsPath(artifactID))/mentionable", query: items)
+    return (value["data"]?.arrayValue ?? []).compactMap(CommentPerson.decode)
+  }
+
+  func commentHeadVersion(artifactID: String, pageID: String?) async throws -> Int? {
+    guard let pageID else { return try await artifact(id: artifactID).headVersion }
+    return try await artifactPages(id: artifactID).first { $0.id == pageID }?.headVersion
+  }
+
+  func accountID() async throws -> String {
+    let value = try await send("GET", "/api/me")
+    guard let id = value["account_id"]?.stringValue, !id.isEmpty else { throw APIError.invalidResponse }
+    return id
+  }
+
+  private static func commentsPath(_ artifactID: String) -> String {
+    "/api/artifacts/\(segment(artifactID))/comments"
   }
 
   func dataApps(scope: ListScope, query: String) async throws -> [DataAppSummary] {

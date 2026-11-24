@@ -214,7 +214,7 @@ class TestDataAppSecretsSmoke:
 
 @pytest.mark.pg_only
 class TestDataPackageQualityReportSmoke:
-    def test_report_is_stored_shown_and_removed(self, seeded_app_both, registered_table_both):
+    def test_report_is_stored_shown_and_removed(self, seeded_app_both, registered_table_both, monkeypatch):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         table_id = registered_table_both["table_id"]
         pkg = c.post("/api/admin/data-packages", json={"slug": "quality-smoke", "name": "Quality"}, headers=h)
@@ -247,11 +247,18 @@ class TestDataPackageQualityReportSmoke:
         nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
         assert nan.status_code == 422 and "score" in nan.text
         assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
+        from app import switches
+        from app.api.stack_views import package_detail_payload
+
+        hidden = c.get("/api/data-packages/quality-smoke/detail", headers=h).json()
+        assert hidden["quality_report"] is None and hidden["quality_reports_shown"] is False
+        assert package_detail_payload(pkg_id)["quality"] is None
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "package_quality_report" or real(name))
         detail = c.get("/api/data-packages/quality-smoke/detail", headers=h)
         assert detail.status_code == 200, detail.text
         assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}
-        from app.api.stack_views import package_detail_payload
-
+        assert detail.json()["quality_reports_shown"] is True
         assert package_detail_payload(pkg_id)["quality"]["notice"]["label"] == "Held"
         assert c.delete(url, headers=h).status_code == 204
         assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
@@ -265,7 +272,6 @@ class TestDataAppLabelsSmoke:
 
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         instance_config._instance_config = None
-        monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: True)
         try:
             data_apps_repo().create(slug="labelled", name="Labelled", owner_user_id="admin1")
             data_apps_repo().create(slug="plain", name="Plain", owner_user_id="admin1")
@@ -284,10 +290,6 @@ class TestDataAppLabelsSmoke:
             assert listed["plain"]["my_labels"] == []
             only = c.get("/api/data-apps", params={"label": "OPS"}, headers=h).json()
             assert [a["slug"] for a in only] == ["labelled"]
-            monkeypatch.setattr("app.instance_config.get_data_app_labels_enabled", lambda: False)
-            off = c.put("/api/data-apps/labelled/labels", json={"add": ["a"]}, headers=h)
-            assert off.status_code == 404 and off.json()["detail"] == "data_app_labels_disabled"
-            assert all(a.get("my_labels") is None for a in c.get("/api/data-apps", headers=h).json())
         finally:
             instance_config._instance_config = None
 
@@ -417,7 +419,6 @@ class TestDataAppTrashSmoke:
 
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         instance_config._instance_config = None
-        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         try:
             binned = data_apps_repo().create(slug="binned", name="Binned", owner_user_id="admin1")
             data_apps_repo().create_draft(parent_app_id=binned, slug="binned--zs", branch="zs", owner_user_id="admin1")
@@ -448,15 +449,10 @@ class TestDataAppTrashSmoke:
             taken = c.post("/api/data-apps", json={"slug": "binned", "name": "Other"}, headers=admin)
             assert taken.status_code == 409 and taken.json()["detail"] == "slug_in_trash"
 
-            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
             restored = c.post("/api/data-apps/binned/restore", headers=admin)
             assert restored.status_code == 200 and restored.json()["trashed_at"] is None
             assert c.post("/api/data-apps/binned/restore", headers=admin).status_code == 409
-            off = c.post("/api/data-apps/binned/trash", headers=admin)
-            assert off.status_code == 404 and off.json()["detail"] == "data_app_trash_disabled"
-            assert c.get("/api/data-apps/binned", headers=admin).json()["trashed_at"] is None
 
-            monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
             assert c.post("/api/data-apps/binned/trash", headers=admin).status_code == 200
             assert c.delete("/api/data-apps/binned", headers=admin).status_code == 204
             assert c.get("/api/data-apps/binned", headers=admin).status_code == 404
@@ -473,7 +469,6 @@ class TestDataAppAlertsSmoke:
 
         monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         instance_config._instance_config = None
-        monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: True)
         try:
             data_apps_repo().create(slug="alerted", name="Alerted", owner_user_id="admin1")
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
@@ -497,9 +492,6 @@ class TestDataAppAlertsSmoke:
                 assert hook.status_code == 422, bad_url
             assert c.delete("/api/data-apps/alerted/alerts/slack-channels/C0123ABCDEF", headers=h).status_code == 204
             assert c.get("/api/data-apps/alerted/alerts/deliveries", headers=h).json()["data"] == []
-            monkeypatch.setattr("app.instance_config.get_data_app_owner_alerts_enabled", lambda: False)
-            off = c.get("/api/data-apps/alerted/alerts", headers=h)
-            assert off.status_code == 404 and off.json()["detail"] == "data_app_owner_alerts_disabled"
         finally:
             instance_config._instance_config = None
 
@@ -828,9 +820,10 @@ class TestApprovalLevelSmoke:
         if seeded_app_both["backend"] == "duckdb":
             assert read.status_code == 501
             return
-        assert read.json() == {"level": "ask"}
+        assert read.json() == {"level": "ask", "limit": "except_critical", "effective": "ask"}
         write = c.put("/api/me/preferences/approval-level", json={"level": "except_critical"}, headers=h)
-        assert write.json() == {"level": "except_critical"}
+        assert write.json() == {"level": "except_critical", "limit": "except_critical", "effective": "except_critical"}
+        assert c.put("/api/me/preferences/approval-level", json={"level": "everything"}, headers=h).status_code == 400
         assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
         missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
         assert missing.status_code == 404

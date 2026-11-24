@@ -381,6 +381,7 @@ class LiveDataService:
                 held = self._certified_hold(artifact, query, row, "shared")
                 hidden = withheld or query.name in stale or held is not None
                 entry.update(
+                    result_generation=int(row.get("generation") or 0),
                     refreshed_at=_iso(refreshed),
                     stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
                     row_count=None if hidden else row.get("row_count"),
@@ -808,6 +809,7 @@ class LiveDataService:
                         self._assert_remote_allowed(artifact, sql, tables)
                     registry_rows = self.catalog.list_all()
                     before = provenance.read_versions(tables, registry_rows)
+                read = tables if tables is not None else self._sql_tables(sql)
                 with bq_references.collect_source_bases() as bases:
                     result = self._run(query, identity, shared_identity=True, sql=sql)
                 result_id = uuid4().hex
@@ -862,6 +864,7 @@ class LiveDataService:
                     "source_bases": self._result_record(bases, sql, tables=tables),
                     "result_id": result_id,
                     "evidence": evidence,
+                    "source_tables": read,
                 }
             )
 
@@ -1938,6 +1941,7 @@ class LiveDataService:
             "source_bases": kept.get("source_bases"),
             "result_id": kept.get("result_id"),
             "evidence": evidence,
+            "source_tables": kept.get("source_tables"),
         }
 
     def _recheck_pins(

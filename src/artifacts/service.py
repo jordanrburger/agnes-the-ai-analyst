@@ -188,7 +188,7 @@ READ_WINDOW_SECONDS = 900
 #: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
 #: ["expiry.expiring"|"expiry.expired"]``; it never goes through
 #: :meth:`ArtifactsService.notify_changed`.
-WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement")
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement", "certification")
 
 #: What a webhook created without an explicit ``events`` list subscribes to:
 #: The CLI (``agnes artifact webhook add``) and the MCP tool
@@ -1157,6 +1157,9 @@ class ArtifactsService:
             ) from exc
 
         cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, snapshot_cover)
+        from src.artifacts.data_approvals import prepare_manifest
+
+        head_tables = prepare_manifest(self.repo, artifact_id, number, queries)
 
         with (
             self._aborting_on_unavailable_design_system(
@@ -1229,7 +1232,7 @@ class ArtifactsService:
                 in_version_txn(conn, artifact_id, number)
             if state == "live":
                 previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
-                head = self.repo.recompute_head(conn, artifact_id)
+                head = self.repo.recompute_head(conn, artifact_id, head_tables=head_tables)
                 # Only when this version became the head: an older upload
                 # finalising after a newer one (or a pin elsewhere) must not
                 # relabel the document readers are actually served.
@@ -2196,11 +2199,15 @@ class ArtifactsService:
             self._reauthorize(actor, current, "manage")
             if current.get("data_mode") == "shared":
                 self._require_shared_head_candidate(current, number if mode == "pinned" else None)
+            head_tables = self._head_tables(artifact_id, only=number if mode == "pinned" else None)
             with self.repo.engine.begin() as conn:
+                locked = self.repo.get_in(conn, artifact_id, for_update=True) or {}
                 self.repo.update_settings_in(
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
                 )
-                new_head = self.repo.recompute_head(conn, artifact_id)
+                new_head = self.repo.recompute_head(
+                    conn, artifact_id, previous_head=locked.get("head_version"), head_tables=head_tables
+                )
                 from src.artifacts.composed_publish import enforce_head_look
 
                 enforce_head_look(conn, artifact_id, new_head)
@@ -3003,7 +3010,7 @@ class ArtifactsService:
         identity_user_id: str,
         actor: Any = None,
     ) -> None:
-        from src.artifacts.audience import audience_covers, live_reach
+        from src.artifacts.audience import artifact_part, audience_covers, data_approvals_enabled, live_reach
         from src.repositories import users_repo
 
         audience = users_repo().artifact_audience(identity_user_id)
@@ -3015,6 +3022,8 @@ class ArtifactsService:
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
         reach = live_reach(artifact, groups, users)
+        if data_approvals_enabled():
+            reach = artifact_part(reach)
         if not audience_covers(artifact, **reach, identity_user_id=identity_user_id, data_mode="shared"):
             from src.artifacts.audience import audience_exceeded, audience_gap
 
@@ -4152,7 +4161,7 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # reads
     # ------------------------------------------------------------------
-    def read_html(self, artifact_id: str, number: int | None = None) -> Iterator[bytes]:
+    def read_html(self, artifact_id: str, number: int | None = None, *, version: dict | None = None) -> Iterator[bytes]:
         """Stream one version's built HTML. ``number=None`` means the head.
 
         The version row is resolved EAGERLY (so a bad id is a clean
@@ -4162,7 +4171,10 @@ class ArtifactsService:
         the reconcile job reports ``artifact.blob_missing`` rather than
         leaving it to be discovered by a reader.
         """
-        version = self._require_version(artifact_id, number, servable=True)
+        if version is None:
+            version = self._require_version(artifact_id, number, servable=True)
+        elif version["artifact_id"] != artifact_id or version["number"] != number or version["state"] == "reserved":
+            raise NotFound(f"v{number} is not published")
         return self.store.iter_bytes(version["html_key"], STREAM_CHUNK_BYTES)
 
     def read_html_text(self, artifact_id: str, number: int | None = None) -> str:
@@ -4497,7 +4509,8 @@ class ArtifactsService:
     ) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
         never again. ``events`` omitted (``None``) subscribes to
-        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry`` or ``engagement``, which are opt-in.
+        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, ``engagement`` or
+        ``certification``, which are opt-in.
 
         ``secret`` IS the signing key: every delivery carries
         ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
@@ -4703,7 +4716,7 @@ class ArtifactsService:
         # ``expiry`` is sent by the reminder job alone
         # (``app.worker.kinds_artifact_expiry``) with its own body, and never
         # reaches watchers.
-        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement"):
+        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement", "certification"):
             return
         if kind == "final":
             from app.switches import switch_value
@@ -4994,10 +5007,22 @@ class ArtifactsService:
 
         return guard
 
+    def _head_tables(self, artifact_id: str, *, only: int | None = None, without: int | None = None) -> dict[int, Any]:
+        from src.artifacts.data_approvals import prepare_heads
+
+        live = [v for v in self.repo.list_versions(artifact_id) if int(v["number"]) != without]
+        if only is not None:
+            chosen = [v for v in live if int(v["number"]) == only]
+        else:
+            newest = max((int(v["number"]) for v in live), default=None)
+            chosen = [v for v in live if int(v["number"]) == newest]
+        return prepare_heads(self.repo, artifact_id, chosen)
+
     def _delete_version_rows(
         self, artifact_id: str, number: int, *, recompute_head: bool, guard_comments: bool = False
     ) -> None:
         """Delete one version and queue its blobs, in one transaction."""
+        head_tables = self._head_tables(artifact_id, without=number) if recompute_head else {}
         with self.repo.engine.begin() as conn:
             self.repo.get_in(conn, artifact_id, for_update=True)
             if guard_comments:
@@ -5025,7 +5050,12 @@ class ArtifactsService:
             removed = previews.revoke_in(conn, self.repo, artifact_id, previews.DELETED_VERSION, version_number=number)
             if recompute_head:
                 before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
-                after = self.repo.recompute_head(conn, artifact_id)
+                after = self.repo.recompute_head(
+                    conn,
+                    artifact_id,
+                    previous_hash=row.get("queries_hash") if before == number else None,
+                    head_tables=head_tables,
+                )
                 if after != before:
                     from src.artifacts.composed_publish import enforce_head_look
 

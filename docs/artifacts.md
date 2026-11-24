@@ -755,7 +755,8 @@ both in one call. An email that is not an active human user answers `422
 unknown_user`; service accounts are refused. Adding a person the live-data
 audience does not cover is refused the same way an ungranted group is
 (`409 audience_exceeded`, naming the person), also with
-`artifact_data_approvals` on. The audience rule judges only
+`artifact_data_approvals` on, unless a data approval holds for that person or
+an admin gives one in the same request (`approve_data`). The audience rule judges only
 what a request widens: a request that only narrows — removes groups or
 people, lowers a role, adds nothing — is never refused, even when stored
 sharing it leaves in place is already uncovered (the account's audience
@@ -1527,6 +1528,27 @@ An entry may also carry `"reader_filters": ["country"]` and
   rewritten in the same transaction as `artifact_metric_usage`, and the first
   publish, as well as certifying a query that artifacts use or that has inputs,
   enqueues the certification's first check.
+- **Notice when a query is certified again.** The owner of each artifact whose
+  head uses the query gets one Inbox notification per recertification
+  (`certified_query_recertified`): who certified it, which parts changed (SQL,
+  parameters, MCP inputs, linked metric, query owner; never their content) and
+  which of the owner's artifacts use it. Nothing has to be done. Only parts are
+  named when both certifications stored their part hashes, otherwise it says
+  *Definition changed*. `certify` stores the artifacts in
+  `certified_query_recertification_notices` in its own transaction, so the list
+  is the one at that moment; `notified_at` is the receipt. The job sends to the
+  artifact's current owner, so a retry or a transfer neither repeats nor loses a
+  webhook delivery, and deleting the notification does not bring it back. A
+  trashed or purged artifact is skipped and not notified later. Revoking the
+  certification or deleting the query does not cancel the notice. A
+  webhook created after the recertification does not receive it, and `ts` is
+  when the query was certified. While `metric_governance` is off nothing is
+  sent: notices wait for the next recertification of the query, and a webhook
+  delivery already queued waits until the switch is on. An owner has one
+  notification per recertification; an artifact transferred to an owner who
+  already has it is not added to it. `artifact_id` has no foreign key there on purpose:
+  it would lock the artifact while certify holds the query, the reverse of the
+  order every publish and data refresh takes.
 - **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
   a certified query that declares inputs can be an entry of a `viewer`
   artifact. Each reader's run calls the inputs with that reader's own tool
@@ -2019,14 +2041,69 @@ the set is not found. Numbers already in a transcript, an export or a frozen
 preview someone has opened are not recalled. The check runs when the request
 starts; a request already past it may finish. Preview pictures stay strict: no picture
 with numbers is drawn or served while any live direct grantee is uncovered.
-Writes: saving data settings, ownership transfers and offers stay strict, and
-an uncovered person can still not be added, raised or reactivated; adding a
+Writes: ownership transfers and offers stay strict, saving data settings is
+judged by the artifact part, and an uncovered person can still not be added,
+raised or reactivated without a data approval; adding a
 group, `Everyone` or a public link is judged by the artifact part, and people
 in the same request are always judged separately. On a refusal with a
 `reason`, the document helper drops its cached rows and rejects every
 `Agnes.data` and `Agnes.run` that started before it; copies the author's
 script already took stay. In a Slack thread the rule counts the person asking
 and the agent's owner, not the other members of the Slack channel.
+
+**Data approvals (same switch).** An admin may allow one directly shared person
+the live data of one `shared` artifact (table `artifact_data_approvals`,
+Postgres only; `src/artifacts/data_approvals.py`). An approval counts at read
+time, never from its stored status alone: status `approved`, end date in the
+future, the person active with a live direct grant, the artifact not trashed,
+still `shared` under the approved account, the account usable, the artifact part
+covered, and every table of the version served inside the approved list. Tables
+that cannot be worked out refuse. A stored filtered result is checked against
+the approved list too.
+
+- *Who it counts for.* Only a `BrowserReader`: a person in their own interactive
+  browser session on the main origin (`browser_reader`), or a reader-host cookie
+  or embed code minted from one (`bound_reader`; the origin carries a positive
+  `person` mark and view-as, tokens and chat-bound sessions never get it). A
+  token, the CLI, MCP, an agent, chat grounding, a data app, a channel,
+  monitoring, knowledge, search, preview pictures and the anonymous snapshot
+  never use one, however many people stand behind them.
+- *Tables are resources.* The approval lists registry tables and views.
+  Redefining a view behind the same name is covered, and the dialog says so.
+- *Granting.* `PUT /api/sharing/artifact/{id}` with `approve_data` and
+  `expected_tables`, or `POST /api/admin/artifact-data-approvals` for a person
+  who already has the share. Admin, elevation on, interactive browser session.
+  `expected_tables` is the fingerprint of the list the admin saw (account, data
+  generation, tables); under the reach lock the artifact row is locked and its
+  head, account, mode and generation compared again, so a concurrent publish
+  answers `409 data_tables_changed`.
+- *Lapsing.* Stamped in the same transaction as the change: the grant removed, an
+  ended share extended or cleared, trash, owner, account or data mode changed, a
+  head whose tables are not all approved or cannot be worked out. Undoing the
+  change does not revive it. The access-ends job stamps what time ended. A
+  catalog change without a new head is checked at read time only, so it can come
+  back once the tables are inside the approved list again. Fewer tables, a
+  query change over the same tables and a publish that leaves the head where it
+  was keep it. The person deactivated, and the service account deactivated or its
+  artifact audience cleared, lapse too. The tables of a new head are worked out
+  before the artifact is locked; a store or registry that does not answer lapses
+  every approval when the new head's queries differ (by stored hash) and nothing
+  when they are the same; a query that cannot be resolved lapses every approval.
+- *Stored results.* Each shared snapshot keeps the tables it was read from
+  (`artifact_data_snapshots.source_tables`). An approved reader gets one only when
+  all of them are in the approved list; one without them reads as not computed
+  until the next refresh. Other readers are not affected. A filtered result
+  closed this way answers as failed and is not computed again.
+- *Lock order.* Reach lock, access end rows, artifact row (`FOR NO KEY UPDATE`) on
+  the writing connection, users (`FOR SHARE`, rechecked: active, audience not
+  empty), approval rows by id. Deactivation takes the user row, then approval rows,
+  and no artifact row; user deletion takes the access end rows, then group
+  membership, then the user row, and no artifact row.
+- *History.* The admin list keeps every decided approval. One a newer approval
+  took the place of reads not valid, `replaced`, and cannot be revoked. A title
+  shows only where that admin may read the artifact.
+- *Audit.* `artifact.data_approval.granted`, `.revoked`, `.lapsed`, `.repeat`,
+  `.list`. The person is notified when allowed, the owner when revoked.
 
 ### Live data from MCP tools (fetches)
 
@@ -3654,13 +3731,14 @@ Each event checkbox says what it means: *New version* (a new version was
 published), *Comment* (someone commented — on a passage or on the whole
 document — or a comment's status changed), *Read* (someone opened it),
 *Expiry* (the scheduled [expiry reminder](#expiry-reminders); URL webhooks
-only).
+only), *Certified query certified again* (a certified query the artifact uses was certified
+again; URL webhooks only).
 
 URL webhooks are wave 2 (spec §3), manage-only, up to
 `artifacts.limits.max_webhooks_per_artifact` (default 5) per
 artifact. `POST /api/artifacts/{id}/webhooks` (`{url, events}`, `events` a
-non-empty subset of `read`/`version`/`comment`/`expiry`/`engagement`; omitted, it is
-`read`/`version`/`comment` — `expiry` and `engagement` are opt-in only, in the API, the CLI
+non-empty subset of `read`/`version`/`comment`/`expiry`/`engagement`/`certification`; omitted, it is
+`read`/`version`/`comment` — `expiry`, `engagement` and `certification` are opt-in only, in the API, the CLI
 and the MCP tool alike) validates the
 URL through the same resolve-and-pin SSRF guard agent webhooks use
 (`app.chat.webhook_delivery.validate_and_resolve` — `https` only, every
@@ -3674,6 +3752,15 @@ publish, a head change (pin or follow latest) and a version deletion;
 `comment` on a new comment of either kind, a reply, every status change
 (addressed, dismissed, withdrawn, reopened) and a deletion; `read` on a
 recorded read. A refused change fires nothing.
+
+`certification` fires when a certified query the head uses is certified again,
+the same definition included; the first certification, an edit and a revocation
+fire nothing. It does not go through the fan-out below: the certify transaction
+stores the artifacts that use the query (`certified_query_recertification_notices`)
+and queues the `certified-query-recertified` job, which per owner queues the
+deliveries and the owner's Inbox notice in one transaction. Its `event_id` is
+the same for one webhook and one certification, and the body is the one below
+with `kinds: ["certification"]`. Watches and followers get nothing.
 
 A subscribed event enqueues one `artifact-webhook-deliver` worker job per
 active webhook (best-effort — a fan-out hiccup never undoes the write that
@@ -5144,6 +5231,28 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page. A comparison frame (a plain code) records and measures nothing.
   When a password blocks a code, the gate says `password` rather than
   `sign_in`. Only `ask` is refused for a Page.
+  A signed-in browser open of `/artifacts/{id}` is answered with one `view`
+  code already in the page (`app/web/artifact_open.py`, through the same
+  `authorize_and_mint_embed_codes` as the endpoint, audited as
+  `artifact.embed_code.create` with `via: page_open`; the response is
+  `Cache-Control: no-store`), and the page starts the frame before its own
+  requests. It is minted only for a top-level `GET` navigation by the person's
+  own browser session with no query besides `lang`, `utm_*` and `return`, and never for a
+  prefetch or prerender, an `Authorization` header, a personal access token, an
+  agent or data-app credential, view-as, an embedded page, an active password,
+  an artifact that opens full page, a Space whose home is the index, a page that
+  opens under a notice (the draft bar, an end of validity that is close, an
+  ownership offer, the editor's unpublished changes), or an editor whose own
+  working copy opens instead. Anything else, and any failure,
+  opens as before. Minting records nothing; the read is recorded when the frame
+  spends the code, after the same checks. The viewer moves the running frame
+  into its canvas (`Element.moveBefore`; a browser without it spends the
+  prepared address once in its own frame). Until then the page keeps only that
+  the frame is ready, that its bridge answered and that its data changed; a
+  request to navigate, edit, copy, present or play sent earlier is dropped. The
+  page also carries whether Contents opens beside the document for this reader
+  (its Pages, its Space, or a Space it appears in that the reader can see), so
+  the frame starts beside it instead of moving when Contents opens.
   The viewer's chrome states live-data facts only from the main origin, never
   from the framed document: `GET /api/artifacts/{id}/data-status?version=N`
   answers, for the person in their own browser session, what the reader host
@@ -6853,7 +6962,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sheets | `artifact_sheet_create` (`title`, `xlsx_base64` up to 2 MiB; private), `artifact_sheet_read` (`range`, `sheet` name or position from 1; untrusted cell data with the draft's `revision` and `generation`), `artifact_sheet_write` (`cells` of `{cell, input, sheet?}`, `base_revision`/`generation` default to the current draft, `idempotency_key` is sent as `mutation_id` and needs the `base_revision` and `generation` of the write it retries; a stale base is refused with `409 stale_revision`), `artifact_sheet_publish` (`revision` and `generation`, default the current ones; the result names the pair, and a retry with that pair returns the version the first call made). Only with `artifact_sheets`; importing into, exporting, resetting or rebasing a Sheet draft and its change log have no tool and stay CLI and editor actions |
 | Nearby artifacts | `artifact_nearby` (`page_id`, `heading`, `limit`; only with `better_search`) — the artifacts, Pages or sections closest to one; see [Nearby artifacts](#nearby-artifacts) |
 | Knowledge bundle | `artifact_knowledge` (`max_chars`) — everything the caller may see about one artifact in one call; see [Knowledge bundle](#knowledge-bundle) |
-| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
+| Admin | `admin_artifacts_usage`, `admin_artifacts_overview`, `admin_artifacts_public_link_off` (with a reason), `admin_artifacts_previews_retry` (with a reason), `admin_artifacts_transfer`, `admin_artifacts_deactivated_owners`, `admin_artifacts_owned_by`, `admin_artifacts_data_approvals`, `admin_artifacts_reassign`, `admin_artifacts_gc`, `admin_artifacts_audience` (read with no groups, set, or clear), `admin_artifacts_code_review` (approve anyway / revoke, with a reason) |
 
 `artifact_data` reads the live-data manifest plus current snapshots;
 `artifact_refresh` enqueues a `shared` refresh; `artifact_data_settings`
@@ -8959,6 +9068,7 @@ agnes admin artifacts previews-retry --reason "…"
 agnes admin artifacts transfer <id> --to <user-id>
 agnes admin artifacts deactivated-owners [--json]
 agnes admin artifacts owned-by <user> [--json]
+agnes admin artifacts data-approvals [--artifact <id>] [--user <user>] [--state valid|not_valid] [--json]
 agnes admin artifacts reassign --from <user> --to <user> [--artifact <id> ...] [--json]
 agnes admin deactivate <user> --reassign-artifacts-to <user>
 agnes admin artifacts code-review <id> --approve|--revoke --reason "…" [--version N]

@@ -5,7 +5,7 @@ Three ways to learn what happens to an artifact:
 | | Who sets it up | Tells you about |
 |---|---|---|
 | Readership | the owner or an Editor | who opened it and when, plus time and scroll on public links |
-| Change webhook | the owner or an Editor | new versions, comments, reads, expiry reminders, closed visits — POSTed to a URL |
+| Change webhook | the owner or an Editor | new versions, comments, reads, expiry reminders, closed visits, recertified queries — POSTed to a URL |
 | Watch | any reader, for themselves | new versions (and optionally comments) of an artifact they can read, delivered to them or to one of their agents |
 
 ## Readership
@@ -39,8 +39,10 @@ artifact_webhook_add(id, "https://hooks.example.com/agnes", events=["version", "
 CLI: `agnes artifact webhook add ID --url URL --events version,comment`.
 
 - Up to 5 per artifact. `events`: `read`, `version`, `comment` (the
-  default is all three), the opt-in `expiry` reminder and the opt-in
-  `engagement`, sent when a measured visit with real input closes.
+  default is all three), the opt-in `expiry` reminder, the opt-in
+  `engagement`, sent when a measured visit with real input closes, and the
+  opt-in `certification`, sent when a certified query the artifact uses is
+  certified again.
 - Each delivery is one `artifact.changed` POST:
   `{"event", "artifact_id", "url", "kinds", "ts", "event_id"}` — never the
   content; read the details back through the API. `event_id` is stable

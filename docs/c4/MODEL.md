@@ -830,6 +830,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
   - → `apiPolicies` Table access policies — Policy-substituted sample, scan, profile and effective schema [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — BigQuery enforcement mode, passthrough refusals and statement admission [in-process]
   - → `wkProfiler` Data profiler — Re-profiles a table on demand [in-process]
+  - → `wkDeliveries` Outbound deliveries — Certifying a query again queues the owner notices in the certify transaction [job queue]
   - → `apiMcpSources` MCP sources — Certify and the daily certified query check fetch a query's MCP inputs as its owner through the reader-only passthrough service and the fetch engine [in-process]
 - Used by:
   - ← `apiQuery` Query API — Per-user scan quota and the BigQuery dry-run byte estimate [in-process]
@@ -2069,7 +2070,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — In-app notification of a message the agent decided to send, or the standard mention or share notice when no agent message covered it [in-process]
   - ← `wkWorkflowWatcher` Workflow watcher — One in-app notification per person and batch [in-process]
-  - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
+  - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry, agent results and certified queries certified again [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Mirrors the issue reports it files for recurring tool failures [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
 
@@ -2638,13 +2639,13 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [in-process or Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
-  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs [in-process]
+  - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries, certified-query-recertified and service-problem-posts jobs [in-process]
   - → `wkPush` Push delivery — push-deliver and push-inbox-drain jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
   - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkWorkflowWatcher` Workflow watcher — workflow-sweep counts failures, workflow-watch explains and notifies [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
@@ -2741,7 +2742,7 @@ Per-owner watching of workflow runs behind the agent_workflows switch: the engin
 
 *Component · Python, HTTPS*
 
-One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
+One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every send) for agent and artifact webhooks, plus the agent-job-deliveries outbox with exponential backoff, the workflow-event-deliveries outbox that sends a workflow owner's signed run events (started, waiting, finished; ids, states and counts only) to the one HTTPS address the owner set, queued in the same transaction as the run change, with the same backoff and an auto-disable after repeated failures, the service-problem-posts outbox that retries an admin alert post to the instance alert webhook with the same backoff until it is delivered, dead or no longer open, artifact watch digests and relays to Slack, Telegram, Google Chat and webhook channels, the notice and webhook deliveries to owners of artifacts that use a certified query that was certified again, mention delivery and expiry reminders (to Telegram, else Slack, else Google Chat). A user-supplied URL leaves the instance only through this transport.
 
 - Uses:
   - → `webhookReceivers` Webhook receivers — HMAC-signed POST to an owner-registered URL, IP pinned after a public-address check [HTTPS]
@@ -2749,18 +2750,19 @@ One SSRF-hardened, HMAC-signed webhook transport (resolve and pin before every s
   - → `telegram` Telegram — Artifact watch digests [HTTPS]
   - → `googleChat` Google Chat — Artifact watch answers, and expiry reminders and notices as direct messages when Telegram and Slack do not reach the person [HTTPS]
   - → `smtpRelay` SMTP relay — Mention and expiry emails [SMTP]
-  - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry and agent results [in-process]
+  - → `apiNotify` Notifications and operator mirrors — In-app notifications for mentions, expiry, agent results and certified queries certified again [in-process]
   - → `appState` App state — Delivery outbox, watch channels and agent webhooks [SQL]
   - → `coordination` Coordination backend — Content-free background-result notice on the current owner's chat status channel after canonical commit [in-process or Redis]
   - → `gwAgentRuns` Agent runs — Starts an agent run for an agent watch channel [in-process]
   - → `apiArtifactsSharing` Artifacts sharing — Watch merge rules and share_notify email and chat sends [in-process]
 - Used by:
+  - ← `apiCatalog` Catalog and table metadata API — Certifying a query again queues the owner notices in the certify transaction [job queue]
   - ← `apiArtifactsService` Artifacts service — Owner change webhooks [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Watch digests and relays [job queue]
   - ← `apiArtifactsSharing` Artifacts sharing — Sends grant and access-request notices to linked Telegram or Slack; delivers a watch channel's test [in-process]
   - ← `gwAgentRuns` Agent runs — Immediately queues eligible committed background-result delivery; the periodic sweep remains recovery [job queue]
   - ← `gwAgentRuns` Agent runs — Writes webhook and relay deliveries to the outbox when a job ends [job queue]
-  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries and service-problem-posts jobs [in-process]
+  - ← `wkRuntime` Job runtime — Webhook, artifact watch, mention, expiry, agent-job-deliveries, workflow-event-deliveries, certified-query-recertified and service-problem-posts jobs [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Slack and Telegram sends of high-importance messages [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Pinned-IP transport for the telemetry export [in-process]
 
@@ -3199,7 +3201,7 @@ The corporate-memory-check job: drafts one or two questions, each with the claim
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, session-taxonomy-name (one structured LLM call per new or drifted Conversation Topic, with the sampled labels fenced as untrusted, plus one grouping call that induces Conversation Categories and Themes on a first fit), session-failure-issues, session-data-requests, session-topic-findings, skill-draft, conversation-export, client-session projection, the one-job background re-projection of every telemetry session at the lowest light-lane priority, and the private-session raw-batch purge. The export advances its watermark only after a 2xx. session-failure-issues files recurring tool failures and capability gaps as issue reports, one open report per tool or gap with later failing conversations added as comments, and never as memory or skill proposals. session-data-requests adds person-started conversations stopped by missing data, with no failure signature and no Can't-Answer Report of their own, to the instance's Data Requests with only the facet label and summary, with no LLM call. session-topic-findings records Topic Findings (low success, recurring missing knowledge, repeated teaching) per active Conversation Topic and Category from node health, with no LLM call; a finding changes nothing by itself. skill-draft decides for each open low-success Topic Finding on a Topic whether its failures are procedural, by rule or with one structured LLM call that fences the sampled facets as untrusted, and when they are drafts a skill proposal (target_kind skill) for admin review, never applied automatically. route-compare replays a sample of stored facet answers on another model for a super admin and reports the agreement, the disagreeing records and the cost, with its calls recorded as shadow_compare, and never changes a stored row. session-sensitivity-rate rates conversations for sensitivity with the built-in provider or an organization-hosted sensitivity provider over HTTPS.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
@@ -3214,7 +3216,7 @@ Conversation facet extraction (deterministic facets, one structured LLM call wit
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues private-session-batch-purge [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, session-taxonomy-name, session-failure-issues, session-data-requests, session-topic-findings, skill-draft, route-compare, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`

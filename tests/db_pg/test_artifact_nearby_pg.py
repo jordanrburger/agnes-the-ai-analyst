@@ -1070,6 +1070,7 @@ def test_nearby_text_from_authors_is_fenced_for_agents_and_cleaned_for_the_termi
     monkeypatch.setattr(artifact_mod, "api_get", fake_get)
     output = CliRunner().invoke(app, ["artifact", "nearby", "art_1"]).output
     assert "UNTRUSTED" in output and "\x1b" not in output and "\x07" not in output
+    assert "UNTRUSTED_ARTIFACT_CONTENT" not in output
 
 
 def test_nearby_over_the_vector_index_skips_the_sources_own_sections_before_the_limit(

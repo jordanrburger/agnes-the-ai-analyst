@@ -598,6 +598,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="approval_level_limit",
+        purpose="config",
+        config_keys=("features", "approval_level_limit"),
+        env_var="",
+        kind="select",
+        options=("ask", "except_critical", "everything"),
+        default="except_critical",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The highest approval level a person may choose for their agents on this instance: ask (every "
+            "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
+            "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
+            "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
+        ),
+    ),
+    Switch(
         name="agent_surface_parity",
         purpose="rollout",
         issue=6978,
@@ -1350,28 +1368,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="data_app_query_cost",
-        purpose="rollout",
-        introduced="2026-10-23",
-        issue=4999,
-        config_keys=("features", "data_app_query_cost"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Query cost per hosted data app: every query an app sends is stamped with the app's "
-            "slug on its audit row and as a `data_app` job label on BigQuery, and the app's "
-            "page shows a Query cost section (queries, data scanned and billed, split by person), "
-            "also readable with `agnes app query-cost` and the `data_app_query_cost` MCP tool. "
-            "Off: audit rows and warehouse jobs are exactly as before, the section is not on the "
-            "page and the route, command and tool say tracking is off. Rows written while it was "
-            "off carry no slug and never appear in the report."
-        ),
-    ),
-    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -1778,6 +1774,30 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="brain_use_metric",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-23",
+        config_keys=("session_analysis", "brain_use", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain definitions used and accepted. On: session analysis records which Brain definitions each "
+            "conversation received (metrics and glossary entries the agent looked up, organisation memory items it "
+            "found, was cited or was given and that the conversation mentions), and the same facet call answers, "
+            "for each, whether it applied, whether the answer used it and whether the conversation showed a problem "
+            "with it. Admin › Session analysis shows the share of conversations with an applying definition where "
+            "one was used without a problem, the task succeeded and the user did not react negatively. Adds input "
+            "tokens to the facet call only for conversations with a definition; no extra call. Needs "
+            "`session_analysis` on and the Postgres backend. Off: the facet call is unchanged and no conversation "
+            "is judged; stored judgments stay."
+        ),
+    ),
+    Switch(
         name="session_sensitivity_http_gzip",
         purpose="config",
         config_keys=("session_analysis", "sensitivity", "http", "gzip"),
@@ -2006,8 +2026,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "A new proposal hinted as one team's knowledge reaches only the author's group when the author is in "
-            "exactly one group that not everyone belongs to; in several, it waits for a person, and Review offers "
-            "each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
+            "exactly one group that not everyone belongs to; in several, it reaches the one of them granted its memory "
+            "domain when exactly one is and everyone behind it is in that group, and otherwise waits for a person while "
+            "Review offers each group as a scope; in none, it reaches everyone as before. Evidence from someone outside that "
             "group makes it wait for a person; nothing widens on its own. Support from team-hinted evidence does not count "
             "toward automatically approving a proposal that reaches everyone. Review shows each proposal's audience hint "
             "and flags one reaching everyone on one person's evidence. When `corporate_memory_v2.knowledge_groups` "
@@ -2520,80 +2541,6 @@ SWITCHES: tuple[Switch, ...] = (
             "backend is absent. Enable the profile and set AGNES_DATA_APPS_ENABLED together."
         ),
         description="Hosted user web apps (data apps). New feature — off by default.",
-    ),
-    Switch(
-        name="data_app_discuss_chat",
-        purpose="rollout",
-        issue=5669,
-        introduced="2026-10-26",
-        config_keys=("features", "data_app_discuss_chat_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            '"Discuss in Agnes" on a data app\'s detail page (the header menu item and '
-            "the matching data-app-discuss chat profile). Off by default: new agent "
-            "behavior on an existing managed surface, staged before every instance gets it."
-        ),
-    ),
-    Switch(
-        name="data_app_labels",
-        purpose="rollout",
-        issue=6053,
-        introduced="2026-10-30",
-        config_keys=("features", "data_app_labels_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "My labels on apps: the private labels Artifacts have, on an app's row in the Artifacts "
-            "list, over REST, the CLI and MCP. Needs a Postgres-backed instance. Off by default: "
-            "staged before every instance gets it."
-        ),
-    ),
-    Switch(
-        name="data_app_trash",
-        purpose="rollout",
-        issue=6609,
-        introduced="2026-11-06",
-        config_keys=("features", "data_app_trash_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Move to trash for apps: an owner or admin can move an app to trash instead of deleting it, "
-            "restore it, or delete it permanently, over the web, REST, the CLI and MCP. A trashed app is "
-            "stopped, keeps its code and its slug stays reserved. Needs a Postgres-backed instance. "
-            "Off by default: staged before every instance gets it."
-        ),
-    ),
-    Switch(
-        name="data_app_owner_alerts",
-        purpose="rollout",
-        issue=6610,
-        introduced="2026-11-05",
-        config_keys=("features", "data_app_owner_alerts_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Owner alerts for hosted apps: the owner of an app is told when a deploy succeeds or "
-            "fails and when the app errors, on the Agnes bell, their own Telegram chat, Slack "
-            "channels and signed webhooks. Needs a Postgres-backed instance. Off by default: "
-            "staged before every instance gets it."
-        ),
     ),
     Switch(
         name="unsaved_changes_guard",
@@ -5250,7 +5197,8 @@ SWITCHES: tuple[Switch, ...] = (
             "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
             "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
             "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
-            "person stops the live data for everyone. Live, read per call. Postgres only."
+            "person stops the live data for everyone. An admin can allow one such person the data of one artifact, in "
+            "that person's browser only, and revoke it on Data approvals. Live, read per call. Postgres only."
         ),
     ),
     Switch(
@@ -6996,6 +6944,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="package_access_requests",
+        purpose="rollout",
+        issue=8088,
+        introduced="2026-11-24",
+        config_keys=("features", "package_access_requests"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A table of a data package that an access policy gives the reader no rows of shows as locked (No "
+            "access) with a reason, a table whose column values are masked for the reader names the hidden "
+            "columns, a table read with the reader's own source permissions shows a neutral notice, and the "
+            "tables section counts the restricted ones. A query that touches such a table, or a source that "
+            "refuses the reader's own permission, carries a restricted marker in its response and the agent "
+            "guidance says the table is restricted instead of answering no data. Off: none of this shows and "
+            "the query response has no marker, as before. Read on every call."
+        ),
+    ),
+    Switch(
         name="computer_site_link",
         purpose="rollout",
         issue=7801,
@@ -7013,6 +6983,26 @@ SWITCHES: tuple[Switch, ...] = (
             "into Add an allowed site, and the person adds it with one click. Agents still cannot change the "
             "list. Needs `computer_browser`. Off: the agent sees only the browser's error, and the computer's "
             "page ignores the filled-in site. Read when a conversation starts and on every page load."
+        ),
+    ),
+    Switch(
+        name="package_quality_report",
+        purpose="rollout",
+        issue=8087,
+        introduced="2026-11-24",
+        config_keys=("features", "package_quality_report"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data package pages and the Library show the quality report an operator's own tool sent for the "
+            "package: a score badge with a summary on hover, the full report in a popover on click, and a "
+            "score beside each table. A package without a report shows Not scored yet. Reports can be sent "
+            "while the switch is off, so they are in place before it is turned on. Off: no report is shown "
+            "or returned to readers. Read on every request."
         ),
     ),
 )

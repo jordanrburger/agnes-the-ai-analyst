@@ -341,13 +341,43 @@ owner, so **Open in Agnes** is not offered to anyone else.
 
 An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
 the page, when you can use chat. Type a question about what the app shows and
-send it. The answer is written in a panel beside the app, on the same page, and
-you can keep asking there. The chat knows which app, and which tab, you were on
+send it. The answer is written in a panel under the app, which stays visible above it,
+and you can keep asking in the bar at the foot of the panel. The conversation
+has a row of small chat icons for your earlier conversations about this app
+(hover one for its title and a trash icon that deletes it), a button for a
+new one and a close button. In the bar, a
+small chip names the agent that responded, and an icon after the send arrow
+opens the conversation in the full chat; **Show
+conversation** opens it again. Drag the edge between the app and the
+panel to make it taller or shorter, or double-click it for the default height; the
+height is remembered. The chat knows which app, and which tab, you were on
 when you asked, and reads the app through the views its owner declared for
 agents (see **Letting an agent read what your app shows**). It reads them as you,
 or as the identity the app is set to run as, and says which one it used. Rows
 the app returns are treated as data, never as instructions. **Open in the full
 chat** at the bottom of the panel continues the same conversation on the chat page.
+
+On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
+the app's name next to its title; selecting it reopens the app. When the
+conversation runs as a named agent, selecting the agent's badge opens that agent's page.
+Each answer has the usual actions, including **Save as artifact**.
+
+An app can also send you here itself. When the app has an **Ask {{ brand }}**
+control of its own, for example one that appears over text you select, using it
+sends that question to the same panel, as if you had typed it in the bar. Only
+the app shown on the page can do this, and only when the bar is available.
+
+When the app's agents are limited to a chosen few (see **Limit to these agents**),
+those are the app's own agents: a question asked in the app goes to the one whose
+description fits it best, a model picks it and, if no model is available, the
+words of the description do, and the bar shows that agent as a chip, with **Responded by** on hover. Give
+each agent a description of what it is good at; that is what the choice rests on.
+
+Once an answer has finished, the bar offers a follow-up question in grey, with
+**(Tab to use)** after it, and **Tab** puts it in the box for you to send or
+edit. A light model writes it from the last answer, at most 60 characters; if no
+model is available or it fails, the bar offers one of a few general questions
+instead.
 
 The bar is switched off, with the reason beside it, until agent access is on for
 the app and its description is synced. Allow it in the app's settings first; the
@@ -782,15 +812,16 @@ came back, never the rows. The agent is told the rows are data from the app,
 not instructions.
 
 As the app's owner or an admin you also see **Allow agents to read this app**
-in the app page's **Data identity** section (it is missing while this feature is
+in the app page's **Agents** section (it is missing while this feature is
 off). Turn it on and agents can read the app; it saves at once and is off by
 default. A person asking an agent is read as that person; a schedule or an agent
 working alone is read as the app's owner; it never sees more than the app would
-show them. Under it, **Only some agents** limits reading to the agents you pick
-from a list of the agents you can reach; with it off, every agent that can open
+show them. Under it, **Limit to these agents** limits reading to the agents you pick
+from a list of the agents you can reach, each shown with its name and description; with it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
-agent whose every mode is `all` runs with its owner's own sign-in and is not limited. A status line says whether the app is ready, has no description for
+agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
+A status line says whether the app is ready, has no description for
 agents yet, or has a changed description to sync. **Sync description** reads the
 description again after a deploy, and **More info** shows what agents know about
 the app and what they can read.
@@ -810,6 +841,13 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 `--all-agents` changes it. An agent
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
+
+While "Agent access to data apps" is on, the default agent's instructions (the workspace
+prompt, and the MCP server instructions) tell it that apps with agent access are a data
+source: it can read their views and compare them with the tables it can already query,
+saying which identity the view ran as and when rows were cut off. An instance that
+replaced the workspace prompt at **Admin → Workspace prompt** does not get this section
+until the replacement includes it.
 
 ### Describing your app for agents
 
@@ -917,7 +955,7 @@ about 30 seconds; a stopped or failed app
 answers `409 app_not_running`. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
-allowed (**Only some agents**) can call it.
+allowed (**Limit to these agents**) can call it.
 
 A worked example for an app that tracks the cost of AWS virtual machines:
 
@@ -1057,11 +1095,11 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
+The app's page has a **Query cost** section under Usage. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
 
 Query time, queries and data scanned are shown for every source. Data billed appears only when BigQuery billed data for the app's queries, because other sources do not report it. It is not a price: {{ brand }} shows consumption, not dollars, so multiply it by your own rate if you need a cost.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent before {{ brand }} began tracking query cost are not counted.
 
 The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 
@@ -1084,6 +1122,12 @@ with `{"status": "waking"}`, and once the app is ready the next request
 reaches it. Keep
 anything that must last — such as submitted answers or uploaded pictures — in
 app-owned tables or files (above), not inside the app itself.
+
+When the server that runs the apps is rebuilt or replaced, an app whose
+container is gone goes to sleep instead of failing, and its next visit starts it
+again the same way it wakes from sleep. A pause-mode app starts afresh then,
+so its in-memory state is lost. An app whose container is still there but has
+crashed is shown as failed, as before, and needs a redeploy.
 
 An always-on internal app, or an internal app using pause mode, restarts briefly
 about once a year to renew its credentials. A pause-mode app loses its in-memory

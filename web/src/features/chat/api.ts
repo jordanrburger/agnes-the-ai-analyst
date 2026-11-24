@@ -201,14 +201,22 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
-    createDataAppAsk: (slug: string, tab: string | null): Promise<CreatedSession> =>
+    createDataAppAsk: (
+      slug: string,
+      tab: string | null,
+      question?: string,
+    ): Promise<CreatedSession> =>
       call(
         api.POST('/api/chat/sessions', {
           body: {
             surface: 'web',
             memory_off: false,
             profile: 'data-app-ask',
-            profile_context: tab ? { data_app_slug: slug, tab_id: tab } : { data_app_slug: slug },
+            profile_context: {
+              data_app_slug: slug,
+              ...(tab ? { tab_id: tab } : {}),
+              ...(question ? { question: question.slice(0, 2000) } : {}),
+            },
           },
         }),
       ),
@@ -298,6 +306,12 @@ export const chatApi = (api: ApiClient) => {
         }),
       )
     },
+    followUp: async (chatId: string): Promise<string | null> =>
+      (
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/follow-up', { params: { path: path(chatId) } }),
+        )
+      ).suggestion ?? null,
     prepare: async (chatId: string): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/prepare', { params: { path: path(chatId) } }),

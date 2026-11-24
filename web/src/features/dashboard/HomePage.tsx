@@ -41,6 +41,7 @@ import {
   type DaySignals,
 } from './model'
 import { InboxMark } from '../notifications/InboxMark'
+import { ALL_ARTIFACTS_HREF } from '../artifacts-filters/rememberedPlace'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { AddTileDialog, Tiles } from './Tiles'
 import {
@@ -241,7 +242,7 @@ export function DayLead({
 function PickUp({ client }: { client: Client }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
-  const link = { label: 'All artifacts', href: '/artifacts' }
+  const link = { label: 'All artifacts', href: ALL_ARTIFACTS_HREF }
   if (artifacts.isError)
     return (
       <LandingCard title="Your artifacts" link={link}>

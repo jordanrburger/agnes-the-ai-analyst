@@ -21,7 +21,8 @@ when you are away from your computer. It does a few things well:
 - shows approval and question cards in the conversation, so you can answer
   them with a tap;
 - stops an answer that is still running;
-- lists the artifacts you can open and shows them in the app, read only;
+- lists the artifacts you can open, shows them in the app and lets you read
+  and write comments on them;
 - lists the apps you can open and opens them in Safari.
 
 On the open iPhone Duo, and on a large iPhone held sideways, **Needs you**,
@@ -249,8 +250,8 @@ passage that matched, with the matched words in bold.
 
 Choose an artifact to read it in the app. The menu with the list icon switches
 between its **Home Page** and its other Pages, the share button shares its
-reader link, and the Safari button opens it in Safari. Reading in the app is
-read only: comments, Ask Agnes, editing and sharing settings stay on the web.
+reader link, and the Safari button opens it in Safari. Ask Agnes,
+editing and sharing settings stay on the web; comments are described below.
 A link to another artifact, in an agent's answer or inside an artifact,
 opens that artifact in the app, on the Page, version and section it points
 to; tap **Back** to return to where you were. A link to an artifact on
@@ -276,6 +277,52 @@ the screen. Links that start with `http` instead of `https` do not open. If an
 artifact does not load, press **Try again**. An artifact protected with a
 password opens in the app only for its owner and its Editors; anyone else sees a
 note with **Open in Safari**, where they unlock it with the password.
+
+### Comments on an artifact
+
+While you read an artifact, the speech bubble at the top opens the comments of
+the Page you are reading; it is filled when some of them are open, and **Open**
+in the panel says how many.
+Comments on a passage and comments on the whole document are listed separately,
+newest first, and you can switch between **Open**, **Addressed** and
+**Dismissed**. When the app says **You see only your comments**, the author
+does not show everyone's comments, so there can be others. **This passage has
+changed** marks a comment whose quote can no longer be found in the current version.
+
+To comment on a passage, select its text and press **Comment** at the bottom of
+the screen. The quote you chose is shown above the box, with the comments
+already on that passage, so you can reply instead. Without selecting, open the
+comments, choose **Comment on a phrase** and type words that appear once in the
+text you see. If the server does not find the quote in that version, the app offers to
+comment on the whole document with the quote in the text. Passages with an open
+comment are marked in the text; tap one to open its comment (a link or a button
+in the text still does its own thing). **Show in text** in a comment scrolls to
+its passage. A passage that is missing from the text on screen, or that appears
+more than once, is not marked and its comment says so. A comment on a passage
+that you have not posted is listed under **Unsent on passages**. In a very long
+artifact passages are not marked, and **Comment** puts the quote into a comment
+on the whole document. Marks need iOS 17.2 or later.
+
+A link to a comment opens the artifact with that comment; when the comment
+cannot be found, the list of comments opens.
+
+Choose a comment to read its replies and to reply. **Comment on the whole
+document** writes a new one; the line above the box says which artifact, Page
+and version it is about. Type `@` and the first letters of a name to mention
+someone who can read the comment; the people you mention show as labels you can
+remove. Nothing is sent until you press **Post**. Pictures in comments are not
+shown in the app, and a link asks before it opens.
+
+An Editor can choose **Mark addressed** (in the current version, with an
+optional note), **Dismiss** or **Reopen**; you can **Withdraw** your own open
+comment. Deleting a comment and adding pictures stay on the web.
+
+A comment you have not posted is kept on this iPhone until you post it or sign
+out of that server, or for 30 days after you last changed it. If the connection
+drops while a comment is being posted, the app checks whether it arrived
+instead of sending it again, and says what it found; **Try again** checks once
+more first. If you may not comment, the app shows the comments you can see
+without a box to write in.
 
 ## Opening apps
 

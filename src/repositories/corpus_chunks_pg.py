@@ -8,7 +8,6 @@ by ``tests/db_pg/test_corpus_chunks_contract.py``.
 from __future__ import annotations
 
 import logging
-import re
 import secrets
 import time
 from typing import TYPE_CHECKING, Any
@@ -18,6 +17,7 @@ from sqlalchemy.engine import Engine
 
 from src.ingest.embeddings import embedding_dimension
 from src.db_pg import exceeded_statement_bound
+from src.search.words import words
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
@@ -85,16 +85,10 @@ def _without_stop_words(terms: list[str]) -> list[str]:
 
 
 def _fts_terms(query: str) -> list[str]:
-    """Distinct word tokens of ``query``, order-preserving, bounded.
-
-    Mirrors ``src.ingest.retrieval._tokenize``'s ``[a-z0-9]+`` alphabet
-    deliberately: these tokens are handed to ``plainto_tsquery`` one at a
-    time, so a token that the Python ranker would never score is a term this
-    pass should not spend an index scan on either.
-    """
+    """Distinct word tokens of ``query``, order-preserving, bounded."""
     seen: set[str] = set()
     out: list[str] = []
-    for tok in re.findall(r"[a-z0-9]+", (query or "").lower()):
+    for tok in words(query):
         if tok not in seen:
             seen.add(tok)
             out.append(tok)

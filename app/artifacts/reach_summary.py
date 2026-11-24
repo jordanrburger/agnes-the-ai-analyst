@@ -300,6 +300,11 @@ def reach_summary_for(
                 # split as groups above (`shared_with` display vs.
                 # `svc.share_group_ids` for the check).
                 person_gap = uncovered_users(pub, audience, svc.share_user_ids(str(pub["id"])))
+                if person_gap and data_approvals_enabled():
+                    from src.artifacts.data_approvals import approved_people
+
+                    allowed = approved_people({**pub, "data_mode": data_mode, "data_identity_user_id": identity})
+                    person_gap = [uid for uid in person_gap if uid not in allowed]
                 person_names_by_id = {str(p["user_id"]): str(p["name"]) for p in people}
                 uncovered_people_names = sorted(person_names_by_id.get(uid, uid) for uid in person_gap)
         except Exception:

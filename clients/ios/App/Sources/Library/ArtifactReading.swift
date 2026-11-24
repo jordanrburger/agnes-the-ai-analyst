@@ -125,6 +125,7 @@ struct ReaderPolicy: Equatable {
     }
     guard request.userActivated else { return .cancel }
     if onHost, let shareID, let link = ArtifactLink.classify(url, origin: origin), link.ref == .share(shareID) {
+      if link.comment != nil { return .openArtifact(link) }
       return .showPage(link.pageID, fragment: link.fragment, version: link.version)
     }
     return otherArtifact(url) ?? (ArtifactReading.opensOutside(url) ? .openOutside(url) : .cancel)

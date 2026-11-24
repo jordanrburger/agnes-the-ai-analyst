@@ -74,14 +74,14 @@ def _checked_params(content: dict[str, Any], job: Mapping[str, Any]) -> dict[str
     return content
 
 
-def _app_and_job(slug: str, job_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def _app_and_job(slug: str, job_name: str, *, running: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
     from app.services.data_app_jobs import schedulable
     from src.repositories import data_apps_repo
 
     app = data_apps_repo().get_by_slug(slug)
     if app is None:
         raise ActionRefused(f"no app {slug!r}", code=APP_NOT_RUNNABLE)
-    if not schedulable(app):
+    if running and not schedulable(app):
         raise ActionRefused(f"the app {slug!r} is not deployed and running", code=APP_NOT_RUNNABLE)
     job = _jobs().get_job(app["id"], job_name)
     if job is None:
@@ -105,7 +105,7 @@ def _plan_for(ctx: StepContext, content: Mapping[str, Any]) -> EffectPlan:
 def fresh_plan(ctx: StepContext) -> EffectPlan:
     require_switch()
     content = _content(rendered_input(ctx))
-    app, job = _app_and_job(content["app"], content["job"])
+    app, job = _app_and_job(content["app"], content["job"], running=not ctx.dry_run)
     _check_start(ctx, app, content["job"])
     return _plan_for(ctx, _checked_params(content, job))
 

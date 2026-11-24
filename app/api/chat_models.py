@@ -58,7 +58,7 @@ class ToolsetSnapshotFields(BaseModel):
 class SessionSubject(BaseModel):
     """What a profiled conversation is about, for its "Discussing: <title> (vN)" line."""
 
-    kind: Literal["artifact", "data_app"]
+    kind: Literal["artifact", "data_app", "data_app_ask"]
     title: str
     version: int | None = None
     url: str | None = None

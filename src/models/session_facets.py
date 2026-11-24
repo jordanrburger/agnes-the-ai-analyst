@@ -51,6 +51,7 @@ class SessionFacet(Base):
     tools_used: Mapped[list | None] = mapped_column(JSON, nullable=True)
     tool_count_by_name: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     knowledge_signals: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    brain_definitions: Mapped[list | None] = mapped_column(JSON, nullable=True)
     tool_error_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     tool_error_count_by_name: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     failure_signatures: Mapped[dict | None] = mapped_column(JSON, nullable=True)

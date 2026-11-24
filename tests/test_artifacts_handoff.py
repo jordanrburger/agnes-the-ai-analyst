@@ -435,7 +435,7 @@ def test_the_reader_session_never_outlives_the_main_session(hosts):
     cookie = verify_token(reader.cookies[VIEWER_COOKIE])
     main = verify_token(hosts["token"])
     assert cookie["exp"] <= main["exp"]
-    assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"]}
+    assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"], "person": True}
 
 
 # -- __Host- cookies: a sibling subdomain cannot plant a reader-host cookie ------
