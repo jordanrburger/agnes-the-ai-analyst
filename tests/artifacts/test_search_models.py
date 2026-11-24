@@ -371,3 +371,33 @@ def test_a_completed_answer_ends_only_the_failures_before_it(flaky_model):
         "last_error": "",
         "retry_in_seconds": 0,
     }
+
+
+def _model_calls(endpoint: str, result: str) -> float:
+    from app.observability.metrics import REGISTRY
+
+    return sum(
+        sample.value
+        for family in REGISTRY.collect()
+        if family.name == "agnes_search_model_calls"
+        for sample in family.samples
+        if sample.name == "agnes_search_model_calls_total"
+        and sample.labels["endpoint"] == endpoint
+        and sample.labels["result"] == result
+    )
+
+
+def test_search_model_calls_are_counted_by_result_and_a_paused_model_counts_as_paused(flaky_model):
+    config, state = flaky_model
+    failed, paused, ok = (_model_calls("embeddings", r) for r in ("error", "paused", "ok"))
+
+    _trip(config)
+    with pytest.raises(search_models.SearchModelUnavailable):
+        _query(config)
+    search_models.breaker_close(config.url)
+    state["status"] = 200
+    _query(config)
+
+    assert _model_calls("embeddings", "error") - failed == search_models.BREAKER_FAILURES_DEFAULT
+    assert _model_calls("embeddings", "paused") - paused == 1
+    assert _model_calls("embeddings", "ok") - ok == 1

@@ -248,7 +248,7 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'
     profiles: ["extraction-worker"]
     labels:
-      com.datadoghq.ad.checks: '{"openmetrics":{"init_config":{},"instances":[{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_jobs_running":"jobs.running"},{"agnes_job_duration_seconds":"job.duration_seconds"},{"agnes_job_queue_wait_seconds":"job.queue_wait_seconds"},{"agnes_job_failures":"job.failures"}],"rename_labels":{"role":"process_role"},"exclude_labels":["replica"],"collect_histogram_buckets":false,"min_collection_interval":30,"timeout":10}]}}'
+      com.datadoghq.ad.checks: '{"openmetrics":{"init_config":{},"instances":[{"openmetrics_endpoint":"http://%%host_agnes_default%%:8000/metrics","namespace":"agnes","metrics":[{"agnes_jobs_running":"jobs.running"},{"agnes_job_duration_seconds":"job.duration_seconds"},{"agnes_job_queue_wait_seconds":"job.queue_wait_seconds"},{"agnes_job_failures":"job.failures"},{"agnes_artifact_searches":"artifact.searches"},{"agnes_search_model_calls":"search.model_calls"}],"rename_labels":{"role":"process_role"},"exclude_labels":["replica"],"collect_histogram_buckets":false,"min_collection_interval":30,"timeout":10}]}}'
     volumes:
       - data:/data
       - ./config:/app/config:ro

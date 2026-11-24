@@ -140,6 +140,7 @@ class _Breaker:
 @dataclass(frozen=True)
 class _Guard:
     breaker: _Breaker
+    endpoint: str
     threshold: int
     pause: float
     counts_timeouts: bool
@@ -297,10 +298,12 @@ class _Call:
                 return
             self._recorded = True
         guard.breaker.failed(error, guard.threshold, guard.pause)
+        _record_call(guard, "timeout" if timeout else "error")
 
     def succeeded(self) -> None:
         if self._guard is not None and self._guard.closes:
             self._guard.breaker.ok(self.finished_at, self._guard.threshold)
+            _record_call(self._guard, "ok")
 
     def release_claim(self) -> None:
         guard = self._guard
@@ -646,23 +649,42 @@ def breaker_close(url: str) -> None:
     _breaker(url).ok()
 
 
-def _guard(url: str, deadline: float, mode: str, allowance: float | None) -> _Guard | None:
+def _record_call(guard: _Guard, result: str) -> None:
+    if guard.closes:
+        from app.observability.metrics import record_search_model_call
+
+        record_search_model_call(guard.endpoint, result)
+
+
+def _guard(url: str, deadline: float, mode: str, allowance: float | None, endpoint: str) -> _Guard | None:
     if mode == INDEX:
         return None
     breaker = _breaker(url)
     pause = float(breaker_pause_seconds())
-    claimed = breaker.admit(pause) if mode == SEARCH else None
+    try:
+        claimed = breaker.admit(pause) if mode == SEARCH else None
+    except SearchModelUnavailable:
+        if mode == SEARCH:
+            from app.observability.metrics import record_search_model_call
+
+            record_search_model_call(endpoint, "paused")
+        raise
     counts = allowance is None or deadline - time.monotonic() >= BREAKER_UNCLIPPED * allowance
-    return _Guard(breaker, breaker_failures(), pause, counts, mode == SEARCH, claimed)
+    return _Guard(breaker, endpoint, breaker_failures(), pause, counts, mode == SEARCH, claimed)
 
 
 def _start(
-    url: str, body: dict[str, Any], deadline: float, mode: str = INDEX, allowance: float | None = None
+    url: str,
+    body: dict[str, Any],
+    deadline: float,
+    mode: str = INDEX,
+    allowance: float | None = None,
+    endpoint: str = "",
 ) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
     _require_allowed(url)
-    guard = _guard(url, deadline, mode, allowance)
+    guard = _guard(url, deadline, mode, allowance, endpoint)
     try:
         headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
         key = _api_key()
@@ -685,9 +707,10 @@ def _checked(
     deadline: float,
     mode: str,
     allowance: float,
+    endpoint: str,
     parse: Callable[[Any], Any],
 ) -> Any:
-    pending = _start(url, body, deadline, mode, allowance)
+    pending = _start(url, body, deadline, mode, allowance, endpoint)
     value = parse(pending.result(deadline))
     pending.succeeded()
     return value
@@ -749,6 +772,7 @@ def probe_embedding(config: EmbeddingsConfig, text: str, *, timeout_s: float) ->
         time.monotonic() + timeout_s,
         PROBE,
         timeout_s,
+        "embeddings",
         lambda payload: _parse(payload, 1)[0],
     )
 
@@ -812,7 +836,9 @@ def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) 
     end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
     if config.builtin:
         return PendingEmbedding(config, _start_builtin(text, end), end)
-    pending = _start(config.url, {"model": config.model, "input": [text]}, end, SEARCH, config.timeout_ms / 1000)
+    pending = _start(
+        config.url, {"model": config.model, "input": [text]}, end, SEARCH, config.timeout_ms / 1000, "embeddings"
+    )
     return PendingEmbedding(config, pending, end)
 
 
@@ -830,6 +856,7 @@ def rerank(
         min(deadline, time.monotonic() + config.timeout_ms / 1000),
         PROBE if probe else SEARCH,
         config.timeout_ms / 1000,
+        "reranker",
         lambda payload: _scores(payload, len(documents)),
     )
 
