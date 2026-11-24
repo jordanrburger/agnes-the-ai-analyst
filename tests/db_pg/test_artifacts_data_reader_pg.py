@@ -864,7 +864,19 @@ def test_an_admins_rows_follow_the_credential_that_opened_the_page(client, stack
 
 
 def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credential(stack, monkeypatch):
+    from src.source_access.principal import with_read_actor
+
     monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: True)
+    monkeypatch.setattr("app.api.query.can_read_transcripts", lambda user_id, conn=None: False)
+    monkeypatch.setattr("app.api.query.reads_transcript_derived", lambda user, conn=None: False)
     wide = stack["live"]._policy_revision("agnes_sessions", {"id": READER})
     narrow = stack["live"]._policy_revision("agnes_sessions", {"id": READER, "credential_surface": "stack"})
-    assert wide != narrow
+    viewed = stack["live"]._policy_revision(
+        "agnes_sessions", with_read_actor({"id": READER}, actor_user_id=OWNER, via="test")
+    )
+    viewed_narrow = stack["live"]._policy_revision(
+        "agnes_sessions",
+        with_read_actor({"id": READER, "credential_surface": "stack"}, actor_user_id=None, via="reader_host_view_as"),
+    )
+    assert None not in (wide, narrow, viewed, viewed_narrow)
+    assert len({wide, narrow, viewed, viewed_narrow}) == 4

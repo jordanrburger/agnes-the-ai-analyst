@@ -1098,6 +1098,20 @@ def internal_reads_transcripts(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
 
 
+def internal_scope_revision(user, table_id: str, conn) -> str:
+    from src.source_access.principal import is_view_as
+
+    facts = {
+        "unscoped": internal_rows_unscoped(user, table_id, conn),
+        "shared": internal_rows_shared(user, table_id, conn),
+        "withheld": internal_transcript_derived_withheld(user, conn),
+        "derived": reads_transcript_derived(user, conn),
+        "transcripts": internal_reads_transcripts(user, conn),
+        "view_as": is_view_as(user),
+    }
+    return "internal:" + ",".join(name for name, held in facts.items() if held)
+
+
 def _usage_visible_to(user) -> bool:
     from connectors.internal.registry import usage_visible_to_everyone
     from src.service_accounts import is_service_account, is_system_identity
