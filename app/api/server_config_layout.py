@@ -5488,6 +5488,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.chat_schedule_browser_timezone": {
+        "label": "Schedules set from chat use the browser's time zone",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A schedule an agent sets from the web chat for a person who has not chosen a time zone uses the "
+        "time zone of their browser instead of the instance default, without saving it to their profile. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.settings_follow_approval_level": {
         "label": "Agent settings changes follow the approval level",
         "area": "ai",

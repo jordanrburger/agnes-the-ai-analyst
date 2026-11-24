@@ -694,3 +694,69 @@ def test_a_schedule_the_agent_does_not_change_keeps_its_own_time_zone(settings_w
     undone = world.client.post(f"{PATH}/{change['id']}/undo", headers=_auth(world.owner))
     assert undone.status_code == 200, undone.text
     assert {row["name"]: (row["schedule"], row["timezone"]) for row in repo.list_for_agent(world.agent_id)} == held
+
+
+@pytest.mark.parametrize(
+    ("switch_on", "own_zone", "named", "expected_zone"),
+    [
+        (True, None, None, "Europe/Prague"),
+        (True, "America/New_York", None, None),
+        (True, None, "America/New_York", "America/New_York"),
+        (False, None, None, None),
+    ],
+)
+def test_a_schedule_set_from_the_web_chat_reads_the_browser_zone_only_without_one_of_the_persons_own(
+    settings_world, switch_on, own_zone, named, expected_zone
+):
+    from datetime import UTC, datetime
+
+    from app.chat.browser_zone import remember_browser_zone
+    from src.agent_tasks.when import schedule_to_utc, user_timezone, zone_of
+    from src.repositories import agent_schedules_repo, personal_agent_settings_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = True
+    world.flags["chat_schedule_browser_timezone"] = switch_on
+    if own_zone:
+        personal_agent_settings_repo().update("owner1", timezone=own_zone)
+    session = _live_turn(world)
+    remember_browser_zone(session.id, OWNER, "Europe/Prague")
+    patch = {"schedules": [{"name": "Weekly", "schedule_local": "cron 0 9 * * 1", "prompt": "Report."}]}
+    if named:
+        patch["timezone"] = named
+    change = _chat(world, session, "post", PATH, json={"patch": patch}).json()
+    assert change["status"] == "applied", change
+    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
+    if expected_zone:
+        assert (row["schedule"], row["timezone"]) == ("cron 0 9 * * 1", expected_zone)
+        assert f"Mondays at 09:00 {expected_zone}" in change["changes"][0]["added"][0]
+    else:
+        owner_zone = zone_of(user_timezone("owner1"))
+        utc = schedule_to_utc("cron 0 9 * * 1", owner_zone, datetime.now(UTC))
+        assert (row["schedule"], row["timezone"]) == (utc, None)
+    assert personal_agent_settings_repo().get("owner1").get("timezone") == own_zone
+
+
+def test_a_browser_zone_retime_matching_the_old_time_in_the_owners_zone_still_moves_the_schedule(settings_world):
+    from datetime import UTC, datetime
+
+    from app.chat.browser_zone import remember_browser_zone
+    from src.agent_tasks.when import schedule_between, user_timezone, zone_of
+    from src.repositories import agent_schedules_repo
+
+    world = settings_world
+    _at_level(world, "everything")
+    world.flags["settings_follow_approval_level"] = True
+    world.flags["chat_schedule_browser_timezone"] = True
+    session = _live_turn(world)
+    remember_browser_zone(session.id, OWNER, "Europe/Prague")
+    first = {"schedules": [{"name": "Weekly", "schedule_local": "cron 0 9 * * 1", "prompt": "Report."}]}
+    assert _chat(world, session, "post", PATH, json={"patch": first}).json()["status"] == "applied"
+    prague, owner = zone_of("Europe/Prague"), zone_of(user_timezone("owner1"))
+    asked = schedule_between("cron 0 9 * * 1", prague, owner, datetime.now(UTC))
+    retimed = {"schedules": [{"name": "Weekly", "schedule_local": asked, "prompt": "Report."}]}
+    change = _chat(world, session, "post", PATH, json={"patch": retimed}).json()
+    assert change["status"] == "applied", change
+    [row] = agent_schedules_repo().list_for_agent(world.agent_id)
+    assert (row["schedule"], row["timezone"]) == (asked, "Europe/Prague")
