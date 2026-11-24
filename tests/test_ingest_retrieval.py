@@ -469,7 +469,7 @@ def test_search_finds_a_cyrillic_word_on_the_bounded_path(e2e_env, monkeypatch):
     from src.ingest import retrieval
 
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 2)
-    rows = ["Где продают лучший квас", "Холодный квас летом", "Домашний квас по рецепту"]
+    rows = ["Где продают лучший квас", "Холодный квас летом", "Домашний квас по рецепту", "Совсем другая тема"]
     cid = _seed("rs-word-ru", [{"ordinal": i, "text": t} for i, t in enumerate(rows)])
     meta = retrieval.search_with_meta(collection_scope([cid]), "квас")
     assert meta["results"]
