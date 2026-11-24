@@ -340,10 +340,16 @@ class FilteredRuns:
                 return exc.message
             if not set(entry.get("filter_keys") or []) <= allowed or (entry.get("used_range") and not allow_range):
                 return "the owner of this metric no longer lets readers filter it this way"
-        user = live._identity(artifact) if (artifact.get("data_mode") or "none") == "shared" else viewer
+        shared = (artifact.get("data_mode") or "none") == "shared"
+        user = live._identity(artifact) if shared else viewer
         if user is None:
             return "your access to this query's tables could not be verified"
-        denial = live._denial(query, user, entry)
+        if shared:
+            from app.auth.elevation import run_unnarrowed
+
+            denial = run_unnarrowed(lambda: live._denial(query, user, entry))
+        else:
+            denial = live._denial(query, user, entry)
         if denial is not None:
             return denial
         gate = live._stored_gate()

@@ -1099,15 +1099,17 @@ def internal_reads_transcripts(user, conn) -> bool:
 
 
 def internal_scope_revision(user, table_id: str, conn) -> str:
-    from src.source_access.principal import is_view_as
+    from app.auth.view_as import active_target_user_id
+    from src.source_access.principal import is_view_as, read_actor
 
+    viewed = read_actor(user) is not None or (isinstance(user, dict) and active_target_user_id() == user.get("id"))
     facts = {
         "unscoped": internal_rows_unscoped(user, table_id, conn),
         "shared": internal_rows_shared(user, table_id, conn),
         "withheld": internal_transcript_derived_withheld(user, conn),
         "derived": reads_transcript_derived(user, conn),
         "transcripts": internal_reads_transcripts(user, conn),
-        "view_as": is_view_as(user),
+        "view_as": viewed and is_view_as(user),
     }
     return "internal:" + ",".join(name for name, held in facts.items() if held)
 

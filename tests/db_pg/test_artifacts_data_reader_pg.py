@@ -864,6 +864,7 @@ def test_an_admins_rows_follow_the_credential_that_opened_the_page(client, stack
 
 
 def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credential(stack, monkeypatch):
+    from app.auth import view_as
     from src.source_access.principal import with_read_actor
 
     monkeypatch.setattr("app.auth.access.is_user_admin", lambda user_id, conn=None: True)
@@ -880,3 +881,8 @@ def test_usage_rows_cached_at_full_reach_are_not_current_for_a_narrower_credenti
     )
     assert None not in (wide, narrow, viewed, viewed_narrow)
     assert len({wide, narrow, viewed, viewed_narrow}) == 4
+    token = view_as.set_active_for_request(view_as.ViewAsTicket(OWNER, "o@example.com", OWNER, "o@example.com"))
+    try:
+        assert stack["live"]._policy_revision("agnes_sessions", {"id": READER}) == wide
+    finally:
+        view_as.reset_for_request(token)

@@ -1574,6 +1574,11 @@ class LiveDataService:
         return verified_metrics.resolve_for_run(query, clock)
 
     def tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
+        from app.auth.elevation import run_unnarrowed
+
+        return run_unnarrowed(lambda: self._tables_unreadable_by(identity_user_id, manifest))
+
+    def _tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
         identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
         missing: list[str] = []
         for query in manifest.queries if manifest is not None else ():
