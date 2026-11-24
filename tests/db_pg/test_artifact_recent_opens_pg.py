@@ -157,9 +157,6 @@ def test_only_a_change_by_someone_else_counts_as_updated_since_you_opened(env, p
     assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
     _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=5)
     assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
-    _sql(pg_engine, "UPDATE artifacts SET head_mode = 'pinned', head_version = 0 WHERE id = :id", id=pub["id"])
-    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
-    _sql(pg_engine, "UPDATE artifacts SET head_mode = 'latest', head_version = 1 WHERE id = :id", id=pub["id"])
     with pg_engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
@@ -173,6 +170,40 @@ def test_only_a_change_by_someone_else_counts_as_updated_since_you_opened(env, p
             {"a": pub["id"], "u": OWNER_ID},
         )
     assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+
+
+def test_a_publication_behind_a_pin_is_not_an_update(env, pg_engine):
+    pub = _create(env)
+    c, owner = env["c"], env["owner"]
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "pinned", "number": 1}, headers=owner).status_code
+        == 200
+    )
+    c.post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Travel policy\n\nv2", "base_version": 1},
+        headers=owner,
+    )
+    assert r.status_code in (200, 201), r.text
+    _sql(
+        pg_engine,
+        "UPDATE artifact_recent_opens SET last_opened_at = now() - interval '10 minutes' WHERE artifact_id = :id",
+        id=pub["id"],
+    )
+    _sql(
+        pg_engine,
+        "UPDATE artifact_versions SET finalized_at = now() - interval '20 minutes' WHERE artifact_id = :id AND number = 1",
+        id=pub["id"],
+    )
+    _sql(
+        pg_engine,
+        "UPDATE artifact_versions SET finalized_at = now() - interval '5 minutes' WHERE artifact_id = :id AND number = 2",
+        id=pub["id"],
+    )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    assert c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "latest"}, headers=owner).status_code == 200
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
 
 
 def test_a_captured_screenshot_is_the_recent_preview(env, pg_engine, monkeypatch):
