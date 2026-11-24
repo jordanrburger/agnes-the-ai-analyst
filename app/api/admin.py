@@ -2500,7 +2500,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("chat_channels", key)] = (int, 1, None)
     for key in ("max_count", "max_chars"):
         rules[("standing_instructions", key)] = (int, 1, None)
-    for key in ("max_devices_per_user", "registrations_per_hour"):
+    for key in ("max_devices_per_user", "registrations_per_hour", "inbox_max_age_minutes", "inbox_burst_limit"):
         rules[("push", key)] = (int, 1, None)
     rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
     rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
@@ -10592,8 +10592,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "bool",
                     "default": False,
                     "hint": (
-                        "Send a push notification to a person's registered iPhone when an answer is ready or an approval or question is "
-                        "waiting for them. Needs the team ID, the key IDs and the signing keys below. Off by default."
+                        "Send a push notification to a person's registered iPhone when an answer is ready, an approval or question is "
+                        "waiting for them or something arrives in their Inbox. Needs the team ID, the key IDs and the signing keys below. Off by default."
                     ),
                 },
                 "team_id": {
@@ -10627,6 +10627,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": "Most device registrations one person can make per hour.",
+        },
+        "inbox_max_age_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "An Inbox notification older than this many minutes when Agnes gets to it is not pushed, so a "
+                "backlog after downtime does not arrive on phones all at once. It stays in the Inbox."
+            ),
+        },
+        "inbox_burst_limit": {
+            "kind": "int",
+            "default": 5,
+            "hint": (
+                "Most Inbox notifications pushed one by one to one iPhone within a minute. The rest arrive as one "
+                "summary push notification."
+            ),
         },
     },
     "google_chat": {
