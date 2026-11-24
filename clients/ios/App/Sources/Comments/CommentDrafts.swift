@@ -11,6 +11,7 @@ struct CommentAttempt: Codable, Equatable, Sendable {
 struct CommentDraft: Codable, Equatable, Sendable {
   var text: String
   var mentions: [CommentPerson] = []
+  var chosenLabels: [String]?
   var version: Int?
   var attempt: CommentAttempt?
 }

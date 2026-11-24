@@ -470,7 +470,7 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(backend.posted.map(\.mentions), [["u1"]])
     XCTAssertEqual(draft?.attempt?.mentions, ["u1"])
     composer.editAgain()
-    composer.removeMention(composer.recipients[0])
+    composer.removeMention(composer.mentions[0])
     backend.readError = nil
     composer.send()
     await composer.work?.value
@@ -501,10 +501,67 @@ final class ArtifactCommentsTests: XCTestCase {
     composer.edit("@An")
     composer.addMention(CommentPerson(id: "ann", name: "Ann", email: nil))
     composer.edit("Looks good")
-    XCTAssertEqual(composer.recipients, [])
+    XCTAssertEqual(composer.mentions, [])
     composer.send()
     await composer.work?.value
     XCTAssertEqual(backend.posted.map(\.mentions), [[]])
+  }
+
+  func testRemovingOrDeletingAMentionNeverActivatesSomeoneElse() {
+    let jan = CommentPerson(id: "jan", name: "Jan", email: nil)
+    let novak = CommentPerson(id: "novak", name: "Jan Novak", email: nil)
+    func chosen() -> CommentComposer {
+      let composer = composer(FakeComments(Make.listing()))
+      composer.edit("@Ja")
+      composer.addMention(jan)
+      composer.edit(composer.text + "@Ja")
+      composer.addMention(novak)
+      XCTAssertEqual(composer.mentions.map(\.id), ["jan", "novak"])
+      return composer
+    }
+    let deleted = chosen()
+    deleted.edit("@Jan Novak")
+    XCTAssertEqual(deleted.mentions.map(\.id), ["novak"])
+    deleted.removeMention(novak)
+    XCTAssertEqual(deleted.mentions, [])
+    deleted.edit("@Jan and @Jan Novak")
+    XCTAssertEqual(deleted.mentions, [])
+
+    let removed = chosen()
+    removed.removeMention(novak)
+    XCTAssertEqual(removed.mentions.map(\.id), ["jan"])
+    removed.flush()
+    let restored = composer(FakeComments(Make.listing()))
+    restored.restore()
+    restored.edit("@Jan Novak")
+    XCTAssertEqual(restored.mentions, [])
+  }
+
+  func testNoMoreThanTheMentionLimitIsEverActive() {
+    let composer = composer(FakeComments(Make.listing()))
+    func choose(_ number: Int) {
+      composer.edit(composer.text + "@P")
+      composer.addMention(CommentPerson(id: "u\(number)", name: "P\(number)x", email: nil))
+    }
+    for number in 1...20 { choose(number) }
+    XCTAssertEqual(composer.mentions.count, 20)
+    composer.edit(composer.text.replacingOccurrences(of: "@P1x ", with: ""))
+    choose(21)
+    composer.edit(composer.text + "@P1x ")
+    choose(1)
+    XCTAssertEqual(composer.mentions.count, 20)
+    XCTAssertFalse(composer.mentions.contains { $0.id == "u1" })
+
+    let people = (1...21).map { CommentPerson(id: "u\($0)", name: "P\($0)x", email: nil) }
+    let text = people.map { "@\($0.name)" }.joined(separator: " ")
+    XCTAssertTrue(
+      store.scope(for: session).save(
+        CommentDraft(text: text, mentions: people), for: CommentDraftKey(artifactID: "a1", pageID: nil, threadID: nil)))
+    let restored = self.composer(FakeComments(Make.listing()))
+    restored.restore()
+    XCTAssertFalse(restored.canSend)
+    restored.removeMention(people[0])
+    XCTAssertTrue(restored.canSend)
   }
 
   func testAnExpiredDraftIsNeverLoadedAndCleanupKeepsAFreshOne() throws {

@@ -62,6 +62,7 @@ final class CommentComposer {
   @ObservationIgnored private let onRefused: () async -> Void
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored private let checkDelays: [Duration]
+  @ObservationIgnored private var chosenLabels: [String] = []
   @ObservationIgnored private var attempt: CommentAttempt?
   @ObservationIgnored private var saving: Task<Void, Never>?
   @ObservationIgnored private var searching: Task<Void, Never>?
@@ -91,8 +92,6 @@ final class CommentComposer {
 
   private var body: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  var recipients: [CommentPerson] { MentionToken.named(mentions, in: text) }
-
   var hasText: Bool { !body.isEmpty }
 
   var tooLong: Bool {
@@ -102,13 +101,14 @@ final class CommentComposer {
   }
 
   var canSend: Bool {
-    phase == .editing && hasText && !tooLong && work == nil && drafts?.isOpen == true
+    phase == .editing && hasText && !tooLong && mentions.count <= CommentLimits.mentions && work == nil && drafts?.isOpen == true
       && drafts?.sending(key) == nil && ready()
   }
 
   func edit(_ value: String) {
     guard phase == .editing, value != text else { return }
     text = value
+    keepNamedMentions()
     message = nil
     scheduleSave()
     suggest()
@@ -140,6 +140,8 @@ final class CommentComposer {
   private func adopt(_ draft: CommentDraft?) {
     text = draft?.text ?? ""
     mentions = draft?.mentions ?? []
+    chosenLabels = draft?.chosenLabels ?? mentions.map(\.name)
+    keepNamedMentions()
     target.version = draft?.version ?? shown.version
     attempt = draft?.attempt
     suggestions = []
@@ -180,7 +182,7 @@ final class CommentComposer {
   private func submit() async {
     phase = .sending
     let body = body
-    let people = recipients.map(\.id)
+    let people = mentions.map(\.id)
     do {
       let known = try await matches(body, version: target.version, author: nil)
       let fresh = CommentAttempt(body: body, version: target.version, mentions: people, known: known)
@@ -224,7 +226,7 @@ final class CommentComposer {
   }
 
   private func isSame(_ earlier: CommentAttempt) -> Bool {
-    Self.identical(body, earlier.body) && Set(recipients.map(\.id)) == Set(earlier.mentions)
+    Self.identical(body, earlier.body) && Set(mentions.map(\.id)) == Set(earlier.mentions)
       && (threadID != nil || earlier.version == target.version)
   }
 
@@ -239,12 +241,14 @@ final class CommentComposer {
     if let chosen = mentions.first(where: { $0.id == person.id }) {
       text = MentionToken.completing(text, with: chosen.name)
     } else {
-      guard recipients.count < CommentLimits.mentions else { return }
+      guard mentions.count < CommentLimits.mentions else { return }
       let taken = mentions.contains { $0.name == person.name }
       let label = taken ? person.email.map { "\(person.name) (\($0))" } ?? person.name : person.name
       text = MentionToken.completing(text, with: label)
       mentions.append(CommentPerson(id: person.id, name: label, email: person.email))
+      chosenLabels.append(label)
     }
+    keepNamedMentions()
     cancelSuggestions()
     persist()
   }
@@ -253,6 +257,10 @@ final class CommentComposer {
     guard phase == .editing else { return }
     mentions.removeAll { $0.id == person.id }
     persist()
+  }
+
+  private func keepNamedMentions() {
+    mentions = MentionToken.named(mentions, in: text, chosen: chosenLabels)
   }
 
   func startMention() {
@@ -347,6 +355,7 @@ final class CommentComposer {
     attempt = nil
     text = ""
     mentions = []
+    chosenLabels = []
     message = nil
     target.version = shown.version
     drafts?.remove(key)
@@ -376,7 +385,7 @@ final class CommentComposer {
       return true
     }
     let draft = CommentDraft(
-      text: text, mentions: mentions, version: threadID == nil ? target.version : nil, attempt: attempt)
+      text: text, mentions: mentions, chosenLabels: chosenLabels, version: threadID == nil ? target.version : nil, attempt: attempt)
     draftFailed = !drafts.save(draft, for: key)
     return !draftFailed
   }

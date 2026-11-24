@@ -396,7 +396,7 @@ private struct CommentComposerView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !composer.suggestions.isEmpty { suggestions }
-      if !composer.recipients.isEmpty, !tight { chips }
+      if !composer.mentions.isEmpty, !tight { chips }
       TextField(
         placeholder, text: Binding(get: { composer.text }, set: { composer.edit($0) }), axis: .vertical
       )
@@ -453,7 +453,7 @@ private struct CommentComposerView: View {
   private var chips: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
-        ForEach(composer.recipients) { person in
+        ForEach(composer.mentions) { person in
           Button {
             composer.removeMention(person)
           } label: {
