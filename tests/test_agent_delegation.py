@@ -84,13 +84,13 @@ def _seed_user(email: str, user_id: str) -> None:
     conn.close()
 
 
-def _seed_agent(*, agent_id: str, owner_id: str, slug: str, token_budget_monthly=None) -> None:
+def _seed_agent(*, agent_id: str, owner_id: str, slug: str, token_budget_monthly=None, name: str = "") -> None:
     from src.repositories import agents_repo
 
     agents_repo().create(
         id=agent_id,
         owner_user_id=owner_id,
-        name=slug,
+        name=name or slug,
         slug=slug,
         tables_mode="all",
         plugins_mode="all",
@@ -139,14 +139,14 @@ class TestDelegationOutputAndRbac:
         mgr = delegation_manager
         _seed_user("caller@test.com", "caller1")
         b_id = str(uuid.uuid4())
-        _seed_agent(agent_id=b_id, owner_id="caller1", slug="b-agent")
+        _seed_agent(agent_id=b_id, owner_id="caller1", slug="b-agent", name="Báječný Agent")
         a_live = _register_a_live_session(mgr, "chat_a", "caller@test.com")
 
         async def _run():
             task = asyncio.create_task(
                 mgr.handle_delegation(
                     a_live.chat_id,
-                    target_slug="b-agent",
+                    target_slug="bajecny agent",
                     message="hello B",
                     caller_user_id="caller1",
                     caller_email="caller@test.com",
@@ -169,6 +169,7 @@ class TestDelegationOutputAndRbac:
     def test_delegating_to_an_unrunnable_agent_is_denied_and_spawns_nothing(self, delegation_manager, e2e_env):
         mgr = delegation_manager
         _seed_user("caller@test.com", "caller1")
+        _seed_agent(agent_id=str(uuid.uuid4()), owner_id="caller1", slug="c-agent")
         a_live = _register_a_live_session(mgr, "chat_a", "caller@test.com")
 
         async def _run():
@@ -184,6 +185,8 @@ class TestDelegationOutputAndRbac:
         assert result["status"] == "denied"
         assert result["reason"] == "agent_not_runnable"
         assert result["answer"] is None
+        assert result["candidates"] == [{"slug": "c-agent", "name": "c-agent"}]
+        assert a_live.delegated_this_turn is False
         # No child session was ever created.
         assert mgr.list_live() == [a_live]
 

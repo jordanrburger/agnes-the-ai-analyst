@@ -81,7 +81,14 @@ async def _delegation_reason(mgr: ChatManager, chat_id: str) -> str:
     )
 
 
-def test_a_message_delivered_mid_turn_does_not_grant_the_running_turn_a_second_delegation(tmp_path):
+def test_a_message_delivered_mid_turn_does_not_grant_the_running_turn_a_second_delegation(tmp_path, monkeypatch):
+    from app.chat import manager as manager_mod
+
+    class _Agents:
+        def get_runnable_by_slug(self, user_id, slug):
+            return {"id": "ag_other", "owner_user_id": "u_gone", "slug": slug, "token_budget_monthly": None}
+
+    monkeypatch.setattr(manager_mod, "agents_repo", lambda: _Agents())
     repo, workdir_mgr, provider = _parts(tmp_path)
     mgr = _mgr(repo, workdir_mgr, provider)
 

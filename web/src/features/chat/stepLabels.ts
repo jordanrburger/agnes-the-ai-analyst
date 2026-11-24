@@ -24,7 +24,7 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   fact_neighbors: 'Following related topics',
   fact_edges: 'Following related topics',
   fact_claims: 'Reading the evidence',
-  delegate_to_agent: 'Handing this to another agent',
+  delegate_to_agent: 'Asking another agent',
 }
 
 const BASH_COMMAND_LABELS: readonly (readonly [string, string])[] = [
