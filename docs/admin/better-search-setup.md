@@ -105,7 +105,8 @@ until the artifact's sections are indexed.
 ## Changing the model later
 
 Changing the model, its address, its revision, its dimensions or `builtin_model`
-indexes every artifact again. A collection chunk is embedded again only when its
+indexes every artifact again, as long as `better_search` is on; with it off the
+indexer leaves artifact vectors alone. A collection chunk is embedded again only when its
 vector has another length than the model's: it matches by words only until the
 background job replaces it; the job stops for nothing but a missing model, and
 an endpoint that does not answer leaves the rest for the next run. A change that
@@ -122,5 +123,5 @@ model it has. Run the evaluation again before keeping the new model.
 Artifact search: turn the switch off. Search goes back to matching words and the
 index stays unused. Everything else: empty `search.embeddings.url` and `.model` to
 use the built-in model again (collection chunks are embedded again when the
-vector length differs, artifacts always), or set
+vector length differs, artifacts when `better_search` is on), or set
 `builtin_model: bge-small` for the lighter model.
