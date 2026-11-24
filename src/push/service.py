@@ -17,6 +17,7 @@ KIND_QUESTION = "question"
 KIND_HAND = "hand"
 KIND_RETRACT = "retract"
 KIND_INBOX = "inbox"
+KIND_INBOX_SUMMARY = "inbox_summary"
 KINDS = (KIND_ANSWER, KIND_APPROVAL, KIND_QUESTION, KIND_HAND)
 CARD_KINDS = (KIND_APPROVAL, KIND_QUESTION)
 
@@ -30,6 +31,9 @@ ANSWER_TTL_S = 60 * 60
 CARD_TTL_FALLBACK_S = 30 * 60
 RETRACT_TTL_S = 60 * 60
 INBOX_TTL_S = 24 * 60 * 60
+INBOX_UPDATE_TTL_S = 4 * 60 * 60
+INBOX_JOB_PRIORITY = -10
+SUMMARY_DELAY_S = 10
 SURFACES = frozenset({"web"})
 
 
@@ -71,11 +75,16 @@ def job_key(delivery_id: str, arm_generation: int) -> str:
     return f"{PUSH_JOB_KIND}:{delivery_id}:{arm_generation}"
 
 
-def queue_job(jobs: Any, delivery_id: str, arm_generation: int, run_after: datetime) -> None:
+def job_priority(kind: str, notification_id: str | None) -> int:
+    return INBOX_JOB_PRIORITY if notification_id is not None or kind == KIND_INBOX_SUMMARY else 0
+
+
+def queue_job(jobs: Any, delivery_id: str, arm_generation: int, run_after: datetime, *, priority: int = 0) -> None:
     jobs.enqueue(
         PUSH_JOB_KIND,
         {"delivery_id": delivery_id, "arm_generation": arm_generation},
         run_after=run_after,
+        priority=priority,
         idempotency_key=job_key(delivery_id, arm_generation),
     )
 
@@ -134,7 +143,8 @@ def reconcile_stranded(limit: int = 200) -> int:
         jobs = jobs_repo()
         now = datetime.now(UTC)
         for row in stranded:
-            queue_job(jobs, row["id"], row["arm_generation"], now)
+            priority = job_priority(row["kind"], row["notification_id"])
+            queue_job(jobs, row["id"], row["arm_generation"], now, priority=priority)
         return len(stranded)
     except RequiresPostgresBackend:
         return 0

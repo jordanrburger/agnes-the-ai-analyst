@@ -8,8 +8,13 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.push.inbox_signal import request_drain
-from src.push.statuses import INBOX_EXCLUDED_KINDS, INBOX_PUSH_DONE, INBOX_PUSH_PENDING
+from src.push.inbox_signal import CLOSED, PENDING, request_drain, request_drain_on_commit
+from src.push.statuses import (
+    CAPABILITY_STRUCTURED,
+    INBOX_EXCLUDED_KINDS,
+    INBOX_PUSH_DONE,
+    INBOX_PUSH_PENDING,
+)
 
 _COLUMNS = "id, kind, title, body, url, target_type, target_id, event_key, created_at, read_at, resolved_at, resolution, resolved_by, expires_at"
 
@@ -46,9 +51,25 @@ def push_on_reopen() -> str:
     )
 
 
-def _signalled(changed: int) -> int:
+_HAS_CAPABLE_PHONE = (
+    "EXISTS (SELECT 1 FROM push_devices pd WHERE pd.user_id = u.id AND pd.disabled_at IS NULL "
+    f"AND '{CAPABILITY_STRUCTURED}' = ANY(pd.capabilities))"
+)
+_BULK_PUSHED = f"({_PUSHED} AND {_HAS_CAPABLE_PHONE})"
+_BULK_PUSH_ON_INSERT = (
+    f"CASE WHEN {_BULK_PUSHED} THEN '{INBOX_PUSH_PENDING}' END, CASE WHEN {_BULK_PUSHED} THEN 1 ELSE 0 END"
+)
+
+
+def _signalled(changed: int, mode: str) -> int:
     if changed:
-        request_drain()
+        request_drain(mode)
+    return changed
+
+
+def _signalled_on(conn: Connection, changed: int, mode: str) -> int:
+    if changed:
+        request_drain_on_commit(conn, mode)
     return changed
 
 
@@ -139,7 +160,7 @@ class NotificationsInboxPgRepository:
                 **_PUSH_PARAMS,
             },
         )
-        return bool(_signalled(int(result.rowcount or 0)))
+        return bool(_signalled_on(conn, int(result.rowcount or 0), PENDING))
 
     def upsert_rolling(
         self,
@@ -195,7 +216,7 @@ class NotificationsInboxPgRepository:
                     **_PUSH_PARAMS,
                 },
             ).first()
-        _signalled(1 if row is not None else 0)
+        _signalled(1 if row is not None else 0, PENDING)
         return row is not None and (bool(row[0]) or announce)
 
     def upsert_rolling_many(
@@ -242,12 +263,16 @@ class NotificationsInboxPgRepository:
                 "(id, user_id, kind, title, body, url, target_type, target_id, event_key, push_state, push_generation) "
                 "SELECT replace(gen_random_uuid()::text, '-', ''), u.id, CAST(:kind AS text), "
                 "CAST(:title AS text), CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), "
-                f"CAST(:tid AS text), CAST(:ek AS text), {_PUSH_ON_INSERT} FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
+                f"CAST(:tid AS text), CAST(:ek AS text), {_BULK_PUSH_ON_INSERT} "
+                "FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
                 "ON CONFLICT (user_id, event_key) DO UPDATE SET "
                 "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
                 "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
                 "read_at = NULL, resolved_at = NULL, resolution = NULL, resolved_by = NULL, created_at = now(), "
-                + _push_on_change("notifications.resolved_at IS NOT NULL OR notifications.read_at IS NOT NULL")
+                + _push_on_change(
+                    "EXCLUDED.push_state IS NOT NULL "
+                    "AND (notifications.resolved_at IS NOT NULL OR notifications.read_at IS NOT NULL)"
+                )
                 + " RETURNING user_id"
             ),
             {
@@ -262,7 +287,7 @@ class NotificationsInboxPgRepository:
                 **_PUSH_PARAMS,
             },
         ).all()
-        _signalled(len(rows))
+        _signalled_on(conn, len(rows), PENDING)
         return [str(r[0]) for r in rows]
 
     def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
@@ -274,7 +299,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"ek": event_key, "keep": list(keep_user_ids), "res": resolution},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), CLOSED)
 
     def open_target_pairs(self, kind: str, target_type: str, *, target_id: str | None = None) -> list[tuple[str, str]]:
         with self._engine.connect() as conn:
@@ -407,7 +432,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"kind": kind, "tt": target_type, "keep": list(keep_user_ids), "res": resolution},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), CLOSED)
 
     def list_for_user(
         self,
@@ -488,6 +513,19 @@ class NotificationsInboxPgRepository:
         )
         return [dict(r) for r in rows]
 
+    def suppress_pending_push(self, *, limit: int) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    f"UPDATE notifications SET push_state = '{INBOX_PUSH_DONE}' WHERE id IN ("
+                    f"SELECT id FROM notifications WHERE push_state = '{INBOX_PUSH_PENDING}' "
+                    "AND (visible_after IS NULL OR visible_after <= now()) "
+                    "ORDER BY created_at, id LIMIT :limit FOR UPDATE SKIP LOCKED)"
+                ),
+                {"limit": limit},
+            )
+        return int(result.rowcount or 0)
+
     def mark_push_done_on(self, conn: Connection, notification_ids: Sequence[str]) -> int:
         result = conn.execute(
             sa.text(
@@ -559,7 +597,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"id": notification_id, "uid": user_id},
             ).first()
-            return bool(_signalled(1 if row is not None else 0))
+            return bool(_signalled(1 if row is not None else 0, CLOSED))
 
     def mark_unread(self, user_id: str, notification_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -578,7 +616,7 @@ class NotificationsInboxPgRepository:
                 {"id": notification_id, "uid": user_id, "nyk": list(needs_you_kinds)},
             ).first()
             if row is not None:
-                request_drain()
+                request_drain(CLOSED)
                 return "deleted"
             exists = conn.execute(
                 sa.text("SELECT 1 FROM notifications WHERE id = :id AND user_id = :uid"),
@@ -594,7 +632,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), CLOSED)
 
     def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
         where = f"user_id = :uid AND {_OFF_INBOX} AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
@@ -605,7 +643,7 @@ class NotificationsInboxPgRepository:
                 sa.text(f"UPDATE notifications SET read_at = now() WHERE {where}"),
                 {"uid": user_id, "nyk": list(needs_you_kinds)},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), CLOSED)
 
     def resolve(self, event_key: str, resolution: str | None = None, by_user_id: str | None = None) -> int:
         with self._engine.begin() as conn:
@@ -617,7 +655,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"ek": event_key, "res": resolution, "by": by_user_id},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), CLOSED)
 
     def resolve_for_user(
         self, user_id: str, event_key: str, resolution: str | None = None, by_user_id: str | None = None
@@ -631,7 +669,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"uid": user_id, "ek": event_key, "res": resolution, "by": by_user_id},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), CLOSED)
 
     def reopen(self, event_key: str, resolution: str) -> int:
         with self._engine.begin() as conn:
@@ -643,7 +681,7 @@ class NotificationsInboxPgRepository:
                 ),
                 {"ek": event_key, "res": resolution},
             )
-            return _signalled(int(result.rowcount or 0))
+            return _signalled(int(result.rowcount or 0), PENDING)
 
     def mark_seen(self, user_id: str) -> None:
         with self._engine.begin() as conn:
@@ -668,7 +706,7 @@ class NotificationsInboxPgRepository:
             ),
             {"kind": kind, "tt": target_type, "tids": list(target_ids), "res": resolution},
         )
-        return _signalled(int(result.rowcount or 0))
+        return _signalled_on(conn, int(result.rowcount or 0), CLOSED)
 
     def resolve_target(
         self,
@@ -735,7 +773,7 @@ class NotificationsInboxPgRepository:
                 "at": resolved_at,
             },
         )
-        return _signalled(int(result.rowcount or 0))
+        return _signalled_on(conn, int(result.rowcount or 0), CLOSED)
 
     def prune_older_than(self, days: int) -> int:
         with self._engine.begin() as conn:

@@ -31,6 +31,7 @@ A push notification about an Inbox item names the agent or the part of {{ brand 
 - An Inbox item is pushed once when it arrives and again if it comes back after it was handled or read. A change to an item you have not read yet is not pushed again.
 - When you read, handle or delete the item anywhere, {{ brand }} asks your phone to remove its push notification. This is best effort: a phone that is offline can keep it for a while.
 - An item that is already old when {{ brand }} gets to it, for example after the server was down, stays in your Inbox and is not pushed.
+- When many items arrive at once, a phone gets the first five within a minute and then one summary such as "7 new notifications".
 - Each phone can be set to **Everything** or **Only what needs me**. With the second, updates and finished answers are not pushed to that phone.
 - Each approval or question gets its own push notification. Once it is answered anywhere, times out or is cancelled, {{ brand }} asks your phone to remove its push notification. This is best effort: a phone that is offline, or an app version that does not support it, keeps the notification, and answering from it is then refused because the request is already closed.
 

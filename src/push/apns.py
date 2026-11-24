@@ -126,9 +126,11 @@ def build_inbox_payload(
     interruption_level: str,
     relevance_score: float,
     delivery_id: str,
-    notification_id: str,
+    notification_id: str | None,
     registration_id: str,
     registration_generation: int,
+    kind: str = "inbox",
+    notification_generation: int | None = None,
     badge: int | None = None,
     badge_as_of: int | None = None,
     deadline: int | None = None,
@@ -146,11 +148,13 @@ def build_inbox_payload(
     payload: dict[str, Any] = {
         "aps": aps,
         "delivery_id": delivery_id,
-        "notification_id": notification_id,
-        "kind": "inbox",
+        "kind": kind,
         "registration_id": registration_id,
         "registration_generation": registration_generation,
     }
+    if notification_id is not None:
+        payload["notification_id"] = notification_id
+        payload["notification_generation"] = notification_generation
     if badge is not None:
         aps["badge"] = badge
         if badge_as_of is not None:
@@ -161,12 +165,15 @@ def build_inbox_payload(
     return payload
 
 
-def build_inbox_retract_payload(*, notification_id: str, registration_id: str, registration_generation: int) -> dict:
+def build_inbox_retract_payload(
+    *, notification_id: str, notification_generation: int | None, registration_id: str, registration_generation: int
+) -> dict:
     return {
         "aps": {"content-available": 1},
         "agnes_kind": "retract",
         "kind": "retract",
         "notification_id": notification_id,
+        "notification_generation": notification_generation,
         "registration_id": registration_id,
         "registration_generation": registration_generation,
     }

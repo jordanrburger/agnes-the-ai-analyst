@@ -440,11 +440,21 @@ def test_every_writer_raises_a_push_only_for_a_new_or_returning_item(repo):
     assert _push(repo) == ("pending", 3)
     _settle_push(repo)
 
-    repo.resolve("k1", "Done")
-    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    repo.resolve("k1", "Away")
+    assert repo.reopen("k1", "Away") == 1
     assert _push(repo) == ("pending", 4)
     _settle_push(repo)
 
-    repo.resolve("k1", "Away")
-    assert repo.reopen("k1", "Away") == 1
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
+    assert _push(repo) == ("done", 4)
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO push_devices (id, user_id, token_jti, topic, environment, device_token, capabilities) "
+                "VALUES ('d1', 'u1', 'j', 't', 'sandbox', 'ab', ARRAY['structured_v1'])"
+            )
+        )
+    repo.resolve("k1", "Done")
+    repo.upsert_rolling_many(user_ids=["u1"], **item)
     assert _push(repo) == ("pending", 5)

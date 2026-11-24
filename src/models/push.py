@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import ARRAY, BigInteger, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy import ARRAY, BigInteger, DateTime, ForeignKey, Identity, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -87,15 +87,18 @@ class PushDelivery(Base):
         Index("uq_push_deliveries_event_device", "event_key", "device_id", unique=True),
         Index("ix_push_deliveries_device_session_sent", "device_id", "session_id", "kind", "sent_at"),
         Index("ix_push_deliveries_created", "created_at"),
-        Index(
-            "ix_push_deliveries_inbox_sent",
-            "sent_at",
-            postgresql_where=text("kind = 'inbox' AND status = 'sent'"),
-        ),
-        Index(
-            "ix_push_deliveries_notification_device",
-            "notification_id",
-            "device_id",
-            postgresql_where=text("notification_id IS NOT NULL"),
-        ),
     )
+
+
+class PushInboxClosure(Base):
+    __tablename__ = "push_inbox_closures"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    notification_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    not_before: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (Index("ix_push_inbox_closures_due", "not_before", "id"),)

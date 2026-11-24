@@ -16,6 +16,7 @@ DEFAULT_TOPIC = "com.keboola.agnes.ios"
 DEFAULT_MAX_DEVICES_PER_USER = 10
 DEFAULT_REGISTRATIONS_PER_HOUR = 30
 DEFAULT_INBOX_MAX_AGE_MINUTES = 30
+DEFAULT_INBOX_BURST_LIMIT = 5
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,10 @@ def registrations_per_hour() -> int:
 
 def inbox_max_age_minutes() -> int:
     return _positive_int("push", "inbox_max_age_minutes", default=DEFAULT_INBOX_MAX_AGE_MINUTES)
+
+
+def inbox_burst_limit() -> int:
+    return _positive_int("push", "inbox_burst_limit", default=DEFAULT_INBOX_BURST_LIMIT)
 
 
 def signing_key(environment: str) -> str | None:

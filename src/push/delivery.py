@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -8,13 +9,14 @@ from typing import Any
 from app.worker.registry import Deferred
 from src.push import apns, presence
 from src.push import statuses as ledger
-from src.push.config import ApnsConfig, apns_config, signing_key
+from src.push.config import ApnsConfig, apns_config, inbox_burst_limit, signing_key
 from src.push.inbox_projection import InboxProjection, project
 from src.push.service import (
     CARD_KINDS,
     COALESCE_S,
     KIND_ANSWER,
     KIND_INBOX,
+    KIND_INBOX_SUMMARY,
     KIND_RETRACT,
     MAX_ATTEMPTS,
     RATE_LIMIT_RETRY_S,
@@ -70,6 +72,7 @@ class Alert:
 
 
 EMPTY_ALERT = Alert("", "")
+SUMMARY_WINDOW = timedelta(minutes=15)
 
 
 def _structured(device: dict[str, Any]) -> bool:
@@ -83,7 +86,7 @@ def _aware(value: datetime | None) -> datetime | None:
 
 
 def _preflight(
-    row: dict[str, Any], config: ApnsConfig, now: datetime
+    row: dict[str, Any], config: ApnsConfig, now: datetime, disable: Callable[[str], Any]
 ) -> tuple[Verdict | None, dict | None, dict | None]:
     from app.auth.pat_resolver import pat_is_expired
     from src.repositories import access_token_repo, chat_session_repo, push_devices_repo, users_repo
@@ -108,8 +111,10 @@ def _preflight(
         or token.get("user_id") != row["user_id"]
         or pat_is_expired(token)
     ):
-        push_devices_repo().disable_binding(device["id"], device["binding_generation"], "token_invalid")
+        disable("token_invalid")
         return Verdict(ledger.STALE, "token_invalid"), device, user
+    if row["kind"] == KIND_INBOX_SUMMARY:
+        return _summary_preflight(row, device, now), device, user
     if row["notification_id"] is not None:
         return _inbox_preflight(row, device, now), device, user
     email = user.get("email") or ""
@@ -153,6 +158,53 @@ def _inbox_preflight(row: dict[str, Any], device: dict[str, Any], now: datetime)
     if device["alert_level"] == ledger.ALERT_NEEDS_YOU and item["kind"] not in NEEDS_YOU_KINDS:
         return Verdict(ledger.SUPPRESSED_PREFERENCE, "needs_you_only")
     return None
+
+
+def _summary_preflight(row: dict[str, Any], device: dict[str, Any], now: datetime) -> Verdict | None:
+    expires_at = _aware(row.get("expires_at"))
+    if expires_at is not None and now >= expires_at:
+        return Verdict(ledger.EXPIRED, "expired")
+    if not _structured(device):
+        return Verdict(ledger.SUPPRESSED_PREFERENCE, "no_capability")
+    return None
+
+
+def _burst_waiting(row: dict[str, Any], device: dict[str, Any], since: datetime) -> tuple[int, int]:
+    from app.notifications import NEEDS_YOU_KINDS
+    from src.repositories import push_deliveries_repo
+
+    waiting = push_deliveries_repo().burst_waiting(
+        row["device_id"], since=since, needs_you_kinds=sorted(NEEDS_YOU_KINDS)
+    )
+    updates = 0 if device["alert_level"] == ledger.ALERT_NEEDS_YOU else waiting["updates"]
+    return waiting["asks"], updates
+
+
+def _summary_alert(row: dict[str, Any], device: dict[str, Any], now: datetime) -> Alert | Verdict:
+    asks, updates = _burst_waiting(row, device, now - SUMMARY_WINDOW)
+    total = asks + updates
+    if not total:
+        return Verdict(ledger.SUPPRESSED_RESOLVED, "nothing_waiting")
+    return Alert(
+        title=DEFAULT_TITLE,
+        subtitle="Several things need you" if asks else "Several updates",
+        body=f"{total} new notification{'' if total == 1 else 's'}",
+        category=CATEGORY_UPDATE,
+        interruption_level="active" if asks else "passive",
+        relevance_score=RELEVANCE_NEEDS_YOU if asks else RELEVANCE_UPDATE,
+        area=DEFAULT_TITLE,
+        needs_you=bool(asks),
+    )
+
+
+def _render(row: dict[str, Any], user: dict[str, Any], device: dict[str, Any], now: datetime) -> Alert | Verdict:
+    if row["kind"] == KIND_RETRACT:
+        return EMPTY_ALERT
+    if row["kind"] == KIND_INBOX_SUMMARY:
+        return _summary_alert(row, device, now)
+    if row["kind"] == KIND_INBOX:
+        return _inbox_alert(row, user)
+    return _chat_alert(row, user, _structured(device))
 
 
 def _inbox_alert(row: dict[str, Any], user: dict[str, Any]) -> Alert | Verdict:
@@ -351,46 +403,84 @@ def run_push_deliver(payload: dict) -> Deferred | dict:
     if not ledger.is_claimable(row["status"], row["claimed_at"], now):
         return {"status": "skipped", "reason": "not_pending"}
     config = apns_config()
-    verdict, device, user = _preflight(row, config, now)
-    alert = EMPTY_ALERT
-    if verdict is None and row["kind"] == KIND_INBOX:
-        rendered = _inbox_alert(row, user or {})
-        if isinstance(rendered, Verdict):
-            verdict = rendered
-        else:
-            alert = rendered
+    verdict, _device, _user = _preflight(row, config, now, _disable_binding(row))
     if verdict is not None:
         deliveries.settle(row["id"], verdict.status, arm_generation=arm_generation, last_reason=verdict.reason)
         _log(row, row["attempts"], verdict.status, verdict.reason, None)
         return {"status": verdict.status, "reason": verdict.reason}
-    if row["kind"] not in (KIND_RETRACT, KIND_INBOX):
-        alert = _chat_alert(row, user or {}, _structured(device or {}))
-    badge = None if row["kind"] == KIND_RETRACT else _badge(row["user_id"])
     with deliveries.send_scope(delivery_id, arm_generation=arm_generation, coalesce_seconds=COALESCE_S) as scope:
         if scope.outcome != ledger.CLAIMED:
             return {"status": scope.outcome}
+        checked = datetime.now(UTC)
         try:
-            result = _send_claimed(scope, config, alert, badge)
+            prepared = _prepare(scope, config, checked)
         except Exception:
-            logger.exception(
-                "push delivery event=%s device=%s failed unexpectedly", scope.row["event_key"], scope.row["device_id"]
+            logger.exception("push delivery event=%s could not be checked", scope.row["event_key"])
+            return _retry_or_expire(
+                scope, checked, RATE_LIMIT_RETRY_S, apns.ApnsResponse(status=0, reason="internal_error")
             )
-            scope.settle(ledger.FAILED, last_reason="internal_error")
-            return {"status": ledger.FAILED}
-    if (
-        isinstance(result, dict)
-        and result.get("status") == ledger.SENT
-        and row["kind"] in CARD_KINDS
-        and not presence.is_card_pending(row["session_id"], row["target_id"] or "")
-    ):
-        enqueue_retract(row["session_id"], row["target_id"] or "")
+        if isinstance(prepared, Verdict):
+            scope.settle(prepared.status, last_reason=prepared.reason)
+            _log(scope.row, scope.row["attempts"], prepared.status, prepared.reason, None)
+            result: Deferred | dict = {"status": prepared.status, "reason": prepared.reason}
+        else:
+            alert, badge = prepared
+            try:
+                result = _send_claimed(scope, config, alert, badge)
+            except Exception:
+                logger.exception(
+                    "push delivery event=%s device=%s failed unexpectedly",
+                    scope.row["event_key"],
+                    scope.row["device_id"],
+                )
+                scope.settle(ledger.FAILED, last_reason="internal_error")
+                return {"status": ledger.FAILED}
+    _follow_up(row, result, checked)
     return result
+
+
+def _disable_binding(row: dict[str, Any]) -> Callable[[str], Any]:
+    from src.repositories import push_devices_repo
+
+    return lambda reason: push_devices_repo().disable_binding(row["device_id"], row["binding_generation"], reason)
+
+
+def _prepare(scope: Any, config: ApnsConfig, now: datetime) -> Verdict | tuple[Alert, tuple[int, int] | None]:
+    verdict, device, user = _preflight(scope.row, config, now, scope.disable_device)
+    if verdict is not None:
+        return verdict
+    if scope.row["kind"] == KIND_INBOX and scope.recent_inbox_sends() >= inbox_burst_limit():
+        return Verdict(ledger.SUPPRESSED_BURST, "burst")
+    rendered = _render(scope.row, user or {}, device or {}, now)
+    if isinstance(rendered, Verdict):
+        return rendered
+    return rendered, None if scope.row["kind"] == KIND_RETRACT else _badge(scope.row["user_id"])
+
+
+def _follow_up(row: dict[str, Any], result: Deferred | dict, checked: datetime) -> None:
+    from src.push.inbox import arm_summary
+    from src.repositories import push_devices_repo
+
+    if not isinstance(result, dict):
+        return
+    if result.get("status") == ledger.SUPPRESSED_BURST:
+        arm_summary(row)
+        return
+    if result.get("status") != ledger.SENT:
+        return
+    if row["kind"] in CARD_KINDS and not presence.is_card_pending(row["session_id"], row["target_id"] or ""):
+        enqueue_retract(row["session_id"], row["target_id"] or "")
+    elif row["kind"] == KIND_INBOX_SUMMARY:
+        device = push_devices_repo().get(row["device_id"])
+        if device is not None and any(_burst_waiting(row, device, checked)):
+            arm_summary(row)
 
 
 def _retract_payload(claimed: dict[str, Any], device: dict[str, Any]) -> dict[str, Any]:
     if claimed["notification_id"] is not None:
         return apns.build_inbox_retract_payload(
             notification_id=claimed["notification_id"],
+            notification_generation=claimed["generation"],
             registration_id=device["id"],
             registration_generation=device["binding_generation"],
         )
@@ -421,7 +511,7 @@ def _send_claimed(scope: Any, config: ApnsConfig, alert: Alert, badge: tuple[int
         response = apns.gateway().send(_credentials(config, device["environment"]), request)
         _log(claimed, claimed["attempts"], str(response.status), response.reason, response.apns_id)
         return _handle_response(scope, response, datetime.now(UTC))
-    if kind == KIND_INBOX:
+    if kind in (KIND_INBOX, KIND_INBOX_SUMMARY):
         request = apns.ApnsRequest(
             device_token=device["device_token"],
             topic=device["topic"],
@@ -438,11 +528,15 @@ def _send_claimed(scope: Any, config: ApnsConfig, alert: Alert, badge: tuple[int
                 notification_id=claimed["notification_id"],
                 registration_id=device["id"],
                 registration_generation=device["binding_generation"],
+                kind=kind,
+                notification_generation=claimed["generation"],
                 badge=count,
                 badge_as_of=as_of,
                 deadline=alert.deadline,
             ),
-            collapse_id=apns.collapse_id_for("inbox", claimed["notification_id"]),
+            collapse_id=apns.collapse_id_for("inbox", claimed["notification_id"])
+            if kind == KIND_INBOX
+            else apns.collapse_id_for("summary", device["id"]),
             expiration=expiration,
         )
         response = apns.gateway().send(_credentials(config, device["environment"]), request)

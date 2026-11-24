@@ -12,6 +12,7 @@ UNAVAILABLE = "unavailable"
 SUPPRESSED_PRESENT = "suppressed_present"
 SUPPRESSED_RESOLVED = "suppressed_resolved"
 SUPPRESSED_PREFERENCE = "suppressed_preference"
+SUPPRESSED_BURST = "suppressed_burst"
 
 INBOX_PUSH_PENDING = "pending"
 INBOX_PUSH_DONE = "done"
@@ -29,6 +30,7 @@ NOT_CLAIMABLE = "not_claimable"
 SUPERSEDED = "superseded"
 
 CLAIM_STALE_S = 300
+BURST_WINDOW_S = 60
 LEDGER_RETENTION = timedelta(days=30)
 PRUNE_BATCH = 500
 RECONCILE_AFTER_S = 60

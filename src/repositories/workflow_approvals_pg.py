@@ -179,6 +179,7 @@ class WorkflowApprovalsPgRepository:
     def sync_notices(
         self, approval_id: str, recipients: list[str], notice: dict[str, Any], now: datetime, departed_resolution: str
     ) -> list[str] | None:
+        from src.push.inbox_signal import CLOSED, PENDING, request_drain_on_commit
         from src.repositories import notifications_inbox_repo
         from src.repositories.notifications_inbox_pg import push_on_reopen
 
@@ -211,6 +212,8 @@ class WorkflowApprovalsPgRepository:
                 {"keep": recipients, "ek": notice["event_key"], "res": departed_resolution},
             ).scalars()
             added += [str(user) for user in reopened]
+            request_drain_on_commit(conn, PENDING)
+            request_drain_on_commit(conn, CLOSED)
             conn.execute(
                 sa.text(
                     "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "

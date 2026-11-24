@@ -12109,9 +12109,10 @@ An alert carries the agent's name and one of "Answered", "Needs your approval",
 "Needs your answer", plus `session_id`, `kind`, `registration_id` and `registration_generation` for the app;
 never message content. A phone with `structured_v1` gets the line as the subtitle and the conversation title as the
 body, plus `category`, `relevance-score` and, for a card, `deadline` (epoch seconds), and also an alert per Inbox
-notification: `kind` `inbox`, `notification_id`, `delivery_id`, the registration fields, the badge fields and
+notification: `kind` `inbox`, `notification_id`, `notification_generation`, `delivery_id`, the registration fields, the badge fields and
 `deadline` when the item has one. When that item is read, handled or deleted it gets a background push with `kind`
-`retract` and `notification_id`. Audit actions `push.device.register` (environment, whether
+`retract`, `notification_id` and `notification_generation`. Beyond `push.inbox_burst_limit` per minute a phone gets
+one alert of `kind` `inbox_summary`, with a count and no `notification_id`. Audit actions `push.device.register` (environment, whether
 it rebound, binding generation) and `push.device.remove`. CLI: `agnes push-devices
 list|remove`. Deliberately not MCP-exposed.
 

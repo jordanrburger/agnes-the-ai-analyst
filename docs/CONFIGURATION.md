@@ -1216,6 +1216,7 @@ changed `push.apns.topic` reaches a phone only once it registers again.
 | Phones one person can have registered | `push.max_devices_per_user` | `10` | `max_devices_per_user()` |
 | Device registrations per person per hour | `push.registrations_per_hour` | `30` | `registrations_per_hour()` |
 | Age in minutes after which an Inbox notification is no longer pushed (it stays in the Inbox); read on every drain | `push.inbox_max_age_minutes` | `30` | `inbox_max_age_minutes()` |
+| Inbox notifications pushed one by one to one phone within a minute; the rest arrive as one summary | `push.inbox_burst_limit` | `5` | `inbox_burst_limit()` |
 
 The `.p8` signing key of each environment is a vault row,
 `push/apns/production/signing_key` and `push/apns/sandbox/signing_key`, set

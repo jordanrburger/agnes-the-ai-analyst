@@ -999,21 +999,30 @@ answering cards and the first-answer rule work with the switch off.
    pending, rows from before migration `0641_inbox_push` stay `NULL`, and
    `issue_triage_pg.reopen_items_closed_while_off` reopens rows without an alert,
    because it brings back a whole backlog at once. While the switch is on, a
-   change asks for a `push-inbox-drain` job two seconds later
-   (`src/push/inbox_signal.py`, at most one request waiting per process), and the
-   scheduler enqueues one every minute whether the switch is on or off. The drain (`src/push/inbox.py`)
-   takes at most 1,000 rows per job in batches of 100 with `FOR UPDATE SKIP LOCKED`, writes
-   the ledger rows (kind `inbox`, event key `inbox:{id}:{generation}`, no session)
-   and marks the rows done in one transaction, and queues the `push-deliver` jobs
-   after the commit; a delivery left without a job is picked up by the
-   stranded-delivery check. No notification row is locked during a send. With the
-   switch off, or for a row that is read, handled, expired, hidden or older than
-   `push.inbox_max_age_minutes`, the row is marked done without a delivery; one
-   whose `visible_after` lies ahead stays pending. Only phones that registered the
-   `structured_v1` capability get these, and `alert_level` `needs_you` leaves out
+   change asks for a `push-inbox-drain` job two seconds after it is committed
+   (`src/push/inbox_signal.py`; at most one waiting request per process and mode,
+   `pending` or `closed`), and the scheduler enqueues a full one every minute. The
+   drain (`src/push/inbox.py`) takes at most 1,000 rows per job in batches of 100
+   with `FOR UPDATE SKIP LOCKED`, writes the ledger rows (kind `inbox`, event key
+   `inbox:{id}:{generation}`, no session) and marks the rows done in one
+   transaction, and queues the `push-deliver` jobs after the commit at a lower
+   priority than chat; a delivery left without a job is picked up by the
+   stranded-delivery check. A row that is read, handled, expired, hidden or older
+   than `push.inbox_max_age_minutes` is marked done without a delivery; one whose
+   `visible_after` lies ahead stays pending and can be pushed up to a minute late.
+   With the switch off the minute job only marks at most 1,000 pending rows done in
+   one `UPDATE`. A bulk write (`upsert_rolling_many_on`) marks only the rows of
+   people who have a phone with the capability. Beyond `push.inbox_burst_limit`
+   deliveries per phone and minute a row is kept as `suppressed_burst` and the
+   phone gets one `inbox_summary` alert (a count, no notification id, one collapse
+   id per phone, at most one a minute). Needs-you deliveries expire after 24 hours
+   and updates after 4, never later than the row's own deadline.
+   Only phones that registered the `structured_v1` capability get these, and `alert_level` `needs_you` leaves out
    updates and finished answers.
    The send re-checks everything in step 2 except the session, and that the row
    is still the person's, of the same generation, unread, unhandled and shown.
+   Every delivery repeats its checks and is rendered after the send took the
+   device lock, right before the call; no notification row is locked meanwhile.
    The alert is rendered then, from an allowlist (`src/push/inbox_projection.py`,
    `src/push/inbox_phrases.py`): title the agent (when the person may run it) or
    the area, subtitle a fixed phrase per kind, body the current title of an
@@ -1024,9 +1033,12 @@ answering cards and the first-answer rule work with the switch off.
    gets the fixed sentence. Needs-you alerts are `active` with a sound and
    category `AGNES_NEEDS_YOU`, updates `passive` without one and `AGNES_UPDATE`;
    the collapse id is per notification, the thread per phone registration and
-   agent or area. When a pushed row is read, handled or deleted, the next drain
-   sends the phones that got it a background push with `kind: "retract"` and
-   `notification_id`, unless the row is open again. Apple may deliver a push twice
+   agent or area. When a pushed row is read, handled or deleted, a
+   trigger on `notifications` writes a `push_inbox_closures` row in the same
+   transaction; the drain turns it into a background push with `kind: "retract"`,
+   `notification_id` and `notification_generation` for the phones whose alert is
+   still in the ledger, waits while a delivery is in flight, and arms a retract
+   again that was dropped because the row was open in between. Apple may deliver a push twice
    when a worker dies after Apple accepted it.
    A phone with `structured_v1` also gets chat alerts in this layout (subtitle the
    fixed line, body the conversation title or a fixed sentence, and the card's
@@ -1039,6 +1051,7 @@ answering cards and the first-answer rule work with the switch off.
 |---|---|---|
 | Device bindings with `capabilities` and `alert_level`, the delivery ledger (`push_devices`, `push_deliveries`) | Postgres | ledger rows pruned after 30 days by `push-maintenance` |
 | Whether an Inbox notification still has to be pushed (`notifications.push_state`, `push_generation`) | Postgres | the row's |
+| Pushed Inbox notifications that were closed and not yet retracted (`push_inbox_closures`) | Postgres | until the drain handled them |
 | APNs signing keys | vault rows `push/apns/sandbox/signing_key`, `push/apns/production/signing_key` | until an admin clears them |
 | Presence, pending-card markers, resolved tombstones | coordination KV (`push:presence:*`, `push:card:*`, `push:resolved:*`) | 45 seconds, the delivery's expiry, 24 hours |
 | First answer per chat card (`CardAnswers`) | memory of the gateway that runs the chat | settled answers capped at 4096 (oldest evicted first) and answers in flight at 1024; answers whose write was not confirmed are kept, without a cap, until the card or session closes; all lost on restart |
@@ -1050,8 +1063,8 @@ so the row is the decider. `POST /api/workflow-approvals/{approval_id}/decision`
 and `POST /api/workflow-tasks/{task_id}/answer` take the same `Idempotency-Key`
 header: a resend by the same person with the same answer returns the recorded
 decision, a different answer under the same key is refused
-(`src/workflows/approvals.py::replayed_decision`). Workflow approvals send no
-push notification.
+(`src/workflows/approvals.py::replayed_decision`). Their Inbox
+notifications are pushed like any other (step 7).
 
 **Best effort.** Push delivery and retract are best effort: Apple may delay or
 drop a push, a phone that is offline or runs an older app keeps the
