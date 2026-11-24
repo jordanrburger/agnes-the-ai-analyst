@@ -3340,8 +3340,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
-            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready, an approval "
+            "or question is waiting or something arrives in the person's Inbox (a phone can ask for only what needs "
+            "its owner). Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
             "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
         ),
     ),
@@ -5212,6 +5213,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_data_approvals",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_data_approvals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Live data of an artifact that runs under a service account is decided per person: someone with direct "
+            "access whom the account may not serve does not get the numbers, and everyone else keeps them. Through "
+            "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
+            "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
+            "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
+            "person stops the live data for everyone. Live, read per call. Postgres only."
+        ),
+    ),
+    Switch(
         name="artifact_settings_redesign",
         purpose="rollout",
         issue=5318,
@@ -5998,28 +6020,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="cant_answer_reports",
-        purpose="rollout",
-        issue=5589,
-        introduced="2026-10-25",
-        config_keys=("features", "cant_answer_reports"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Can't-Answer Reports: an agent that cannot answer because data or a definition is missing files "
-            "a report with the MCP tool `report_cant_answer` (also `agnes report cant-answer` and "
-            "`POST /api/cant-answer-reports`). Missing data becomes a Data Request, one per missing thing, "
-            "which every admin sees in their Inbox under Needs you and on the Data requests tab of the "
-            "Improvement page; a missing definition goes to the semantic-layer report queue. Off: the tool "
-            "and the admin MCP tools are hidden, the routes answer 404 and the tab is not shown; stored "
-            "requests are kept. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
         name="data_request_source_hints",
         purpose="rollout",
         issue=7774,
@@ -6038,8 +6038,7 @@ SWITCHES: tuple[Switch, ...] = (
             "private conversation); each Data Request lists the hints of its reports, and its Inbox notice names "
             "where to look. An admin can mark an open request in progress "
             "(`POST /api/admin/data-requests/{id}/start`, `agnes admin data-request start`, MCP "
-            "`data_request_start`), which the people who reported it see on their own reports. Needs "
-            "`cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
+            "`data_request_start`), which the people who reported it see on their own reports. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
             "answers 409, the MCP tool is hidden and a request in progress reads as open. Postgres only. Read on every request."
         ),
     ),

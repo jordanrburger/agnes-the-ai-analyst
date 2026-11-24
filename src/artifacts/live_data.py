@@ -70,6 +70,7 @@ from src.artifacts import (
     result_records,
     verified_metrics,
 )
+from src.artifacts.audience import COMPUTE
 from src.artifacts.data_reads import read_fresh
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
@@ -752,7 +753,7 @@ class LiveDataService:
         # The audience rule is re-checked here, not only by the routes that
         # enqueue a refresh: the job runs later, after the sharing, the
         # owner's memberships or the account's audience may have moved.
-        self._require_audience(artifact)
+        self._require_audience(artifact, reader=COMPUTE)
         manifest = self.manifest(artifact)
         queries = list(manifest.queries)
         if only is not None:
@@ -1758,7 +1759,7 @@ class LiveDataService:
         if all(query.name in current for query in manifest.queries):
             return None
         try:
-            self._require_audience(artifact)
+            self._require_audience(artifact, reader=COMPUTE)
         except ArtifactError:
             return None
         return self.enqueue_refresh(str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head)
@@ -2227,14 +2228,15 @@ class LiveDataService:
             )
         return dict(user)
 
-    def _require_audience(self, artifact: dict) -> None:
+    def _require_audience(self, artifact: dict, *, reader: Any) -> None:
         """Refuse a ``shared`` run the audience rule no longer allows — the
         same ``audience_exceeded`` the data routes answer."""
         check = self._audience_check
         if check is None:
-            from src.artifacts.audience import live_audience_covers
+            from src.artifacts.audience import require_audience
 
-            check = live_audience_covers
+            require_audience(artifact, reader=reader)
+            return
         if not check(artifact):
             raise ArtifactError(
                 "audience_exceeded",

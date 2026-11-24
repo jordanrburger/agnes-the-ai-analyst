@@ -498,6 +498,10 @@ def semantic_indexing() -> EmbeddingsConfig | None:
     return embeddings_config()
 
 
+def pending_index_ids(config: EmbeddingsConfig, limit: int) -> list[str]:
+    return _sections_repo().stale_ids(config.fingerprint, limit, pages=_pages_on())
+
+
 def _current_fingerprint() -> str | None:
     config = semantic_indexing()
     return config.fingerprint if config is not None else None

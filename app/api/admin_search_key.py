@@ -42,6 +42,8 @@ class IndexVerdict(BaseModel):
     chunks_total: int | None = None
     chunks_current_model: int | None = None
     chunks_to_embed: int | None = None
+    artifacts_to_index: int | None = None
+    artifacts_more: bool | None = None
     chunks_per_second: float | None = None
     estimated_hours: float | None = None
 

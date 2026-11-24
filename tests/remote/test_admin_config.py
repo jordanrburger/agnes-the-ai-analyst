@@ -363,6 +363,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "agnes_features"),
         (StatusProbe("analyst_a", "/api/agnes-features", (404,), (200,)),),
     ),
+    "artifact_data_approvals": SweptFlag(("features", "artifact_data_approvals")),
     "artifact_settings_redesign": SweptFlag(("features", "artifact_settings_redesign")),
     "artifact_access_request_context": SweptFlag(("features", "artifact_access_request_context")),
     "artifact_quick_share": SweptFlag(("features", "artifact_quick_share")),
@@ -604,10 +605,6 @@ SWEEP: dict[str, SweptFlag] = {
     "mcp_source_instructions": SweptFlag(
         ("features", "mcp_source_instructions"),
         (StatusProbe("analyst_a", "/api/mcp/passthrough/instructions", (404,), (200,)),),
-    ),
-    "cant_answer_reports": SweptFlag(
-        ("features", "cant_answer_reports"),
-        (StatusProbe("admin", "/api/admin/data-requests", (404,), (200,)),),
     ),
     "data_request_source_hints": SweptFlag(("features", "data_request_source_hints")),
     "table_retirement": SweptFlag(("features", "table_retirement")),

@@ -2448,11 +2448,12 @@ flowchart LR
   e_apiIssues -->|"Attachments and screenshots [File]"| e_stateDisk
   e_apiIssues -->|"issue_reports and comments, issue_triage, issue_responder_moves and…"| e_appState
   e_apiIssues -->|"Queues an issue-triage job with each new report while a rubric is on [job queue]"| e_wkProductJobs
-  e_apiPushDevices -->|"Device bindings, delivery ledger and signing keys in the vault [SQL]"| e_appState
+  e_apiPushDevices -->|"Device bindings, delivery ledger with first opens, the chat card report and…"| e_appState
   e_apiPushDevices -->|"push.apns settings and the push_notifications switch [in-process]"| e_apiConfig
   e_apiPushDevices -->|"Pending-card markers and the registration rate limit [in-process or Redis]"| e_coordination
   e_apiPushDevices -->|"Queues a push-deliver job per device [job queue]"| e_wkPush
   e_apiNotify -->|"enqueue_push entry point for push notifications [in-process]"| e_apiPushDevices
+  e_apiNotify -->|"Requests a push-inbox-drain job after an Inbox change [job queue]"| e_wkPush
   e_apiNotify -->|"Publishes notify:{user} [in-process or Redis]"| e_coordination
   e_apiNotify -->|"Sync-failure and issue-report posts to operator webhooks [HTTPS]"| e_webhookReceivers
   e_apiNotify -->|"Files reports and comments with a shared secret [HTTPS]"| e_supportTracker
@@ -3144,6 +3145,7 @@ flowchart LR
   e_apiOpsExport -->|"Queues the first run and manual runs as ops-export jobs [job queue]"| e_wkRuntime
   e_apiIssues -->|"Queues an issue-triage job with each new report while a rubric is on [job queue]"| e_wkProductJobs
   e_apiPushDevices -->|"Queues a push-deliver job per device [job queue]"| e_wkPush
+  e_apiNotify -->|"Requests a push-inbox-drain job after an Inbox change [job queue]"| e_wkPush
   e_apiWalletApi -->|"Queues wallet-catalog-sync on demand [job queue]"| e_wkProductJobs
   e_apiVoice -->|"Queues the post-call summary and the sweep [job queue]"| e_wkProductJobs
   e_wkRuntime -->|"Marks SharePoint-origin files and rechecks folder reindex caller access…"| e_apiSharepointAccess
@@ -3174,9 +3176,9 @@ flowchart LR
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [in-process or Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, agent-schedule-result-post, support-sync…"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry, agent-job-deliveries…"| e_wkDeliveries
-  e_wkRuntime -->|"push-deliver jobs [in-process]"| e_wkPush
+  e_wkRuntime -->|"push-deliver and push-inbox-drain jobs [in-process]"| e_wkPush
   e_wkPush -->|"One push request per device, alert or silent retract, signed with an ES256…"| e_apns
-  e_wkPush -->|"Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]"| e_appState
+  e_wkPush -->|"Devices, delivery ledger, pending Inbox notifications, artifacts, workflows…"| e_appState
   e_wkPush -->|"Reads presence and pending-card markers [in-process or Redis]"| e_coordination
   e_wkRuntime -->|"product-events flush, prune and backfill jobs [in-process]"| e_wkProductEventsJobs
   e_wkRuntime -->|"ops-export jobs [in-process]"| e_wkOpsExport

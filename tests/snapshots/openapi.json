@@ -33351,6 +33351,200 @@
         "title": "CardFilter",
         "type": "object"
       },
+      "CardKindSummary": {
+        "properties": {
+          "answered_by_people": {
+            "title": "Answered By People",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "median_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Seconds"
+          },
+          "p90_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90 Seconds"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "raised": {
+            "title": "Raised",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "raised",
+          "answered_by_people",
+          "pending",
+          "unknown",
+          "median_seconds",
+          "p90_seconds"
+        ],
+        "title": "CardKindSummary",
+        "type": "object"
+      },
+      "CardOutcome": {
+        "properties": {
+          "cards": {
+            "title": "Cards",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "median_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Seconds"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "p90_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90 Seconds"
+          },
+          "surface": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surface"
+          }
+        },
+        "required": [
+          "kind",
+          "outcome",
+          "surface",
+          "cards",
+          "median_seconds",
+          "p90_seconds"
+        ],
+        "title": "CardOutcome",
+        "type": "object"
+      },
+      "CardPushes": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "opened": {
+            "title": "Opened",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "sent",
+          "opened"
+        ],
+        "title": "CardPushes",
+        "type": "object"
+      },
+      "CardsReport": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/CardKindSummary"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/CardOutcome"
+            },
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "pushes": {
+            "items": {
+              "$ref": "#/components/schemas/CardPushes"
+            },
+            "title": "Pushes",
+            "type": "array"
+          },
+          "pushes_since": {
+            "format": "date-time",
+            "title": "Pushes Since",
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "generated_at",
+          "pushes_since",
+          "kinds",
+          "outcomes",
+          "pushes"
+        ],
+        "title": "CardsReport",
+        "type": "object"
+      },
       "CatalogParentPackage": {
         "properties": {
           "name": {
@@ -82463,6 +82657,28 @@
       },
       "IndexVerdict": {
         "properties": {
+          "artifacts_more": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts More"
+          },
+          "artifacts_to_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifacts To Index"
+          },
           "chunks_current_model": {
             "anyOf": [
               {
@@ -107882,6 +108098,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
           "frame_url": {
             "anyOf": [
               {
@@ -121800,6 +122028,23 @@
       },
       "PushDeviceItem": {
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -121858,6 +122103,23 @@
       "PushDeviceRegistered": {
         "description": "A push device registered to the caller. Registering the same token again returns the same id.",
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -121876,6 +122138,31 @@
       },
       "PushDeviceRegistration": {
         "properties": {
+          "alert_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "everything",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which push notifications this phone gets. Omitted keeps the stored choice of the same registration.",
+            "title": "Alert Level"
+          },
+          "capabilities": {
+            "description": "What this app build supports. Names the server does not know are ignored.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "device_token": {
             "pattern": "^[0-9a-fA-F]{64,200}$",
             "title": "Device Token",
@@ -121895,6 +122182,21 @@
           "environment"
         ],
         "title": "PushDeviceRegistration",
+        "type": "object"
+      },
+      "PushOpened": {
+        "properties": {
+          "delivery_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Delivery Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "title": "PushOpened",
         "type": "object"
       },
       "PushSecretBody": {
@@ -146925,7 +147227,7 @@
             "title": "Id"
           },
           "kind": {
-            "description": "What stops the live data for everyone who can open the artifact.",
+            "description": "What stops the live data for everyone who can open the artifact. person only while the artifact_data_approvals switch is off; with it on, such a person alone does not see the data.",
             "enum": [
               "account",
               "owner",
@@ -187362,6 +187664,74 @@
         "summary": "Warmup Stream"
       }
     },
+    "/api/admin/cards/report": {
+      "get": {
+        "description": "How chat cards that waited on a person were answered, for the cards raised in the last `days` days.\n\n`kinds` has one entry per card kind (approval, question) with how many were raised, answered by a person, still\npending or of unknown outcome, and the median and 90th percentile seconds until a person answered. `outcomes`\nsplits them by outcome and by the surface the winning answer says it came from (`iphone`, `macos`, `web`, `cli`\nor `unknown`; `null` when no person answered). A surface is what the client reported about itself. `pushes`\ncounts, per kind and device, the notifications Apple accepted from `pushes_since` on and how many of those a person\nopened: the delivery ledger keeps 30 days, and only of phones that are still registered, because removing a phone\nremoves its history. A question answered through an engine that confirms it only in its own response is timed until\nthat confirmation. No prompt, title, command or answer is recorded.",
+        "operationId": "cards_report_api_admin_cards_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardsReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cards Report",
+        "tags": [
+          "admin-cards"
+        ]
+      }
+    },
     "/api/admin/certification-requests": {
       "get": {
         "description": "The certification request queue (admin only): open first, then by votes, then by age.",
@@ -208551,7 +208921,7 @@
     },
     "/api/admin/run-audit-prune": {
       "post": {
-        "description": "Trigger the retention-based ``audit_log`` prune.\n\nWraps :func:`src.audit_retention.prune_audit_log`. The scheduler service\nhits this endpoint daily (under ``SCHEDULER_API_TOKEN`` like the\ncorporate-memory + blocked-purge jobs); admins can also run it on demand.\n\n``retention_days`` comes from ``audit.retention_days`` (default 365, 0\nkeeps rows forever). Only ``audit_log`` has a retention policy \u2014 see\ndocs/observability.md for the other audit/observability trails.",
+        "description": "Trigger the retention-based ``audit_log`` prune.\n\nWraps :func:`src.audit_retention.prune_audit_log`. The scheduler service\nhits this endpoint daily (under ``SCHEDULER_API_TOKEN`` like the\ncorporate-memory + blocked-purge jobs); admins can also run it on demand.\n\n``retention_days`` comes from ``audit.retention_days`` (default 365, 0\nkeeps rows forever). The chat card facts follow the same window. See\ndocs/observability.md for the other audit/observability trails.",
         "operationId": "run_audit_prune_api_admin_run_audit_prune_post",
         "parameters": [
           {
@@ -237781,7 +238151,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
@@ -284552,6 +284922,69 @@
         "tags": [
           "notifications"
         ]
+      },
+      "get": {
+        "description": "One of your notifications, as the list shows it.\n\nFor a client that opens a push notification. ``deadline`` is when the request stops accepting an answer, when it\nhas one. An id that is not yours, or an item your inbox does not show (deleted, expired, not shown yet), answers\n``404``.",
+        "operationId": "get_notification_api_notifications__notification_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notification",
+        "tags": [
+          "notifications"
+        ]
       }
     },
     "/api/notifications/{notification_id}/read": {
@@ -314447,6 +314880,68 @@
         ]
       }
     },
+    "/api/v1/me/push-deliveries/opened": {
+      "post": {
+        "description": "Report that the person opened one push notification.\n\n`delivery_id` is the one in the notification's payload. Counts only for the personal access token and the\nregistration the notification was sent to; repeating it changes nothing. Any other delivery answers 404, as does\nevery delivery while push notifications are switched off.",
+        "operationId": "report_push_opened_api_v1_me_push_deliveries_opened_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushOpened"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "push_delivery_not_found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Push Opened",
+        "tags": [
+          "push-devices"
+        ]
+      }
+    },
     "/api/v1/me/push-devices": {
       "get": {
         "description": "The caller's active push devices.",
@@ -314503,7 +314998,7 @@
         ]
       },
       "put": {
-        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.",
+        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.\nRegistering again replaces the capabilities, so a build without them stops getting the notifications that need\nthem, and updates ``alert_level`` when it is sent; a rebound token starts at ``everything`` unless it is sent.",
         "operationId": "register_push_device_api_v1_me_push_devices_put",
         "parameters": [
           {

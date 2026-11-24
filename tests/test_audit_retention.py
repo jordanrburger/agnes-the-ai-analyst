@@ -200,7 +200,7 @@ class TestRunAuditPruneEndpoint:
         c = seeded_app["client"]
         resp = c.post("/api/admin/run-audit-prune", headers=admin_user)
         assert resp.status_code == 200
-        assert resp.json()["details"] == {"pruned": 0, "skipped": True}
+        assert resp.json()["details"] == {"pruned": 0, "skipped": True, "card_facts_pruned": 0}
 
     def test_non_admin_blocked(self, seeded_app, analyst_user):
         c = seeded_app["client"]

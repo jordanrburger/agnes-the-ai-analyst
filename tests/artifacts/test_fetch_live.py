@@ -655,7 +655,7 @@ def test_artifact_data_shows_own_completeness_only_past_the_hold_and_session_gat
 
     _refresh(live, real_pub)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub, **kw: None)
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *_a, **_k: None)
 
     def entry(request=None):

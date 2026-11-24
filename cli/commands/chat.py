@@ -1274,7 +1274,12 @@ def _post_card_answer(session_id: str, suffix: str, payload: dict) -> None:
     so it is percent-encoded into the path, never interpolated raw.
     """
     try:
-        resp = api_post(f"/api/v1/sessions/{session_id}/{suffix}", json=payload, timeout=_CARD_POST_TIMEOUT_S)
+        resp = api_post(
+            f"/api/v1/sessions/{session_id}/{suffix}",
+            json=payload,
+            timeout=_CARD_POST_TIMEOUT_S,
+            headers={"X-Agnes-Client": "cli"},
+        )
     except AgnesTransportError as exc:
         sys.stdout.write(f"\n{_dim(f'· answer not sent: {exc.user_message}')}\n")
         sys.stdout.flush()

@@ -16,11 +16,7 @@ def _h(token: str) -> dict:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch, pg_engine):
-    from app import switches
-
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == "cant_answer_reports" or real(name))
     from app.auth.jwt import create_access_token
     from src.repositories import table_registry_repo, users_repo
 
@@ -114,9 +110,7 @@ def test_a_non_admin_reads_no_request(env):
     assert client.get(QUEUE, headers=_h(analyst)).status_code == 403
     assert client.get(f"{QUEUE}/{request['id']}", headers=_h(analyst)).status_code == 403
     assert (
-        client.post(
-            f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)
-        ).status_code
+        client.post(f"{QUEUE}/{request['id']}/resolve", json={"resolution": "added"}, headers=_h(analyst)).status_code
         == 403
     )
 
@@ -243,7 +237,6 @@ def test_a_duplicate_tells_nobody_and_one_failed_notice_stops_no_other(env, monk
     assert added.status_code == 200 and sorted(sent) == ["analyst1", "analyst2"]
 
 
-
 def test_a_source_hint_reaches_the_admin_and_in_progress_reaches_the_reporter(env, monkeypatch):
     from app import switches
 
@@ -295,3 +288,19 @@ def test_a_private_conversation_keeps_the_hint_but_not_the_quote(env, monkeypatc
     [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
     detail = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()
     assert detail["source_hints"] == [{**hint, "quote": ""}]
+
+
+def test_a_private_question_reaches_only_admins_who_may_read_conversations(env, monkeypatch):
+    from app.api import cant_answer
+    from app.auth import super_admin
+
+    client, admin_token, analyst, _analyst2 = env
+    monkeypatch.setattr(cant_answer, "_private_conversation", lambda *args: True)
+    assert _report(client, analyst, detail="looked in the orders table").status_code == 201
+    [request] = client.get(QUEUE, headers=_h(admin_token)).json()["items"]
+    monkeypatch.setattr(super_admin, "can_read_transcripts", lambda *args, **kwargs: False)
+    [withheld] = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["request_reports"]
+    assert (withheld["question"], withheld["detail"]) == (cant_answer.PRIVATE_QUESTION, "")
+    monkeypatch.setattr(super_admin, "can_read_transcripts", lambda *args, **kwargs: True)
+    [shown] = client.get(f"{QUEUE}/{request['id']}", headers=_h(admin_token)).json()["request_reports"]
+    assert shown["question"] == "How many refunds per country last week?"

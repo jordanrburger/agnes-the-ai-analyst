@@ -2523,9 +2523,11 @@ class ArtifactsService:
         the owner and Admins only; an Editor gets a count.
         """
         from src.artifacts.audience import (
+            artifact_part,
             audience_covers,
             audience_exceeded,
             audience_gap,
+            data_approvals_enabled,
             live_reach,
             reaches_everyone,
         )
@@ -2536,6 +2538,8 @@ class ArtifactsService:
         reach = live_reach(
             artifact, groups, users, visibility=visibility, instance_audience=instance_audience, inactive=inactive
         )
+        if data_approvals_enabled():
+            reach = artifact_part(reach)
         if audience_covers(artifact, **reach):
             return
         before = live_reach(artifact, groups, users)
