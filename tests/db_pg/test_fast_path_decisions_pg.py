@@ -9,7 +9,7 @@ pytestmark = pytest.mark.pg
 
 @pytest.fixture
 def decisions(pg_engine_with_schema, monkeypatch, tmp_path):
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("AGNES_DB_URL", pg_engine_with_schema.url.render_as_string(hide_password=False))
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from src import db_pg
 

@@ -232,7 +232,11 @@ def daily_rows(decisions: list[dict], learning: list[dict], cost_by_job: dict[st
     rows = []
     for (day, source, language), group in sorted(groups.items()):
         summary = build(group, learning, cutoffs={}, cost_usd=0.0, proposal_statuses={})
-        cost = sum(cost_by_job.get(str(r.get("job_id")), 0.0) for r in group if r.get("analysed_at") is not None)
+        cost = sum(
+            cost_by_job.get(str(r.get("job_id")), 0.0)
+            for r in group
+            if r.get("analysed_at") is not None and r.get("analysis_status") != "covered"
+        )
         rows.append(
             {
                 "day": day.isoformat(),

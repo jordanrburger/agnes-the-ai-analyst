@@ -161,6 +161,17 @@ def test_daily_rows_split_by_day_source_and_language_with_cost_of_early_analyses
             "language": "en",
             "job_id": "j2",
         },
+        {
+            "source": "chat",
+            "thread_id": "a",
+            "decided_at": now,
+            "score": 0.8,
+            "flagged": True,
+            "language": "cs",
+            "analysed_at": now + timedelta(seconds=90),
+            "analysis_status": "covered",
+            "job_id": "j1",
+        },
     ]
     rows = daily_rows(decisions, [], {"j1": 0.03, "j2": 0.5})
     cs = next(r for r in rows if r["language"] == "cs")
