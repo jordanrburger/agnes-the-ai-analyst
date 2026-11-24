@@ -1,9 +1,18 @@
 import type { ApprovalLevel } from './api'
 
+const LEVEL_NAMES: Record<ApprovalLevel, string> = {
+  ask: 'Always ask',
+  except_critical: 'Everything except critical',
+  everything: 'Everything',
+}
+
 export const APPROVAL_LEVEL_OPTIONS: { value: ApprovalLevel; label: string }[] = [
-  { value: 'ask', label: 'Always ask' },
-  { value: 'except_critical', label: 'Everything except critical: what I ask for in a chat' },
-  { value: 'everything', label: 'Everything: also on their own and in scheduled runs' },
+  { value: 'ask', label: LEVEL_NAMES.ask },
+  { value: 'except_critical', label: `${LEVEL_NAMES.except_critical}: what I ask for in a chat` },
+  {
+    value: 'everything',
+    label: `${LEVEL_NAMES.everything}: also on their own and in scheduled runs`,
+  },
 ]
 
 export const APPROVAL_LEVEL_HELP =
@@ -15,12 +24,6 @@ const isApprovalLevel = (value: string): value is ApprovalLevel => LEVELS.includ
 
 export const approvalLevelOf = (value: unknown): ApprovalLevel =>
   typeof value === 'string' && isApprovalLevel(value) ? value : 'ask'
-
-const LEVEL_NAMES: Record<ApprovalLevel, string> = {
-  ask: 'Always ask',
-  except_critical: 'Everything except critical',
-  everything: 'Everything',
-}
 
 const rank = (level: ApprovalLevel): number => LEVELS.indexOf(level)
 
@@ -34,7 +37,7 @@ export const heldToLimit = (
   limit: ApprovalLevel | null | undefined,
 ): ApprovalLevel => (limit && rank(level) > rank(limit) ? limit : level)
 
-export const approvalLimitNote = (limit: ApprovalLevel | null | undefined): string =>
+export const withLimitNote = (text: string, limit: ApprovalLevel | null | undefined): string =>
   limit && limit !== 'everything'
-    ? `Your admin allows at most ${LEVEL_NAMES[limit]} on this instance.`
-    : ''
+    ? `${text} Your admin allows at most ${LEVEL_NAMES[limit]} on this instance.`
+    : text

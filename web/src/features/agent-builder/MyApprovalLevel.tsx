@@ -8,7 +8,7 @@ import {
   APPROVAL_LEVEL_OPTIONS,
   approvalLevelOf,
   approvalLevelOptionsWithin,
-  approvalLimitNote,
+  withLimitNote,
   heldToLimit,
 } from '../me-profile/approvalLevelOptions'
 import type { autonomyApi } from './autonomyApi'
@@ -67,7 +67,10 @@ export function MyApprovalLevel({
         />
       </FormGroup>
       <Note tone="neutral">
-        {`Now: ${effective ?? 'Always ask'}. Saved as soon as you choose, separate from Save at the top. This applies to you only, also when the agent is shared with you.${owner ? ' Tools pre-approved below also skip the card in your own chats with this agent.' : ''}${approvalLimitNote(limit) ? ` ${approvalLimitNote(limit)}` : ''}`}
+        {withLimitNote(
+          `Now: ${effective ?? 'Always ask'}. Saved as soon as you choose, separate from Save at the top. This applies to you only, also when the agent is shared with you.${owner ? ' Tools pre-approved below also skip the card in your own chats with this agent.' : ''}`,
+          limit,
+        )}
       </Note>
     </BuilderItem>
   )

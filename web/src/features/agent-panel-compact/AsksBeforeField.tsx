@@ -4,7 +4,7 @@ import { PanelField } from './PanelField'
 import {
   approvalLevelOf,
   approvalLevelOptionsWithin,
-  approvalLimitNote,
+  withLimitNote,
   heldToLimit,
 } from '../me-profile/approvalLevelOptions'
 import type { AsksBefore } from './api'
@@ -29,7 +29,7 @@ export function AsksBeforeField({
     <PanelField
       label="Asks before"
       labelId="agent-panel-asks-before-label"
-      hint={['Applies to you only.', approvalLimitNote(value.limit)].filter(Boolean).join(' ')}
+      hint={withLimitNote('Applies to you only.', value.limit)}
     >
       <div title={title}>
         <Select

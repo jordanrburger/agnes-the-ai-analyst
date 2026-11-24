@@ -6,7 +6,7 @@ import {
   APPROVAL_LEVEL_HELP,
   approvalLevelOf,
   approvalLevelOptionsWithin,
-  approvalLimitNote,
+  withLimitNote,
   heldToLimit,
 } from './approvalLevelOptions'
 
@@ -32,7 +32,7 @@ export function ApprovalLevelBody({
           name: 'level',
           label: 'Agents may act without asking',
           options: approvalLevelOptionsWithin(limit),
-          help: [APPROVAL_LEVEL_HELP, approvalLimitNote(limit)].filter(Boolean).join(' '),
+          help: withLimitNote(APPROVAL_LEVEL_HELP, limit),
         },
       ],
       values: { level: current },

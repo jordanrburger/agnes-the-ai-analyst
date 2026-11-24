@@ -5519,7 +5519,7 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.approval_level_limit": {
-        "label": "Most agents may do without asking",
+        "label": "Agents may act without asking, at most",
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
