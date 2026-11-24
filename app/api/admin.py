@@ -11586,7 +11586,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Data Requests keep where the person said the data lives (system, table, report) with their "
                 "words, show it to admins, and can be marked in progress. OFF ignores and hides the hints and "
-                "refuses in progress. Needs Can't-Answer Reports on and a Postgres-backed instance."
+                "refuses in progress. Needs a Postgres-backed instance."
             ),
         },
         "access_policy_remote_surfaces": {
@@ -15620,6 +15620,10 @@ async def get_server_config_history(
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
+    ("features", "cant_answer_reports"): (
+        "it is ignored; Can't-Answer Reports are always on where app-state is Postgres. "
+        "Send null to remove a leftover value."
+    ),
     ("features", "copilot_harness"): (
         "it is ignored; select chat.provider=docker and chat.harness=copilot, then enable "
         "copilot_conversations and its documented prerequisites instead. "

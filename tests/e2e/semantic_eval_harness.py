@@ -375,6 +375,7 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # enabled it.
         "graph": {"enabled": False},
         "company_decisions": {"enabled": False},
+        "cant_answer_reports": {"enabled": False},
         "metric_governance": {"enabled": False},
         "short_answers": {"enabled": False},
         "texting_style": {"enabled": False},

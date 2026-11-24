@@ -27,6 +27,7 @@ from src.repositories.cant_answer_reports_pg import (
 REPORTS_PER_HOUR = 20
 REPORTS_PER_SESSION = 3
 MAX_TABLE_IDS = 10
+PRIVATE_QUESTION = "Asked in a private conversation."
 RECORDED_MESSAGE = "Recorded. Tell the person you have logged what is missing for the admins."
 RESOLVED_TITLES = {"added": "Your data request was added", "declined": "Your data request was declined"}
 RESOLVED_URL = "/documentation/finding-data#when-a-table-is-missing"
@@ -272,6 +273,19 @@ def _with_hints(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _private_reports_withheld(request: Request, admin: dict, row: dict[str, Any]) -> dict[str, Any]:
+    from app.auth.super_admin import can_read_transcripts
+
+    if can_read_transcripts(admin["id"]):
+        return row
+    reports = []
+    for report in row.get("request_reports") or []:
+        if _private_conversation(request, report.get("session_kind"), report.get("session_id"), report["user_id"]):
+            report = {**report, "question": PRIVATE_QUESTION, "detail": ""}
+        reports.append(report)
+    return {**row, "request_reports": reports}
+
+
 def _filed(report_id: str) -> dict[str, Any]:
     return {"outcome": "recorded", "report_id": report_id, "message": RECORDED_MESSAGE}
 
@@ -430,6 +444,7 @@ def list_data_requests(
 )
 def get_data_request(
     request_id: str,
+    request: Request,
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
@@ -443,7 +458,7 @@ def get_data_request(
     row = repo.get_request(request_id)
     if row is None:
         raise _refuse(404, "data_request_not_found", "No data request has this id.")
-    return _with_hints(row)
+    return _with_hints(_private_reports_withheld(request, admin, row))
 
 
 @router.post(
@@ -455,6 +470,7 @@ def get_data_request(
 def resolve_data_request(
     request_id: str,
     body: DataRequestResolutionBody,
+    request: Request,
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
@@ -489,7 +505,7 @@ def resolve_data_request(
         params={"resolution": body.resolution, "duplicate_of": row.get("merged_into"), "tables": len(added)},
     )
     _notify_reporters(repo, row, body.resolution)
-    return _with_hints(row)
+    return _with_hints(_private_reports_withheld(request, admin, row))
 
 
 @router.post(
@@ -499,6 +515,7 @@ def resolve_data_request(
 )
 def start_data_request(
     request_id: str,
+    request: Request,
     admin: dict = Depends(require_admin),
     repo: Any = Depends(_reports_repo),
 ) -> dict[str, Any]:
@@ -517,4 +534,4 @@ def start_data_request(
     except ResolutionRefused as exc:
         status_code = 404 if exc.code == "data_request_not_found" else 409
         raise _refuse(status_code, exc.code, exc.message) from exc
-    return _with_hints(row)
+    return _with_hints(_private_reports_withheld(request, admin, row))

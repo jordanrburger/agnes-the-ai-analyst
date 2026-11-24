@@ -4470,7 +4470,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keeps what the person said about where missing data lives (the system, the table, a report that "
         "already uses it) on the Data Request with their own words, so the admin knows where to look, and lets "
-        "an admin mark a request in progress for the people who reported it. Needs Can't-Answer Reports.",
+        "an admin mark a request in progress for the people who reported it.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {

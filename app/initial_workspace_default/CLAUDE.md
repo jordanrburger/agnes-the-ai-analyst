@@ -139,12 +139,6 @@ document, "our pricing", a figure someone saw — it is not a general question:
 find the folder, read the file and cite it, exactly as the rest of this file
 says.
 
-When you looked and cannot answer because the data is missing, or nothing
-defines a term the question depends on, file it with `report_cant_answer` (or `agnes report cant-answer`): the question, what is
-missing (`data` or `definition`), a short name for it and where you looked, never an answer or a
-guess. Then tell the person in your reply that you logged it for the admins. If the reply says it
-was not logged, say that instead.
-
 ## Documents — find the folder before you search it
 
 **Connected file sources ARE collections.** SharePoint, OneDrive, a shared

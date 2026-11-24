@@ -96,7 +96,6 @@ def _self_call_client() -> httpx.AsyncClient:
     )
 
 
-
 def _with_unmatched_reasons(fn):
     from src.directory.unmatched import REASONS, words
 
@@ -2212,6 +2211,18 @@ INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
+CANT_ANSWER_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "report_cant_answer",
+        "cant_answer_reports_list",
+        "data_request_list",
+        "data_request_get",
+        "data_request_resolve",
+        "data_request_start",
+    }
+)
+
+
 ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "activity",
@@ -3136,10 +3147,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         hidden.update(("admin_telemetry_quiet", "telemetry_status"))
     try:
         from app.api.cant_answer import hints_enabled as data_request_hints_enabled
+        from src.repositories import use_pg
 
-        data_request_hints_on = data_request_hints_enabled()
+        cant_answer_on = bool(use_pg())
+        data_request_hints_on = cant_answer_on and data_request_hints_enabled()
     except Exception:  # noqa: BLE001
-        data_request_hints_on = False
+        cant_answer_on = data_request_hints_on = False
+    if not cant_answer_on:
+        hidden.update(CANT_ANSWER_TOOL_NAMES)
     if not data_request_hints_on:
         hidden.add("data_request_start")
     try:
@@ -21754,9 +21769,7 @@ def register_foundation_tools(
         return await _artifact_call(
             "post",
             f"/api/sharing/artifact/{_path_segment(artifact_id)}/outcome",
-            json=_artifact_share_body(
-                state, group, users, stored, end_value=end_value if end_given else _NO_END_ARG
-            ),
+            json=_artifact_share_body(state, group, users, stored, end_value=end_value if end_given else _NO_END_ARG),
         )
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Remove Artifact Sharing")
