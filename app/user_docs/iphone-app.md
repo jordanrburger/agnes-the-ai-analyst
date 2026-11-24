@@ -146,7 +146,8 @@ first; pull it down to refresh it, and scroll down to load older items. The
 number on the tab and on the app icon counts only the items that arrived or
 came back since you last opened the tab, like the bell on the web, so it
 clears when you open **Needs you** while the items stay listed. A dot marks the
-new items until you go to another tab or server.
+new items until you go to another tab or server, from the second time you open
+**Needs you** on this phone.
 
 When another server you are signed in to has new items, a row at the top says so,
 for example **3 new on agnes.example.com**. Tap it to switch to that server; only

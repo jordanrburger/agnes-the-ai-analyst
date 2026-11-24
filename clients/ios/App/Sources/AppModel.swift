@@ -683,8 +683,12 @@ final class AppModel {
     let current = setCount(count, for: account, started: started)
     guard current, revision == loginRevision, model === needsYou else { return }
     if reload { model.mark(count, lastSeen: seenStore.load(account.session)) }
-    guard reload, count.hasUnseen, needsYouOnScreen else { return }
+    guard reload, needsYouOnScreen else { return }
     let listed = count.asOf.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) } ?? now()
+    guard count.hasUnseen else {
+      seenStore.save(listed, for: account.session)
+      return
+    }
     let seen = await model.markSeen(api: backend, onUnauthorized: expire)
     guard seen, isCurrent(account) else { return }
     seenStore.save(listed, for: account.session)

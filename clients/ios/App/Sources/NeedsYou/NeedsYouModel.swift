@@ -74,7 +74,7 @@ struct NeedsYouCountReading: Equatable, Sendable {
   let count: Int
   var asOf: Int64? = nil
   var unseen: Int? = nil
-  var withoutQueues = false
+  var reportsBadge = false
 
   var hasUnseen: Bool { max(count, unseen ?? 0) > 0 }
 }
@@ -89,7 +89,7 @@ enum NeedsYouCount {
     let asOf = value["needs_you_new_as_of"]?.intValue.flatMap { $0 > 0 ? Int64($0) : nil }
     return NeedsYouCountReading(
       count: count, asOf: asOf, unseen: value["needs_you_new"]?.intValue,
-      withoutQueues: value["needs_you_badge"]?.intValue != nil)
+      reportsBadge: value["needs_you_badge"]?.intValue != nil)
   }
 }
 
@@ -113,12 +113,14 @@ struct NeedsYouPage: Equatable, Sendable {
 enum NeedsYouMarks {
   static let queueKind = "admin_queue"
 
-  static func rows(
-    _ items: [NeedsYouItem], count: Int, lastSeen: Date?, withoutQueues: Bool = false
-  ) -> Set<String> {
+  static func isRollUp(_ item: NeedsYouItem) -> Bool {
+    guard item.kind == queueKind else { return false }
+    return item.targetType == queueKind || (item.targetType != nil && item.targetType == item.targetID)
+  }
+
+  static func rows(_ items: [NeedsYouItem], count: Int, lastSeen: Date) -> Set<String> {
     let arrivals = items.compactMap { item -> (id: String, at: Date)? in
-      guard !withoutQueues || item.kind != queueKind, let at = item.arrivedAt, at > lastSeen ?? .distantPast
-      else { return nil }
+      guard !isRollUp(item), let at = item.arrivedAt, at > lastSeen else { return nil }
       return (item.id, at)
     }
     return Set(arrivals.sorted { $0.at > $1.at }.prefix(max(0, count)).map(\.id))
@@ -201,15 +203,15 @@ final class NeedsYouModel {
   }
 
   func mark(_ reading: NeedsYouCountReading, lastSeen: Date?) {
-    guard reading.count > 0 else { return }
-    let rows = NeedsYouMarks.rows(
-      items, count: reading.count, lastSeen: lastSeen, withoutQueues: reading.withoutQueues)
+    guard reading.count > 0, reading.reportsBadge, let lastSeen else { return }
+    let rows = NeedsYouMarks.rows(items, count: reading.count, lastSeen: lastSeen)
     marked = marksSeen ? marked.union(rows) : rows
     marksSeen = false
   }
 
   func accept(_ reading: NeedsYouCountReading) {
     count = max(0, reading.count)
+    if count == 0, !marksSeen { marked = [] }
   }
 
   func marksWereSeen() {
