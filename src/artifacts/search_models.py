@@ -298,12 +298,13 @@ class _Call:
                 return
             self._recorded = True
         guard.breaker.failed(error, guard.threshold, guard.pause)
-        _record_call(guard, "timeout" if timeout else "error")
+        if guard.closes:
+            _count_call(guard.endpoint, "timeout" if timeout else "error")
 
     def succeeded(self) -> None:
         if self._guard is not None and self._guard.closes:
             self._guard.breaker.ok(self.finished_at, self._guard.threshold)
-            _record_call(self._guard, "ok")
+            _count_call(self._guard.endpoint, "ok")
 
     def release_claim(self) -> None:
         guard = self._guard
@@ -649,11 +650,10 @@ def breaker_close(url: str) -> None:
     _breaker(url).ok()
 
 
-def _record_call(guard: _Guard, result: str) -> None:
-    if guard.closes:
-        from app.observability.metrics import record_search_model_call
+def _count_call(endpoint: str, result: str) -> None:
+    from app.observability.metrics import record_search_model_call
 
-        record_search_model_call(guard.endpoint, result)
+    record_search_model_call(endpoint, result)
 
 
 def _guard(url: str, deadline: float, mode: str, allowance: float | None, endpoint: str) -> _Guard | None:
@@ -665,9 +665,7 @@ def _guard(url: str, deadline: float, mode: str, allowance: float | None, endpoi
         claimed = breaker.admit(pause) if mode == SEARCH else None
     except SearchModelUnavailable:
         if mode == SEARCH:
-            from app.observability.metrics import record_search_model_call
-
-            record_search_model_call(endpoint, "paused")
+            _count_call(endpoint, "paused")
         raise
     counts = allowance is None or deadline - time.monotonic() >= BREAKER_UNCLIPPED * allowance
     return _Guard(breaker, endpoint, breaker_failures(), pause, counts, mode == SEARCH, claimed)
