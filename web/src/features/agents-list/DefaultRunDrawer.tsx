@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
 import { ConfirmAction, SidePanel, StateView } from '../../patterns'
@@ -45,7 +45,13 @@ export function DefaultRunDrawer({
     retry: false,
     refetchInterval: (query) => (isLive(query.state.data?.status) ? LIVE_REFRESH_MS : false),
   })
-  const failed = Boolean(runId) && (run.isError || !slug)
+  const queryClient = useQueryClient()
+  const refreshedAt = run.dataUpdatedAt
+  useEffect(() => {
+    if (!runId || !refreshedAt) return
+    void queryClient.invalidateQueries({ queryKey: ['agent-run-transcript', slug, runId] })
+  }, [queryClient, slug, runId, refreshedAt])
+  const failed = Boolean(runId) && (run.isLoadingError || !slug)
   useEffect(() => {
     if (!failed) return
     toast(RUN_GONE, 'error')
