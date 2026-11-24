@@ -8,15 +8,26 @@ logger = logging.getLogger(__name__)
 
 NO_ACCESS = "no_access"
 PARTIAL = "partial"
+PASSTHROUGH = "passthrough"
+
+DECIDED_BY_MAX_CHARS = 200
+DECIDED_BY_DEFAULT = "Access is decided by the people who manage this package."
+READ_DOCS_ONLY = "You can read its documentation, but you can't query it."
 
 
-def _group_labels_of(policy_sql: str) -> list[str]:
-    from app.api.admin import _policy_preview_referenced_group_literals
-    from app.auth.group_sources import group_labels
+def access_requests_enabled() -> bool:
+    from app.switches import switch_value
 
-    names = sorted(_policy_preview_referenced_group_literals(policy_sql))
-    labels = group_labels.labels_for(names)
-    return [labels.get(n, n) for n in names]
+    return bool(switch_value("package_access_requests"))
+
+
+def decided_by_line() -> str:
+    from app.instance_config import get_value
+
+    configured = get_value("access_requests", "decided_by_text", default=None)
+    if isinstance(configured, str) and configured.strip():
+        return " ".join(configured.split())[:DECIDED_BY_MAX_CHARS]
+    return DECIDED_BY_DEFAULT
 
 
 def table_restriction(table_id: str, user: Any) -> dict | None:
@@ -26,7 +37,7 @@ def table_restriction(table_id: str, user: Any) -> dict | None:
         identity_only_row_verdict,
         policied_relation,
     )
-    from src.access_policy_schema import masked_output_columns
+    from src.access_policy_schema import reader_masked_columns
 
     try:
         relation = policied_relation(table_id, user)
@@ -47,19 +58,13 @@ def table_restriction(table_id: str, user: Any) -> dict | None:
 
     verdict = identity_only_row_verdict(policy_sql, relation.params)
     if verdict is False:
-        groups = _group_labels_of(policy_sql)
-        reason = (
-            f"Rows of this table are limited by an access policy to members of: {', '.join(groups)}."
-            if groups
-            else "An access policy gives you no rows of this table."
-        )
-        return {"state": NO_ACCESS, "reason": reason, "hidden_columns": []}
+        return {"state": NO_ACCESS, "reason": f"{READ_DOCS_ONLY} {decided_by_line()}", "hidden_columns": []}
     if verdict is True:
-        masked = sorted(masked_output_columns(policy_sql))
+        masked = sorted(reader_masked_columns(policy_sql, relation.params))
         if masked:
             return {
                 "state": PARTIAL,
-                "reason": f"An access policy hides the values of: {', '.join(masked)}.",
+                "reason": f"Some column values are hidden from you: {', '.join(masked)}.",
                 "hidden_columns": masked,
             }
     return None
@@ -75,6 +80,16 @@ def passthrough_table_ids(rows: Iterable[Mapping[str, Any]]) -> set[str]:
         logger.warning("enforcement modes of package tables could not be resolved", exc_info=True)
         return set()
     return {tid for tid, mode in modes.items() if mode == "passthrough"}
+
+
+def table_access(table_id: str, user: Any, passthrough_ids: set[str]) -> dict | None:
+    if table_id in passthrough_ids:
+        return {
+            "state": PASSTHROUGH,
+            "reason": "This table runs on your own source access.",
+            "hidden_columns": [],
+        }
+    return table_restriction(table_id, user)
 
 
 def reader_packages_of_tables(user: Any, table_ids: Iterable[str], conn: Any = None) -> dict[str, list[dict]]:
@@ -93,7 +108,9 @@ def reader_packages_of_tables(user: Any, table_ids: Iterable[str], conn: Any = N
         }
         repo = data_packages_repo()
         return {
-            tid: [{"slug": p["slug"], "name": p["name"]} for p in repo.list_packages_of_table(tid) if p["id"] in visible]
+            tid: [
+                {"slug": p["slug"], "name": p["name"]} for p in repo.list_packages_of_table(tid) if p["id"] in visible
+            ]
             for tid in ids
         }
     except Exception:
@@ -112,8 +129,17 @@ def _with_urls(packages: list[dict]) -> list[dict]:
 
 
 def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = None) -> list[dict]:
+    if not access_requests_enabled():
+        return []
+    from src.repositories import table_registry_repo
+
+    ids = list(dict.fromkeys(str(t) for t in table_ids))
+    repo = table_registry_repo()
+    passthrough = passthrough_table_ids(row for row in (repo.get(t) for t in ids) if row)
     found: list[tuple[str, dict]] = []
-    for tid in dict.fromkeys(str(t) for t in table_ids):
+    for tid in ids:
+        if tid in passthrough:
+            continue
         restriction = table_restriction(tid, user)
         if restriction is not None:
             found.append((tid, restriction))
@@ -131,6 +157,8 @@ def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = No
 
 
 def annotate_source_refusal(refusal: Any, user: Any, dry_run_set: Iterable[tuple], conn: Any = None) -> None:
+    if not access_requests_enabled():
+        return
     from connectors.bigquery.access import bq_row_target
     from src.repositories import table_registry_repo
 

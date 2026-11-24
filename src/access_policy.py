@@ -721,6 +721,23 @@ def policy_filters_by_identity_only(policy_sql: str) -> bool:
     return _where_is_identity_only(statement)
 
 
+def evaluate_identity_condition(condition: exp.Expression, params: dict) -> bool | None:
+    if not all(isinstance(node, _IDENTITY_ONLY_FILTER_NODES) for node in condition.walk()):
+        return None
+    import duckdb
+
+    from src.duckdb_conn import _open_duckdb
+
+    conn = _open_duckdb(":memory:")
+    try:
+        row = conn.execute(f"SELECT CAST(({condition.sql(dialect='duckdb')}) AS BOOLEAN)", params).fetchone()
+    except duckdb.Error:
+        return None
+    finally:
+        conn.close()
+    return bool(row[0]) if row else None
+
+
 def identity_only_row_verdict(policy_sql: str, params: dict) -> bool | None:
     statement = _identity_only_select(policy_sql)
     if statement is None or not _where_is_identity_only(statement):
@@ -728,18 +745,7 @@ def identity_only_row_verdict(policy_sql: str, params: dict) -> bool | None:
     where = statement.args.get("where")
     if where is None:
         return True
-    import duckdb
-
-    from src.duckdb_conn import _open_duckdb
-
-    conn = _open_duckdb(":memory:")
-    try:
-        row = conn.execute(f"SELECT CAST(({where.this.sql(dialect='duckdb')}) AS BOOLEAN)", params).fetchone()
-    except duckdb.Error:
-        return None
-    finally:
-        conn.close()
-    return bool(row[0]) if row else None
+    return evaluate_identity_condition(where.this, params)
 
 
 # ---------------------------------------------------------------------------
@@ -1288,8 +1294,9 @@ def row_scope_payload(
         payload["restricted_tables"] = restricted
         hidden = ", ".join(f"'{r['table']}'" for r in restricted)
         payload["note"] += (
-            f". An access policy restricts {hidden} for you: an empty or masked result there is a restriction, "
-            "not missing data. Tell the person it is restricted for them, not that there is no data"
+            f". An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
+            "Do not state, bold or otherwise present an empty, zero or masked result from it as a figure, and never "
+            "answer no data"
         )
         urls = [p["url"] for r in restricted for p in r.get("request_access_packages", [])[:1]]
         if urls:

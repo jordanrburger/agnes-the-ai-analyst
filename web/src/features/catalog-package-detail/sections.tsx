@@ -1,5 +1,5 @@
 import { Badge, Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
-import { ArrowRightIcon, ChevronRightIcon } from '@keboola/design/icons'
+import { ArrowRightIcon, ChevronRightIcon, LockIcon } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import {
   AppLink,
@@ -72,7 +72,32 @@ function gotchaBadge(t: DataPackageDetailTable) {
 
 function restrictionMark(t: DataPackageDetailTable) {
   if (t.access?.state !== 'no_access') return null
-  return <StatusMark tone="unavailable" label="No access" />
+  return (
+    <>
+      <LockIcon aria-hidden size={14} className="tw:text-muted-foreground" />
+      <StatusMark tone="unavailable" label="No access" />
+    </>
+  )
+}
+
+function AccessNotice({ access }: { access: NonNullable<DataPackageDetailTable['access']> }) {
+  return (
+    <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:text-sm tw:text-muted-foreground">
+      <span>{access.reason}</span>
+    </span>
+  )
+}
+
+function restrictedCount(tables: DataPackageDetailTable[]): number {
+  return tables.filter((t) => t.access?.state === 'no_access' || t.access?.state === 'partial')
+    .length
+}
+
+function tablesMeta(tables: DataPackageDetailTable[]): string | undefined {
+  if (tables.length === 0) return undefined
+  const restricted = restrictedCount(tables)
+  const base = pluralize(tables.length, 'table')
+  return restricted > 0 ? `${base} · ${formatNumber(restricted)} restricted for you` : base
 }
 
 function TableName({ table }: { table: DataPackageDetailTable }) {
@@ -89,9 +114,7 @@ function TableName({ table }: { table: DataPackageDetailTable }) {
         {gotchaBadge(table)}
         {restrictionMark(table)}
       </span>
-      {table.access && (
-        <span className="tw:text-sm tw:text-muted-foreground">{table.access.reason}</span>
-      )}
+      {table.access && <AccessNotice access={table.access} />}
       {table.description && (
         <span
           className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
@@ -351,7 +374,7 @@ export function mainSections(
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    meta: pkg.tables.length > 0 ? `${formatNumber(pkg.tables.length)} tables` : undefined,
+    meta: tablesMeta(pkg.tables),
     actions:
       pkg.tables.length > 10 ? (
         <ListSearch

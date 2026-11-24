@@ -29,7 +29,7 @@ from app.auth.elevation import admin_reach
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
 from app.services.package_overview import named_package_tables
-from app.services.restricted_tables import passthrough_table_ids, table_restriction
+from app.services.restricted_tables import access_requests_enabled, passthrough_table_ids, table_access
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.data_package_quality import QualityReport, report_summary, reports_shown, shown_report
 from src.rbac import get_accessible_ids
@@ -186,7 +186,7 @@ async def view_data_package(
 
 
 class DataPackageTableAccess(BaseModel):
-    state: Literal["no_access", "partial"]
+    state: Literal["no_access", "partial", "passthrough"]
     reason: str
     hidden_columns: list[str] = []
 
@@ -251,11 +251,12 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
     table_repo = table_registry_repo()
     sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
     full_rows = {tr["id"]: table_repo.get(tr["id"]) or {} for tr in table_rows}
-    passthrough_ids = passthrough_table_ids(r for r in full_rows.values() if r.get("id"))
+    show_access = access_requests_enabled()
+    passthrough_ids = passthrough_table_ids(r for r in full_rows.values() if r.get("id")) if show_access else set()
     tables = []
     for tr in table_rows:
         full = full_rows[tr["id"]]
-        access = None if tr["id"] in passthrough_ids else table_restriction(tr["id"], user)
+        access = table_access(tr["id"], user, passthrough_ids) if show_access else None
         st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
         size = st.get("file_size_bytes") or 0
         last_sync = st.get("last_sync")

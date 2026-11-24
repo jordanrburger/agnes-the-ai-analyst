@@ -3334,8 +3334,9 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "tables, state that qualification -- never present a count or "
         "aggregate over one as an organization-wide figure. When a "
         "response lists a table under `row_scope.restricted_tables`, it is "
-        "restricted for this person: say so instead of \"no data\" and point "
-        "them to the package page it names to ask for access.",
+        "restricted for this person: start with that and the package page it "
+        "names to ask for access, and never present its empty or zero result "
+        "as a figure.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

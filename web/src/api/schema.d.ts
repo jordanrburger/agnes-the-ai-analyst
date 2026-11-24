@@ -36216,7 +36216,7 @@ export interface components {
         DataPackageTableAccess: {
             hidden_columns: string[];
             reason: string;
-            state: "no_access" | "partial";
+            state: "no_access" | "partial" | "passthrough";
         };
         DataPackagesOverview: {
             domains: components["schemas"]["InventoryDomain"][];

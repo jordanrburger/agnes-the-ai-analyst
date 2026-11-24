@@ -99,6 +99,34 @@ class TestIdentityOnlyRowVerdict:
 # create`/`refresh` all render through. ────────────────────────────────────
 
 
+class TestReaderMaskedColumns:
+    CASE_POLICY = (
+        "SELECT * EXCLUDE (email), CASE WHEN list_contains($user_groups, 'finance') THEN email "
+        "ELSE md5(email) END AS email, price * 2 AS double_price FROM orders"
+    )
+
+    def test_mask_applies_only_to_a_reader_the_case_does_not_unmask(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["sales"]}) == {"email"}
+        assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["finance"]}) == frozenset()
+
+    def test_condition_that_reads_data_names_nothing(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = "SELECT CASE WHEN region = 'EU' THEN email ELSE NULL END AS email FROM orders"
+        assert reader_masked_columns(policy, {"user_groups": []}) == frozenset()
+
+
+class TestRestrictedMarkerSwitch:
+    def test_marker_is_empty_while_the_switch_is_off(self, monkeypatch):
+        from app.services import restricted_tables
+
+        monkeypatch.setattr(restricted_tables, "access_requests_enabled", lambda: False)
+        monkeypatch.setattr(restricted_tables, "table_restriction", lambda *a: pytest.fail("must not resolve"))
+        assert restricted_tables.policy_restricted_tables(["orders"], {"id": "u1"}) == []
+
+
 class TestRowScopeNoteHelper:
     _ROW_SCOPE = {
         "policied_tables": ["orders"],

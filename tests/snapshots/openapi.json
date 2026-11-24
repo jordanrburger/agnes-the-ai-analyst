@@ -56849,7 +56849,8 @@
           "state": {
             "enum": [
               "no_access",
-              "partial"
+              "partial",
+              "passthrough"
             ],
             "title": "State",
             "type": "string"
