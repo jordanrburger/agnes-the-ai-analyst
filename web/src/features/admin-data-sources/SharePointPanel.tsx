@@ -423,15 +423,12 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
       setConnectionId(createdId)
       return null
     }
-    if (form.credential === 'env') {
-      const fresh = await serverCredentials.refetch()
-      if (!fresh.isSuccess || !fresh.data.certificateEnvs.includes(form.envName.trim()))
-        return 'The server certificate is not available right now. Pick it again or use another credential.'
-    }
+    if (form.credential === 'env' && (!serverCredentialsSettled || envUnavailable))
+      return 'The server certificate is not available right now. Pick it again or use another credential.'
     const invalid = checkSpForm(form)
     if (invalid) return invalid
     if (createdId && pendingCredential && form.credential !== pendingCredential)
-      return 'This connection was saved for a different credential. Use that credential again, or close the panel and connect again.'
+      return 'This connection already exists with a different credential. Use that credential again, or delete the connection under Data sources and connect again.'
     try {
       if (createdId) await storeSpCredential(client, createdId, form)
       const id = createdId ?? (await connectSharePoint(client, form))
