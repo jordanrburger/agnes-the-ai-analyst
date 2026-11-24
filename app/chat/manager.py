@@ -16118,11 +16118,11 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
-def record_cap_refusal(config: ChatConfig, sender: str, chat_id: str, cap: float, spent: float) -> None:
+def record_cap_refusal(harness: str, sender: str, chat_id: str, cap: float, spent: float) -> None:
     if not use_pg():
         return
     try:
-        chat_cap_refusals_repo().record(sender, chat_id, cap, spent, config.harness)
+        chat_cap_refusals_repo().record(sender, chat_id, cap, spent, harness)
     except Exception:
         logger.warning("daily-cap refusal for chat %s was not recorded", chat_id, exc_info=True)
 
@@ -16135,6 +16135,7 @@ async def enforce_sender_limits(
     *,
     text: str | None = None,
     on_limit=None,
+    harness: str | None = None,
 ) -> None:
     """Sender-keyed daily-budget / per-session-token / rate-limit gate —
     the module-level implementation behind
@@ -16156,7 +16157,7 @@ async def enforce_sender_limits(
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
             recorded = asyncio.create_task(
-                asyncio.to_thread(record_cap_refusal, config, sender, chat_id, spend_cap, spent_usd)
+                asyncio.to_thread(record_cap_refusal, harness or config.harness, sender, chat_id, spend_cap, spent_usd)
             )
             if on_limit is not None:
                 await on_limit(
