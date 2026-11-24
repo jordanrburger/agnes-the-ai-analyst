@@ -66,7 +66,9 @@ def _capture(signals, thread, rows):
 
 
 def _unconsumed(signals):
-    return signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=1000, reader=MemoryReader.organisation())
+    return signals.unconsumed_conversations(
+        prompt_version=SIGNALS_PROMPT_VERSION, limit=1000, reader=MemoryReader.organisation()
+    )
 
 
 class Scripted:
@@ -129,7 +131,12 @@ def test_a_new_lesson_becomes_one_proposal_with_evidence_and_the_conversation_is
     assert stored["payload"]["domain_ids"] == ["md_finance"]
     assert stored["evidence"][0]["thread_id"] == "c1"
     assert stored["evidence"][0]["evidence_quote"] == "bench is the is_bench flag"
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
+    assert (
+        signals.unconsumed_conversations(
+            prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+        )
+        == []
+    )
 
 
 def test_the_same_statement_from_another_user_attaches_without_a_model_call(store):
@@ -175,7 +182,12 @@ def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
     stats = _run(extractor)
     assert stats["skipped"] == 2 and extractor.calls == 0
     assert proposals.list(reader=MemoryReader.organisation()) == []
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
+    assert (
+        signals.unconsumed_conversations(
+            prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+        )
+        == []
+    )
 
 
 def test_a_source_gap_lands_on_source_gaps_as_knowledge_or_as_a_fix_to_make(store):
@@ -196,7 +208,9 @@ def test_a_source_gap_lands_on_source_gaps_as_knowledge_or_as_a_fix_to_make(stor
     assert extractor.calls == 4 and stats["source_gaps"] == 3 and stats["held_findings"] == 0
     assert stats["attached"] == 1 and stats["created"] == 1
     [taught] = proposals.list(reader=MemoryReader.organisation())
-    assert proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"][0]["signal_kind"] == "user_taught"
+    assert (
+        proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"][0]["signal_kind"] == "user_taught"
+    )
     gaps = [
         proposals.get(g["id"], reader=MemoryReader.organisation())
         for g in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
@@ -221,7 +235,9 @@ def test_a_lesson_taught_after_a_source_gap_with_the_same_statement_still_reache
     stats = _run(Scripted(_create()))
     assert stats["created"] == 1
     [taught] = proposals.list(reader=MemoryReader.organisation())
-    assert [e["signal_kind"] for e in proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"]] == ["user_taught"]
+    assert [e["signal_kind"] for e in proposals.get(taught["id"], reader=MemoryReader.organisation())["evidence"]] == [
+        "user_taught"
+    ]
     assert len(proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())) == 1
 
 
@@ -339,7 +355,14 @@ def test_a_rate_limit_stops_the_run_without_consuming_the_conversation(store):
     stats = _run(Scripted(LLMRateLimitError("slow down")))
     assert stats["stopped_early"] is True
     assert proposals.list(reader=MemoryReader.organisation()) == []
-    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
+    assert (
+        len(
+            signals.unconsumed_conversations(
+                prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+            )
+        )
+        == 1
+    )
 
 
 def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
@@ -350,7 +373,12 @@ def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
     second = _run(Scripted(_create("The fiscal year starts in July."), _no_merge()))
     assert second["created"] == 1 and second["skipped"] == 1
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
+    assert (
+        signals.unconsumed_conversations(
+            prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+        )
+        == []
+    )
 
 
 def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store):
@@ -364,13 +392,25 @@ def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store
         prompt_version=SIGNALS_PROMPT_VERSION,
         rows=[_signal(0), _signal(1, statement="The fiscal year starts in July.")],
     )
-    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
+    assert (
+        len(
+            signals.unconsumed_conversations(
+                prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+            )
+        )
+        == 1
+    )
     extractor = Scripted(_create("The fiscal year starts in July."), _no_merge())
     stats = _run(extractor)
     assert extractor.schemas == ["memory_improvement", "memory_proposal_combine"]
     assert (stats["created"], stats["skipped"], stats["attached"]) == (1, 1, 0)
     assert len(proposals.list(reader=MemoryReader.organisation())) == 2
-    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()) == []
+    assert (
+        signals.unconsumed_conversations(
+            prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+        )
+        == []
+    )
 
 
 def test_a_spent_deadline_stops_before_calling_the_model(store):
@@ -381,7 +421,14 @@ def test_a_spent_deadline_stops_before_calling_the_model(store):
     extractor = Scripted()
     stats = run_improvement(extractor, deadline=time.monotonic())
     assert stats["stopped_early"] is True and extractor.calls == 0
-    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation())) == 1
+    assert (
+        len(
+            signals.unconsumed_conversations(
+                prompt_version=SIGNALS_PROMPT_VERSION, limit=10, reader=MemoryReader.organisation()
+            )
+        )
+        == 1
+    )
 
 
 def test_nothing_is_applied_under_the_review_policy(store):
@@ -465,7 +512,11 @@ def test_a_reworded_lesson_whose_proposal_was_rejected_returns_only_when_new_peo
             "subject": "what bench means",
         }
         signals.replace_for_conversation(
-            source="chat", thread_id=thread, conversation_end=end, prompt_version=SIGNALS_PROMPT_VERSION, rows=[reworded]
+            source="chat",
+            thread_id=thread,
+            conversation_end=end,
+            prompt_version=SIGNALS_PROMPT_VERSION,
+            rows=[reworded],
         )
 
     reteach("c2", "u2", T0)
@@ -599,7 +650,9 @@ def test_a_dismissed_source_gap_holds_back_a_reworded_gap_but_not_a_taught_lesso
     _capture(signals, "c3", [{**reworded, "user_id": "u3"}])
     stats = _run(Scripted(_create("Bench is the is_bench flag on an assignment.")))
     assert (stats["matched_rejected"], stats["created"], stats["source_gaps"]) == (1, 1, 0)
-    assert [p["id"] for p in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())] == [gap["id"]]
+    assert [p["id"] for p in proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())] == [
+        gap["id"]
+    ]
 
 
 def test_a_provider_rejected_request_fails_only_its_conversation(store):
@@ -705,8 +758,14 @@ def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(st
     assert set(limits) == {None}
     assert sorted(c.id for c in candidates if c.kind == "item") == ["mem_0", "mem_1", "mem_2"]
     assert len([c for c in candidates if c.kind == "proposal"]) == 3
-    assert len(items.list_items(limit=None, reader=MemoryReader.organisation())) == 3 and len(items.list_items(limit=2, reader=MemoryReader.organisation())) == 2
-    assert len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 3 and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
+    assert (
+        len(items.list_items(limit=None, reader=MemoryReader.organisation())) == 3
+        and len(items.list_items(limit=2, reader=MemoryReader.organisation())) == 2
+    )
+    assert (
+        len(proposals.list(limit=None, reader=MemoryReader.organisation())) == 3
+        and len(proposals.list(limit=2, reader=MemoryReader.organisation())) == 2
+    )
 
 
 def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):
@@ -715,8 +774,14 @@ def test_a_fix_gap_names_the_metric_its_entities_name_and_only_one(store):
 
     metric_repo().create(id="finance/churn", name="churn", display_name="Churn", category="finance", sql="SELECT 1")
     metric_repo().create(id="finance/mrr", name="mrr", display_name="MRR", category="finance", sql="SELECT 1")
-    gap = {**_signal(0, kind="source_gap", statement="The churn deck still shows last year's targets."), "entities": ["Churn"]}
-    both = {**_signal(0, kind="source_gap", statement="Two figures disagree on the board deck."), "entities": ["churn", "MRR"]}
+    gap = {
+        **_signal(0, kind="source_gap", statement="The churn deck still shows last year's targets."),
+        "entities": ["Churn"],
+    }
+    both = {
+        **_signal(0, kind="source_gap", statement="Two figures disagree on the board deck."),
+        "entities": ["churn", "MRR"],
+    }
     _capture(signals, "c1", [gap])
     _capture(signals, "c2", [both])
     finding = {**_create("Replace the targets."), "statement_kind": "finding"}
@@ -757,11 +822,18 @@ def test_a_fix_naming_a_modelled_metric_is_filed_while_its_knowledge_stays_with_
         validation_errors=None,
         validated_at=datetime.now(UTC),
     )
-    fix = {**_signal(0, kind="source_gap", statement="The revenue deck shows last year's figure."), "entities": ["revenue"]}
+    fix = {
+        **_signal(0, kind="source_gap", statement="The revenue deck shows last year's figure."),
+        "entities": ["revenue"],
+    }
     rule = {**_signal(0, kind="source_gap", statement="Revenue excludes refunds."), "entities": ["revenue"]}
     _capture(signals, "c1", [fix])
     _capture(signals, "c2", [rule])
-    stats = _run(Scripted({**_create("Update the revenue deck."), "statement_kind": "finding"}, _create("Revenue excludes refunds.")))
+    stats = _run(
+        Scripted(
+            {**_create("Update the revenue deck."), "statement_kind": "finding"}, _create("Revenue excludes refunds.")
+        )
+    )
     assert stats["held_source_gaps"] == 1
     [gap] = proposals.list(target_kind="source_gap", reader=MemoryReader.organisation())
     assert proposals.get(gap["id"], reader=MemoryReader.organisation())["payload"]["gap_kind"] == "fix"
@@ -815,8 +887,10 @@ def test_one_groups_lesson_stays_with_it_and_does_not_block_another_groups(store
     statement = "Revenue excludes intercompany sales."
     _capture(signals, "c1", [_signal(0, statement=statement, user="alpha_user")])
     _capture(signals, "c2", [_signal(0, statement=statement, user="beta_user")])
-    extractor = Recording({**_create(statement), "domain_ids": ["md_alpha", "md_beta"]},
-                          {**_create(statement), "domain_ids": ["md_beta", "md_alpha"]})
+    extractor = Recording(
+        {**_create(statement), "domain_ids": ["md_alpha", "md_beta"]},
+        {**_create(statement), "domain_ids": ["md_beta", "md_alpha"]},
+    )
     assert _run(extractor)["created"] == 2
 
     reader = MemoryReader.organisation()
@@ -874,8 +948,14 @@ def test_a_group_lesson_is_checked_and_delivered_to_that_group_only(store, two_g
         "status": "open",
         "support_distinct_users": 1,
         "created_at": None,
-        "payload": {"title": "t", "statement": "Revenue excludes intercompany sales.", "scope": scope,
-                    "domain_ids": ["md_alpha"], "entities": [], "conflict_item_ids": []},
+        "payload": {
+            "title": "t",
+            "statement": "Revenue excludes intercompany sales.",
+            "scope": scope,
+            "domain_ids": ["md_alpha"],
+            "entities": [],
+            "conflict_item_ids": [],
+        },
     }
     overlay = build_overlay([proposal], {})
     wanted = {candidate_item_id("prop_a")}
@@ -1249,3 +1329,13 @@ def test_every_lesson_waits_for_a_person_when_definitions_cannot_be_read(store, 
     assert lesson["payload"]["defined_terms"] == [DEFINITIONS_UNREADABLE]
     config = {"approval_policy": "auto", "min_distinct_users": 1}
     assert policy_decision({**lesson, "status": "verified", "support_distinct_users": 5}, config) == "review"
+
+
+def test_one_improvement_run_at_a_time_holds_a_conversation(store):
+    signals, _proposals, _items = store
+    with signals.conversation_claim(source="chat", thread_id="t1") as first:
+        with signals.conversation_claim(source="chat", thread_id="t1") as second:
+            with signals.conversation_claim(source="chat", thread_id="t2") as other:
+                assert (first, second, other) == (True, False, True)
+    with signals.conversation_claim(source="chat", thread_id="t1") as again:
+        assert again

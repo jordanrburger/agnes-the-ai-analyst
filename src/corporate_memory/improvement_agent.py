@@ -181,7 +181,9 @@ def _target_kind(signal: dict) -> str:
 
 def _fix_gap(decision: Decision, signal: dict) -> Decision:
     filed = fallback_decision(signal, decision.reason)
-    return replace(filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False)
+    return replace(
+        filed, title=decision.title or filed.title, statement=decision.statement or filed.statement, fallback=False
+    )
 
 
 def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
@@ -465,8 +467,9 @@ class _Run:
         author = self._author_scope(signal)
         groups = set(self._groups_of(signal.get("user_id")))
         readable = {d["id"] for d in self.domains if EVERYONE in d["readers"] or groups & set(d["readers"])}
-        return lambda candidate: author.receives(candidate.scope) and (
-            not candidate.domain_ids or bool(readable & set(candidate.domain_ids))
+        return lambda candidate: (
+            author.receives(candidate.scope)
+            and (not candidate.domain_ids or bool(readable & set(candidate.domain_ids)))
         )
 
     def _matching_scopes(self, signal: dict) -> tuple[str, ...] | None:
@@ -513,7 +516,9 @@ class _Run:
         if hold:
             payload[DEFINED_TERMS_KEY] = hold
             named = ", ".join(hold)
-            payload["reason"] = f"{payload['reason']} Touches agreed definitions ({named}), so a person decides.".strip()
+            payload["reason"] = (
+                f"{payload['reason']} Touches agreed definitions ({named}), so a person decides.".strip()
+            )
         held_reason = self._scope_held_reason(decision, author)
         if held_reason:
             payload[SCOPE_HELD_KEY] = True
@@ -557,7 +562,9 @@ class _Run:
             self.stats["source_gaps"] += 1
             return
         self.index.add(
-            Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids), payload["scope"])
+            Candidate(
+                "proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids), payload["scope"]
+            )
         )
         self.stats["created"] += 1
         self._after_write(proposal["id"])
@@ -646,9 +653,7 @@ class _Run:
         decided = proposal.get("decided_at")
         when = f" on {decided.date().isoformat()}" if decided else ""
         why = (
-            "suggested again on purpose"
-            if deliberate
-            else f"taught again by {new_users} other people in conversations"
+            "suggested again on purpose" if deliberate else f"taught again by {new_users} other people in conversations"
         )
         reason = f"Reopens rejected proposal {proposal_id}: {why} after it was rejected{when}."
         note = redact_contact_details(collapse(proposal.get("decision_note"), 300))
@@ -714,7 +719,9 @@ class _Run:
         decision = self._in_owner_words(self._decide(signal, _with_reported_item(ranked, signal, self.index)), signal)
         if decision.statement_kind == STATEMENT_FINDING:
             self._write_unless_finding(decision, signal, reopen)
-        elif decision.action == "no_change" or (decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY):
+        elif decision.action == "no_change" or (
+            decision.action == "attach" and _target_kind(signal) != TARGET_KIND_MEMORY
+        ):
             self.stats["no_change"] += 1
         elif self._same_as_item(decision):
             self.stats["same_as_item"] += 1
@@ -867,6 +874,15 @@ class _Run:
         return {**self.stats, "uses_embeddings": self.index.uses_embeddings, "proposal_ids": list(self.touched)}
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
+        with signals_repo.conversation_claim(
+            source=conversation["source"], thread_id=conversation["thread_id"]
+        ) as held:
+            if not held:
+                self.stats["claimed_elsewhere"] = self.stats.get("claimed_elsewhere", 0) + 1
+                return False
+            return self._claimed_conversation(signals_repo, conversation, signals)
+
+    def _claimed_conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         source, thread_id = conversation["source"], conversation["thread_id"]
         proposal_ids: dict[str, str | None] = {}
         try:
@@ -874,7 +890,12 @@ class _Run:
                 (kind, norm)
                 for kind in (TARGET_KIND_MEMORY, TARGET_KIND_SOURCE_GAP)
                 for norm in self.proposals.handled_statements(
-                    source=source, thread_id=thread_id, include_unconfirmed=False, target_kind=kind, reader=MemoryReader.organisation())
+                    source=source,
+                    thread_id=thread_id,
+                    include_unconfirmed=False,
+                    target_kind=kind,
+                    reader=MemoryReader.organisation(),
+                )
             }
             for signal in signals:
                 proposal_ids[signal["id"]] = self.handle(
@@ -923,7 +944,10 @@ class _Run:
                     proposal_id = self.handle(signal, set())
                 except ValueError as exc:
                     if str(exc) != PROMOTION_WITHDRAWN:
-                        logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                        logger.exception(
+                            "memory-improvement: direct signal %s failed; it will be released at the end of the run",
+                            signal["id"],
+                        )
                         failed.append(signal)
                         continue
                     proposal_id = None
@@ -935,13 +959,18 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     raise
                 except Exception:
-                    logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                    logger.exception(
+                        "memory-improvement: direct signal %s failed; it will be released at the end of the run",
+                        signal["id"],
+                    )
                     failed.append(signal)
                     continue
                 if not signals_repo.mark_direct_consumed(
                     signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal_id
                 ):
-                    logger.warning("memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"])
+                    logger.warning(
+                        "memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"]
+                    )
                     continue
                 self.stats["direct_signals"] += 1
                 budget -= 1
@@ -959,7 +988,10 @@ class _Run:
         left_unconsumed = 0
         while budget > 0:
             page = signals_repo.unconsumed_conversations(
-                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed, reader=MemoryReader.organisation())
+                prompt_version=SIGNALS_PROMPT_VERSION,
+                limit=CONVERSATION_PAGE_SIZE + left_unconsumed,
+                reader=MemoryReader.organisation(),
+            )
             fresh = [c for c in page if (c["source"], c["thread_id"]) not in attempted]
             if not fresh:
                 return
@@ -970,7 +1002,9 @@ class _Run:
                 signals = signals_repo.signals_for_conversation(
                     source=conversation["source"],
                     thread_id=conversation["thread_id"],
-                    prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation())
+                    prompt_version=SIGNALS_PROMPT_VERSION,
+                    reader=MemoryReader.organisation(),
+                )
                 if len(signals) > budget and budget < max_signals:
                     return
                 attempted.add((conversation["source"], conversation["thread_id"]))

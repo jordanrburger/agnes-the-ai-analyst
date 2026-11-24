@@ -178,7 +178,7 @@ def _early(
         signals=signals,
     )
     result: dict[str, Any] = {"analysis": status, "signals": len(signals), "waits": attempt}
-    if signals:
+    if status == "analysed":
         from app.worker.kinds_corporate_memory import enqueue_conversation_improvement
 
         result["improvement_queued"] = enqueue_conversation_improvement(
@@ -196,6 +196,9 @@ def run_brain_fast_path(payload: dict) -> dict | Deferred:
     from src.repositories import fast_path_decisions_repo
 
     source, key = str(payload.get("source") or ""), str(payload.get("key") or "")
+    corpus = {CHAT: "chat", TELEMETRY: "analyst"}.get(source)
+    if corpus not in (get_session_analysis_config() or {}).get("corpora", ()):
+        return {"status": "skipped", "reason": "corpus not analysed"}
     loaded = _chat_record(key) if source == CHAT else _telemetry_record(key) if source == TELEMETRY else None
     if loaded is None:
         return {"status": "skipped", "reason": "no conversation"}
@@ -204,16 +207,22 @@ def run_brain_fast_path(payload: dict) -> dict | Deferred:
         waited = _early(source, key, record, context, int(payload["turn"]), int(payload.get("attempt") or 0))
         return waited if isinstance(waited, Deferred) else {"status": "ok", **waited}
     decisions = fast_path_decisions_repo()
+    pending = decisions.pending_flag(source=record.source, thread_id=record.thread_id)
     found = windows(record, after=decisions.last_turn_index(source=record.source, thread_id=record.thread_id))
     if not found:
-        return {"status": "ok", "scored": 0}
+        if pending is None:
+            return {"status": "ok", "scored": 0}
+        resumed = _early(source, key, record, context, pending, 0)
+        return (
+            resumed if isinstance(resumed, Deferred) else {"status": "ok", "scored": 0, "resumed": pending, **resumed}
+        )
     scoring = score(found)
     rows, flagged = _rows(record, found, scoring, memory_fast_path_catch_target(), current_llm_context().job_id)
     decisions.record(rows)
     result: dict[str, Any] = {"status": "ok", "scored": len(rows), "flagged": len(flagged)}
     if scoring.skipped_reason:
         result["skipped_reason"] = scoring.skipped_reason
-    if not flagged:
+    if not flagged and pending is None:
         return result
-    early = _early(source, key, record, context, flagged[-1], 0)
+    early = _early(source, key, record, context, flagged[-1] if flagged else pending, 0)
     return early if isinstance(early, Deferred) else {**result, **early}

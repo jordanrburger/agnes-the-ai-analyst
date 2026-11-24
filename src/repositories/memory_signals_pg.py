@@ -34,7 +34,9 @@ ORIGIN_PERSONAL_CAPTURE = "personal_capture"
 ORIGIN_PERSONAL_DECLINE = "personal_decline"
 ORIGIN_AGENT_CAPTURE = "agent_capture"
 ORIGIN_AGENT_DECLINE = "agent_decline"
-ROUTED_ORIGINS = frozenset({ORIGIN_PERSONAL_CAPTURE, ORIGIN_PERSONAL_DECLINE, ORIGIN_AGENT_CAPTURE, ORIGIN_AGENT_DECLINE})
+ROUTED_ORIGINS = frozenset(
+    {ORIGIN_PERSONAL_CAPTURE, ORIGIN_PERSONAL_DECLINE, ORIGIN_AGENT_CAPTURE, ORIGIN_AGENT_DECLINE}
+)
 KNOWLEDGE_MISSING_KIND = "knowledge_missing"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
@@ -144,9 +146,7 @@ class MemorySignalsPgRepository:
         stmt = pg_insert(self._captures).values(
             source=source, thread_id=thread_id, prompt_version=prompt_version, **values
         )
-        conn.execute(
-            stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values)
-        )
+        conn.execute(stmt.on_conflict_do_update(constraint="pk_memory_signal_captures", set_=values))
 
     def _predecessors(
         self,
@@ -494,7 +494,9 @@ class MemorySignalsPgRepository:
     def withdraw_signal(self, signal_id: str, *, conn: Connection) -> bool:
         table = self._table
         result = conn.execute(
-            sa.update(table).where(table.c.id == signal_id, table.c.withdrawn_at.is_(None)).values(withdrawn_at=sa.func.now())
+            sa.update(table)
+            .where(table.c.id == signal_id, table.c.withdrawn_at.is_(None))
+            .values(withdrawn_at=sa.func.now())
         )
         return result.rowcount > 0
 
@@ -652,7 +654,9 @@ class MemorySignalsPgRepository:
             )
             return "changed"
 
-    def get_external(self, *, source: str, source_ref: str, external_id: str, reader: MemoryReader) -> dict[str, Any] | None:
+    def get_external(
+        self, *, source: str, source_ref: str, external_id: str, reader: MemoryReader
+    ) -> dict[str, Any] | None:
         reader.require_organisation()
         table = self._table
         stmt = sa.select(*table.c).where(
@@ -693,9 +697,7 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def withdraw_external(
-        self, *, source: str, source_ref: str, external_ids: Collection[str]
-    ) -> list[dict[str, Any]]:
+    def withdraw_external(self, *, source: str, source_ref: str, external_ids: Collection[str]) -> list[dict[str, Any]]:
         wanted = list(dict.fromkeys(external_ids))
         if not wanted:
             return []
@@ -763,7 +765,11 @@ class MemorySignalsPgRepository:
         return status
 
     def pending_captures(
-        self, *, source: str, prompt_version: int, thread_ids: Sequence[str],
+        self,
+        *,
+        source: str,
+        prompt_version: int,
+        thread_ids: Sequence[str],
         reader: MemoryReader,
     ) -> dict[str, tuple[datetime | None, list[dict[str, Any]]]]:
         reader.require_organisation()
@@ -793,7 +799,9 @@ class MemorySignalsPgRepository:
             state = self._capture_state(conn, source, thread_id, prompt_version)
         return state is not None and state.status == CAPTURE_COMPLETE and state.conversation_end == conversation_end
 
-    def pending_captures_due(self, *, source: str, prompt_version: int, limit: int, reader: MemoryReader) -> list[dict[str, Any]]:
+    def pending_captures_due(
+        self, *, source: str, prompt_version: int, limit: int, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         reader.require_organisation()
         captures = self._captures
         stmt = (
@@ -913,7 +921,9 @@ class MemorySignalsPgRepository:
             "abandoned_conversations": int(by_status.get(CAPTURE_ABANDONED, 0)),
         }
 
-    def unconsumed_conversations(self, *, prompt_version: int, limit: int, reader: MemoryReader) -> list[dict[str, Any]]:
+    def unconsumed_conversations(
+        self, *, prompt_version: int, limit: int, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         reader.require_organisation()
         captures = self._captures
         stmt = (
@@ -932,12 +942,26 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    @contextmanager
+    def conversation_claim(self, *, source: str, thread_id: str) -> Iterator[bool]:
+        key = f"memory_improve:{source}:{thread_id}"
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": key}).scalar())
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": key})
+                conn.commit()
+
     def unconsumed_conversation(
         self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader
     ) -> dict[str, Any] | None:
         reader.require_organisation()
         captures = self._captures
-        stmt = sa.select(captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at).where(
+        stmt = sa.select(
+            captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at
+        ).where(
             captures.c.source == source,
             captures.c.thread_id == thread_id,
             captures.c.prompt_version == prompt_version,
@@ -948,7 +972,9 @@ class MemorySignalsPgRepository:
             row = conn.execute(stmt).first()
         return dict(row._mapping) if row is not None else None
 
-    def analysis_signals_since(self, *, since: datetime, kinds: Sequence[str], reader: MemoryReader) -> list[dict[str, Any]]:
+    def analysis_signals_since(
+        self, *, since: datetime, kinds: Sequence[str], reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         reader.require_organisation()
         table = self._table
         stmt = (
@@ -964,7 +990,9 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def signals_for_conversation(self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader) -> list[dict[str, Any]]:
+    def signals_for_conversation(
+        self, *, source: str, thread_id: str, prompt_version: int, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         table = self._table
         stmt = (
             sa.select(table)
@@ -1079,7 +1107,9 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
-    def counts_by_kind(self, *, prompt_version: int | None = None, include_direct: bool = False, reader: MemoryReader) -> dict[str, int]:
+    def counts_by_kind(
+        self, *, prompt_version: int | None = None, include_direct: bool = False, reader: MemoryReader
+    ) -> dict[str, int]:
         from src.repositories.session_taxonomy_pg import session_content_visible_sql
 
         table = self._table
@@ -1128,9 +1158,9 @@ class MemorySignalsPgRepository:
         reader.require_organisation()
         table = self._table
         withdrawn = table.c.withdrawn_at.is_not(None)
-        stmt = sa.select(
-            sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)
-        ).where(table.c.source == source)
+        stmt = sa.select(sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)).where(
+            table.c.source == source
+        )
         with self._engine.connect() as conn:
             active, gone = conn.execute(stmt).one()
         return {"active": int(active or 0), "withdrawn": int(gone or 0)}
@@ -1165,7 +1195,9 @@ class MemorySignalsPgRepository:
                 inserted += created is not None
         return inserted
 
-    def personal_signals_for_conversation(self, *, source: str, thread_id: str, reader: MemoryReader) -> list[dict[str, Any]]:
+    def personal_signals_for_conversation(
+        self, *, source: str, thread_id: str, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         table = self._table
         stmt = (
             sa.select(table)
@@ -1247,7 +1279,11 @@ class MemorySignalsPgRepository:
             return conn.execute(stmt).first() is not None
 
     def unconsumed_personal_signals(
-        self, *, owner_user_id: str, since: datetime, limit: int = 50,
+        self,
+        *,
+        owner_user_id: str,
+        since: datetime,
+        limit: int = 50,
         reader: MemoryReader,
     ) -> list[dict[str, Any]]:
         reader.require_personal(owner_user_id)
@@ -1366,7 +1402,9 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [str(agent_id) for agent_id in conn.execute(stmt).scalars()]
 
-    def unconsumed_agent_signals(self, *, agent_id: str, since: datetime, limit: int = 50, reader: MemoryReader) -> list[dict[str, Any]]:
+    def unconsumed_agent_signals(
+        self, *, agent_id: str, since: datetime, limit: int = 50, reader: MemoryReader
+    ) -> list[dict[str, Any]]:
         reader.require_agent(agent_id)
         table = self._table
         stmt = (

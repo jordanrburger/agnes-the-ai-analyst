@@ -7,6 +7,7 @@ import time
 from app.instance_config import get_memory_config, get_session_analysis_config
 from app.services.admin_queue_notify import refresh_waiting_counts
 from app.services.memory_improvement_profile import get_memory_improvement_policy_text
+from app.switches import switch_value
 from app.worker.registry import Deferred, job_max_attempts
 from src.corporate_memory.checks import request_memory_checks
 from src.corporate_memory.improvement_agent import improve_conversation, run_improvement
@@ -121,6 +122,8 @@ def run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
     if payload.get("only") == CONVERSATION:
+        if payload.get("fast_path_turn") is not None and not switch_value("brain_fast_path"):
+            return {"status": "skipped", "reason": "brain_fast_path off"}
         return _improve_conversation(payload)
     extractor = _build_extractor()
     direct_only = payload.get("only") == "direct"

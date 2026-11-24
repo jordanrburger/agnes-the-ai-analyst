@@ -9,6 +9,7 @@ from src.corporate_memory.fast_path import load_head
 
 LEARNING_KINDS = ("user_corrected", "user_taught")
 MATCH_OVERLAP = 0.6
+SAME_PASS = timedelta(seconds=90)
 
 
 def _words(text: Any) -> set[str]:
@@ -35,6 +36,15 @@ def compare(fast: list[dict], normal: list[dict]) -> dict[str, int]:
     return {"both": both, "fast_only": len(fast) - both, "normal_only": len(unmatched)}
 
 
+def _later_full_analysis(analysed_at: datetime, extracted: datetime | None, fast_passes: list[dict]) -> bool:
+    if not isinstance(extracted, datetime) or extracted <= analysed_at + SAME_PASS:
+        return False
+    return not any(
+        isinstance(p.get("analysed_at"), datetime) and abs(extracted - p["analysed_at"]) <= SAME_PASS
+        for p in fast_passes
+    )
+
+
 def _minutes(start: Any, end: Any) -> float | None:
     if not isinstance(start, datetime) or not isinstance(end, datetime):
         return None
@@ -58,7 +68,7 @@ def _rate(hit: int, total: int) -> float | None:
 
 
 def _catch(threads: dict, positives: set) -> dict[str, Any]:
-    seen = positives & set(threads)
+    seen = positives & {key for key, thread in threads.items() if thread["best"] is not None}
     caught = sum(1 for key in seen if threads[key]["flagged"])
     return {"conversations_with_learning": len(seen), "caught": caught, "catch_rate": _rate(caught, len(seen))}
 
@@ -83,6 +93,7 @@ def build(
     cutoffs: dict[float, float],
     cost_usd: float,
     proposal_statuses: dict[str, int],
+    extracted_at: dict[tuple[str, str], datetime] | None = None,
 ) -> dict[str, Any]:
     threads: dict[tuple[str, str], dict[str, Any]] = {}
     skipped: Counter[str] = Counter()
@@ -127,21 +138,21 @@ def build(
             useful += bool(fast)
             to_analysed.append(_minutes(row["decided_at"], row["analysed_at"]))
             to_proposal.append(_minutes(row["decided_at"], row.get("improved_at")))
+            if not _later_full_analysis(row["analysed_at"], (extracted_at or {}).get(key), thread["analysed"]):
+                comparison["no_later_analysis"] += 1
+                continue
             later = [
                 {"kind": s["signal_kind"], "subject": s.get("subject")}
                 for s in signals_by_thread.get(key, [])
                 if isinstance(s.get("created_at"), datetime) and s["created_at"] > row["analysed_at"]
             ]
-            if not later:
-                comparison["no_later_analysis"] += 1
-                continue
             comparison.update(compare(fast, later))
 
     scored = [t for t in threads.values() if t["best"] is not None]
+    seen = positives & {key for key, thread in threads.items() if thread["best"] is not None}
     what_if = []
     for target, cutoff in sorted(cutoffs.items()):
         flagged = {k for k, t in threads.items() if t["best"] is not None and t["best"] >= cutoff}
-        seen = positives & set(threads)
         what_if.append(
             {
                 "catch_target": target,
@@ -195,8 +206,22 @@ def fast_path_report(*, days: int, now: datetime) -> dict[str, Any] | None:
         cutoffs=head.cutoffs if head is not None else {},
         cost_usd=sum(llm_calls_repo().cost_usd_by_job(job_ids, since=since).values()),
         proposal_statuses=_proposal_outcomes(proposal_ids),
+        extracted_at=_extracted_at({(r["source"], r["thread_id"]) for r in decisions if r.get("analysed_at")}),
     )
     return {"enabled": on, "head_version": head.version if head is not None else None, **report}
+
+
+def _extracted_at(keys: set[tuple[str, str]]) -> dict[tuple[str, str], datetime]:
+    from src.repositories import session_facets_repo
+
+    repo = session_facets_repo()
+    out: dict[tuple[str, str], datetime] = {}
+    for source in {source for source, _ in keys}:
+        rows = repo.rows_for_threads(source, [thread for s, thread in keys if s == source])
+        for thread, row in rows.items():
+            if isinstance(row.get("extracted_at"), datetime):
+                out[(source, thread)] = row["extracted_at"]
+    return out
 
 
 def daily_rows(decisions: list[dict], learning: list[dict], cost_by_job: dict[str, float]) -> list[dict[str, Any]]:

@@ -1034,6 +1034,11 @@ def chat_capture_records(thread_ids: list[str]) -> dict[str, ConversationRecord]
 
 
 def chat_record_now(thread_id: str) -> tuple[ConversationRecord, datetime | None] | None:
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().get_session(thread_id)
+    if session is None or getattr(session, "profile", None):
+        return None
     for conv in _chat_records([thread_id]):
         record = record_from_conversation(conv)
         if record.thread_id == thread_id and record.has_conversation:
@@ -1054,6 +1059,7 @@ def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | No
     extractor = session_analysis_extractor(cfg["model"], "session_facets")
     memory_extractor = build_memory_extractor()
     model = extractor_model(extractor) or cfg["model"] or "unknown"
+    brain = definitions_for([record])
     result = extract_facets(
         record,
         extractor,
@@ -1061,6 +1067,7 @@ def analyse_chat_now(record: ConversationRecord, feedback_seen_at: datetime | No
         timeout_s=max(MIN_CALL_BUDGET_S, deadline - time.monotonic()),
         knowledge_signals=True,
         personal_signals=_personal_capture_on(),
+        **({} if brain is None else {"brain_definitions": brain.get(record.thread_id, ())}),
     )
     row = result.to_row()
     row["feedback_seen_at"] = feedback_seen_at

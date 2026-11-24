@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -94,6 +95,35 @@ class FastPathDecisionsPgRepository:
                     "ids": json.dumps(proposal_ids),
                 },
             )
+
+    def pending_flag(self, *, source: str, thread_id: str) -> int | None:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text(
+                    "SELECT max(turn_index) FROM fast_path_decisions WHERE source = :source "
+                    "AND thread_id = :thread_id AND flagged AND analysed_at IS NULL"
+                ),
+                {"source": source, "thread_id": thread_id},
+            ).scalar()
+        return None if value is None else int(value)
+
+    def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        if not keys:
+            return 0
+        with self._engine.begin() as conn:
+            return sum(
+                conn.execute(
+                    sa.text("DELETE FROM fast_path_decisions WHERE source = :source AND thread_id = :thread_id"),
+                    {"source": source, "thread_id": thread_id},
+                ).rowcount
+                for source, thread_id in keys
+            )
+
+    def delete_for_user(self, user_id: str) -> int:
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.text("DELETE FROM fast_path_decisions WHERE user_id = :user_id"), {"user_id": user_id}
+            ).rowcount
 
     def since(self, since: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

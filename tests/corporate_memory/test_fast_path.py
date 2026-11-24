@@ -109,13 +109,33 @@ def test_report_counts_caught_conversations_and_the_comparison():
             "created_at": now + timedelta(hours=1),
         },
         {"source": "chat", "thread_id": "b", "signal_kind": "user_taught", "subject": "x", "created_at": now},
+        {"source": "chat", "thread_id": "c", "signal_kind": "user_taught", "subject": "y", "created_at": now},
     ]
-    report = build(decisions, learning, cutoffs={0.9: 0.5}, cost_usd=0.03, proposal_statuses={"applied": 1})
+    decisions.append(
+        {"source": "chat", "thread_id": "c", "decided_at": now, "score": None, "skipped_reason": "no_head"}
+    )
+    report = build(
+        decisions,
+        learning,
+        cutoffs={0.9: 0.5},
+        cost_usd=0.03,
+        proposal_statuses={"applied": 1},
+        extracted_at={("chat", "a"): now + timedelta(hours=1)},
+    )
     assert report["caught"] == 1 and report["conversations_with_learning"] == 2 and report["catch_rate"] == 0.5
     assert report["catch_by_language"]["cs"]["caught"] == 1
     assert report["comparison"] == {"both": 1, "fast_only": 0, "normal_only": 0, "no_later_analysis": 0}
     assert report["median_minutes_to_analysis"] == 2.0 and report["precision"] == 1.0
     assert report["what_if"] == [{"catch_target": 0.9, "conversations_analysed_early": 0.5, "catch_rate": 0.5}]
+    same_pass = build(
+        decisions,
+        learning,
+        cutoffs={},
+        cost_usd=0.0,
+        proposal_statuses={},
+        extracted_at={("chat", "a"): now + timedelta(minutes=2, seconds=30)},
+    )
+    assert same_pass["comparison"]["no_later_analysis"] == 1
 
 
 def test_daily_rows_split_by_day_source_and_language_with_cost_of_early_analyses():
