@@ -38,3 +38,12 @@ def test_a_pass_that_started_mid_table_wraps_to_the_start(e2e_env, monkeypatch):
     assert (head["embedded"], head["remaining"]) == (2, False)
     assert corpus_chunks_repo().list_missing_embeddings(after_id=None, limit=10) == []
     assert embedding_backfill.continue_backfill(head) is False
+
+
+def test_the_backfill_skips_when_nothing_can_embed(monkeypatch):
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: False)
+
+    result = embedding_backfill.backfill_missing_embeddings()
+
+    assert (result["status"], result["embedded"]) == ("skipped", 0)
+    assert "no embedding endpoint" in result["reason"]

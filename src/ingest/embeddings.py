@@ -42,9 +42,12 @@ _mps_encode_lock = threading.Lock()
 
 def builtin_model_key() -> str:
     """The active built-in model key (``bge-m3`` or ``bge-small``)."""
-    from app.instance_config import get_value
+    try:
+        from app.instance_config import get_value
 
-    raw = get_value("search", "embeddings", "builtin_model", default=None)
+        raw = get_value("search", "embeddings", "builtin_model", default=None)
+    except Exception:
+        raw = None
     key = str(raw).strip().lower() if raw is not None else ""
     if key not in BUILTIN_MODELS:
         key = DEFAULT_BUILTIN

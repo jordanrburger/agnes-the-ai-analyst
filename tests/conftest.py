@@ -604,6 +604,11 @@ _CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_N
 
 
 @pytest.fixture(autouse=True)
+def _forget_which_embedding_model_was_loaded(monkeypatch):
+    monkeypatch.setattr("src.ingest.embeddings._model_name", None)
+
+
+@pytest.fixture(autouse=True)
 def _restore_cli_process_env():
     before = {name: os.environ.get(name) for name in _CLI_PROCESS_ENV}
     yield

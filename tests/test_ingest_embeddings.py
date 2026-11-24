@@ -215,15 +215,15 @@ def embedding_endpoint(monkeypatch):
 
     from src.artifacts import search_models
 
-    served = {"dims": 8, "requests": []}
+    served = {"dims": 8, "requests": [], "mode": "ok"}
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             served["requests"].append(body)
             data = [{"index": i, "embedding": [0.5] * served["dims"]} for i, _ in enumerate(body["input"])]
-            out = json.dumps({"data": data}).encode()
-            self.send_response(200)
+            out = b"not json" if served["mode"] == "garbage" else json.dumps({"data": data}).encode()
+            self.send_response(500 if served["mode"] == "error" else 200)
             self.send_header("Content-Length", str(len(out)))
             self.end_headers()
             self.wfile.write(out)
@@ -269,7 +269,54 @@ def test_an_endpoint_that_answers_wrongly_or_is_half_set_degrades_to_words_only(
     assert embeddings.embed_texts(["a"]) is None
     assert embeddings.embed_query("q") is None
 
-    settings[("embeddings", "model")] = ""
+    for part in ("model", "url"):
+        saved = settings[("embeddings", part)]
+        settings[("embeddings", part)] = ""
+        assert embeddings.embed_texts(["a"]) is None
+        assert embeddings.embed_query("q") is None
+        assert embeddings.embedding_available() is False
+        assert embeddings.embedding_capability() is False
+        assert embeddings.embedding_source_available() is False
+        settings[("embeddings", part)] = saved
+
+
+@pytest.mark.parametrize("failure", ["error", "garbage", "refused"])
+def test_an_endpoint_that_cannot_be_used_degrades_to_words_only(embedding_endpoint, failure):
+    import src.ingest.embeddings as embeddings
+
+    served, settings = embedding_endpoint
+    if failure == "refused":
+        settings[("embeddings", "url")] = "http://127.0.0.1:9/v1/embeddings"
+    else:
+        served["mode"] = failure
+
     assert embeddings.embed_texts(["a"]) is None
-    assert embeddings.embedding_capability() is False
-    assert embeddings.embedding_source_available() is False
+    assert embeddings.embed_query("q") is None
+
+
+def test_the_endpoint_is_ignored_on_the_frozen_duckdb_backend(monkeypatch, embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    served, _ = embedding_endpoint
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+
+    class _Built:
+        def encode(self, texts, **kwargs):
+            return [[0.1] * 384 for _ in texts]
+
+    monkeypatch.setattr(embeddings, "_model", _Built())
+
+    assert embeddings.embedding_dimension() == 384
+    assert embeddings.embed_texts(["a"]) == [[0.1] * 384]
+    assert served["requests"] == []
+
+
+def test_the_endpoint_names_its_revision_and_picks_the_floor_of_its_model(embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    _, settings = embedding_endpoint
+    settings[("embeddings", "model_revision")] = "r1"
+    assert embeddings.embedding_model_name() == "BAAI/bge-m3@r1"
+
+    settings[("embeddings", "model")] = "BAAI/bge-small-en-v1.5"
+    assert embeddings.default_min_cosine() == 0.58
