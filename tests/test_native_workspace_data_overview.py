@@ -16,7 +16,6 @@ def _session(**kw):
     base = {
         "id": "s1",
         "user_email": "analyst@example.com",
-        "is_co_session": False,
         "agent_id": None,
         "started_at": STARTED,
     }
@@ -61,7 +60,6 @@ def test_the_switch_off_ships_nothing(overview_on, monkeypatch):
     "session",
     [
         None,
-        _session(is_co_session=True),
         _session(user_email=""),
         _session(started_at=None),
     ],

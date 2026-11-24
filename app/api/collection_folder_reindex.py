@@ -251,7 +251,7 @@ def _not_reindexable(collection_id: str, reason: str) -> JSONResponse:
     response_model_exclude_unset=True,
     responses={
         403: {
-            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
+            "description": "a principal other than a user or an agent, such as a data-app viewer, cannot request a folder reindex"
         },
         404: {"description": "the path is not a folder of this collection that can be reindexed"},
         409: {

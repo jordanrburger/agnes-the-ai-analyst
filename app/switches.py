@@ -284,6 +284,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="connect_page",
+        purpose="rollout",
+        issue=7851,
+        introduced="2026-11-18",
+        config_keys=("features", "connect_page"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            'The /connect page, "Use <brand> in your AI tool": a short setup for Claude, Claude Code, other '
+            "tools and the terminal. On: the Help menu entry, the Getting started checklist step, the "
+            "first sign-in landing of a person who has not been onboarded and every old link to /home#connect "
+            "lead to /connect, and the welcome tour no longer starts by itself on /chat (Restart getting "
+            "started still runs it). Off: those keep leading to the Set up your tools section of /home and "
+            "the welcome tour starts on a first visit as before. Live, read per request."
+        ),
+    ),
+    Switch(
         name="sharepoint_site_registration",
         purpose="rollout",
         issue=7693,
@@ -976,7 +997,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Knowledge and collection search return only results that match the query: a "
             "document chunk needs a content-word match of at least knowledge.retrieval.min_lexical "
-            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.58), "
+            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.5 for bge-m3, 0.58 for bge-small), "
             "question words such as what, is, the do not count as a match for chunks, tables, "
             "metrics and plugins, and the combined search shows each hit's own score instead of "
             "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
@@ -1734,6 +1755,22 @@ SWITCHES: tuple[Switch, ...] = (
             "normal one they read up to the rated part; a restrict or erase one only a super admin reads. An erase "
             "one is erased after it ends and a hold. Needs `session_analysis` on and the Postgres backend. Off: "
             "everything reads as before; stored ratings stay and an erase already due still runs."
+        ),
+    ),
+    Switch(
+        name="session_sensitivity_http_gzip",
+        purpose="config",
+        config_keys=("session_analysis", "sensitivity", "http", "gzip"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session sensitivity HTTP provider: send each rating request gzip-compressed, with "
+            "`Content-Encoding: gzip`, so a long session fits under the provider's request size limit. "
+            "Turn it on only when the provider accepts gzip; until then every request fails."
         ),
     ),
     Switch(
@@ -4581,7 +4618,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflows work without being visible: the engine, schedules, actions and signed triggers "
             "run as with agent_workflows on, while agent_workflows stays off. Non-admins get 404 on "
-            "every workflow surface; admins see only instance workflows (owned by the Agnes system "
+            "every workflow surface; admins see only service workflows (owned by the Agnes system "
             "identity) and cannot create a workflow; the designer, its skill, the workflow docs and "
             "the workflow MCP tools stay hidden. Pause, deactivate, run cancel and run reads work by "
             "artifact access as with the switch off. Off by default. Read on every request."
@@ -4854,6 +4891,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_agnes_panel",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-19",
+        config_keys=("features", "artifact_agnes_panel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Edit with Agnes: an Editor or an agent acting for one applies edit operations to a private working "
+            "copy of an HTML artifact that only that Editor sees, instead of publishing a version. Readers keep "
+            "seeing the published version until the Editor publishes the working copy as a new version, restores "
+            "an earlier revision of it, or discards it. A Markdown artifact is edited the same way when "
+            "artifact_web_editor is on: Agnes changes the Editor's draft in the web editor, one text change at a "
+            "time, and each change can be undone. With it on, the artifact viewer is the editor: an Editor edits a "
+            "whole Markdown document on its page and retypes short plain text on an HTML page into the same "
+            "private copy, with quick Rewrite, Shorten and Make formal on a selection. Requires artifact_viewer and "
+            "artifact_content_and_design_separation. Off: the working copy routes answer 404 "
+            "artifact_agnes_panel_disabled, edits cannot target a working copy, and existing working copies are "
+            "kept unseen."
+        ),
+    ),
+    Switch(
         name="better_search",
         purpose="rollout",
         issue=2982,
@@ -4867,8 +4930,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
-            "With an embedding model under search.embeddings, also ranks by meaning over heading sections "
-            "and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
+            "Also ranks by meaning over heading sections, with the embedding model under search.embeddings or, when none is set, "
+            "the model built into the image, and falls back to word matching when the model is unavailable. The same index answers Nearby artifacts."
         ),
     ),
     Switch(
@@ -6064,6 +6127,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Items. It works without "
             "graph_write_time_resolution too: names are then recorded but not joined as they arrive. Off: such Nodes "
             "stay separate. Postgres only."
+        ),
+    ),
+    Switch(
+        name="graph_word_order_key",
+        purpose="rollout",
+        issue=7949,
+        introduced="2026-11-20",
+        config_keys=("features", "graph_word_order_key"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds one more rule to graph_write_time_resolution and graph_auto_reconcile: a name of three or more "
+            "words joins the Knowledge Graph Node whose name differs only in which word it starts from, such as "
+            '"Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Swapped inner words never match, a type '
+            "whose ontology marks a person's name never uses it, and different values of an Identifying Attribute "
+            "still turn the match into a Graph Review Item. It does nothing unless one of those two switches is on. "
+            "Off: no word-order key is written or looked up. Postgres only."
         ),
     ),
     Switch(

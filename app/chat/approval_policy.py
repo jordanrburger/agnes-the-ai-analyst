@@ -21,6 +21,33 @@ def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
         return False
 
 
+def skips_working_copy_edit(arguments: dict | None, user: Any, bound_ref: str | None) -> bool:
+    if not isinstance(arguments, dict) or arguments.get("to") != "working_copy" or not bound_ref:
+        return False
+    try:
+        from app.artifacts import access
+        from src.artifacts import agnes_working_copy
+        from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+        ref = arguments.get("artifact_id")
+        if not isinstance(ref, str) or not ref.strip():
+            return False
+        _kind, token = parse_artifact_ref(ref)
+        _bound_kind, bound_token = parse_artifact_ref(bound_ref)
+        artifact = access.resolve_agent_artifact(token)
+        bound = access.resolve_agent_artifact(bound_token)
+        if not artifact or not bound or artifact.get("id") != bound.get("id"):
+            return False
+        if artifact.get("status") == "trashed" or not agnes_working_copy.enabled(artifact):
+            return False
+        return access.at_least(access.effective_level(user, artifact), "manage")
+    except ArtifactRefError:
+        return False
+    except Exception:
+        logger.debug("working copy approval lookup failed; keeping the approval card", exc_info=True)
+        return False
+
+
 def _creates_private_artifact(arguments: dict) -> bool:
     from app.instance_config import artifacts_config
 
@@ -81,4 +108,4 @@ def agent_handoff_apps(
         return []
 
 
-__all__ = ["AGENT_HANDOFF_TOOL", "PROMPT_FREE_TOOLS", "agent_handoff_apps", "skips_prompt"]
+__all__ = ["AGENT_HANDOFF_TOOL", "PROMPT_FREE_TOOLS", "agent_handoff_apps", "skips_prompt", "skips_working_copy_edit"]

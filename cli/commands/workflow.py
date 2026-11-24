@@ -86,23 +86,36 @@ def _issues(label: str, issues: list[dict]) -> None:
 
 @workflow_app.command("dsl", rich_help_panel="Write")
 def workflow_dsl(
-    instance: bool = typer.Option(False, "--instance", help="Read it for an instance workflow (admins)."),
+    instance: bool = typer.Option(False, "--instance", help="Read it for a service workflow (admins)."),
+    contract: list[str] | None = typer.Option(
+        None, "--contract", help="Only this action's full contract; repeat it for more."
+    ),
+    brief: bool = typer.Option(False, "--brief", help="Each action as its name, title, effect and description."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show the workflow language and the actions a call step may use."""
-    resp = api_get("/api/workflows/dsl", params={"instance": "true"} if instance else None)
+    params: dict[str, Any] = {}
+    if instance:
+        params["instance"] = "true"
+    if contract:
+        params["contract"] = contract
+    if brief:
+        params["brief"] = "true"
+    resp = api_get("/api/workflows/dsl", params=params or None)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
-    if as_json:
+    if as_json or contract:
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Workflow language, version {body['dsl_version']}. Actions a call step may use:")
-    for contract in body["contracts"]:
-        destinations = ", ".join(d["path"] for d in contract["destinations"]) or "none"
-        typer.echo(
-            f"  {contract['name']}  {contract['effect']}, retry {contract['retry']}, destination: {destinations}"
-        )
+    for action in body["contracts"]:
+        if brief:
+            typer.echo(f"  {action['name']}  {action['effect']}: {action['description']}")
+            continue
+        destinations = ", ".join(d["path"] for d in action["destinations"]) or "none"
+        typer.echo(f"  {action['name']}  {action['effect']}, retry {action['retry']}, destination: {destinations}")
+    typer.echo("One action's full contract: agnes workflow dsl --contract <name>")
     typer.echo("The full JSON Schema: agnes workflow dsl --json")
 
 
@@ -190,7 +203,7 @@ def workflow_recipients(
 @workflow_app.command("validate", rich_help_panel="Write")
 def workflow_validate(
     file: str = _FILE,
-    instance: bool = typer.Option(False, "--instance", help="Check it as an instance workflow (admins)."),
+    instance: bool = typer.Option(False, "--instance", help="Check it as a service workflow (admins)."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Check a workflow without saving it."""
@@ -445,7 +458,7 @@ def workflow_create(
     instance: bool = typer.Option(
         False,
         "--instance",
-        help="Create an instance workflow: owned by Agnes, run by admins, it may only start its granted job (admins).",
+        help="Create a service workflow: owned by Agnes, run by admins, it may only start its granted job (admins).",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):

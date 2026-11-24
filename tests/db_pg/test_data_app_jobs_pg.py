@@ -360,7 +360,7 @@ def test_off_no_run_starts_but_a_running_one_is_still_recorded_and_its_tokens_de
     assert _run(env, run["id"])["status"] == "succeeded"
     assert run["id"] in runner.removed
     assert [access_token_repo().get_by_id(token_id) for token_id in credentials] == [None, None]
-    assert _sweep() == {"reaped": {}, "started": 0}
+    assert _sweep() == {"reaped": {}, "started": 0, "switched_off": "data_app_jobs"}
 
 
 def test_a_bound_app_job_runs_as_its_account_and_tells_admins_when_it_fails(env):

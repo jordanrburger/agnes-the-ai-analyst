@@ -213,6 +213,18 @@ const scenarios = {
     };
   },
 
+  async password_set_disconnects() {
+    routes = {
+      'GET /': [MANIFEST],
+      'GET /a': [[403, {error: 'password_required'}]],
+    };
+    const Agnes = load();
+    await settle();
+    let error = null;
+    try { await Agnes.data('a'); } catch (e) { error = e.code; }
+    return {error, disconnected: Agnes.freshness().disconnected, renewals: count('POST /token'), reads: count('GET /a')};
+  },
+
   async bind_marks_elements() {
     routes = {'GET /': [MANIFEST]};
     const Agnes = load();
@@ -456,6 +468,12 @@ def test_a_refused_renewal_disconnects_and_asks_for_a_reload():
     assert result["can_refresh"] is False
     assert result["polling"] == 0  # live() polling stopped
     assert "agnes:data-disconnected" in result["events"]
+    assert _run("password_set_disconnects") == {
+        "error": "password_required",
+        "disconnected": True,
+        "renewals": 0,
+        "reads": 1,
+    }
 
 
 def test_a_failed_renewal_is_retried_with_backoff_not_a_disconnect():

@@ -36,6 +36,7 @@ import {
   SpaceFolderCard,
 } from '../../patterns'
 import { readableName } from '../library/ask'
+import { HOSTING_HINTS, HOSTING_LABEL, hostingWord } from '../data-apps-index/state'
 import { useLookNext } from '../../patterns/look'
 import {
   KIND_HINTS,
@@ -190,20 +191,17 @@ function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode 
   )
 }
 
-const HOSTING_HINTS = {
-  Hosted: 'Hosted: Agnes runs this app next to your data',
-  Linked: 'Linked: the app runs somewhere else and opens at its own address',
-} as const
-
 function Hosting({ row }: { row: ArtifactRowData }) {
   if (!row.app) return null
   const word = hostingOf(row.app)
   const Icon = word === 'Linked' ? Link2 : Server
   return (
-    <span className="artifact-card__hosting" title={HOSTING_HINTS[word]}>
-      <Icon aria-hidden size={13} />
-      {word}
-    </span>
+    <Tooltip tooltip={HOSTING_HINTS[word]} triggerAsChild>
+      <span className="artifact-card__hosting" tabIndex={0}>
+        <Icon aria-hidden size={13} />
+        {hostingWord(word)}
+      </span>
+    </Tooltip>
   )
 }
 
@@ -1081,7 +1079,7 @@ export function columns(
     { id: 'name', header: 'Name', cell: (row) => <NameCell row={row} ctx={ctx} /> },
     {
       id: 'hosting',
-      header: 'Hosting',
+      header: HOSTING_LABEL,
       cell: (row) => (
         <span className="tw:text-sm tw:text-muted-foreground">
           <Hosting row={row} />

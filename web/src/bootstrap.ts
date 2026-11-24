@@ -284,6 +284,7 @@ export const BootstrapSchema = z.object({
       person_initials_avatars: z.boolean().optional(),
       artifact_embeds: z.boolean().optional(),
       artifact_recently_opened: z.boolean().optional(),
+      artifact_agnes_panel: z.boolean().optional(),
       artifact_space_reader: z.boolean().optional(),
       data_app_service_identity: z.boolean().optional(),
       claude_enterprise_analytics: z.boolean().optional(),
@@ -291,6 +292,7 @@ export const BootstrapSchema = z.object({
       unit_groups: z.boolean().optional(),
       synced_row_rules: z.boolean().optional(),
       sharepoint_site_registration: z.boolean().optional(),
+      connect_page: z.boolean().optional(),
       diagram_full_screen: z.boolean().optional(),
       computer_site_link: z.boolean().optional(),
     })

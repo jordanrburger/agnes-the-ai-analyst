@@ -116,8 +116,21 @@ default turn, which names the others.
 | `remember`         | the chat agent proposes a note with `mcp__host__remember` ("Report volumes in hectolitres.", stated) and the provider answers the engine's approval request itself, so no card appears — for the line under the answer |
 | `remember-observed`| the same call with `origin: observed` and a reason line |
 | `remember-replace` | the same call carrying `replaces`, so the line offers to update an existing note |
+| `change 'old' to 'new'` | a real edit turn in an artifact's Agnes panel: the stub fetches the session's workspace prompt, reads the page with `artifact_outline` (`working_copy: true`) and calls `artifact_edit` with `to: "working_copy"` through `/api/kai/tickets` and `/api/kai/mcp`, then quotes the receipt. `replace 'old' with 'new'` works too, and `change this to 'new'` changes the passage selected with "Ask Agnes to change this" |
 
 The three `remember` scenarios cannot write a note, so the ids in the tool result come from your message: add `note=<id>`, `agent=<id>` and (for `remember-replace`) `replaces=<id>` anywhere in it, for example `remember-replace note=n1 agent=a1 replaces=n0`; absent tokens fall back to `stub-note`, `stub-agent` and `stub-old-note`. Add `status=active` to answer as an instance whose person saves automatically, so the line shows **Remembered** with **Undo** and **Edit** instead of the proposal.
+
+The edit scenario is the only one that calls back into Agnes, the way the real
+engine does: it mints the turn's tickets with the session credential from the
+host JWT, fetches `GET /api/kai/workspace` to find the bound artifact (and
+whether the person may edit it; a Reader gets "Only editors can change
+this page. You can leave a comment for <owner>."), and calls the tools on the Streamable-HTTP passthrough. It raises the
+engine's `tool-approval-request` before the edit, so the host's own approval
+policy decides whether a card appears. It needs `KAI_STUB_HOST_URL` (the
+launcher in `.claude/skills/verify-agnes-app` sets it to the app's URL) and
+`KAI_BROKER_MCP_ENABLED=1` on the app. Only the operation is scripted: it is
+read off the message instead of chosen by a model, and an ambiguous `old`
+(text that occurs twice on the page) fails the way the server refuses it.
 
 Knobs: `KAI_STUB_STEP_DELAY` (seconds between SSE records, default `0.35` so
 the interleaving is visible to a human), `KAI_STUB_APPROVAL_TIMEOUT`,
@@ -168,10 +181,9 @@ Worth knowing before you trust a local result:
   in Postgres and serves multi-turn context from it; the stub treats every turn
   independently. Agnes's own `chat_messages` persistence is unaffected and does
   work locally.
-- **No tickets, no workspace fetch.** The stub does not call back to
-  `/api/kai/tickets` or `GET /api/kai/workspace`, so the broker scope split and
-  the workspace tarball path are not exercised — `tests/test_kai_host.py`
-  covers those from the host side.
+- **Tickets and the workspace fetch only in the edit scenario.** Every other
+  scenario leaves `/api/kai/tickets` and `GET /api/kai/workspace` alone;
+  `tests/test_kai_host.py` covers them from the host side.
 - **A model-written title still needs a real key.** Auto-title asks Haiku
   directly, and without `ANTHROPIC_API_KEY` or a WIF configuration that call is
   skipped. The session is titled all the same — with a cut of your own first

@@ -95,7 +95,7 @@ Many rows in **Needs you** can be settled without opening anything:
 - A **failed agent task** has **Retry**.
 - An **agent that needs you** offers its one fix (**Retry**, **Allow tool**, or **Sign in again**, which opens a sign-in window) and **Done** to dismiss it.
 
-The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing.
+The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing. For artifact access requests, the Inbox confirms the outcome when the server answers. If the request closes while you are answering it, the Inbox refreshes and removes it from **Needs you**.
 
 **J** and **K** move through the list like the arrow keys, and **Enter** acts only on the row that has focus.
 
@@ -145,7 +145,7 @@ When SharePoint is on, every admin also gets a **SharePoint crawl** item in Need
 
 With App jobs on, every admin also gets a **Service problem** item in Needs you for each problem a service app job reports and cannot fix itself, such as "group-sync: Run failed" or "group-sync: Group Customer Acme left out". It opens the job's service account and is marked **Handled** ("No longer reported") once the job stops reporting it. A job that keeps hitting the same problem every few minutes adds nothing new. When the instance has an alert webhook (`notifications.alert_webhook_url`), the first problem of an outage is also posted there once; {{ brand }} sends no email for it.
 
-{{ brand }}'s own background jobs report the same way. When knowledge packaging, knowledge digests, the memory loop, the knowledge repository relabel sweep, the collection embedding backfill or the knowledge graph record reconcile fails, every admin gets one **Service problem** item, such as "Knowledge packaging: The last run finished with 1 error". It is marked **Handled** ("No longer reported") on the job's next successful run. See [Admin guide: alerts from internal jobs](/documentation/admin-internal-job-alerts).
+{{ brand }}'s own background jobs report the same way. When knowledge packaging, knowledge digests, the memory loop, the knowledge repository relabel sweep, the collection embedding backfill or the knowledge graph record reconcile fails, every admin gets one **Service problem** item, such as "Knowledge packaging: The last run finished with 1 error". It is marked **Handled** ("No longer reported") on the job's next successful run. See [Admin guide: built-in jobs](/documentation/admin-internal-job-alerts).
 
 With service accounts for automations on, every admin also gets a **Service account token** item in Needs you 14 days before a service account's token expires, such as "Service account token expires 2026-11-09: sync-hr · github-actions", saying which token scopes it has, when it expires and when and from which address it was last used. It opens the service account's own page, where you mint the replacement; each token gets one item, and it is marked **Handled** ("Token revoked") once you revoke the old token. Tokens are checked once a day. Change the 14 days with `service_accounts.expiry_warning_days` in Instance settings; see [Admin guide: service accounts](/documentation/service-accounts).
 

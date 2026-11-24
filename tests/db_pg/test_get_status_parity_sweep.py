@@ -76,6 +76,10 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "knowledge_repositories_repo() is PG-only (0370_knowledge_repositories, A3 ratchet); see "
         "src/repositories/knowledge_repositories_pg.py"
     ),
+    "GET /api/admin/cards/report": (
+        "chat_card_facts_repo() is PG-only (0641_chat_card_facts, A3 ratchet); see "
+        "src/repositories/chat_card_facts_pg.py"
+    ),
     "GET /api/v1/me/push-devices": (
         "push_devices_repo() is PG-only (0362_push_notifications, A3 ratchet); see src/repositories/push_devices_pg.py"
     ),

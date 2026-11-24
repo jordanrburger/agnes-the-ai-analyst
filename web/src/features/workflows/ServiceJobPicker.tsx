@@ -222,6 +222,17 @@ export function useAppJobChoices(
           </>
         )
       },
+      appHelp: (help: string, picked: string): ReactNode =>
+        picked && apps.data?.some((row) => row.slug === picked) ? (
+          <>
+            {`${help} `}
+            <AppLink href={`/apps/detail/${encodeURIComponent(picked)}#environment`} external>
+              Open app settings
+            </AppLink>
+          </>
+        ) : (
+          help
+        ),
     }
   }, [app, apps.data, apps.isPending, jobs.data, jobs.isPending, known, grant, id])
 }

@@ -11,11 +11,12 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.auth.dependencies import require_person_credential, revocable_credential_id
 from src.audit_helpers import log_safe
-from src.push.config import apns_config, credentials_ready, max_devices_per_user, registrations_per_hour
+from src.push.config import apns_config, apns_enabled, credentials_ready, max_devices_per_user, registrations_per_hour
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/me/push-devices", tags=["push-devices"])
+opened_router = APIRouter(prefix="/api/v1/me/push-deliveries", tags=["push-devices"])
 
 DEVICE_TOKEN_PATTERN = r"^[0-9a-fA-F]{64,200}$"
 
@@ -66,6 +67,10 @@ class PushDeviceList(BaseModel):
     """The caller's active push devices. Never a device token."""
 
     devices: list[PushDeviceItem]
+
+
+class PushOpened(BaseModel):
+    delivery_id: str = Field(min_length=1, max_length=64)
 
 
 def _error(status_code: int, code: str, headers: dict[str, str] | None = None) -> JSONResponse:
@@ -182,4 +187,22 @@ def remove_push_device(
     if not removed:
         return _error(404, "push_device_not_found")
     log_safe(user_id=user["id"], action="push.device.remove", resource=f"push_device:{device_id}")
+    return Response(status_code=204)
+
+
+@opened_router.post("/opened", status_code=204, responses={404: {"description": "push_delivery_not_found"}})
+def report_push_opened(request: Request, body: PushOpened, user: dict = Depends(require_user_pat)):
+    """Report that the person opened one push notification.
+
+    `delivery_id` is the one in the notification's payload. Counts only for the personal access token and the
+    registration the notification was sent to; repeating it changes nothing. Any other delivery answers 404, as does
+    every delivery while push notifications are switched off.
+    """
+    from src.repositories import push_deliveries_repo
+
+    opened = apns_enabled() and push_deliveries_repo().mark_opened(
+        body.delivery_id, user_id=user["id"], token_jti=revocable_credential_id(request)
+    )
+    if not opened:
+        return _error(404, "push_delivery_not_found")
     return Response(status_code=204)

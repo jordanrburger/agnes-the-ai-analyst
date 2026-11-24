@@ -312,6 +312,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/quiet": ("admin telemetry quiet", "admin_telemetry_quiet"),
     "/api/admin/telemetry/health": ("admin telemetry health", "admin_telemetry_health"),
+    "/api/admin/cards/report": ("admin cards report", "admin_cards_report"),
     "/api/admin/telemetry/worker-load": ("admin telemetry worker-load", "admin_telemetry_worker_load"),
     "/api/me/telemetry": ("telemetry status", "telemetry_status"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
@@ -474,6 +475,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # (GET) and enqueue (POST); `/api/jobs/{job_id}` is the detail view.
     "/api/jobs": ("admin jobs list", "admin_jobs_list"),
     "/api/jobs/{job_id}": ("admin jobs show", "admin_job_get"),
+    "/api/admin/scheduler/jobs": ("admin jobs scheduled", "admin_scheduled_jobs"),
     # DuckLake analytics-backend migration (wave-2G Task 6).
     "/api/admin/analytics/migrate": ("admin analytics migrate", "admin_analytics_migrate"),
     # Knowledge-artifact packaging (K3, #798). TCRD-296 synthesis C.15
@@ -578,6 +580,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `share` command rather than a bespoke one.
     "/api/sharing/groups": ("groups list", "data_app_share_get"),
     "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
+    "/api/sharing/artifact/{artifact_id}/outcome": ("artifact share", "artifact_share_check"),
     # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
     # reporting-step1-design.md) — "report a problem" from any surface.
     # REST (app/api/issues.py) + CLI (`agnes issue ...` / `agnes admin issue
@@ -707,6 +710,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/guests": ("artifact guests list", "artifact_guests"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/nearby": ("artifact nearby", "artifact_nearby"),
+    "/api/artifacts/review": ("artifact review", "artifact_review"),
+    "/api/artifacts/review/trash": ("artifact review-trash", "artifact_review_trash"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/space-curation": ("artifact space curate", "artifact_space_curate"),
     "/api/artifacts/{artifact_id}/space-index": ("artifact space index", "artifact_space_index"),
@@ -746,6 +751,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/versions/{number}/outline": ("artifact outline", "artifact_outline"),
     "/api/artifacts/{artifact_id}/versions/{number}/parts/{part}": ("artifact part", "artifact_part_read"),
     "/api/artifacts/{artifact_id}/look-lock": ("artifact lock", "artifact_lock"),
+    "/api/artifacts/{artifact_id}/working-copy": ("artifact working-copy show", "artifact_working_copy_get"),
+    "/api/artifacts/{artifact_id}/working-copy/publish": (
+        "artifact working-copy publish",
+        "artifact_working_copy_publish",
+    ),
+    "/api/artifacts/{artifact_id}/working-copy/restore": (
+        "artifact working-copy restore",
+        "artifact_working_copy_restore",
+    ),
     "/api/artifacts/{artifact_id}/pages/{page_id}/convert-media": (
         "artifact page convert-media",
         "artifact_page_convert_media",
@@ -1749,6 +1763,11 @@ _EXEMPT: dict[str, str] = {
     "/api/data-apps/{slug}/agent-access/sync": (
         "the owner's decision to publish the app description to agents is never MCP-exposed, so an agent cannot "
         "grant itself access; the CLI reaches it through `agnes app agent-access <slug> --sync`"
+    ),
+    "/api/workflows/{artifact_id}/edits/propose": (
+        "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
+        "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "
+        "a CLI never holds"
     ),
     "/api/admin/unit-groups": _UNIT_GROUPS_REASON,
     "/api/admin/unit-groups/preview": _UNIT_GROUPS_REASON,
@@ -3324,6 +3343,10 @@ _EXEMPT: dict[str, str] = {
         "removing one of the caller's iPhone push registrations - `agnes push-devices remove`; "
         "deliberately never MCP-exposed: it is a person's own device binding, not an agent's action"
     ),
+    "/api/v1/me/push-deliveries/opened": (
+        "the iPhone app's report that its owner tapped a push notification - accepted only from the personal "
+        "access token that registered that phone, so neither the CLI nor MCP has a delivery to report"
+    ),
     "/api/admin/push-secrets": (
         "APNs signing key presence (never a value) - CLI-reachable via `agnes admin "
         "push-secret status`, deliberately never MCP-exposed per the 'operator security-posture "
@@ -3545,6 +3568,12 @@ _EXEMPT: dict[str, str] = {
         "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' "
         "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
         "one (same reasoning as `/api/admin/kai/e2b-key`)"
+    ),
+    "/api/admin/search/check": (
+        "an admin setup diagnostic of the saved search models: one call to each configured model host "
+        "with a fixed sample text and the stored API key. CLI-reachable via `agnes admin search-models "
+        "check`, deliberately never MCP-exposed - an agent-invokable probe would make the instance "
+        "send its key to a configured host on demand, and setting models up is an operator task"
     ),
     "/api/admin/kai/e2b-key": (
         "the Kai agent engine's E2B API key presence/set/clear — write-only vault "

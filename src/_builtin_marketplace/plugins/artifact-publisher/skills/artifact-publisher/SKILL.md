@@ -147,8 +147,15 @@ the whole question works as well as a few keywords, and synonyms or another
 language still find the document. Each row then carries `best_section`
 (`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
 `page_id`/`page_title` when the match is on a Page). Treat the first five
-rows as candidates and pick by `best_section`. To read the matched passage:
-when `page_id` is set the match is on that Page, so read it with
+rows as candidates and pick by `best_section`. When `best_section.section_id`
+is set, read exactly that section with
+`artifact_page_section_read(artifact_id=ID, page_id=PAGE, section_id=SECTION, version=REVISION)`
+(`page_id` `"home"` when the row's `page_id` is null, `version` = its
+`revision`); to replace it, pass `section_sha256` as `expected_sha256` and
+`revision` as `base_version` (Markdown sources only). The address is a locator
+for that revision, not a permission. When it is null, `address_unavailable`
+says why (`no_source_access`, `stale`, `not_a_section`, ...); then read the
+passage as follows. When `page_id` is set the match is on that Page, so read it with
 `artifact_page_read(artifact_id=ID, page_id=PAGE, offset=0, limit=40000)`,
 not the home document. Otherwise
 the match is in the home document: the last part of `heading` after the final
@@ -431,7 +438,16 @@ artifact_share(id, group_id="Sales leadership", level="commenter")
 artifact_share(id, users=["colleague@example.com"], level="reader")
 artifact_unshare(id, users=["colleague@example.com"])
 artifact_share_get(id)                     # who has access, in which role
+artifact_share_check(id, users=["colleague@example.com"])  # who would get the live data
 ```
+
+When live data runs under a service account, check first and tell the person
+who needs data approval. `artifact_share(..., skip_uncovered=True)` saves
+everyone it can; name the people in `not_added` and in skipped `outcomes`.
+Omit `level` to keep the role someone already holds. Before approving an
+access request read its `data_outcome`: `approvable: false` means the approval
+would be refused.
+
 
 The MCP tool takes a group id or name. CLI: `agnes artifact share ID
 --group GROUP_ID --level commenter`, `--user EMAIL` (repeatable),

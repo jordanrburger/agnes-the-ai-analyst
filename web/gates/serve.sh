@@ -349,6 +349,7 @@ features:
   directory: true
   people: true
   computers_enabled: true
+  connect_page: true
 directory:
   sync:
     enabled: true

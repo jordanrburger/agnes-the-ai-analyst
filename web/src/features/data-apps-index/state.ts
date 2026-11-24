@@ -2,6 +2,13 @@ import type { DataAppRow } from './types'
 
 export const HOSTED = 'Hosted'
 export const LINKED = 'Linked'
+export const HOSTING_WORDS: Record<string, string> = { [HOSTED]: 'In Agnes', [LINKED]: 'External' }
+export const HOSTING_HINTS: Record<string, string> = {
+  [HOSTED]: 'Agnes runs this app next to your data',
+  [LINKED]: 'Runs somewhere else and opens at its own address',
+}
+export const HOSTING_LABEL = 'Where it runs'
+export const hostingWord = (value: string): string => HOSTING_WORDS[value] ?? value
 export const SERVICE_APP = 'Service app'
 export const NOT_SERVICE_APP = 'Not a service app'
 

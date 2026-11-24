@@ -71,6 +71,11 @@ converted by the same code as a `model.bim`, so the output is identical. A
 table's source expression comes from its partition or, for an incremental
 refresh table, from the refresh policy.
 
+The admin API accepts Power BI source registration while the switch is off;
+the web form hides those formats. If the adapter refuses a manual sync because
+the switch is off, the API returns HTTP 409 (`feature_disabled`) with a hint
+naming `semantic_layer.ossie_0_3_enabled`.
+
 | Power BI | Ossie document |
 |---|---|
 | table | dataset, `source: powerbi:<table>` (never guessed from Power Query) |
@@ -1277,7 +1282,7 @@ artifact entry's own `reader_filters`, which filters readers may apply to a repo
 The tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET
 /api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
-approve; a restricted principal (co-session or agent token) may not.
+approve; a restricted principal (an agent token) may not.
 
 ## Commands
 

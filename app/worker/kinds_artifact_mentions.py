@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import html
 import logging
 from typing import Any
 
@@ -29,15 +28,18 @@ def _content(mention: dict, thread: dict) -> tuple[str, str | None]:
 
 
 def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tuple[str, str, str]:
-    subject = f"{_one_line(sender)} mentioned you in “{_one_line(title)}”"
-    text = f"{sender} mentioned you in a comment on “{title}”:\n\n“{excerpt_text}”"
-    body = (
-        f"<p>{html.escape(sender)} mentioned you in a comment on “{html.escape(title)}”:</p>"
-        f"<blockquote>{html.escape(excerpt_text)}</blockquote>"
+    from app.auth.email_templates import Quote, compose_email
+
+    sender, title = _one_line(sender), _one_line(title)
+    subject = f"{sender} mentioned you in “{title}”"
+    text, body = compose_email(
+        kind="Mention",
+        preheader=_one_line(excerpt_text)[:140],
+        heading=f"{sender} mentioned you in “{title}”",
+        blocks=[Quote(sender, excerpt_text)],
+        cta=("Open comment", link) if link else None,
+        why="You're getting this because someone mentioned you in a comment.",
     )
-    if link:
-        text += f"\n\n{link}"
-        body += f'<p><a href="{html.escape(link)}">Open the comment</a></p>'
     return subject, text, body
 
 

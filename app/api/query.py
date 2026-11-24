@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.spooled_response import SpoolStorageError
 
 # Imported at module level so tests can monkeypatch via
 # `app.api.query._bq_dry_run_bytes` without resolving lazy imports inside
@@ -499,16 +500,14 @@ def _identity_for_audit(user) -> tuple:
     only — NEVER for an authorization decision (see the admin-check note in
     ``_bq_guardrail_inputs``, which deliberately does not use this helper).
 
-    A restricted principal (co-session / agent-session, V1d) is a frozen
+    A restricted principal (agent-session, V1d) is a frozen
     dataclass with no ``.get`` and no single caller identity of its own: an
     ``AgentPrincipal`` reports its owner (the request legitimately runs on
     the owner's behalf, just intersection-narrowed — same call
     ``app.marketplace_server.packager._diag_identity`` makes for
     ``/marketplace/info``); a ``DataAppViewerPrincipal`` reports its VIEWER
     (a hosted app querying as whoever is looking at it — the owner would be
-    the wrong name on the row); a ``SessionPrincipal`` reports neither, since
-    a co-session has several live participants and naming one would
-    misattribute the others' actions. Mirrors
+    the wrong name on the row). Mirrors
     ``src.audit_helpers.identity_for_audit``.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -1097,6 +1096,22 @@ def internal_transcript_derived_withheld(user, conn) -> bool:
 
 def internal_reads_transcripts(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
+
+
+def internal_scope_revision(user, table_id: str, conn) -> str:
+    from app.auth.view_as import active_target_user_id
+    from src.source_access.principal import is_view_as, read_actor
+
+    viewed = read_actor(user) is not None or (isinstance(user, dict) and active_target_user_id() == user.get("id"))
+    facts = {
+        "unscoped": internal_rows_unscoped(user, table_id, conn),
+        "shared": internal_rows_shared(user, table_id, conn),
+        "withheld": internal_transcript_derived_withheld(user, conn),
+        "derived": reads_transcript_derived(user, conn),
+        "transcripts": internal_reads_transcripts(user, conn),
+        "view_as": viewed and is_view_as(user),
+    }
+    return "internal:" + ",".join(name for name, held in facts.items() if held)
 
 
 def _usage_visible_to(user) -> bool:
@@ -4056,7 +4071,7 @@ def _databricks_statement_timeout_s() -> float:
 def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     """Admin *for the purposes of a direct-path bypass* — never inherited.
 
-    A restricted principal (co-session / agent-session) is NEVER admin, even
+    A restricted principal (agent-session) is NEVER admin, even
     when its owner is: resolving the owner and asking ``is_user_admin`` would
     reintroduce exactly the admin-inheritance the AgentPrincipal design
     forbids. And a full admin on a ``surface='stack'`` PAT is not admin here
@@ -5809,7 +5824,7 @@ def _execute_policied_remote_bq(
             )
         if consume is not None:
             table = consume(table)
-    except (BqQueryTimeout, SourceAccessRefusal):
+    except (BqQueryTimeout, SourceAccessRefusal, SpoolStorageError):
         raise
     except Exception as exc:
         if delegated:
@@ -6930,6 +6945,8 @@ def run_remote_select_to_arrow(
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.
+                    raise
+                except SpoolStorageError:
                     raise
                 except BqAccessError:
                     # #752: the labeled client.query path raises BqAccessError with

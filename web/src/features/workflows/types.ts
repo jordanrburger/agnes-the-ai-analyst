@@ -177,3 +177,6 @@ export interface Viewer {
 }
 
 export type WorkflowStateKind = 'draft' | 'active' | 'paused'
+
+export type BuiltInJobs = components['schemas']['SchedulerJobsOut']
+export type BuiltInJob = components['schemas']['SchedulerJobRow']

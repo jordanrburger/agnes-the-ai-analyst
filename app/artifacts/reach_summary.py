@@ -65,21 +65,6 @@ def compose_reach_summary(
     people: list[dict] | None = None,
     uncovered_people_names: list[str] | None = None,
 ) -> dict[str, Any]:
-    """The card's text. ``checks`` is a list of ``{"tone", "text"}`` with
-    tone ``ok`` / ``warn`` / ``danger``; ``ok`` is ``None`` when the viewer
-    is not shown the check at all (a plain reader: the technical account and
-    its audience are the managers' business).
-
-    ``people`` is the artifact's direct (per-user) grants, resolved to
-    ``{"name": ..., "level": ...}`` next to ``shared_with``'s groups — kept
-    as its own list rather than folded into "Only people in: ..." so a
-    person is always named as a person, never mistaken for a group name. A
-    person with ``level == "manage"`` is named in the "can manage" detail
-    line alongside any managing groups.
-
-    People are NAMED only to the owner or an admin — the viewers the page
-    shows its People list to. Any other viewer (a Reader, an Editor) gets a
-    count ("2 people shared directly") in every sentence, never a name."""
     people = people or []
     uncovered_people_names = uncovered_people_names or []
     can_manage = viewer_level in _MANAGE_LEVELS
@@ -128,20 +113,20 @@ def compose_reach_summary(
     checks: list[dict[str, str]] = []
     if data_mode == "shared":
         if not can_manage:
-            data = "Same numbers for everyone, fetched with a technical account."
+            data = "Same numbers for everyone, fetched with a service account."
         elif not account_name:
-            data = "Same numbers for everyone, but no technical account is chosen yet."
+            data = "Same numbers for everyone, but no service account is chosen yet."
             checks.append(
-                {"tone": "danger", "text": "No technical account is chosen — nobody sees the numbers until one is."}
+                {"tone": "danger", "text": "No service account is chosen — nobody sees the numbers until one is."}
             )
         else:
-            data = f"Same numbers for everyone, fetched as the technical account {account_name}."
+            data = f"Same numbers for everyone, fetched as the service account {account_name}."
             if account_audience_names is None:
                 data += " That account is no longer allowed to back artifacts."
                 checks.append(
                     {
                         "tone": "danger",
-                        "text": "The technical account may no longer back artifacts — the numbers are blocked "
+                        "text": "The service account may no longer back artifacts — the numbers are blocked "
                         "for every reader. Choose another account or ask an admin to allow it again.",
                     }
                 )

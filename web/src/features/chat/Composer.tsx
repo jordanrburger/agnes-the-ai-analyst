@@ -231,15 +231,7 @@ export const Composer = ({
                 connection={connect}
                 disabled={locked || sendHeld}
                 mediaHint={mediaUpload?.hint}
-                onChoose={(action) => {
-                  if (
-                    action !== 'artifact' &&
-                    action !== 'connection' &&
-                    attachments.refuseIfCoDrive()
-                  )
-                    return
-                  onDialogChange(action)
-                }}
+                onChoose={(action) => onDialogChange(action)}
               />
               {call}
               {memory.canToggle && (

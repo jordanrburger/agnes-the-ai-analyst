@@ -42,9 +42,10 @@ from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
+from cli.commands.admin_cards import admin_cards_app
 from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_resources import resources as admin_resources
-from cli.commands.admin_search import admin_search_key_app
+from cli.commands.admin_search import admin_search_key_app, admin_search_models_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_session_analysis import session_analysis_app
@@ -295,6 +296,12 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
+    admin_search_models_app,
+    name="search-models",
+    help="Check that the artifact search models answer.\n\nCalls the saved settings once with a sample text.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
     admin_teams_secret_app,
     name="teams-secret",
     help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
@@ -311,6 +318,11 @@ admin_app.add_typer(
     name="voice-secret",
     help="Set the voice-call secrets: Gemini API key and Twilio credentials.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_cards_app,
+    name="cards",
+    rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
     admin_push_secret_app,

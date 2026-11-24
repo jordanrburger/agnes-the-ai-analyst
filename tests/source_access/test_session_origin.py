@@ -548,15 +548,6 @@ def test_a_sandbox_credential_gets_no_ticket_for_another_session(env, monkeypatc
     assert browser.status_code == 201, browser.text
 
 
-def test_a_sandbox_credential_gets_no_join_ticket_for_another_session(env, monkeypatch):
-    _web_chat_repo(monkeypatch)
-    target = _owner_session(env, monkeypatch)
-    sandbox_session = _owner_session(env, monkeypatch)
-    r = env["client"].post(f"/api/chat/{target}/join-ticket", headers=_auth(_sandbox_token(sandbox_session)))
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "session_credential_mismatch"
-
-
 def test_the_owner_driving_a_session_of_a_same_email_case_variant_is_foreign(env, monkeypatch):
     from app.api import agent_sessions
     from app.auth.jwt import create_access_token

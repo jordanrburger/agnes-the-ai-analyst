@@ -1032,7 +1032,7 @@ describe('chat stream: ack and nack', () => {
   })
 })
 
-describe('chat stream: a co-driver', () => {
+describe('chat stream: frames for another message', () => {
   it.each<ServerFrame>([
     { type: 'user_message_ack', client_msg_id: 'theirs', message_id: 'db9' },
     { type: 'user_message_nack', client_msg_id: 'theirs', reason: 'topic_closed' },

@@ -46,8 +46,6 @@ def workspace_dir(session) -> Path:
     from app.chat.workdir import session_dir_for
     from app.utils import get_data_dir
 
-    if getattr(session, "is_co_session", False):
-        return get_data_dir() / "ephemeral_sessions" / session.id
     if getattr(session, "channel_thread_id", None):
         return get_data_dir() / "channel_sessions" / session.id
     from app.chat.action_mode import is_action_mode_session
