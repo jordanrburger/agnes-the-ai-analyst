@@ -8,5 +8,6 @@
   letter for letter, so `MØ-123` and `MO-123` stay different products. Names in plain ASCII
   get the same keys as before. Where keys were already stored (a resolution switch was on,
   or `scripts/facts_resolution_plan.py --write-keys` ran), run the script once with the new
-  `--rebuild-keys`, and with `--word-order` where `graph_word_order_key` is on: it drops each
+  `--rebuild-keys`, and with `--word-order` where `graph_word_order_key` is on (otherwise word-order
+  keys are left as they are): it drops each
   name's stored automatic keys and writes them again, and keeps reviewed merges.

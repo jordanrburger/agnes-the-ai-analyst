@@ -39,7 +39,7 @@ RULE_MERGE = "reviewed_merge"
 _FOLDED_LETTERS = str.maketrans(
     {"ł": "l", "ø": "o", "đ": "d", "ð": "d", "ı": "i", "æ": "ae", "œ": "oe", "þ": "th", "ŧ": "t", "ħ": "h"}
 )
-_DROPPED_SYMBOLS = str.maketrans("", "", "™℠")
+_DROPPED_SYMBOLS = str.maketrans({"™": " ", "℠": " "})
 _MARK_STRIPPED_SCRIPTS = ("LATIN", "GREEK")
 _DENSE_SCRIPTS = ("CJK", "HIRAGANA", "KATAKANA", "HANGUL")
 _DENSE_WEIGHT = 2

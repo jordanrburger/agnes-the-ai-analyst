@@ -31,10 +31,11 @@ It merges nothing.
 
 `--rebuild-keys` stores the same keys after dropping each name's stored automatic keys, in one transaction
 per name, and drops those of names no longer in the graph; a document that is extracted again writes
-its names' keys then. It builds a name's keys from every claim of its Node and does not group Nodes
-that were only joined by a rule. Use it after a change to how keys are built (names with accents or in other scripts were
-stored as fragments before): `--write-keys` only adds, so the stale keys would keep matching. Pass `--word-order` where `graph_word_order_key` is on, or the
-run stops: it would drop the word-order keys.
+its names' keys then. It builds a name's keys from the claims of the documents that name it and does
+not group Nodes that were only joined by a rule. Use it after a change to how keys are built (names with
+accents or in other scripts were stored as fragments before): `--write-keys` only adds, so the stale keys
+would keep matching. Pass `--word-order` where `graph_word_order_key` is on to rebuild the word-order keys
+too; without it they are left as they are.
 Reviewed merges and their collection scopes are kept. It is needed only where keys were stored,
 that is where a resolution switch was on or `--write-keys` ran: check with
 `SELECT count(*) FROM node_match_keys WHERE key_kind <> 'merge'`.
@@ -151,7 +152,10 @@ def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
 def _claim_keys(conn, type_: str, natural_key: str, identity: dict[str, TypeIdentity], word_order: bool) -> list:
     rows = conn.execute(
         sa.text(
-            "SELECT c.attrs FROM claims c JOIN node_aliases a ON a.fact_id = c.fact_id "
+            "SELECT c.attrs FROM claims c "
+            "JOIN node_aliases a ON a.fact_id = c.fact_id "
+            "JOIN node_match_key_sources s ON s.type = a.type AND s.natural_key = a.natural_key "
+            "AND s.corpus_file_id = c.corpus_file_id "
             "WHERE a.type = :type AND a.natural_key = :nk AND c.attrs IS NOT NULL ORDER BY c.id"
         ),
         {"type": type_, "nk": natural_key},
@@ -171,15 +175,9 @@ def _claim_keys(conn, type_: str, natural_key: str, identity: dict[str, TypeIden
 def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_order: bool) -> int:
     from src.repositories.graph_resolution_pg import copy_alias_sources, rebuild_keys
 
+    keep = () if word_order else (WORDS,)
     engine = sa.create_engine(dsn)
     with engine.connect() as conn:
-        if (
-            not word_order
-            and conn.execute(
-                sa.text("SELECT 1 FROM node_match_keys WHERE key_kind = :kind LIMIT 1"), {"kind": WORDS}
-            ).first()
-        ):
-            raise ValueError("word-order keys are stored; pass --word-order so they are rebuilt")
         stored = {
             (type_, natural_key)
             for type_, natural_key in conn.execute(
@@ -189,13 +187,13 @@ def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_
         }
     for type_, natural_key in sorted(stored - keys.keys()):
         with engine.begin() as conn:
-            rebuild_keys(conn, type_, natural_key, [])
+            rebuild_keys(conn, type_, natural_key, [], keep)
     written = 0
     for (type_, natural_key), plan_keys in keys.items():
         with engine.begin() as conn:
             copy_alias_sources(conn, type_, [natural_key])
             found = _claim_keys(conn, type_, natural_key, identity, word_order)
-            written += len(rebuild_keys(conn, type_, natural_key, list(dict.fromkeys([*plan_keys, *found]))))
+            written += len(rebuild_keys(conn, type_, natural_key, list(dict.fromkeys([*plan_keys, *found])), keep))
     return written
 
 

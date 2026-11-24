@@ -296,6 +296,7 @@ def test_identifiers_stay_letter_for_letter_while_names_fold_and_symbols_do_not_
     assert idents("MØ-123").isdisjoint(idents("MO-123"))
     assert idents("MO-123") == idents("mo-123")
     assert _values("supplier:orchard-pack™") == _values("supplier:orchard-pack")
+    assert idents("AB™123").isdisjoint(idents("AB123"))
 
 
 def test_full_names_in_a_dense_script_are_never_read_as_initials():

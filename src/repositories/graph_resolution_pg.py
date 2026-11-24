@@ -167,10 +167,12 @@ def write_keys(
     return added
 
 
-def rebuild_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> list[MatchKey]:
+def rebuild_keys(
+    conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey], keep: Sequence[str] = ()
+) -> list[MatchKey]:
     conn.execute(
-        sa.text("DELETE FROM node_match_keys WHERE type = :type AND natural_key = :nk AND key_kind <> :merge"),
-        {"type": type_, "nk": natural_key, "merge": MERGE},
+        sa.text("DELETE FROM node_match_keys WHERE type = :type AND natural_key = :nk AND key_kind <> ALL(:keep)"),
+        {"type": type_, "nk": natural_key, "keep": [MERGE, *keep]},
     )
     return write_keys(conn, type_, natural_key, keys)
 
