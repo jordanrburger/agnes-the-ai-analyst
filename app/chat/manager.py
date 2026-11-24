@@ -357,6 +357,7 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+_COPILOT_TICKET_REFRESH_SECONDS = 50 * 60
 TURN_FAILED_REASON = "turn_failed"
 DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent did not receive it. Send it again."
 _ROUTING_READY_TIMEOUT_SEC = 30.0
@@ -1417,6 +1418,7 @@ class LiveSession:
     copilot_preparation_allowed: bool = False
     expected_runner_protocol: int | None = None
     fixed_credentials_ready: asyncio.Event = field(default_factory=asyncio.Event)
+    ticket_refresh_at: float | None = None
     routing_ready: asyncio.Event = field(default_factory=asyncio.Event)
     copilot_routed_turns: set[str] = field(default_factory=set)
     #: An ``artifact-companion`` session's pin fingerprint as of the persona
@@ -1948,6 +1950,7 @@ class ChatManager:
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
         self._background_tasks: set[asyncio.Task] = set()
+        self._ticket_renewal_slots = asyncio.Semaphore(2)
         self._prewarm_fast_ids: set[str] = set()
         self._audit_writes: set[asyncio.Task] = set()
         self._runner_installs: set[asyncio.Task] = set()
@@ -8175,7 +8178,9 @@ class ChatManager:
         ticket_repo().revoke_session(chat_id)
 
     async def _push_ticket_frame(self, live: LiveSession) -> None:
-        assert live.handle is not None
+        handle = live.handle
+        assert handle is not None
+        generation = live.runner_generation
         row = await asyncio.to_thread(self._repo.get_session, live.chat_id)
         if live.expected_runner_protocol == 5 or (row is not None and row.relay_protocol_version == 5):
             raise SessionRuntimeUnavailable("Historical Copilot gateway execution requires verified retirement")
@@ -8224,56 +8229,101 @@ class ChatManager:
                     live.handle.stdin.write(payload.encode("utf-8"))
                     await live.handle.stdin.drain()
                 return
-        main = ticket_repo().mint(live.chat_id, "main")
-        if getattr(live, "channel_seat", False):
-            payload = json.dumps({"type": "ticket_push", "main": main}) + "\n"
-            async with live._stdin_lock:
-                live.handle.stdin.write(payload.encode("utf-8"))
-                await live.handle.stdin.drain()
-            self._known_protocol_sessions.add(live.chat_id)
-            return
-        mcp = ticket_repo().mint(live.chat_id, "mcp")
-        if is_action_mode_session(live):
-            payload = json.dumps({"type": "ticket_push", "main": main, "mcp": mcp}) + "\n"
-            async with live._stdin_lock:
-                live.handle.stdin.write(payload.encode("utf-8"))
-                await live.handle.stdin.drain()
-            self._known_protocol_sessions.add(live.chat_id)
-            return
-        # Minted unconditionally even when data_apps.enabled=false — harmless:
-        # the broker's /api/broker/data-apps route confines replay to
-        # /api/data-apps/*, and every handler under that prefix 404s via its
-        # own _feature_gate() when the feature is off, so an unused ticket
-        # never reaches a live route.
-        data_apps = ticket_repo().mint(live.chat_id, "data_apps")
-        frame = {
-            "type": "ticket_push",
-            "main": main,
-            "mcp": mcp,
-            "data_apps": data_apps,
-        }
-        if fixed:
-            frame["model"] = ticket_repo().mint(live.chat_id, FAST_CONVERSATION_SCOPE)
-        if foundation_mcp_enabled():
-            frame["foundation_mcp"] = ticket_repo().mint(live.chat_id, "foundation_mcp")
-        # Git broker (§D of the 2026-09-23 autonomous-coding-agents design):
-        # a `git` ticket exists only for a session whose agent holds a git
-        # credential — every other sandbox's relay has no `/git` leg to open.
-        # The key is omitted (not "") otherwise so the frame is unchanged for
-        # every session that predates the feature.
-        # `live.agent_id` is set at spawn; an agent-less session (the common
-        # case) takes no extra thread hop, so the push stays as prompt as it
-        # was before the feature.
-        agent_id = getattr(live, "agent_id", None)
-        if agent_id and await asyncio.to_thread(_agent_uses_git_broker, agent_id):
-            frame["git"] = ticket_repo().mint(live.chat_id, "git")
+        frame = await asyncio.to_thread(self._mint_native_ticket_frame, live, fixed=fixed)
         payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
-            live.handle.stdin.write(payload.encode("utf-8"))
-            await live.handle.stdin.drain()
-            if fixed:
+            if live.handle is not handle or live.runner_generation != generation or live.fenced:
+                raise SessionRuntimeUnavailable("The runner changed before it received its tickets")
+            handle.stdin.write(payload.encode("utf-8"))
+            await handle.stdin.drain()
+            if fixed and "model" in frame:
+                live.ticket_refresh_at = time.monotonic() + _COPILOT_TICKET_REFRESH_SECONDS
                 live.fixed_credentials_ready.set()
         self._known_protocol_sessions.add(live.chat_id)
+
+    @staticmethod
+    def _mint_native_ticket_frame(live: LiveSession, *, fixed: bool) -> dict[str, str]:
+        from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
+
+        repo = ticket_repo()
+        frame = {"type": "ticket_push", "main": repo.mint(live.chat_id, "main")}
+        if getattr(live, "channel_seat", False):
+            return frame
+        frame["mcp"] = repo.mint(live.chat_id, "mcp")
+        if is_action_mode_session(live):
+            return frame
+        frame["data_apps"] = repo.mint(live.chat_id, "data_apps")
+        if fixed:
+            frame["model"] = repo.mint(live.chat_id, FAST_CONVERSATION_SCOPE)
+        if foundation_mcp_enabled():
+            frame["foundation_mcp"] = repo.mint(live.chat_id, "foundation_mcp")
+        agent_id = getattr(live, "agent_id", None)
+        if agent_id and _agent_uses_git_broker(agent_id):
+            frame["git"] = repo.mint(live.chat_id, "git")
+        return frame
+
+    def _can_refresh_copilot_tickets(self, live: LiveSession) -> bool:
+        return (
+            self._live.get(live.chat_id) is live
+            and not self._shutting_down
+            and live.state in (SessionState.ACTIVE, SessionState.IDLE)
+            and not live.fenced
+            and not live.quiescing
+            and not live.cancel_event.is_set()
+            and live.fixed_credentials_ready.is_set()
+            and live.ticket_refresh_at is not None
+            and time.monotonic() >= live.ticket_refresh_at
+        )
+
+    def _schedule_copilot_ticket_refresh(self, live: LiveSession) -> None:
+        if live.ticket_refresh_at is None or not self._can_refresh_copilot_tickets(live):
+            return
+        name = "copilot-ticket-renewal"
+        if any(task.get_name() == name and not task.done() for task in live.tasks):
+            return
+        generation = live.runner_generation
+
+        async def renew() -> None:
+            async with self._ticket_renewal_slots:
+                if live.runner_generation == generation and self._can_refresh_copilot_tickets(live):
+                    await self._refresh_copilot_tickets(live)
+
+        task = asyncio.create_task(renew(), name=name)
+        live.tasks.append(task)
+        task.add_done_callback(live.tasks.remove)
+
+    async def _refresh_copilot_tickets(self, live: LiveSession) -> None:
+        from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+        from app.chat.critical_threads import critical_thread
+
+        try:
+            async with asyncio.timeout(5), live._stdin_lock, live.runner_protocol_lock:
+                handle = live.handle
+                generation = live.owner_generation
+                if not self._can_refresh_copilot_tickets(live) or handle is None or generation is None:
+                    return
+                claim = await critical_thread(
+                    self._repo.hold_runner_owner,
+                    live.chat_id,
+                    owner_gateway=routing.this_gateway_id(),
+                    owner_generation=generation,
+                    lock_ref=(handle.sandbox_id, handle.pid, FAST_CONVERSATION_PROTOCOL_VERSION),
+                    on_cancel=lambda held: held.release() if held is not None else None,
+                )
+                if claim is None:
+                    return
+                try:
+                    await self._copilot_live_policy(live)
+                    frame = await critical_thread(self._mint_native_ticket_frame, live, fixed=True)
+                    if not self._can_refresh_copilot_tickets(live):
+                        return
+                    handle.stdin.write((json.dumps(frame) + "\n").encode())
+                    await handle.stdin.drain()
+                    live.ticket_refresh_at = time.monotonic() + _COPILOT_TICKET_REFRESH_SECONDS
+                finally:
+                    await critical_thread(claim.release)
+        except Exception:
+            logger.warning("Copilot ticket renewal failed for %s", live.chat_id, exc_info=True)
 
     async def _push_respawned_runner_tickets(self, live: LiveSession) -> bool:
         try:
@@ -11380,6 +11430,7 @@ class ChatManager:
                 live.runner_generation += 1
                 live.copilot_preparation_allowed = False
             live.confirmed_runtime = None
+            live.ticket_refresh_at = None
             if (
                 not fresh_runner
                 and confirmation is not None
@@ -14981,6 +15032,7 @@ class ChatManager:
             await self._durable.renew(chat_id, live)
             renewed = await asyncio.to_thread(routing.renew_session, chat_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC)
             if renewed:
+                self._schedule_copilot_ticket_refresh(live)
                 continue
             # Critical-3 fix: `renew_session` returning False is ambiguous by
             # design (see app.chat.routing's module docstring) — it collapses
@@ -15012,6 +15064,7 @@ class ChatManager:
                     chat_id,
                     owner,
                 )
+                self._schedule_copilot_ticket_refresh(live)
                 continue
             # wave-2F task 5: a lost renew PLUS a positively-different
             # concrete owner means another gateway's _takeover_foreign_session
