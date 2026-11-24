@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { matchesHistory, retentionChoices, useRecentlyOpened } from './RecentlyOpened'
+import {
+  matchesHistory,
+  retentionChoices,
+  updatedSinceOpened,
+  useRecentlyOpened,
+} from './RecentlyOpened'
 import { recentArtifactsApi, type RecentArtifact } from './recentApi'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -132,6 +137,25 @@ describe('matchesHistory', () => {
   })
 })
 
+describe('updatedSinceOpened', () => {
+  const opened = {
+    artifact_id: 'a1',
+    accessible: true,
+    last_opened_at: '2026-11-20T10:00:00Z',
+    owner_user_id: 'u-dana',
+  } as RecentArtifact
+  it('flags what the server says someone else changed since you last opened it', () => {
+    expect(updatedSinceOpened({ ...opened, changed_since_opened: true }, 'u-me')).toBe(true)
+  })
+  it('ignores your own artifacts, unchanged rows, and rows you cannot open', () => {
+    const changed = { ...opened, changed_since_opened: true }
+    expect(updatedSinceOpened({ ...changed, owner_user_id: 'u-me' }, 'u-me')).toBe(false)
+    expect(updatedSinceOpened({ ...opened, changed_since_opened: false }, 'u-me')).toBe(false)
+    expect(updatedSinceOpened(opened, 'u-me')).toBe(false)
+    expect(updatedSinceOpened({ ...changed, accessible: false }, 'u-me')).toBe(false)
+  })
+})
+
 describe('retentionChoices', () => {
   it('offers the presets up to the longest allowed, plus that longest', () => {
     expect(retentionChoices(SETTINGS)).toEqual([7, 30, 90])
@@ -148,15 +172,14 @@ describe('Recently opened', () => {
     const list = await screen.findByRole('list', { name: 'Recently opened artifacts' })
     expect(screen.getByLabelText('History count').textContent).toBe('3')
     expect(within(list).getAllByRole('listitem')).toHaveLength(3)
-    expect(within(list).getByText('You no longer have access')).toBeTruthy()
-    expect(within(list).getByText('Shows again if someone shares it with you.')).toBeTruthy()
+    expect(within(list).getByText('No longer available to you')).toBeTruthy()
     expect(within(list).queryByText('Secret plan')).toBeNull()
     expect(within(list).getByText('Ana Owner')).toBeTruthy()
     expect(within(list).getAllByRole('button', { name: /Remove .*from history/ })).toHaveLength(3)
 
     await user.type(screen.getByRole('searchbox', { name: 'Find in history' }), 'dana')
     expect(within(list).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(list).getByText('Onboarding checklist')).toBeTruthy()
+    expect(within(list).getByRole('link', { name: /Onboarding checklist/ })).toBeTruthy()
 
     await user.clear(screen.getByRole('searchbox', { name: 'Find in history' }))
     await user.type(screen.getByRole('searchbox', { name: 'Find in history' }), 'zzz')

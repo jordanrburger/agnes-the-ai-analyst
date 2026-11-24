@@ -15,7 +15,10 @@ Opening an artifact from the command line or through an agent does not add it.
 
 In [Artifacts](/artifacts), open the **Recent** tab. It lists what you
 opened, newest first, each with when you last opened it; select a row to open
-the artifact again. **Find in history** finds rows by title or owner, ignoring
+the artifact again. Each row starts with the same preview as its card. Under
+the title you see the owner ("You" for your own), **Final** when it is final,
+and **Updated since you opened** when someone else published a change after
+your last visit. Your own edits and changes to your own artifacts do not count. **Find in history** finds rows by title or owner, ignoring
 case and accents, across your whole history. Filters and saved views do not
 apply to this tab.
 
@@ -30,8 +33,8 @@ The newest open comes first. Opens within about a minute of each other count
 once. An artifact you can still open shows its current title, its owner and a
 link. One you can no longer open, because it was unshared, moved to Trash or
 its public link changed, keeps the title it had when you opened it and has no
-link; on the web tab it shows a lock and "You no longer have access" and cannot
-be opened from the list. Being in the list never gives you access: opening an artifact always checks
+link; on the web tab it shows as a single line, "No longer available to you",
+and cannot be opened from the list. Being in the list never gives you access: opening an artifact always checks
 your access again.
 
 Your own personal artifact agent can read the list when you ask it about
