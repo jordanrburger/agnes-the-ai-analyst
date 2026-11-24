@@ -153,6 +153,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "views": [],
             "tabs": [],
             "actions": [],
+            "ui_targets": [],
             "allowed_agents": None,
             "_sha": None,
             "_declaration": None,
@@ -199,6 +200,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "views": [v.public() for v in declaration.views] if declaration else [],
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
+        "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
         "_sha": sha,
         "_declaration": declaration,
@@ -294,6 +296,7 @@ def list_views(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[st
         "views": [v.public() for v in declaration.views],
         "tabs": [t.public() for t in declaration.tabs],
         "actions": [a.public() for a in declaration.actions],
+        "ui_targets": [t.public() for t in declaration.ui_targets],
         "untrusted_data": True,
         "notice": UNTRUSTED_NOTICE,
     }
