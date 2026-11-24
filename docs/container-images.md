@@ -132,8 +132,9 @@ replaces steps 1-3 above:
 - Verify that `crane digest <registry>/<name>:<tag>` returns the top-level
   digest the push reported (an index's digest when the push publishes an
   index), then run that digest in a throwaway container with `--platform linux/amd64`,
-  a fresh data directory and `POSTGRES_HOST_AUTH_METHOD=trust`, wait for
-  `pg_isready`, and check `postgres --version` and the extension's `extversion`
+  `--network none`, a fresh data directory and `POSTGRES_HOST_AUTH_METHOD=trust`,
+  wait for `pg_isready -h 127.0.0.1` inside it (the final server, not the
+  initialization one), and check `postgres --version` and the extension's `extversion`
   after `CREATE EXTENSION vector` against the tag.
 
 The register's Source column names the base, the pgvector commit and the
