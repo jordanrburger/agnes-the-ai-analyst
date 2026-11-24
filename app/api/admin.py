@@ -23047,11 +23047,14 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
             query = query.this
         if not isinstance(query, exp.Select):
             return False
-        return any(
-            _is_user_groups_placeholder(p)
-            for projection in query.expressions
-            for p in projection.find_all(exp.Placeholder)
-        )
+        for projection in query.expressions:
+            value = _unparen(projection.this if isinstance(projection, exp.Alias) else projection)
+            if isinstance(value, (exp.Explode, exp.Unnest)) and (
+                _is_user_groups_placeholder(value.this)
+                or any(_is_user_groups_placeholder(e) for e in value.expressions)
+            ):
+                return True
+        return False
 
     names: set = set()
 
