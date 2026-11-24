@@ -138,7 +138,7 @@ export interface LinesQuery {
   includeAgents?: boolean
   rootsOffset?: number
   highlight?: string
-  accessGroup?: string
+  accessGroups?: readonly string[]
   unit?: string
   reveal?: boolean
   revealOffset?: number
@@ -154,11 +154,22 @@ function linesPath(query: LinesQuery): string {
   if (query.includeAgents) params.set('include_agents', 'true')
   if (query.rootsOffset) params.set('roots_offset', String(query.rootsOffset))
   if (query.highlight) params.set('highlight', query.highlight)
-  if (query.accessGroup) params.set('access_group', query.accessGroup)
+  query.accessGroups?.forEach((id) => params.append('access_group', id))
   if (query.unit) params.set('unit', query.unit)
   if (query.reveal) params.set('reveal', 'true')
   if (query.revealOffset) params.set('reveal_offset', String(query.revealOffset))
   return `/api/directory/reporting-lines?${params.toString()}`
+}
+
+export function groupGone(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 404) return false
+  const detail = error.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'error' in detail &&
+    (detail as { error: unknown }).error === 'people_group_not_found'
+  )
 }
 
 export const reportingLines = (query: LinesQuery): Promise<LinesAnswer> =>

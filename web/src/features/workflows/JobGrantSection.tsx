@@ -168,7 +168,7 @@ export function JobGrantSection({
     <SectionCard
       id="workflow-job-grant"
       title="Job grant"
-      description="An instance workflow may start only the one service app job granted here."
+      description="A service workflow may start only the one service app job granted here."
       actions={
         canGrant ? (
           <>

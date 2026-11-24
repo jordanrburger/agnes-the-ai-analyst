@@ -50,7 +50,7 @@ const say = (brand: string) => ({
     'Any background tasks it had started were stopped. Continue picks up where it left off.',
   undeliveredSubmit: `Your last message did not reach ${brand}. It is marked as not sent — use Resend to try again, or Discard it.`,
   undeliveredSubmitPersisted: `Your message was saved, but ${brand} did not receive it. Send it again if you still want an answer.`,
-  noAnswerStopWithAction: `No answer provided, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
+  noAnswerStopWithAction: `You didn't answer in time, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
   contextExhausted:
     `This conversation has grown too long for the AI model to read, so ${brand} could not answer. ` +
     'Start a new chat to keep going. If you attached or pasted a lot of text, attach less or upload it as a file.',
@@ -59,7 +59,7 @@ const say = (brand: string) => ({
 })
 
 export const SESSION_READ_ONLY_COPY =
-  "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
+  "This conversation can't continue because its plugins could not be matched to your current plugin access. Its history and saved files remain readable; start a new conversation to keep working."
 
 const READ_ONLY_COPY: Readonly<Record<string, string>> = {
   session_plugins_changed: SESSION_READ_ONLY_COPY,
@@ -150,8 +150,8 @@ export const chatErrorCopy = (
   const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
   if (unknownCmd) {
     return (
-      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and added to your stack — ` +
-      'a chat already open will not see one saved since it started, so start a new chat after adding it.'
+      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and turned on for you — ` +
+      'a chat already open will not see one saved since it started, so start a new chat after turning it on.'
     )
   }
   if (/^server_restarting$/i.test(k)) return words.restarting
@@ -161,7 +161,7 @@ export const chatErrorCopy = (
     if (opts.canResume) return words.noAnswerStopWithAction
     return (
       msg ||
-      `No answer provided, so ${brand} stopped here. Reply and it will pick up from this point.`
+      `You didn't answer in time, so ${brand} stopped here. Reply and it will pick up from this point.`
     )
   }
   if (/delivery_failed/i.test(k)) {
@@ -170,6 +170,7 @@ export const chatErrorCopy = (
   if (/^artifact/i.test(k) && msg) return msg
   if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^computer_start_failed$/i.test(k) && msg) return msg
   if (/^context_clear_refused$/i.test(k) && msg) return msg
   if (/^context_exhausted$/i.test(k)) return words.contextExhausted
   if (/^message_(too_long|empty)$/i.test(k)) return msg || words.messageTooLong

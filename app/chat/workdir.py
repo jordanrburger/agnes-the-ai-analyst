@@ -25,7 +25,14 @@ from src.initial_workspace import (
 )
 from src.memory_rules import AGENT_NOTES_FILENAME
 
+from app.chat.views_rails import sync_workspace_views_rails
+
 logger = logging.getLogger(__name__)
+
+
+class MarketplaceSnapshotStale(ValueError):
+    pass
+
 
 #: Where ``POST /api/chat/uploads`` writes, relative to the user's workspace.
 #: Named here rather than in the endpoint because this module is what makes
@@ -161,6 +168,27 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.info("workdir: restored skill %s (its feature is on again)", skill_name)
         except OSError:
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
+
+
+def _texting_style_state() -> str:
+    from app.switches import switch_value
+
+    return "on" if switch_value("texting_style") else "off"
+
+
+def _texting_style_stale(workspace: Path) -> bool:
+    try:
+        stamped = (workspace / ".claude" / "texting-style").read_text(encoding="utf-8").strip()
+    except OSError:
+        stamped = "off"
+    return stamped != _texting_style_state()
+
+
+def _stamp_texting_style(workspace: Path, state: str) -> None:
+    try:
+        (workspace / ".claude" / "texting-style").write_text(state, encoding="utf-8")
+    except OSError:
+        logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
 
 
 def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
@@ -657,10 +685,13 @@ class WorkdirManager:
         ws = self.user_workspace(user_email)
         ws.mkdir(parents=True, exist_ok=True)
         sentinel = ws / ".claude" / "init-complete"
-        if not sentinel.exists() or self.needs_reinit(user_email):
+        if not sentinel.exists() or self.needs_reinit(user_email) or _texting_style_stale(ws):
             early_admission.mark_startup("workspace_init_begin")
+            texting_style = _texting_style_state()
             self.run_init(user_email, ws)
+            _stamp_texting_style(ws, texting_style)
             early_admission.mark_startup("workspace_init_done")
+        sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
         _reconcile_feature_gated_skills(
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
@@ -824,9 +855,7 @@ class WorkdirManager:
         By default (``include_personal_override=True``) the user's personal
         ``CLAUDE.local.md`` is symlinked into the session dir alongside the
         shared workspace state, so regular per-user sessions carry the
-        analyst's personal overrides. Co-drive sessions never call this
-        method — they use :meth:`prepare_ephemeral_session_dir`, which
-        deliberately excludes ``CLAUDE.local.md`` (SR-6 protection).
+        analyst's personal overrides.
 
         When ``profile`` is set (authoring-agent sessions), the session is
         specialized: the workspace ``CLAUDE.md`` is replaced by the profile
@@ -916,7 +945,7 @@ class WorkdirManager:
         from app.chat.session_identity import content_principal
         from src.repositories import users_repo
 
-        if not session.agent_id and not session.is_co_session:
+        if not session.agent_id:
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         return content_principal(session, owner)
@@ -978,13 +1007,58 @@ class WorkdirManager:
                 pass
             os.close(parent_fd)
 
+    def _computer_plugin_clear_marker(self, chat_id: str) -> Path:
+        validate_chat_session_id(chat_id)
+        return self._data_dir / "native_runtime" / f"{chat_id}.clear-computer-plugins"
+
+    def require_computer_plugin_clear(self, chat_id: str) -> None:
+        marker = self._computer_plugin_clear_marker(chat_id)
+        marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_fd = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.close(os.open(marker.name, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=parent_fd))
+        finally:
+            os.close(parent_fd)
+
+    def computer_plugin_clear_required(self, chat_id: str) -> bool:
+        marker = self._computer_plugin_clear_marker(chat_id)
+        return marker.is_file() and not marker.is_symlink()
+
+    def computer_plugin_clear_done(self, chat_id: str) -> None:
+        self._computer_plugin_clear_marker(chat_id).unlink(missing_ok=True)
+
     def require_session_marketplace_snapshot(self, session, sandbox_id: str | None) -> None:
         if self._marketplace_fingerprint is None:
             return
         validate_chat_session_id(session.id)
-        parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        snapshot = self._read_session_marketplace_snapshot(session.id)
+        if snapshot is not None and snapshot.get("session_id") != session.id:
+            raise ValueError("marketplace launch identity mismatch")
+        identity = self._session_marketplace_identity(session)
+        if identity is None:
+            raise ValueError("session marketplace identity unavailable")
+        current = self._marketplace_fingerprint(identity)
+        if not isinstance(current, str):
+            raise ValueError("invalid session marketplace fingerprint")
+        if snapshot is None:
+            raise MarketplaceSnapshotStale("marketplace launch snapshot missing")
+        if not isinstance(snapshot.get("fingerprint"), str):
+            raise ValueError("invalid marketplace launch snapshot")
+        if snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
+            raise MarketplaceSnapshotStale("marketplace launch sandbox mismatch")
+        if snapshot["fingerprint"] != current:
+            raise MarketplaceSnapshotStale("session marketplace changed")
+
+    def _read_session_marketplace_snapshot(self, chat_id: str) -> dict | None:
         try:
-            fd = os.open(f"{session.id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            parent_fd = os.open(self._data_dir / "native_runtime", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                fd = os.open(f"{chat_id}.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
+            except FileNotFoundError:
+                return None
             with os.fdopen(fd, "r") as stream:
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
@@ -992,14 +1066,9 @@ class WorkdirManager:
                 snapshot = json.loads(stream.read(65537))
         finally:
             os.close(parent_fd)
-        if snapshot.get("session_id") != session.id or snapshot.get("sandbox_id") != sandbox_id or not sandbox_id:
-            raise ValueError("marketplace launch identity mismatch")
-        identity = self._session_marketplace_identity(session)
-        if identity is None:
-            raise ValueError("session marketplace identity unavailable")
-        current = self._marketplace_fingerprint(identity)
-        if not isinstance(current, str) or snapshot.get("fingerprint") != current:
-            raise ValueError("session marketplace changed")
+        if not isinstance(snapshot, dict):
+            raise ValueError("invalid marketplace launch snapshot")
+        return snapshot
 
     #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
     #: copy it creates (content: the profile slug). A real ``.claude`` copy is
@@ -1315,62 +1384,6 @@ class WorkdirManager:
         # in the same directory and must not be guessable-apart by prefix.
         (skills_root / ".preview").write_text(safe, encoding="utf-8")
         return safe
-
-    def prepare_ephemeral_session_dir(
-        self,
-        chat_id: str,
-        participant_emails: list[str],
-        intersection: dict[str, frozenset[str]],
-        *,
-        reuse: bool = False,
-    ) -> Path:
-        """Fresh co-session workspace. NO symlinks to any personal workspace,
-        NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.
-        Only intersection-filtered .claude/skills entries are copied in."""
-        import shutil
-
-        _contained_session_dir(self._data_dir / "ephemeral_sessions", chat_id)
-        root = self._data_dir / "ephemeral_sessions" / chat_id
-        if reuse and root.is_dir() and not root.is_symlink():
-            from app.chat.session_context import refresh_ephemeral_session_context
-
-            refresh_ephemeral_session_context(
-                root, self._bundled_template_dir, intersection.get("marketplace_plugin", frozenset())
-            )
-            return root
-        if root.exists():
-            shutil.rmtree(root)
-        (root / ".claude" / "skills").mkdir(parents=True, exist_ok=True)
-        (root / ".claude" / "agents").mkdir(parents=True, exist_ok=True)
-        (root / "memory").mkdir(exist_ok=True)
-        (root / "work").mkdir(exist_ok=True)
-        # FIX 4 (H1): do NOT render the owner-scoped workspace prompt for the
-        # ephemeral co-drive path. The render_workspace_prompt callable is
-        # bound to a single user's identity (participant_emails[0] was the
-        # owner), so calling it would leak owner-scoped catalog metadata
-        # ({{tables}}, {{marketplaces}}) into the shared CLAUDE.md even when
-        # those resources are not in the intersection. Analysts use
-        # `agnes catalog` for discovery, which is intersection-gated. The
-        # static "# Co-drive session" header is always safe.
-        #
-        # TEAG-221: PERIOD_BOUND_RAILS carries no owner-scoped data (no
-        # template variables at all, unlike the rendered workspace prompt),
-        # so it is safe to append here — without it, a co-drive question
-        # about an open-ended period ("this year", "YTD") had no instruction
-        # telling the model to bound it to today rather than the calendar
-        # period's nominal end, the same gap the rest of this change closes
-        # for the default/persona/override paths.
-        from app.chat.agent_profile import PERIOD_BOUND_RAILS
-
-        (root / "CLAUDE.md").write_text("# Co-drive session\n" + PERIOD_BOUND_RAILS, encoding="utf-8")
-        allowed = intersection.get("marketplace_plugin", frozenset())
-        src_root = self._bundled_template_dir / ".claude" / "skills"
-        if src_root.exists():
-            for plug in allowed:
-                src = src_root / plug
-                if src.exists():
-                    shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
-        return root
 
     def existing_action_session_dir(self, chat_id: str) -> Path | None:
         _contained_session_dir(self._data_dir / "action_sessions", chat_id)

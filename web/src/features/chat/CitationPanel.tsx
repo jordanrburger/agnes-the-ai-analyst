@@ -3,6 +3,7 @@ import { ArrowLeft, ExternalLink } from '@keboola/design/icons'
 import { useEffect } from 'react'
 import { StateView } from '../../patterns'
 import { SidePanel } from '../../patterns/SidePanel'
+import { useConversationActive } from '../agent-conversation/host'
 import { withReturn } from './citation'
 import { CitationBody } from './CitationBody'
 import { httpHref, readableRef } from './sources'
@@ -21,8 +22,9 @@ export const CitationPanel = ({
   onOpenPreview: (target: PreviewTarget) => void
 }) => {
   const { claim, result } = pane
+  const active = useConversationActive()
   useEffect(() => {
-    if (!claim) return
+    if (!claim || !active) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
       const overlay = Array.from(
@@ -32,7 +34,7 @@ export const CitationPanel = ({
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [claim, pane])
+  }, [claim, pane, active])
 
   if (!claim) return null
   const outcome = result.data

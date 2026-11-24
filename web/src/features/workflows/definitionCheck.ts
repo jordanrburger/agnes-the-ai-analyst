@@ -102,7 +102,7 @@ export function lineOfPath(text: string, path: string): number | null {
   return found
 }
 
-function plainMessage(issue: DefinitionIssue): string {
+export function plainMessage(issue: DefinitionIssue): string {
   if (issue.code !== 'schema') return issue.message
   if (issue.path === 'workflow' && issue.message.includes('does not match')) {
     return 'the workflow name uses lowercase letters, digits and hyphens, starts with a letter or digit and has at most 63 characters'
@@ -170,26 +170,14 @@ export function staleBaseHead(error: unknown): number | null {
   return typeof detail.head_version === 'number' ? detail.head_version : 0
 }
 
-export function starterDefinition(goal: string): string {
+export function emptyDraft(goal: string, name: string): string {
   const said = goal.trim()
   const short = said !== '' && Array.from(said).length <= 500
   const lines = [
-    'workflow: my-workflow',
+    `workflow: ${JSON.stringify(name)}`,
     `goal: ${JSON.stringify(short ? said : 'Say in one sentence what this workflow achieves')}`,
   ]
   if (said !== '' && !short) lines.push(`description: ${JSON.stringify(said)}`)
-  lines.push(
-    'trigger: manual',
-    'budget: {usd: 1}',
-    'bindings:',
-    '  writer: {agent: default}',
-    'do:',
-    '  - draft:',
-    '      agent: $bindings.writer',
-    '      task: Say what the agent does in this step',
-    '      output_schema: {text: string}',
-    '      budget: {usd: 0.5}',
-    '',
-  )
+  lines.push('trigger: manual', 'do: []', '')
   return lines.join('\n')
 }

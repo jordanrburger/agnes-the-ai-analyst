@@ -75,11 +75,6 @@ def edge_on(monkeypatch, signing_key):
     edge._refusal_seen.clear()
 
 
-@pytest.fixture(autouse=True)
-def _restricted_profile(monkeypatch):
-    monkeypatch.setattr(edge, "full_tools", lambda: False)
-
-
 def _post(client, token=None, extra=None):
     headers = {"Accept": "application/json, text/event-stream"}
     if token is not None:
@@ -241,20 +236,15 @@ def test_minted_token_is_reused_until_near_expiry(seeded_app_fresh, edge_on):
     assert len(concurrent) == 1
     first = concurrent.pop()
     assert edge.mint_edge_token(user) == first
-    edge._token_cache[("analyst1", True)] = (first, int(time.time()) + 10)
+    edge._token_cache["analyst1"] = (first, int(time.time()) + 10)
     assert edge.mint_edge_token(user) != first
 
 
-def test_full_tools_token_leaves_admin_tools_to_the_role(seeded_app_fresh, edge_on, monkeypatch):
+def test_minted_token_leaves_admin_tools_to_the_role(seeded_app_fresh, edge_on):
     from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 
-    user = {"id": "analyst1", "email": "analyst@test.com"}
-    closed = edge.mint_edge_token(user)
-    monkeypatch.setattr(edge, "full_tools", lambda: True)
-    opened = edge.mint_edge_token(user)
-    assert opened != closed
-    assert pyjwt.decode(closed, options={"verify_signature": False})[ADMIN_GATE_CLOSED_CLAIM] is True
-    assert ADMIN_GATE_CLOSED_CLAIM not in pyjwt.decode(opened, options={"verify_signature": False})
+    token = edge.mint_edge_token({"id": "analyst1", "email": "analyst@test.com"})
+    assert ADMIN_GATE_CLOSED_CLAIM not in pyjwt.decode(token, options={"verify_signature": False})
 
 
 def _rpc(client, token, payload, request_id):
@@ -274,13 +264,11 @@ def _rpc(client, token, payload, request_id):
     return r.json()
 
 
-def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
-    seeded_app_fresh, edge_on, signing_key, monkeypatch
-):
+def test_edge_caller_sees_and_calls_only_allowlisted_tools(seeded_app_fresh, edge_on, signing_key, monkeypatch):
     import dataclasses
     import json
 
-    cfg = dataclasses.replace(edge_on, tool_allowlist=("catalog", "whoami", "artifact_share"))
+    cfg = dataclasses.replace(edge_on, tool_allowlist=("catalog", "whoami"))
     monkeypatch.setattr(edge, "load", lambda: cfg)
     token = _sign(signing_key)
     with seeded_app_fresh["client"] as client:
@@ -315,12 +303,9 @@ def test_edge_caller_sees_and_calls_only_allowlisted_read_only_tools(
     assert params["edge_client_ip"] == "2001:db8::7"
 
 
-def test_full_tools_with_empty_allowlist_serves_the_accounts_own_tools(
-    seeded_app_fresh, edge_on, signing_key, monkeypatch
-):
+def test_empty_allowlist_serves_the_accounts_own_tools(seeded_app_fresh, edge_on, signing_key):
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
 
-    monkeypatch.setattr(edge, "full_tools", lambda: True)
     token = _sign(signing_key)
     with seeded_app_fresh["client"] as client:
         listed = _rpc(client, token, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, "ray-list")

@@ -13,6 +13,9 @@ def _request(query: str) -> Request:
     [
         (True, True, "view=mine&q=cost", "/artifacts?kind=App&view=mine&q=cost"),
         (True, True, "kind=hosted", "/artifacts?kind=App&hosting=Hosted"),
+        (True, True, "view=service", "/artifacts?kind=App&type=Service+app"),
+        (True, True, "view=service&type=Not+a+service+app", "/artifacts?kind=App&type=Service+app"),
+        (True, True, "hosting=Linked&view=instance", "/artifacts?kind=App&view=instance&hosting=Linked"),
         (
             True,
             True,

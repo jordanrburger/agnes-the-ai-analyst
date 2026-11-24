@@ -801,7 +801,6 @@ class AgentConversationPgRepository:
             or source is None
             or source.agent_id != agent_id
             or source.user_email.lower() != run["owner_email"].lower()
-            or source.is_co_session
             or source.channel_thread_id is not None
         ):
             raise ScheduledResultNotEligible("scheduled_result_source_not_eligible")

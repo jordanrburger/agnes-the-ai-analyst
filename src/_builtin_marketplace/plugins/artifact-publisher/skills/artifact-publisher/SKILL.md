@@ -95,6 +95,7 @@ Composed artifacts take more operations: **Versions**, `references/composed.md`.
 |---|---|
 | this file | always first: surfaces, publishing, access, versions, safety |
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
+| `references/bilingual.md` | the person asks for the document in two languages (or more), or you edit one that already has two |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, section edits, images, video, audio and files, revision properties, links between Pages and publishing Pages that link to each other, page backlinks, space membership and agent content editing grants |
@@ -146,8 +147,15 @@ the whole question works as well as a few keywords, and synonyms or another
 language still find the document. Each row then carries `best_section`
 (`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
 `page_id`/`page_title` when the match is on a Page). Treat the first five
-rows as candidates and pick by `best_section`. To read the matched passage:
-when `page_id` is set the match is on that Page, so read it with
+rows as candidates and pick by `best_section`. When `best_section.section_id`
+is set, read exactly that section with
+`artifact_page_section_read(artifact_id=ID, page_id=PAGE, section_id=SECTION, version=REVISION)`
+(`page_id` `"home"` when the row's `page_id` is null, `version` = its
+`revision`); to replace it, pass `section_sha256` as `expected_sha256` and
+`revision` as `base_version` (Markdown sources only). The address is a locator
+for that revision, not a permission. When it is null, `address_unavailable`
+says why (`no_source_access`, `stale`, `not_a_section`, ...); then read the
+passage as follows. When `page_id` is set the match is on that Page, so read it with
 `artifact_page_read(artifact_id=ID, page_id=PAGE, offset=0, limit=40000)`,
 not the home document. Otherwise
 the match is in the home document: the last part of `heading` after the final
@@ -346,7 +354,8 @@ drafts one with the instance's model (show it to the user before applying).
 ### Cover image
 
 The cover is the picture on the artifact's card in the artifacts list, in
-Library tiles and in link previews (always shown at 1200x630). Only a public
+Library tiles and in link previews (shown at 1200x630; a screenshot Agnes
+takes when there is none is 1200x900). Only a public
 link without a password shows a link preview; a link that needs sign-in or a
 password shows none. Agnes never picks a cover from the pictures in the
 document, so supply it yourself:
@@ -429,7 +438,16 @@ artifact_share(id, group_id="Sales leadership", level="commenter")
 artifact_share(id, users=["colleague@example.com"], level="reader")
 artifact_unshare(id, users=["colleague@example.com"])
 artifact_share_get(id)                     # who has access, in which role
+artifact_share_check(id, users=["colleague@example.com"])  # who would get the live data
 ```
+
+When live data runs under a service account, check first and tell the person
+who needs data approval. `artifact_share(..., skip_uncovered=True)` saves
+everyone it can; name the people in `not_added` and in skipped `outcomes`.
+Omit `level` to keep the role someone already holds. Before approving an
+access request read its `data_outcome`: `approvable: false` means the approval
+would be refused.
+
 
 The MCP tool takes a group id or name. CLI: `agnes artifact share ID
 --group GROUP_ID --level commenter`, `--user EMAIL` (repeatable),

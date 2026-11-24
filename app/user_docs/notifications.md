@@ -95,7 +95,7 @@ Many rows in **Needs you** can be settled without opening anything:
 - A **failed agent task** has **Retry**.
 - An **agent that needs you** offers its one fix (**Retry**, **Allow tool**, or **Sign in again**, which opens a sign-in window) and **Done** to dismiss it.
 
-The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing.
+The row slides away and the counts drop at once. **Approve**, **Decline** and **Done** wait five seconds before anything is sent, with **Undo** in the toast, so a slip costs nothing. For artifact access requests, the Inbox confirms the outcome when the server answers. If the request closes while you are answering it, the Inbox refreshes and removes it from **Needs you**.
 
 **J** and **K** move through the list like the arrow keys, and **Enter** acts only on the row that has focus.
 
@@ -110,6 +110,14 @@ Once the work behind an item is done, by you or by someone else, it moves to Upd
 When you are the one who handled it, the name reads "by you": "Approved by you". Everyone else still sees your name.
 
 An access request that closes on its own, because the artifact was moved to the bin or deleted, the requester's account was deactivated or the requester got access another way, is marked handled too. If the artifact is restored from the bin while the request is still waiting, the notification comes back to Needs you as new.
+
+## When a conversation waits on you
+
+When an agent in one of your conversations asks for your approval or asks you a question, Needs you gets a row such as "Data analyst: Needs your approval" or "Data analyst: Needs your answer", with the conversation's title below. It appears five seconds after the card, so a card you answer straight away in the open chat never shows up here, and it counts on the bell and in the iPhone app. Opening it opens the conversation, where you answer the card.
+
+The row goes only to the person who sent the message that led to the card; in a shared conversation, a turn whose sender is not known gets none. Conversations in a team channel get none for now. It leaves Needs you as soon as the card is answered anywhere, in the chat, on the phone or through the API. It then stays in Updates as handled, with how it ended: "Approved", "Denied", "Answered", "Dismissed", "Timed out", "Cancelled" or "Conversation ended". A card you answered within those five seconds leaves nothing behind.
+
+A card that is never answered drops out of the Inbox when it would have timed out, or after 30 minutes if it has no time limit, and it never turns into an unread update. If the server restarts while a card waits, the card is cancelled; its row can stay in Needs you until that time runs out, and a card the agent asks again is a new row.
 
 ## If you own a metric
 
@@ -136,6 +144,8 @@ When an admin decides one of the other new items, it ends as "Approved by …", 
 When SharePoint is on, every admin also gets a **SharePoint crawl** item in Needs you when a connection has gone more than 24 hours past its scheduled crawl without one completing, such as "SharePoint crawl overdue: Finance site" with "Last completed crawl 3 days ago; one was due 2 days ago". A failed crawl does not count as one. It opens [Extraction](/admin/extraction) and is marked **Handled** ("Crawled") once a crawl completes. When a connection should be crawled on a schedule but no valid crawl schedule is set, there is one item instead, "SharePoint crawls are not scheduled", which opens [Instance settings](/admin/server-config). Connections are checked every hour; a connection whose crawl schedule is off is never reported, and neither is one in the document model whose libraries are all kept current by the content sync, since it is not crawled on a schedule. Change the 24 hours with `extraction.crawl_overdue_alert_hours` in Instance settings. When the instance has an alert webhook (`notifications.alert_webhook_url`), each new overdue crawl is also posted there once.
 
 With App jobs on, every admin also gets a **Service problem** item in Needs you for each problem a service app job reports and cannot fix itself, such as "group-sync: Run failed" or "group-sync: Group Customer Acme left out". It opens the job's service account and is marked **Handled** ("No longer reported") once the job stops reporting it. A job that keeps hitting the same problem every few minutes adds nothing new. When the instance has an alert webhook (`notifications.alert_webhook_url`), the first problem of an outage is also posted there once; {{ brand }} sends no email for it.
+
+{{ brand }}'s own background jobs report the same way. When knowledge packaging, knowledge digests, the memory loop, the knowledge repository relabel sweep, the collection embedding backfill or the knowledge graph record reconcile fails, every admin gets one **Service problem** item, such as "Knowledge packaging: The last run finished with 1 error". It is marked **Handled** ("No longer reported") on the job's next successful run. See [Admin guide: built-in jobs](/documentation/admin-internal-job-alerts).
 
 With service accounts for automations on, every admin also gets a **Service account token** item in Needs you 14 days before a service account's token expires, such as "Service account token expires 2026-11-09: sync-hr · github-actions", saying which token scopes it has, when it expires and when and from which address it was last used. It opens the service account's own page, where you mint the replacement; each token gets one item, and it is marked **Handled** ("Token revoked") once you revoke the old token. Tokens are checked once a day. Change the 14 days with `service_accounts.expiry_warning_days` in Instance settings; see [Admin guide: service accounts](/documentation/service-accounts).
 

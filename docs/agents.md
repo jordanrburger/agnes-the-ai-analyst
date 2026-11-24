@@ -417,6 +417,22 @@ the `/agents` builder as clients, and run one-shot with
   artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
   snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
   sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
+- **Reading or writing a hosted data app has one identity rule (switch `agent_data_app_access`).**
+  The person is who asked (a chat or CLI turn), or the agent's owner (a schedule or trigger
+  run, which has no asking person). The acting identity then follows the app's data identity
+  (`src/data_apps/views_service.py::resolve_acting_identity`): `owner` acts as the app's
+  owner, `viewer` acts as that person, `service_account` acts as the bound service account
+  (needs `data_app_service_identity`). The reach is always intersected with the agent's own
+  scope, so the agent never sees more than the app shows that principal. The app's owner or an
+  Admin who reaches the app decides, per app, whether agents may read it and which agents
+  (`allowed_agents`; no list means every agent that can open the app, an empty list means none); an agent outside
+  the list is refused with `403 agent_not_allowed`; an agent whose every mode is `all` runs with its owner's own sign-in, so the list cannot tell it apart and does not limit it. Reads run declared SQL views through the
+  query path. A write is a declared action: Agnes calls the app itself with a signed
+  `X-Agnes-Viewer` assertion for the person plus the identity headers the app declares, filled
+  from the verified identity (also carried in the assertion's `hdr` claim), and the agent can
+  set none of them. Every read and call is audited with the agent, the person, the identity it
+  ran as and the surface (`web`, `cli`, `mcp`, or `cron` for a scheduled run; `data_app.agent_view_read`, `data_app.agent_action_call`), never
+  with rows, parameters or answers.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).

@@ -121,9 +121,7 @@ def test_an_unanswered_question_tells_the_model_to_stop_not_to_guess():
     assert "1800s" in timeout
     # The dismissal keeps the opposite instruction, deliberately.
     assert "best judgment" in QUESTION_DISMISSED_MESSAGE.lower()
-    # And what the USER is shown when the turn is cut: their own ask —
-    # "no answer provided, type continue for the agent to ask again".
-    assert "no answer provided" in turn_stopped_no_answer_message().lower()
+    assert "didn't answer" in turn_stopped_no_answer_message().lower()
     assert "continue" in turn_stopped_no_answer_message().lower()
 
 

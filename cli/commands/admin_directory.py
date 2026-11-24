@@ -9,6 +9,7 @@ import typer
 import yaml
 
 from cli.client import api_delete, api_get, api_patch, api_post
+from cli.commands.admin_directory_absences import absences_app
 from cli.commands.admin_directory_main import _listed, _people, main_source_app
 from cli.commands.admin_directory_source import admin_directory_source_app
 from cli.commands.admin_directory_sync import admin_directory_sync_app, needed_permissions
@@ -1133,3 +1134,4 @@ def history(
 admin_directory_app.add_typer(admin_directory_sync_app, name="sync", rich_help_panel="Sync")
 admin_directory_app.add_typer(admin_directory_source_app, name="source", rich_help_panel="Sync")
 admin_directory_app.add_typer(main_source_app, name="main-source", rich_help_panel="Import")
+admin_directory_app.add_typer(absences_app, name="absences", rich_help_panel="Import")

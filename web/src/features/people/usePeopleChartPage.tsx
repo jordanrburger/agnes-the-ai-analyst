@@ -1,26 +1,20 @@
-import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import {
-  FacetFilter,
-  ViewTabs,
-  type FacetSelection,
-  type IndexPageBase,
-  type IndexPageSections,
-} from '../../patterns'
-import { peopleApi, unitsKey } from './api'
+import { useRef, useState } from 'react'
+import type { IndexPageBase, IndexPageSections } from '../../patterns'
+import { OrgChartReserve } from '../../patterns/OrgChart'
+import { StateView } from '../../patterns'
 import { DEFAULT_LEVELS } from './chartLevels'
 import { GROUPS_PATH, personHref, unitParam } from './model'
-import { PEOPLE_VIEWS, peopleFacets } from './PeopleIndex'
-import { PeopleTabs } from './PeopleTabs'
-import { chartHelp, viewHint } from './viewHelp'
+import { PEOPLE_SUBTITLE } from './PeopleIndex'
+import { PeopleToolbar } from './PeopleToolbar'
 import { usePeopleAside } from './PersonPanel'
 import { ReportingTree } from './ReportingTree'
+import { chartScope, effectiveHighlight, includeAgents } from './peopleScope'
 import { personId } from './useReportingLines'
+import type { GroupsLayer } from './useGroupsLayer'
+import { useMineUnit } from './useMineUnit'
 import {
-  NOT_IN_DIRECTORY_PARAM,
-  PEOPLE_GROUPS,
   agentPanelHref,
-  agentsShown,
   peopleHref,
   personPanelHref,
   unitPanelHref,
@@ -33,36 +27,29 @@ export function usePeopleChartPage({
   search,
   email,
   isAdmin,
+  layer,
+  enabled,
 }: {
   search: PeopleSearch
   email: string | null | undefined
   isAdmin: boolean
+  layer: GroupsLayer
+  enabled: boolean
 }): IndexPageBase & IndexPageSections {
   const navigate = useNavigate()
-  const units = useQuery({ queryKey: unitsKey, queryFn: peopleApi.units })
   const go = (next: PeopleSearch, push = false) =>
     void navigate({
       href: peopleHref({ ...search, ...next }, 'chart'),
       replace: !push,
       resetScroll: false,
     })
-  const group = search.group === 'needs_fixing' && !isAdmin ? undefined : search.group
-  const afterAgents = PEOPLE_VIEWS.findIndex((view) => view.id === 'agents') + 1
-  const views = [
-    ...PEOPLE_VIEWS.slice(0, afterAgents),
-    { id: 'access_group' as const, label: 'Group' },
-    ...PEOPLE_VIEWS.slice(afterAgents),
-    ...(isAdmin ? [{ id: 'needs_fixing' as const, label: NEEDS_FIXING }] : []),
-  ]
-  const groupHref = (id: string) =>
-    peopleHref({ ...search, group: PEOPLE_GROUPS.find((value) => value === id) }, 'chart')
-  const unitFacet = peopleFacets(units.data?.units ?? [], { ...search, agents: false })
-    .list.filter((facet) => facet.key === 'unit')
-    .map((facet) => ({
-      ...facet,
-      options: facet.options?.filter((option) => option !== NOT_IN_DIRECTORY_PARAM),
-    }))
-  const selection: FacetSelection = search.unit ? { unit: [search.unit] } : {}
+  const [hovered, setHovered] = useState<string | undefined>(undefined)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const mine = useMineUnit(email, enabled && search.who === 'mine')
+  const groups = effectiveHighlight(search, isAdmin) === 'groups'
+  const lit = groups && hovered && layer.coloured.includes(hovered) ? hovered : undefined
+  const scope = chartScope(search, { isAdmin, mine, coloured: layer.coloured })
+  const waiting = scope.waiting === true || (groups && layer.deciding)
   const openPerson = (picked: string | undefined) =>
     void navigate({
       href: personPanelHref(search, 'chart', picked),
@@ -90,7 +77,8 @@ export function usePeopleChartPage({
     onPick: openPerson,
     onPickAgent: openAgent,
     onPickUnit: openUnit,
-    onFilterUnit: (picked) => go({ unit: picked, unit_panel: undefined }),
+    onFilterUnit: (picked) =>
+      go({ who: picked ? 'unit' : undefined, unit: picked, unit_panel: undefined }),
     onStartChart: (picked) => go({ from: picked, focus: undefined, person: undefined }, true),
     unitHref: (path) => unitPanelHref(search, 'chart', unitParam(path)),
   })
@@ -103,64 +91,50 @@ export function usePeopleChartPage({
     header: {
       title: 'People',
       menu: [{ label: 'Groups', href: GROUPS_PATH }],
-      subtitle:
-        'Who reports to whom, from one person down. An agent sits under the person who answers for it and may lead agents and a unit of its own; nobody reports to an agent.',
+      subtitle: PEOPLE_SUBTITLE,
     },
     secondaryAction: email ? { label: 'My card', href: personHref(email) } : undefined,
-    tabs: <PeopleTabs active="chart" search={search} />,
+    tabs: (
+      <PeopleToolbar
+        view="chart"
+        search={search}
+        isAdmin={isAdmin}
+        layer={layer}
+        searchRef={searchRef}
+        hovered={lit}
+        onHover={setHovered}
+        onFindPerson={(focus) =>
+          go({ from: undefined, focus, person: focus, agent: undefined, q: undefined }, true)
+        }
+        onGroup={(id, label) => layer.add(id, label, { q: undefined })}
+      />
+    ),
     aside,
-    sections: (
+    searchRef,
+    sections: waiting ? (
+      <OrgChartReserve>
+        <StateView state="loading" message="Loading the org chart" />
+      </OrgChartReserve>
+    ) : (
       <ReportingTree
-        views={
-          <ViewTabs
-            views={views.map((view) => ({
-              id: view.id,
-              label: view.label,
-              href: groupHref(view.id),
-              hint: viewHint(view.id),
-            }))}
-            activeId={group ?? 'everyone'}
-            description={chartHelp(group ?? 'everyone', Boolean(search.from))}
-            onSelect={(id) => go({ group: PEOPLE_GROUPS.find((value) => value === id) })}
-          />
-        }
-        show={
-          agentsShown(search) || group === 'agents' || group === 'coverage' ? 'agents' : 'people'
-        }
-        group={group}
-        accessGroup={search.access_group}
-        unit={search.unit}
-        filter={
-          <FacetFilter
-            label="Filter people"
-            facets={unitFacet}
-            rows={[]}
-            selection={selection}
-            onChange={(next) => go({ unit: next.unit?.[0] ?? undefined })}
-          />
-        }
-        onAgents={(shown) =>
-          go(
-            shown
-              ? { agents: undefined }
-              : { agents: false, group: group === 'agents' ? undefined : group },
-          )
-        }
+        show={includeAgents(search) ? 'agents' : 'people'}
+        group={scope.group}
+        accessGroups={scope.accessGroups}
+        unit={scope.unit}
+        layer={groups ? layer : undefined}
+        hovered={lit}
         selected={selected}
         onOpenPerson={openPerson}
         onOpenAgent={openAgent}
-        onClearGroup={() => go({ group: undefined, access_group: undefined })}
-        onAccessGroup={(id) => go({ group: 'access_group', access_group: id })}
+        onClearGroup={() => go({ hl: undefined, groups: undefined })}
+        onClearWho={() => go({ who: undefined, unit: undefined })}
         levels={search.levels ?? DEFAULT_LEVELS}
         from={search.from}
         focus={search.focus}
         viewer={email ?? undefined}
         isAdmin={isAdmin}
-        onLevels={(levels) => go({ levels: levels === DEFAULT_LEVELS ? undefined : levels })}
-        onResetDisplay={() => go({ levels: undefined, agents: undefined })}
         onFrom={(from) => go({ from })}
         onFocus={(focus) => go({ focus })}
-        onFind={(focus) => go({ from: undefined, focus, person: focus, agent: undefined }, true)}
       />
     ),
   }

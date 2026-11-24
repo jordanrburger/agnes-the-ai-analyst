@@ -2035,7 +2035,9 @@ class TestPeopleGroups:
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         card = _card_groups(world, "analyst@test.com", world.petra)
         assert [(g["label"], g["origin"]) for g in card["groups"]] == [("Finance", "agnes"), ("Sales EMEA", "okta")]
-        assert all(set(g) == {"id", "label", "origin", "unlisted"} for g in card["groups"])
+        assert all(
+            set(g) == {"id", "label", "origin", "unlisted", "unit_path", "include_below"} for g in card["groups"]
+        )
         loner = _card_groups(world, "loner@test.com", world.analyst)
         assert loner["in_directory"] is False
         assert [g["label"] for g in loner["groups"]] == ["Finance"]
@@ -2149,6 +2151,22 @@ class TestPeopleGroups:
         assert guests.status_code == 200
         assert guests.json()["member_count"] == 0 and guests.json()["members"]["data"] == []
 
+    def test_a_group_of_more_than_a_page_comes_back_whole_in_one_call(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import user_group_members_repo, users_repo
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        for n in range(150):
+            users_repo().create(id=f"crowd{n}", email=f"crowd{n:03d}@test.com", name=f"Crowd {n:03d}")
+            user_group_members_repo().add_member(f"crowd{n}", world.ids.finance, source="admin", added_by="test")
+        url = f"{self.GROUPS}/{world.ids.finance}"
+        body = world.client.get(url, params={"limit": 2000}, headers=world.analyst).json()
+        members = body["members"]
+        assert body["member_count"] == members["total"] == len(members["data"]) == 153
+        assert members["has_more"] is False
+        assert len({m["email"] for m in members["data"]}) == 153
+        assert len(world.client.get(url, headers=world.analyst).json()["members"]["data"]) == 100
+        assert world.client.get(url, params={"limit": 2001}, headers=world.analyst).status_code == 422
+
     def test_unlisted_excluded_and_unknown_groups_answer_the_same_404(self, tmp_path, monkeypatch, pg_engine):
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         ids = world.ids
@@ -2229,6 +2247,26 @@ class TestPeopleGroups:
         revealed = self._lens(world, world.analyst, world.ids.finance, depth=0, reveal="true").json()
         assert revealed["highlight_revealed"] == 2
 
+    def test_the_group_lens_unites_several_groups_and_refuses_one_that_is_not_shown(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        world = _groups_world(tmp_path, monkeypatch, pg_engine)
+        solo = user_groups_repo().create(name="Solo", description="Solo", created_by="test")["id"]
+        user_group_members_repo().add_member("admin1", solo, source="admin", added_by="test")
+        total = lambda gids: world.client.get(  # noqa: E731
+            self.LINES,
+            params={"highlight": "access_group", "access_group": gids, "depth": 1},
+            headers=world.analyst,
+        )
+        assert total([world.ids.okta]).json()["highlight_total"] == 1
+        assert total([solo]).json()["highlight_total"] == 1
+        assert total([world.ids.okta, solo]).json()["highlight_total"] == 2
+        assert total([world.ids.finance, world.ids.okta]).json()["highlight_total"] == 2
+        assert total([world.ids.okta, world.ids.secret]).status_code == 404
+        assert total([f"g{i}" for i in range(9)]).json()["detail"]["error"] == "reporting_lines_access_group_too_many"
+
     def test_the_group_lens_refuses_unlisted_unknown_and_missing_groups(self, tmp_path, monkeypatch, pg_engine):
         world = _groups_world(tmp_path, monkeypatch, pg_engine)
         reference = world.client.get(f"{self.GROUPS}/nope", headers=world.analyst)
@@ -2279,3 +2317,224 @@ def test_the_mcp_group_tools_read_as_the_person_and_leave_unlisted_groups_out(tm
             asyncio.run(mcp_http.mcp.call_tool("directory_group", {"group_id": world.ids.secret}))
     finally:
         mcp_http._current_token.reset(reset)
+
+
+class TestAbsences:
+    URL = "/api/admin/directory/sources/hr/absences"
+
+    @staticmethod
+    def _day(offset: int) -> str:
+        from src.directory.absences import today
+
+        return (today() + timedelta(days=offset)).isoformat()
+
+    def test_an_import_stores_what_the_source_sends_and_a_range_replaces_only_its_overlap(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        import sqlalchemy as sa
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO directory_absences (source, person_id, start_date, end_date) "
+                    "SELECT 'payroll', id, CAST(:s AS date), CAST(:e AS date) FROM directory_people "
+                    "WHERE lower(primary_email) = 'petra@test.com'"
+                ),
+                [{"s": day(-500), "e": day(-490)}],
+            )
+        first = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "Petra@Test.com", "start_date": day(-400), "end_date": day(-395), "reason": "Dentist"},
+                    {"email": "analyst@test.com", "start_date": day(10), "end_date": day(12)},
+                    {"email": "admin@test.com", "start_date": day(200), "end_date": day(205)},
+                    {"email": "nobody@test.com", "start_date": day(1), "end_date": day(2)},
+                    {"email": "admin@test.com", "start_date": day(1), "end_date": day(1), "status": "Pending"},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert first.status_code == 200, first.text
+        counts = ("received", "stored", "outside_range", "not_approved", "unmatched", "removed")
+        assert {k: first.json()[k] for k in counts} == dict(zip(counts, (5, 3, 0, 1, 1, 0), strict=True))
+        assert first.json()["unmatched_emails"] == ["nobody@test.com"]
+
+        def stored():
+            with pg_engine.connect() as conn:
+                return sorted(
+                    (r[0], r[1], r[2].isoformat())
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT a.source, lower(p.primary_email), a.start_date FROM directory_absences a "
+                            "JOIN directory_people p ON p.id = a.person_id"
+                        )
+                    ).all()
+                )
+
+        everything = sorted(
+            [
+                ("hr", "petra@test.com", day(-400)),
+                ("hr", "analyst@test.com", day(10)),
+                ("hr", "admin@test.com", day(200)),
+                ("payroll", "petra@test.com", day(-500)),
+            ]
+        )
+        assert stored() == everything
+        ranged = {
+            "rows": [
+                {"email": "analyst@test.com", "start_date": day(20), "end_date": day(21)},
+                {"email": "petra@test.com", "start_date": day(-300), "end_date": day(-299)},
+            ],
+            "from_date": day(-30),
+            "to_date": day(60),
+        }
+        dry = client.put(self.URL, json={**ranged, "dry_run": True}, headers=_auth(admin_token)).json()
+        assert (dry["dry_run"], dry["stored"], dry["removed"], dry["outside_range"]) == (True, 1, 1, 1)
+        assert stored() == everything
+        done = client.put(self.URL, json=ranged, headers=_auth(admin_token)).json()
+        assert (done["from_date"], done["to_date"], done["stored"], done["removed"]) == (day(-30), day(60), 1, 1)
+        assert stored() == sorted(
+            [
+                ("hr", "petra@test.com", day(-400)),
+                ("hr", "analyst@test.com", day(20)),
+                ("hr", "admin@test.com", day(200)),
+                ("payroll", "petra@test.com", day(-500)),
+            ]
+        )
+        whole = client.put(self.URL, json={"rows": []}, headers=_auth(admin_token)).json()
+        assert whole["removed"] == 3
+        assert stored() == [("payroll", "petra@test.com", day(-500))]
+
+    def test_people_shows_who_is_away_today_and_who_is_away_soon(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        r = client.put(
+            self.URL,
+            json={
+                "rows": [
+                    {"email": "petra@test.com", "start_date": day(-1), "end_date": day(2)},
+                    {"email": "petra@test.com", "start_date": day(3), "end_date": day(4), "end_half_day": True},
+                    {"email": "analyst@test.com", "start_date": day(5), "end_date": day(7)},
+                ]
+            },
+            headers=_auth(admin_token),
+        )
+        assert r.status_code == 200, r.text
+        analyst = _auth(create_access_token("analyst1", "analyst@test.com"))
+        card = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=analyst).json()
+        assert card["away"] == {
+            "start_date": day(-1),
+            "end_date": day(4),
+            "start_half_day": False,
+            "end_half_day": True,
+            "today": True,
+        }
+        lines = client.get(
+            "/api/directory/reporting-lines", params={"depth": 2, "highlight": "away"}, headers=analyst
+        ).json()
+        nodes = {n["email"]: n for n in lines["nodes"]}
+        assert lines["highlight_total"] == 1
+        assert nodes["petra@test.com"]["highlight_match"] and not nodes["analyst@test.com"]["highlight_match"]
+        assert nodes["analyst@test.com"]["away"]["today"] is False
+        listed = client.get("/api/directory/people", params={"view": "away"}, headers=analyst).json()
+        assert [row["key"] for row in listed["data"]] == ["petra@test.com"]
+        assert listed["view_counts"]["away"] == 1
+        _set_switches(tmp_path, people=False)
+        plain = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=analyst).json()
+        assert "away" not in plain
+
+    def test_halves_of_one_day_make_a_whole_day_and_a_stretch_keeps_its_first_day(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        rows = [
+            {"email": "analyst@test.com", "start_date": day(1), "end_date": day(1), "end_half_day": True},
+            {"email": "analyst@test.com", "start_date": day(1), "end_date": day(1), "start_half_day": True},
+            {"email": "petra@test.com", "start_date": day(-5), "end_date": day(-1)},
+            {"email": "petra@test.com", "start_date": day(0), "end_date": day(2)},
+        ]
+        assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        mine = client.get("/api/directory/person", params={"email": "analyst@test.com"}, headers=viewer).json()
+        assert (mine["away"]["start_half_day"], mine["away"]["end_half_day"]) == (False, False)
+        petra = client.get("/api/directory/person", params={"email": "petra@test.com"}, headers=viewer).json()
+        assert (petra["away"]["start_date"], petra["away"]["end_date"]) == (day(-5), day(2))
+
+    def test_a_range_lists_each_persons_absences_and_who_is_away_in_it(self, tmp_path, monkeypatch, pg_engine):
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        day = self._day
+        rows = [
+            {"email": "petra@test.com", "start_date": day(20), "end_date": day(22)},
+            {"email": "petra@test.com", "start_date": day(23), "end_date": day(25)},
+            {"email": "analyst@test.com", "start_date": day(40), "end_date": day(41)},
+            {"email": "analyst@test.com", "start_date": day(60), "end_date": day(60)},
+            {"email": "analyst@test.com", "start_date": day(61), "end_date": day(61), "start_half_day": True},
+            {"email": "analyst@test.com", "start_date": day(61), "end_date": day(62)},
+            *(
+                {"email": "admin@test.com", "start_date": day(first), "end_date": day(first + 29)}
+                for first in (100, 130, 160, 190)
+            ),
+            {"email": "admin@test.com", "start_date": "0001-01-01", "end_date": day(1)},
+            {"email": "analyst@test.com", "start_date": "9999-12-20", "end_date": "9999-12-31"},
+            *(
+                {"email": "analyst@test.com", "start_date": day(500 + 2 * n), "end_date": day(500 + 2 * n)}
+                for n in range(51)
+            ),
+        ]
+        assert client.put(self.URL, json={"rows": rows}, headers=_auth(admin_token)).status_code == 200
+        viewer = _auth(create_access_token("analyst1", "analyst@test.com"))
+        wide = client.get(
+            "/api/directory/people", params={"away_from": day(55), "away_to": day(140)}, headers=viewer
+        ).json()
+        stretches = {row["key"]: row["absences"] for row in wide["data"]}
+        assert stretches["analyst@test.com"] == [
+            {"start_date": day(60), "end_date": day(62), "start_half_day": False, "end_half_day": False}
+        ]
+        assert stretches["admin@test.com"] == [
+            {"start_date": day(100), "end_date": day(219), "start_half_day": False, "end_half_day": False}
+        ]
+        many = client.get(
+            "/api/directory/people", params={"away_from": day(500), "away_to": day(700)}, headers=viewer
+        ).json()
+        analyst = next(row for row in many["data"] if row["key"] == "analyst@test.com")
+        assert len(analyst["absences"]) == 50 and analyst["absences_truncated"] is True
+        assert analyst["absences"][0]["start_date"] == day(500)
+        edges = client.get(
+            "/api/directory/people", params={"away_from": "9999-12-25", "away_to": "9999-12-31"}, headers=viewer
+        ).json()
+        assert {row["key"]: row["absences"] for row in edges["data"]}["analyst@test.com"][0]["end_date"] == "9999-12-31"
+        earliest = client.get(
+            "/api/directory/people", params={"away_from": "0001-01-01", "away_to": "0001-01-05"}, headers=viewer
+        )
+        assert earliest.status_code == 200
+        today_view = {
+            row["key"]: row["away"] for row in client.get("/api/directory/people", headers=viewer).json()["data"]
+        }
+        assert today_view["admin@test.com"]["start_date"] == "0001-01-01" and today_view["admin@test.com"]["today"]
+        week = {"away_from": day(18), "away_to": day(30)}
+        everyone = client.get("/api/directory/people", params=week, headers=viewer).json()
+        absences = {row["key"]: row["absences"] for row in everyone["data"]}
+        assert absences["petra@test.com"] == [
+            {"start_date": day(20), "end_date": day(25), "start_half_day": False, "end_half_day": False}
+        ]
+        assert absences["analyst@test.com"] == []
+        assert everyone["view_counts"]["away"] == 1
+        away = client.get("/api/directory/people", params={**week, "view": "away"}, headers=viewer).json()
+        assert [row["key"] for row in away["data"]] == ["petra@test.com"]
+        plain = client.get("/api/directory/people", headers=viewer).json()["data"]
+        assert all(row.get("absences") is None and row.get("absences_truncated") is None for row in plain)
+        for bad in (
+            {"away_from": day(1)},
+            {"away_from": day(10), "away_to": day(1)},
+            {"away_from": day(0), "away_to": day(400)},
+        ):
+            refused = client.get("/api/directory/people", params=bad, headers=viewer)
+            assert refused.status_code == 422 and refused.json()["detail"]["error"] == "away_range_invalid"

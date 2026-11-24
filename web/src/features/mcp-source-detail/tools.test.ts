@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../api/errors'
 import {
   initialValues,
   materializeMessage,
+  READ_ONLY_MARK_NEEDS_POSTGRES,
+  readOnlyMarkAction,
+  readOnlyMarkError,
+  toolAccess,
   saveSummary,
   suggestExposedName,
   toSelection,
@@ -122,5 +127,36 @@ describe('discover tools', () => {
         .message,
     ).toMatch(/nothing materialized/)
     expect(materializeMessage(result({})).message).toBe('Materialize triggered')
+  })
+})
+
+describe('read-only mark', () => {
+  const passthrough = (patch: Partial<MCPToolSummary>) =>
+    registered({ mode: 'passthrough', admin_read_only: false, ...patch })
+
+  it('tells a writing tool, a tool read-only by its server and one an admin marked apart', () => {
+    const writes = passthrough({ mutating: true })
+    const byServer = passthrough({ mutating: false })
+    const byAdmin = passthrough({ mutating: false, admin_read_only: true })
+    expect([writes, byServer, byAdmin].map(toolAccess)).toEqual([
+      'writes',
+      'server-read-only',
+      'admin-read-only',
+    ])
+    expect(toolAccess(registered({ mode: 'materialize' }))).toBeNull()
+    expect([writes, byServer, byAdmin].map((t) => readOnlyMarkAction(t, true))).toEqual([
+      null,
+      'mark',
+      'unmark',
+    ])
+    expect(readOnlyMarkAction(byServer, false)).toBeNull()
+  })
+
+  it('explains a refusal from the DuckDB backend and from a writing tool in plain words', () => {
+    const duck = new ApiError('raw', 501, [], undefined, undefined, 'requires_postgres_backend')
+    expect(readOnlyMarkError(duck)).toBe(READ_ONLY_MARK_NEEDS_POSTGRES)
+    const refused = readOnlyMarkError(new ApiError('raw', 409))
+    expect(refused).not.toContain('raw')
+    expect(refused).not.toBe(readOnlyMarkError(new ApiError('raw', 500)))
   })
 })

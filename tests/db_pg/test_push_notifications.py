@@ -22,7 +22,7 @@ from app.chat.push_notify import ChatPushNotifier
 from app.chat.types import SessionState, Surface
 from src.push import apns, presence
 from src.push.delivery import run_push_deliver
-from src.push.service import KIND_ANSWER, KIND_APPROVAL, PushIntent, enqueue
+from src.push.service import KIND_ANSWER, KIND_APPROVAL, PushIntent, card_resolved, enqueue
 
 pytestmark = pytest.mark.integration
 
@@ -50,13 +50,14 @@ def push_env(seeded_app_both, monkeypatch):
     _reset_ephemeral_key_for_tests()
     overlay = {
         "push": {
+            "registrations_per_hour": 1000,
             "apns": {
                 "enabled": True,
                 "team_id": TEAM,
                 "topic": TOPIC,
                 "sandbox_key_id": KEY_ID,
                 "production_key_id": KEY_ID,
-            }
+            },
         }
     }
     path = _state_dir() / "instance.yaml"
@@ -158,6 +159,13 @@ def _one_delivery() -> dict:
 
 def _run(delivery: dict):
     return run_push_deliver({"delivery_id": delivery["id"], "arm_generation": delivery["arm_generation"]})
+
+
+def _db_ms() -> int:
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return int(conn.execute(sa.text("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")).scalar())
 
 
 def _sql(statement: str, **params) -> None:
@@ -310,13 +318,26 @@ def test_a_revoked_pat_disables_its_devices_and_the_send_time_check_refuses_with
     assert _device(other_device)["disabled_at"] is not None
 
 
+def _needs_you_item(user_id: str, event_key: str) -> None:
+    from app.notifications import record_in_inbox
+
+    record_in_inbox(user_id, {"kind": "agent_question", "title": "Waiting on you", "event_key": event_key})
+
+
 def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, apns_calls):
     client = pg_only["client"]
     pat, _ = _mint_pat("analyst1", "analyst@test.com")
     device_id = _register(client, pat).json()["id"]
     session = _session_for("analyst@test.com")
+    _needs_you_item("analyst1", "badge:1")
+    _needs_you_item("analyst1", "badge:2")
+    _needs_you_item("admin1", "badge:3")
+    needs_you_new = client.get("/api/notifications/unread-count", headers=_bearer(pat)).json()["needs_you_new"]
+    assert needs_you_new == 2
     assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 120)) == 1
+    before = _db_ms()
     assert _run(_one_delivery())["status"] == "sent"
+    after = _db_ms()
 
     request = apns_calls.calls[0]
     assert request.url.host == "api.sandbox.push.apple.com"
@@ -334,10 +355,88 @@ def test_request_shape_and_payload_carry_no_message_content(pg_only, store_key, 
 
     body = json.loads(request.content)
     assert body["aps"]["alert"]["body"] == "Needs your approval"
-    assert body["aps"]["thread-id"] == session
+    assert body["aps"]["thread-id"] == f"{session}:appr-1"
+    assert body["request_id"] == "appr-1" and body["chat_id"] == session
     assert body["session_id"] == session and body["kind"] == "approval" and body["registration_id"] == device_id
     assert body["registration_generation"] == 1
     assert set(body["aps"]["alert"]) == {"title", "body"}
+    assert body["aps"]["badge"] == needs_you_new and body["aps"]["mutable-content"] == 1
+    as_of = body["agnes_badge_as_of"]
+    assert body["agnes_badge"] == needs_you_new and isinstance(as_of, int) and before <= as_of <= after
+
+
+def test_the_alert_body_names_the_conversation_when_it_has_a_title(pg_only, store_key, apns_calls):
+    from src.repositories import chat_session_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    titled = _session_for("analyst@test.com")
+    long_title = "  Q3   revenue\nreport " + " ".join(["quarterly"] * 12)
+    chat_session_repo().set_title(titled, long_title)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, titled, "turn-1")) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    body = json.loads(apns_calls.calls[0].content)
+    prefix = "Answered \u00b7 "
+    text = body["aps"]["alert"]["body"]
+    assert text.startswith(prefix + "Q3 revenue report quarterly") and text.endswith("quarterly\u2026")
+    assert len(text) - len(prefix) <= 80
+
+    untitled = _session_for("analyst@test.com")
+    chat_session_repo().set_title(untitled, "Untitled chat")
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, untitled, "appr-1", 120)) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == untitled]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[1].content)
+    assert body["aps"]["alert"]["body"] == "Needs your approval"
+
+    unclippable = _session_for("analyst@test.com")
+    chat_session_repo().set_title(unclippable, "\u0301" * 100)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, unclippable, "turn-2")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == unclippable]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[2].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
+
+    repository_marked = _session_for("analyst@test.com")
+    chat_session_repo().set_title(repository_marked, "Private repository plan")
+    chat_session_repo().mark_repository_touched([repository_marked])
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, repository_marked, "turn-3")) == 1
+    pending = [d for d in _deliveries() if d["session_id"] == repository_marked]
+    assert _run(pending[0])["status"] == "sent"
+    body = json.loads(apns_calls.calls[3].content)
+    assert body["aps"]["alert"]["body"] == "Answered"
+
+
+def test_an_agent_that_no_longer_resolves_keeps_the_conversation_title(pg_only, store_key, apns_calls):
+    from src.repositories import chat_session_repo
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    chat_session_repo().set_title(session, "Q3 revenue report")
+    _sql("UPDATE chat_sessions SET agent_id = :agent WHERE id = :id", agent="agent-gone", id=session)
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    alert = json.loads(apns_calls.calls[0].content)["aps"]["alert"]
+    assert alert == {"title": "Agnes", "body": "Answered \u00b7 Q3 revenue report"}
+
+
+def test_a_failed_badge_count_still_delivers_the_alert_without_a_badge(pg_only, store_key, apns_calls):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    assert enqueue("analyst1", PushIntent(KIND_ANSWER, session, "turn-1")) == 1
+    _sql("ALTER TABLE notification_inbox_seen RENAME TO notification_inbox_seen_hidden")
+    try:
+        assert _run(_one_delivery())["status"] == "sent"
+    finally:
+        _sql("ALTER TABLE notification_inbox_seen_hidden RENAME TO notification_inbox_seen")
+    body = json.loads(apns_calls.calls[0].content)
+    assert "badge" not in body["aps"] and body["aps"]["alert"]["body"] == "Answered"
+    assert "agnes_badge" not in body and "agnes_badge_as_of" not in body
 
 
 def test_a_duplicate_event_sends_once_and_answers_in_one_session_coalesce(pg_only, store_key, apns_calls):
@@ -397,6 +496,152 @@ def test_a_resolved_card_is_not_pushed(pg_only, store_key, apns_calls):
     assert apns_calls.calls == []
 
 
+def test_a_card_resolved_after_its_push_was_sent_gets_a_silent_retract_even_while_the_person_is_present(
+    pg_only, store_key, apns_calls
+):
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    device_id = _register(client, pat).json()["id"]
+    session = _session_for("analyst@test.com")
+    assert card_resolved(session, "appr-0") == 0
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-1", 300)) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    alert = json.loads(apns_calls.calls[0].content)
+    assert alert["request_id"] == "appr-1"
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-9", 300)) == 1
+    assert _run([d for d in _deliveries() if d["target_id"] == "appr-9"][0])["status"] == "sent"
+    other = apns_calls.calls[1]
+    assert other.headers["apns-collapse-id"] != apns_calls.calls[0].headers["apns-collapse-id"]
+    assert json.loads(other.content)["aps"]["thread-id"] != alert["aps"]["thread-id"]
+
+    presence.mark_present(session, "analyst@test.com")
+    assert card_resolved(session, "appr-1") == 1
+    assert card_resolved(session, "appr-1") == 0
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    assert len(retract) == 1
+    assert _run(retract[0])["status"] == "sent"
+
+    request = apns_calls.calls[2]
+    assert request.headers["apns-push-type"] == "background"
+    assert request.headers["apns-priority"] == "5"
+    assert "apns-collapse-id" not in request.headers
+    body = json.loads(request.content)
+    assert body["aps"] == {"content-available": 1, "thread-id": alert["aps"]["thread-id"]}
+    assert body["agnes_kind"] == "retract" and body["request_id"] == "appr-1" and body["chat_id"] == session
+    assert body["registration_id"] == device_id
+    assert "agnes_badge" not in body and "agnes_badge_as_of" not in body
+
+
+def test_no_retract_is_queued_or_sent_while_push_notifications_are_switched_off(pg_only, store_key, apns_calls):
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-5", 300)) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    path = _state_dir() / "instance.yaml"
+    overlay = yaml.safe_load(path.read_text())
+    overlay["push"]["apns"]["enabled"] = False
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert card_resolved(session, "appr-5") == 0
+    assert [d for d in _deliveries() if d["kind"] == "retract"] == []
+    overlay["push"]["apns"]["enabled"] = True
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert card_resolved(session, "appr-5") == 1
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    overlay["push"]["apns"]["enabled"] = False
+    path.write_text(yaml.safe_dump(overlay))
+    reset_cache()
+    assert _run(retract[0])["status"] == "unavailable"
+    assert len(apns_calls.calls) == 1
+
+
+def test_archiving_a_chat_queues_a_retract_for_the_alert_of_its_open_card(pg_only, store_key, tmp_path):
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, LiveSession
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.duckdb_conn import _open_duckdb
+    from tests.chat_fakes import FakeHandle, FakeProvider
+
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    repo = ChatRepository(_open_duckdb(":memory:"))
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    manager = ChatManager(
+        provider=FakeProvider(),
+        workdir_mgr=workdir,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+    async def run() -> str:
+        session = await manager.create_session(user_email="analyst@test.com", surface=Surface.WEB)
+        assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session.id, "appr-1", 300)) == 1
+        _sql("UPDATE push_deliveries SET status = 'sent', sent_at = now() WHERE target_id = 'appr-1'")
+        live = LiveSession(
+            chat_id=session.id,
+            user_email="analyst@test.com",
+            state=SessionState.ACTIVE,
+            handle=FakeHandle(),
+            started_at=datetime.now(UTC),
+            last_activity=datetime.now(UTC),
+            surface=Surface.WEB.value,
+            sinks=[],
+        )
+        live.pending_approvals["appr-1"] = {"type": "approval_request", "request_id": "appr-1"}
+        manager._live[session.id] = live
+        await manager.kill(session.id, reason="archived")
+        await asyncio.gather(*manager._push._tasks)
+        return session.id
+
+    session_id = asyncio.run(run())
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    assert [(d["session_id"], d["target_id"]) for d in retract] == [(session_id, "appr-1")]
+    assert not presence.is_card_pending(session_id, "appr-1")
+
+
+def test_a_card_resolved_while_its_push_is_in_flight_is_retracted_once_the_send_lands(pg_only, store_key, monkeypatch):
+    calls: list[httpx.Request] = []
+    client = pg_only["client"]
+    pat, _ = _mint_pat("analyst1", "analyst@test.com")
+    _register(client, pat)
+    session = _session_for("analyst@test.com")
+    resolved_mid_send: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            resolved_mid_send.append(card_resolved(session, "appr-2"))
+        return httpx.Response(200, headers={"apns-id": str(uuid.uuid4())})
+
+    monkeypatch.setattr(apns, "_gateway", apns.ApnsGateway(transport=httpx.MockTransport(handler)))
+    assert enqueue("analyst1", PushIntent(KIND_APPROVAL, session, "appr-2", 300)) == 1
+    assert _run(_one_delivery())["status"] == "sent"
+    assert resolved_mid_send == [0]
+    retract = [d for d in _deliveries() if d["kind"] == "retract"]
+    assert len(retract) == 1
+    assert _run(retract[0])["status"] == "sent"
+    assert json.loads(calls[1].content)["agnes_kind"] == "retract"
+
+
 @pytest.mark.parametrize("offset, disabled", [(timedelta(hours=-1), False), (timedelta(minutes=5), True)])
 def test_a_410_disables_the_binding_only_when_newer_than_the_registration(
     pg_only, store_key, apns_calls, offset, disabled
@@ -446,7 +691,6 @@ def test_the_answered_hook_fires_for_a_completed_turn_and_not_for_cancelled_fail
         return SimpleNamespace(
             chat_id=session,
             user_email="analyst@test.com",
-            participant_emails=[],
             surface=Surface.WEB.value,
             sinks=[],
             channel_seat=False,

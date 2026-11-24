@@ -101,7 +101,8 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_question_offers',
       'chat_message_max_chars',
     ],
-    applies: (_b, _pathname, entry) => entry?.guard === 'chat',
+    applies: (_b, pathname, entry) =>
+      entry?.guard === 'chat' || pathname.replace(/\/$/, '') === '/agents',
     load: async (api) => {
       const chat = await data(api.GET('/api/page-data/chat'))
       if (!chat) return {}

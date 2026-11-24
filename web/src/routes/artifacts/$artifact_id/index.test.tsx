@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { topicHref } from '../../../features/artifact-viewer/DetailsPanel'
@@ -52,6 +52,14 @@ function artifact(level: string, extra: Record<string, unknown> = {}) {
     ...extra,
   }
 }
+
+beforeAll(async () => {
+  await Promise.all([
+    import('../../../features/artifact-viewer/useArtifactViewer'),
+    import('../../../features/artifact-detail/useArtifactDetailPage'),
+    import('../../../patterns'),
+  ])
+}, 60000)
 
 function mount(
   level: string,
@@ -132,8 +140,7 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: /^Share/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Back to Artifacts' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
-    expect(screen.getByRole('button', { name: /^Follow/ })).toBeInTheDocument()
-    for (const name of ['Copy link', 'More links', 'Rename…', 'Reset link…']) {
+    for (const name of ['Copy link', 'More links', 'Watch…', 'Rename…', 'Reset link…']) {
       expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
     }
     await user.hover(screen.getByRole('menuitem', { name: 'More links' }))
@@ -164,7 +171,6 @@ describe('artifact viewer', () => {
     mount('read')
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Share/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Follow/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /more actions$/i }))
     expect(await screen.findByRole('menuitem', { name: 'Details…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()
@@ -1365,5 +1371,80 @@ describe('artifact viewer parity with the reader', () => {
     await user.click(await screen.findByRole('button', { name: /^Version 1/ }))
     expect(await screen.findByRole('menuitem', { name: /^Version 1/ })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /\(latest\)/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('artifact viewer with in-place editing', () => {
+  const editable = { status: 'draft', viewer_edit: { state: 'edit', route: 'editor' } }
+  const on = { artifact_agnes_panel: true } as Bootstrap['switches']
+  function withDraft() {
+    handlers.set(`GET /api/artifacts/${ID}/working-copy`, () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        kind: 'markdown',
+        base_version: 2,
+        head_version: 2,
+        has_changes: true,
+        head_pinned: false,
+        revision: 3,
+        revisions: [],
+        stale: false,
+        turns: [],
+      }),
+    )
+    handlers.set('GET /api/artifacts/working-copies/wc1', () =>
+      json({
+        id: 'wc1',
+        artifact_id: ID,
+        page_id: null,
+        parent_working_copy_id: null,
+        draft_pages: [],
+        base_version: 2,
+        title: 'Q3 revenue review',
+        markdown: 'Revenue grew in every region.\n',
+        mode: 'document',
+        revision: 3,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+      }),
+    )
+  }
+  function viewerWith(level: string) {
+    return {
+      status: editable.status,
+      viewer: {
+        level,
+        is_admin: false,
+        may_start_chat: true,
+        last_read: null,
+        ...(level === 'read' ? {} : { edit: editable.viewer_edit }),
+      },
+    }
+  }
+
+  it('shows the reading look first and puts the editor in the page on request', async () => {
+    const user = userEvent.setup()
+    withDraft()
+    handlers.set('POST /api/artifacts/working-copies/wc1/preview-code', () =>
+      json({ url: '/w/wc1/preview?c=x' }),
+    )
+    handlers.set('POST /api/artifacts/working-copies', () =>
+      json({ id: 'wc1', artifact_id: ID, page_id: null, draft_pages: [] }),
+    )
+    mount('manage', viewerWith('manage'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /more actions$/i }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit text' }))
+    expect(await screen.findByText('Revenue grew in every region.')).toBeInTheDocument()
+    expect(document.querySelector('iframe')).toBeNull()
+  })
+
+  it('keeps the reading frame for a reader', async () => {
+    withDraft()
+    mount('read', viewerWith('read'), `/artifacts/${ID}`, false, {}, on)
+    await readingFrame()
+    expect(screen.queryByText('Revenue grew in every region.')).toBeNull()
   })
 })

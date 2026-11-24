@@ -41,7 +41,8 @@ user sees there, and when to send them.
   `/library/{slug}/f/{file_id}`, a table at `/catalog/t/{table_id}`
   (schema, sample rows, query mode), a data package at
   `/catalog/p/{slug}`, a recipe at `/catalog/r/{slug}`, a memory domain at
-  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}`.
+  `/memory/d/{slug}`, a hosted data app at `/apps/detail/{slug}` (opened inside Agnes at
+  `/apps/view/{slug}`).
   A collection's own page is also where its OWNER (or an admin) manages it:
   *Edit details* renames it and rewrites its description, *Delete* removes it,
   and each file row has its own delete. A collection fed by a source
@@ -53,6 +54,16 @@ user sees there, and when to send them.
   to date there, without an admin, while the background sync lags or is stuck.
   Pasting the folder's SharePoint link into that search box does the same for
   a brand-new folder the collection does not show yet.
+- `/apps/view/{slug}` — a hosted data app opened inside Agnes with the left
+  menu kept, from **Open in Agnes** in the app page's menu. An app with an app
+  address of its own opens there for anyone who can open it; an app on the
+  shared address opens inside Agnes only for its owner, and anyone else gets
+  **Open in a new tab**. An app that declares tabs shows them as tabs
+  (`?tab=`). The **...** menu pins the app or the tab to the left menu
+  (**Pinned** group, per person, at most 12). The **Ask** bar at the bottom
+  asks Agnes about the app and tab, and the answer opens in a side panel; it is
+  disabled, with the reason, until the app's agent access is on and synced.
+  Each part is behind its own switch and absent while it is off.
 - `/plugins` — what the agents can do, in three tabs: **Skills** (the
   default), **Plugins** (bundles of skills) and **Connections** (other tools;
   some need the user's own sign-in). Each row has one button: *Add* / *Added*
@@ -133,7 +144,7 @@ user sees there, and when to send them.
   it walks through the install; once onboarded it is a shortcut hub.
 - `/artifacts` — every Artifact (self-contained HTML/Markdown
   document published at a stable link) the user can open, in tabs: *All I
-  can see*, *My work*, *Sent to me*, *Following*, *All on instance* (admins)
+  can see*, *My work*, *Sent to me*, *Watching*, *All on instance* (admins)
   and *Trash*, plus views the user saves from the current filters. A search
   box, a *Filter* menu (status, data, owner, agent, topic, tags, access,
   edited, comments) and *Display* (Grid, the default, or List; ordering,
@@ -141,7 +152,7 @@ user sees there, and when to send them.
   the list (versions, sharing, tags, settings); ticking several offers bulk
   actions. *New artifact* uploads a file or pastes Markdown; the ⓘ beside the
   title opens *What can artifacts do?*, six situations with a prompt to copy;
-  *What you follow* opens `/me/artifact-watches`. Its *Systems* tab
+  *My watches* opens `/me/artifact-watches`. Its *Systems* tab
   (`/artifacts?view=systems`; the old `view=design-systems` and
   `view=content-systems` links open it too) lists three collapsible groups.
   *Design systems* are the versioned token/component bundles every signed-in
@@ -201,10 +212,9 @@ user sees there, and when to send them.
   The finished run (and its link) is reopened from the inbox notice at
   `?run=<run id>`. A report opened at an older version gets a "report changed"
   notice with a link to the latest.
-- `/me/artifact-watches` — **What you follow**: the artifacts the user follows
-  and the delivery channels (their URL or their agent) change digests go to:
-  test, pause or remove a channel, add a new one, and stop following an
-  artifact.
+- `/me/artifact-watches` — the artifacts the user watches and the delivery
+  channels (their URL or their agent) change digests go to: test, pause or
+  remove a channel, add a new one, and stop watching an artifact.
 - `/people` — **People**, one page with two tabs picked by `?view=`: `chart`
   (the default, and the last tab is remembered; a phone opens the list) is the
   reporting lines, who reports to whom across the company as a tree of cards,
@@ -295,7 +305,20 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/home` → **Set up your tools** — owns the "connect an AI client"
+- `/connect` — *Use <brand> in your AI tool*, when the admin has turned on
+  the `connect_page` switch: one short setup page with a tool picker at the
+  top (**Claude**, the recommended choice for claude.ai and the Claude
+  desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
+  ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
+  steps per tool, a picture of where to click, example questions and a
+  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  opens Terminal). With the switch on, the Help menu entry, the Getting
+  started step, a new person's first sign-in and old `/home#connect`,
+  `/home#cli`, `/home?tool=` and old connector links all lead here.
+  With it off, `/connect` sends people back to `/home#connect` and the
+  `/home` section below owns setup.
+- `/home` → **Set up your tools** (the setup place while `connect_page` is
+  off) — owns the "connect an AI client"
   walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
   URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
   where a user gets their login token onto a machine: step 1 mints one and

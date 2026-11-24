@@ -1,4 +1,4 @@
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ChatAbout } from '../../patterns/askHandoff'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
@@ -35,6 +35,7 @@ export interface SendContext {
   selection?: SelectionWire
   runId?: string
   about?: ChatAbout
+  workingCopy?: WorkingCopy
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
@@ -685,7 +686,6 @@ export const createChatStream = (deps: StreamDeps) => {
         frame.type !== 'ready' &&
         frame.type !== 'runner_ready' &&
         frame.type !== 'admission_ready' &&
-        frame.type !== 'session_participants' &&
         frame.type !== 'session_renamed'
       ) {
         teardown()
@@ -984,6 +984,7 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
         ...(context.about ? { about: context.about } : {}),
+        ...(context.workingCopy ? { working_copy: context.workingCopy } : {}),
       }
       if (current.admissionReady) {
         earlyPending.add(clientMsgId)

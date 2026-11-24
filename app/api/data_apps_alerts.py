@@ -175,9 +175,9 @@ def _webhook_out(hook: dict, last: dict | None = None) -> dict:
 
 
 def _telegram_status(owner_id: str) -> str:
-    from src.artifacts.watches import surface_status
+    from src.artifacts.watches import telegram_status
 
-    return surface_status(owner_id)["telegram"]
+    return telegram_status(owner_id)
 
 
 def _settings_out(repo: Any, row: dict) -> dict:

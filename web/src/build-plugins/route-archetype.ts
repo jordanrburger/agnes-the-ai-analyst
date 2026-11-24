@@ -77,7 +77,7 @@ export function archetypeBindings(source: string): Map<string, string> {
     if (
       ts.isImportDeclaration(node) &&
       ts.isStringLiteral(node.moduleSpecifier) &&
-      /(^|\/)patterns(\/index|\/FormPage|\/ProseView|\/SettingsOverview|\/SettingsArea|\/BuilderShell|\/LandingPage)?$/.test(
+      /(^|\/)patterns(\/index|\/FormPage|\/ProseView|\/SettingsOverview|\/SettingsArea|\/BuilderShell|\/LandingPage|\/SignInPage)?$/.test(
         node.moduleSpecifier.text,
       ) &&
       node.importClause?.namedBindings &&

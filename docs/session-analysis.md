@@ -308,10 +308,15 @@ Each tick is additionally bounded by `max_conversations_per_run` (see
 budget, and — on the analyst side — by the session-pipeline runner's 150s
 per-tick budget. These are now real bounds on the LLM call itself, not just
 on when the driver starts one: the chat driver passes its REMAINING tick
-budget to the extractor as a per-call `timeout_s` (below a ~5s floor it does
-not start the call at all), and the analyst driver passes a fixed 120s cap
-per call. Either way, the provider client's own timeout cuts a call already
-in flight at that deadline instead of running to the provider's worst case.
+budget to the extractor as a per-call `timeout_s`, and the analyst driver
+passes what is left of its pass, at most 120s. Neither starts a call with
+less than 30s left (`MIN_CALL_BUDGET_S` in `src/session_analysis/extract.py`):
+on the internal instance (5–19 Nov 2026, Sonnet 5) half of all analysis calls
+took more than 13s and one in twenty more than 47s, and the 62 calls cut by
+the tick had a median of 23s left, so a call started that late was a cut call
+more often than an answer. Either way, the provider client's own timeout cuts
+a call already in flight at that deadline instead of running to the provider's
+worst case.
 Running out of budget is not a failure on either side: the chat driver leaves
 its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
@@ -390,6 +395,26 @@ Two things invalidate the whole cache, not just one conversation:
   version to remember to move in step. Bump `PROMPT_VERSION` **only** for a
   deliberate prompt change: every existing row becomes stale project-wide
   the moment you do, and reprocessing the backlog costs real LLM money.
+
+### Verdict provenance
+
+Every write that sets a verdict — a fresh extraction (both corpora and the
+admin re-run) and the late-feedback sweep — also stamps two columns, so a change in the success rate can be told apart from a
+change in the rules that produced it:
+
+- `reconcile_version` — `RECONCILE_VERSION` in
+  `src/session_analysis/reconcile.py`. Bump it in the same change whenever the
+  reconcile ladder decides differently: a rule added, removed or reordered, or a
+  threshold or mapping changed. It does not invalidate the cache; rows keep the
+  version that decided them until they are next written.
+- `agnes_release` — the running package version (`app.version.APP_VERSION`,
+  the same build-stamped version the image advertises).
+
+Both are stamped in `SessionFacetsPgRepository` on `upsert` and
+`update_reconciliation`, and travel with the verdict when `upsert` keeps a
+stored verdict. The correct-refusal pass (`mark_correct_refusal`) adds a label
+and leaves the verdict alone, so it leaves both columns as they are. Rows written before the columns existed
+(migration `0635`) hold NULL; they are not backfilled.
 
 ## Probe and test conversations
 
@@ -653,8 +678,17 @@ prompt at 2× and then 4× the cap, so those conversations paid for their
 input two or three times: 1.15–1.41 calls per conversation where one was
 expected. Measured over successful replies, output ran p50 609–1004, p90
 1344–1700, p99 2222–2584 and max 4425 tokens, thinking included.
+The cap was then set to 4800. On the internal instance (Sonnet 5, 5–19 Nov
+2026) 23 attempts still stopped at 4800: thinking length varies from call to
+call, and one chat conversation needed more than 4800 tokens on one call and
+3415 on the next with the same input. Each such attempt took 53–59s, so the 2×
+retry seldom fit in what was left of the call budget and the call timed out.
 `MAX_RESPONSE_TOKENS` in `src/session_analysis/extract.py` is therefore
-4800, which covers the longest observed reply in one call. The cap is a
+8000: below the 8,192-token output limit that common OpenAI-compatible
+endpoints enforce, which refuse a request asking for more, and at about 55s
+per 4800 tokens about 92s of writing, near the most an analyst call can run. A
+chat call has a longer budget, so a longer chat reply can still reach the cap
+and be retried at 2×. The cap is a
 ceiling, not a charge: only the tokens produced are billed. The backfill
 estimate prices output at 2000 tokens, above the measured p90 — not at the
 cap, which would quote every conversation at its worst case.
@@ -758,6 +792,47 @@ extracted long ago as long as the run row exists. The kai engine mostly records
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
+### A task run that delivered its result
+
+A task run (a handoff, or a scheduled task's continuation) runs in a conversation
+of its own, and the result it hands back with `deliver_result` is posted to the
+task's topic, not to that conversation. After the delivery the platform refuses
+the run's next model call, and the engine drops the empty turn that refusal
+leaves, so the run's conversation often holds only the message that started it.
+Read on its own, that looks like a task given and nothing back.
+
+So when the conversation's latest agent run ended as `completed` on a `deliver`
+yield, `with_run_ends` (`app/worker/kinds_session_facets.py`) reads the delivered
+text from the topic post its receipt names (`agent_task_runs.yield_receipt`), and
+the model sees it as the run's last assistant message inside the transcript, with
+a metadata line saying the platform recorded the delivery. The model then judges
+the run by its result, so a wrong or incomplete result is still a failure. A run
+that failed after delivering does not end as `completed`, gets no delivered text
+and is decided by Rule 4 (`run_end`), and a run cut off before it delivered has
+no receipt, so neither changes.
+
+The delivered text lives in the topic, a conversation of its own that session
+sensitivity rates separately, so it is read only once that topic is cleared: its
+analysis readiness (`chat_analysis_readiness`) is `ready`. While the topic is unrated
+the run waits like an unrated conversation, so it is not extracted, and cached,
+without its result; a topic held as restricted or erased gives the run no delivered
+text. A long result goes through the same shortening as any final answer, so the
+message that started the run and the result's ending both stay in the transcript.
+The admin re-extract refuses (`409`) while the topic is unrated, for
+the same reason the walk holds the run, and under `pseudonymized` content export the
+extraction read scrubs the delivered text with the same scrubber as the transcript.
+The delivered result is not a turn of the stored conversation, so a Memory Signal that
+cites only it is dropped by `parse_knowledge_signals`: memory capture reads the stored
+messages, including when capture runs on request without the run lookup, and a turn
+that exists only at read time would point at nothing there.
+
+Only delivered task runs see different input, so this came without a prompt
+version change. The worker records when it first ran with it
+(`session_facets:delivered_result` in `export_watermarks`), and the per-conversation
+extraction read answers `stale` with `rendered_differently` for a delivered task
+run whose row was extracted before then. Re-extract now brings that row up to
+date; nothing re-extracts it on its own.
+
 ### Failure signatures
 
 `session_facets.failure_signatures` (Postgres-only, migration `0519`) holds the
@@ -805,7 +880,7 @@ extracted.
 
 | Code | What matched | Files a report |
 |---|---|---|
-| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes |
+| `unattended_denied` | an approval nobody could answer: the run has no interactive client | yes, unless the tool is declared to change state (a refused write is by design) |
 | `unpaired_tool_call` | the Copilot runtime could not pair the call with its registered execution | yes |
 | `not_declared_read_only` | an MCP tool held for approval because it is not declared read-only | yes |
 | `upload_missing` | a file under `uploads/` that is not there (`No such file or directory`, or a read of an `uploads/` path that does not exist) | yes |
@@ -1305,7 +1380,8 @@ Four details worth knowing:
   orders below every timestamp: no feedback seen, an analyst-corpus row, or a
   row predating the column.
 
-  Only the six verdict columns (and that stamp) are held back. A
+  Only the six verdict columns (and the stamps that describe them:
+  `feedback_seen_at`, `reconcile_version`, `agnes_release`) are held back. A
   stale-feedback extraction may still carry a genuinely newer transcript, and
   those facets land either way. A prompt-version bump rewrites everything.
 
@@ -1353,7 +1429,21 @@ attached by link.
   inside the window that either carries a filing code in
   `failure_signatures` (see [Failure signatures](#failure-signatures)),
   whatever its `failure_type`, `technical_error` and `abrupt_termination`
-  included, or whose `failure_type` is `tool_error`. A `capability_gap` without
+  included, or whose `failure_type` is `tool_error`. A refused write is by
+  design and does not count: a tool whose own declaration says it changes
+  state (`readOnlyHint: false` on the `agnes` or `agnes-foundation` MCP
+  server, or `mutating` on a tool-registry row either server serves) and that
+  returned `unattended_denied` is dropped from that conversation's
+  `unattended_denied` and `not_declared_read_only` tool lists and from its
+  per-tool error counts before grouping, and a code left with no tool no
+  longer keys the conversation. `failure_signatures` names each tool once per
+  code, not once per refused call, so the whole tool is dropped: a write
+  refused several times leaves no stray errors behind, and the price is that
+  another call of the same tool that genuinely failed in that same
+  conversation is not counted there. A tool that keeps failing for real still
+  files from the conversations where it was not also refused. A lookup gated the
+  same way (one declared read-only, or not declared at all) still counts,
+  because its missing declaration is the bug. A `capability_gap` without
   a filing code is not filed: the data, access or skill a person lacked is the
   instance admins' to see on the session-analysis page, not a report. Open
   reports filed under capability-gap keys get no more evidence. A conversation
@@ -1455,8 +1545,7 @@ attached by link.
   `client_kind = system`.
 
 The job is `session-failure-issues` (LIGHT lane), one scheduler row at
-`daily 06:30`, registered only on Postgres while session analysis and this
-switch are both on. A run holds a Postgres advisory lock, so a second run that
+`daily 06:30`, registered on Postgres whenever session analysis is on. A run holds a Postgres advisory lock, so a second run that
 overlaps it (a manual enqueue, a reclaimed lease) skips with
 `already_running` instead of filing the same cluster twice. It makes no LLM calls. Keys, under
 `session_analysis.failure_issues`, read on every run and editable in
@@ -1464,16 +1553,18 @@ overlaps it (a manual enqueue, a reclaimed lease) skips with
 
 | Key | Default | Bounds |
 |---|---|---|
-| `enabled` | `false` | The `session_analysis_failure_issues` switch |
 | `min_conversations` | `3` | 1-10000 |
 | `min_users` | `2` | 1-1000 |
 | `window_days` | `14` | 1-365 |
 | `max_sessions_per_update` | `25` | 1-200: conversations a report's admin panel lists, newest first |
 
-**Rollout.** Off by default. It is turned on first for the internal dev
-instance only, and a week of real output (issues filed, clusters, false
-positives) decides whether the default flips. A noisy first version must not
-reach the support tracker from every instance.
+There is no switch. It was a rollout switch,
+`session_analysis.failure_issues.enabled`, until a week on the internal
+instance filed one report per code with no false positives. A leftover
+`enabled` value in the overlay is ignored, hidden from
+`GET /api/admin/server-config`, refused with `422 retired_key` when a save
+sets it, and cleared by sending `null`. An instance without a support tracker
+keeps the reports in `/admin/issues`.
 
 ## Session sensitivity
 
@@ -2335,7 +2426,7 @@ workspace prompt, and not a deleted one. Design: spec
 
 - **Which conversations.** Placed, non-probe conversations in the window, with
   the agent each session ran as (`session_facets.agent_id`). Private
-  sessions, co-sessions, memory-off sessions, Slack channel threads, builder
+  sessions, memory-off sessions, Slack channel threads, builder
   sessions and analyst sessions marked private are left out at read time,
   even when an older facet row survived the session being made private.
 - **Agent low success** (`agent_low_success`). The agent's success rate sits

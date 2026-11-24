@@ -14,6 +14,8 @@ from tests.fixtures.analyst_bootstrap import (
     start_test_server,
 )
 
+pytestmark = pytest.mark.timeout(180)
+
 
 READER_COMMANDS = [
     ["catalog"],
@@ -34,22 +36,17 @@ READER_COMMANDS = [
 
 
 @pytest.fixture(scope="module")
-def _module_dir(tmp_path_factory):
-    return tmp_path_factory.mktemp("reader_smoke")
-
-
-@pytest.fixture(scope="module")
-def module_server(_module_dir):
-    with start_test_server(_module_dir) as handle:
+def module_server(tmp_path_factory):
+    with start_test_server(tmp_path_factory.mktemp("reader_smoke")) as handle:
         yield handle
 
 
 @pytest.fixture(scope="module")
-def module_zero_grants_workspace(_module_dir, module_server):
+def module_zero_grants_workspace(tmp_path_factory, module_server):
     pat = _mint_pat(
         module_server.url, ANALYST_EMAIL, ANALYST_PASSWORD, name="test-pat-no-grants",
     )
-    return init_zero_grants_workspace(_module_dir, module_server, pat)
+    return init_zero_grants_workspace(tmp_path_factory.mktemp("zero_grants"), module_server, pat)
 
 
 def _tree_state(root):
@@ -62,7 +59,7 @@ def _tree_state(root):
 
 @pytest.mark.parametrize("cmd", READER_COMMANDS, ids=" ".join)
 def test_reader_does_not_crash_on_zero_grants(
-    module_zero_grants_workspace, module_server, _module_dir, cmd, monkeypatch, capsys
+    module_zero_grants_workspace, module_server, cmd, monkeypatch, capsys
 ):
     """No-traceback contract: every reader CLI command on a zero-grants workspace
     must exit cleanly via Typer's error path (any non-zero rc with a friendly
@@ -75,10 +72,11 @@ def test_reader_does_not_crash_on_zero_grants(
     `Traceback (most recent call last):` block.
     """
     workspace = module_zero_grants_workspace
+    base = workspace.parent
     monkeypatch.setenv("AGNES_LOCAL_DIR", str(workspace))
     monkeypatch.setenv("AGNES_SERVER", module_server.url)
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(_module_dir / "agnes-config"))
-    monkeypatch.setenv("HOME", str(_module_dir / "fake-home"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(base / "agnes-config"))
+    monkeypatch.setenv("HOME", str(base / "fake-home"))
     monkeypatch.chdir(workspace)
     watched = [workspace]
     before = [_tree_state(d) for d in watched]

@@ -60,7 +60,9 @@ _DISPATCH_STATEMENT_TIMEOUT_MS = 2000
 ADMISSION_MAX_BYTES = 16384
 ADMISSION_MAX_PENDING = 8
 ADMISSION_START_SECONDS = 120
-ADMISSION_DISPATCH_KEYS = frozenset({"response_format", "artifacts", "selection", "reply_to_run_id", "about"})
+ADMISSION_DISPATCH_KEYS = frozenset(
+    {"response_format", "artifacts", "selection", "reply_to_run_id", "about", "working_copy"}
+)
 PENDING_REFUSAL_REASONS = frozenset(
     {
         "agent_access_revoked",
@@ -72,6 +74,7 @@ PENDING_REFUSAL_REASONS = frozenset(
         "runner_not_ready",
         "message_missing",
         "admission_disabled",
+        "computer_start_failed",
     }
 )
 
@@ -128,16 +131,7 @@ def _admission_actor(conn: sa.engine.Connection, chat_id: str, actor_user_id: st
         return None
     if str(session["user_email"]).casefold() == str(user["email"]).casefold():
         return str(user["email"])
-    if session["private_since"] is not None:
-        return None
-    participant = conn.execute(
-        sa.text(
-            "SELECT 1 FROM chat_session_participants WHERE session_id = :chat_id AND user_id = :actor "
-            "AND lower(user_email) = lower(:email) AND left_at IS NULL FOR SHARE"
-        ),
-        {"chat_id": chat_id, "actor": actor_user_id, "email": user["email"]},
-    ).first()
-    return str(user["email"]) if participant is not None else None
+    return None
 
 
 def _admission_capacity(

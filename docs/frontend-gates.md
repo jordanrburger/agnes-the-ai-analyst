@@ -13,7 +13,7 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | The `gate` records in `web/pages/` cover every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
-| Layout | `web/gates/layout.spec.ts` | Every `spa: true` page is free of default-coloured links, nested frames and stacked padding (see [`frontend-spa.md`](frontend-spa.md) → *Spacing and frames*). |
+| Layout | `web/gates/layout.spec.ts` | Every `spa: true` page is free of default-coloured links, nested frames, stacked padding and headings glued to the text under them (see [`frontend-spa.md`](frontend-spa.md) → *Spacing and frames*). |
 | Guards | `web/gates/guards.spec.ts` | The gates measure what they claim to: landing checks, seeds and allowlist bookkeeping, on pages served by `page.route`. |
 | Client navigation | `web/gates/client-navigation.nav.ts` (`pnpm --dir web gates:nav`) | Moving between pages inside the SPA works without a document reload. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |

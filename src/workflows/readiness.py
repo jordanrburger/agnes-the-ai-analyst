@@ -396,6 +396,7 @@ def _evaluate(
     run.ok("owner_active", "the owner's account is active")
 
     validated = _definition_checks(run, version, owner)
+    _steps_check(run, definition)
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
@@ -472,6 +473,13 @@ def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
     else:
         run.ok("contracts_current", "every action contract is as it was when the version was saved")
     return result
+
+
+def _steps_check(run: _Run, definition: dict[str, Any]) -> None:
+    if definition.get("do"):
+        run.ok("has_steps", "the workflow has steps", path="do")
+    else:
+        run.red("no_steps", "the workflow has no steps yet: add one", path="do")
 
 
 def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
@@ -1527,8 +1535,23 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
                 subject=name,
             )
             continue
-        if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
+        job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
+        if job_row is None:
             run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
+            continue
+        from src.workflows.param_schema import MISSING, literal_problems
+
+        missing = [
+            message
+            for _param, message, kind in literal_problems(job_row.get("params"), (call_input or {}).get("params"))
+            if kind == MISSING
+        ]
+        if missing:
+            run.red(
+                "job_params_invalid",
+                f"the step does not set every param the {granted} needs: {missing[0]}",
+                subject=name,
+            )
             continue
         problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"])
         if problem == job_grants.JOB_HAS_SCHEDULE:

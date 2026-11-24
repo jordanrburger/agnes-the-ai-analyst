@@ -881,15 +881,11 @@ def _reporter(user: Any) -> tuple[str, str | None]:
     was built for (#2402).
 
     A principal that carries exactly one human is attributed to that human;
-    one that carries several, or none, has no single reporter and is refused
-    rather than guessed at:
+    one that carries none has no single reporter and is refused:
 
     * ``AgentPrincipal`` -> its CALLER (C2.3), the person whose turn is
       running, falling back to the owner for a single-owner agent. This is
       the agent-offers-to-file case.
-    * ``SessionPrincipal`` -> the sole participant of a one-person chat. A
-      co-session with several participants is ambiguous and refused: a report
-      would otherwise be filed against whoever happens to sort first.
     * ``DataAppViewerPrincipal`` -> refused. It is deliberately the narrowest
       principal (no internal-table carve-out, #2383), and ``agnes_issues`` is
       an internal table; widening it here would quietly undo that decision.
@@ -900,13 +896,10 @@ def _reporter(user: Any) -> tuple[str, str | None]:
             raise _err(403, "reporter_unidentified", "This credential has no user identity to file a report under.")
         return uid, user.get("email")
 
-    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     if isinstance(user, AgentPrincipal):
         return (user.caller_user_id or user.owner_user_id, user.caller_email or user.owner_email)
-    if isinstance(user, SessionPrincipal) and len(user.participant_user_ids) == 1:
-        email = user.participant_emails[0] if user.participant_emails else None
-        return user.participant_user_ids[0], email
     raise _err(
         403,
         "reporter_unidentified",

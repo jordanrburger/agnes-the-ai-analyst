@@ -232,9 +232,8 @@ def _visible_passthrough_tools(
     An ``AgentPrincipal`` (V1d) sees its OWNER's set — with the admin
     short-circuit forced off, so an admin-owned agent never inherits the full
     surface — further narrowed to the MCP sources in its ``connection`` scope
-    when its ``connections_mode`` is ``'selected'``. A co-session principal
-    has no single owner to resolve credentials or grants from and sees
-    nothing. The same ``caller_authority`` / ``connection_scope_ids`` pair
+    when its ``connections_mode`` is ``'selected'``. A principal with no
+    owner has no credentials or grants to resolve and sees nothing. The same ``caller_authority`` / ``connection_scope_ids`` pair
     drives ``enforce_passthrough_access``, so this listing can never advertise
     a tool the call seam would refuse (or hide one it would allow).
     """

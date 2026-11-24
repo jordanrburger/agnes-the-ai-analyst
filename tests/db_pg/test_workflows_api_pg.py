@@ -58,6 +58,7 @@ def test_every_workflow_route_answers_404_while_the_switch_is_off(state_backend,
         ("get", "/api/workflows/anything", None),
         ("post", "/api/workflows/anything/recipients-preview", {"step": "debtors"}),
         ("post", "/api/workflows/anything/versions", {"yaml": _yaml(), "base_version": 1}),
+        ("post", "/api/workflows/anything/edits/preview", {"ops": []}),
     ):
         r = getattr(c, method)(path, headers=tok, **({"json": body} if body is not None else {}))
         assert (r.status_code, r.json()["detail"]["error"]) == (404, "feature_disabled"), path
@@ -95,6 +96,14 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
     assert dsl["json_schema"]["$id"] == "urn:agnes:workflow:v1" and "slack.post_message" in {
         x["name"] for x in dsl["contracts"]
     }
+    brief = c.get("/api/workflows/dsl?brief=true", headers=tok).json()
+    assert brief["editor"] is None and brief["json_schema"]["$id"] == "urn:agnes:workflow:v1"
+    assert {tuple(x) for x in brief["contracts"]} == {("name", "title", "effect", "description")}
+    one = c.get("/api/workflows/dsl?contract=slack.post_message", headers=tok).json()
+    assert [x["name"] for x in one["contracts"]] == ["slack.post_message"] and one["json_schema"] is None
+    assert one["contracts"][0]["destinations"]
+    both = c.get("/api/workflows/dsl?contract=slack.post_message&brief=true", headers=tok).json()
+    assert both["contracts"][0]["destinations"] and both["json_schema"] is None
 
     checked = c.post("/api/workflows/validate", json={"yaml": _yaml()}, headers=tok).json()
     assert checked["valid"] and checked["digest"].startswith("sha256:")
@@ -154,6 +163,11 @@ def test_write_validate_save_list_and_read_a_workflow(state_backend, seeded_app_
         f"/api/artifacts/{wf['artifact_id']}/versions", json={"markdown": "# replaced", "base_version": 2}, headers=tok
     )
     assert (generic.status_code, generic.json()["detail"]["error"]) == (409, "invalid_state")
+
+    draft = c.post("/api/workflows", json={"yaml": "workflow: new\ngoal: g\ntrigger: manual\ndo: []\n"}, headers=tok)
+    assert draft.status_code == 201, draft.text
+    empty = c.get(f"/api/workflows/{draft.json()['artifact_id']}", headers=tok).json()
+    assert empty["version"]["definition"]["do"] == []
 
 
 @pytest.mark.pg_only
@@ -502,6 +516,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
 
     assert c.post("/api/workflows", json=body, headers=user).status_code == 404
     assert c.post("/api/workflows/validate", json=body, headers=admin).status_code == 200
+    uncapped = {"yaml": _INSTANCE_YAML.replace("  usd: 1\n", ""), "instance": True}
+    warned = c.post("/api/workflows/validate", json=uncapped, headers=admin).json()
+    assert warned["valid"] and "budget_cap_missing" in {w["code"] for w in warned["warnings"]}, warned
     assert users_repo().get_by_email("agnes@system.local") is None
     refused = c.post("/api/workflows", json={"yaml": _yaml(), "instance": True}, headers=admin)
     assert refused.status_code == 422, refused.text
@@ -513,6 +530,15 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert shown["instance"] is True and shown["owner_email"] == "agnes@system.local"
     assert {"activate", "pause", "resume", "deactivate", "start_run", "test_run"} <= set(shown["instance_operations"])
     assert c.get(f"/api/workflows/{wf}", headers=user).status_code == 404
+    stack = _auth(_stack_pat("admin1"))
+    for refused in (
+        c.post("/api/workflows/validate", json=body, headers=stack),
+        c.get(f"/api/workflows/{wf}", headers=stack),
+    ):
+        detail = refused.json()["detail"]
+        assert (refused.status_code, detail.get("reason")) == (403, "stack_surface_credential"), refused.text
+        assert "agnes init --as-admin" in detail["message"]
+    assert "Service workflows are left out" in c.get("/api/workflows", headers=stack).json()["note"]
 
     account_id = str(uuid.uuid4())
     users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
@@ -564,6 +590,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert check_job_start(wf, app_id, "sync") == "service_account_changed"
     assert c.delete(grant_path, headers=admin).status_code == 204
     assert check_job_start(wf, app_id, "sync") == "job_not_granted"
+    ungranted = c.post(f"/api/workflows/{wf}/runs", json={}, headers=admin)
+    assert (ungranted.status_code, ungranted.json()["detail"]["error"]) == (409, "job_not_granted"), ungranted.text
+    assert "agnes workflow grant-job" in ungranted.json()["detail"]["message"]
 
     switch["on"] = True
     from src.db_pg import get_engine
@@ -590,3 +619,204 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.get(f"/api/workflow-runs/{run['id']}", headers=admin).status_code == 200
     stopped = c.post(f"/api/workflow-runs/{run['id']}/cancel", headers=admin)
     assert (stopped.status_code, stopped.json()["state"]) == (200, "cancelling"), stopped.text
+
+
+@pytest.mark.pg_only
+def test_an_admin_creates_grants_and_revokes_an_instance_workflow_through_mcp(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    import asyncio
+    import json
+    import uuid
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    from app.api import mcp_http
+    from app.api.mcp import foundation_tools
+    from src.repositories import data_app_jobs_repo, data_apps_repo, users_repo
+
+    c = seeded_app_both["client"]
+    switch["engine"] = True
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def _call(self, method, url, json=None, params=None, headers=None, **_):
+            answer = c.request(method, urlsplit(url).path, json=json, params=params, headers=headers)
+            body = answer.json() if answer.content else None
+            return httpx.Response(answer.status_code, json=body, request=httpx.Request(method, url))
+
+        async def get(self, url, **kw):
+            return await self._call("GET", url, **kw)
+
+        async def post(self, url, **kw):
+            return await self._call("POST", url, **kw)
+
+        async def put(self, url, **kw):
+            return await self._call("PUT", url, **kw)
+
+        async def delete(self, url, **kw):
+            return await self._call("DELETE", url, **kw)
+
+    def call(name, arguments):
+        result = asyncio.run(mcp_http.mcp.call_tool(name, arguments))
+        return json.loads(result.content[0].text)
+
+    account_id = str(uuid.uuid4())
+    users_repo().create_service_account(account_id, "data-sync@service.local", "data-sync")
+    app_id = data_apps_repo().create(slug="data-sync", name="data-sync", owner_user_id="admin1")
+    data_apps_repo().set_data_identity("data-sync", f"service_account:{account_id}")
+    job = {"name": "sync", "command": "python sync.py", "schedule": "manual", "timeout_s": 600, "position": 0}
+    data_app_jobs_repo().replace_jobs(app_id, [job], deployment_id=None, sha="abc")
+
+    monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
+    reset = mcp_http._current_token.set(seeded_app_both["admin_token"])
+    try:
+        assert "app.run_job" in {item["name"] for item in call("workflow_dsl", {"instance": True})["contracts"]}
+        assert call("workflow_validate", {"yaml": _INSTANCE_YAML, "instance": True})["valid"] is True
+        wf = call("workflow_create", {"yaml": _INSTANCE_YAML, "instance": True})["artifact_id"]
+        granted = call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
+        assert (granted["job_name"], granted["service_account_id"]) == ("sync", account_id)
+        assert call("workflow_revoke_job", {"artifact_id": wf}) == {"ok": True}
+        assert c.get(f"/api/workflows/{wf}", headers=_auth(seeded_app_both["admin_token"])).json()["job_grant"] is None
+    finally:
+        mcp_http._current_token.reset(reset)
+    reset = mcp_http._current_token.set(seeded_app_both["analyst_token"])
+    try:
+        with pytest.raises(Exception, match="403|404"):
+            call("workflow_grant_job", {"artifact_id": wf, "app": "data-sync", "job": "sync"})
+    finally:
+        mcp_http._current_token.reset(reset)
+
+
+def _stack_pat(user_id: str) -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo, users_repo
+
+    token_id = str(uuid.uuid4())
+    email = users_repo().get_by_id(user_id)["email"]
+    token = create_access_token(user_id=user_id, email=email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token
+
+
+_ROOT = {"owner": None, "part": "do"}
+_EDITS = [
+    {"op": "set", "step": "assess", "field": "title", "value": "Judge the comments"},
+    {"op": "insert", "slot": {"list": _ROOT, "after": "assess"}, "kind": "agent", "title": "Draft summary"},
+    {"op": "delete", "step": "ghost"},
+]
+
+
+def _contexts(monkeypatch) -> list[tuple]:
+    from src.workflows import service
+
+    seen: list[tuple] = []
+    real = service.build_context
+
+    def spy(*args, **kwargs):
+        seen.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service, "build_context", spy)
+    return seen
+
+
+@pytest.mark.pg_only
+def test_an_edit_preview_applies_operations_in_the_owners_context_and_saves_nothing(
+    state_backend, seeded_app_both, switch, monkeypatch
+):
+    from src.db_pg import get_engine
+    from src.repositories import artifacts_repo
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=owner).json()["artifact_id"]
+    path = f"/api/workflows/{wf}/edits/preview"
+    seen = _contexts(monkeypatch)
+
+    r = c.post(path, json={"ops": _EDITS, "scope_for": ["draft_summary", "nobody"]}, headers=owner)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["base_version"], body["head_version"], body["valid"]) == (1, 1, False)
+    assert [(o["applied"], o["name"]) for o in body["ops"]] == [(True, None), (True, "draft_summary"), (False, None)]
+    assert body["ops"][2]["reason"] == "there is no step named ghost"
+    assert "do[2].draft_summary.agent" in {e["path"] for e in body["errors"]}
+    assert body["changes"] == {
+        "steps": [{"name": "assess", "change": "changed"}, {"name": "draft_summary", "change": "added"}],
+        "other": ["do"],
+    }
+    assert "title: Draft summary" in body["yaml"] and body["definition"]["do"][2]["draft_summary"]["agent"] == ""
+    assert [s["name"] for s in body["scope"]["draft_summary"]["steps"]] == ["read", "assess"]
+    assert body["scope"]["nobody"] is None
+    assert seen[-1][:2] == ("analyst1", wf) and seen[-1][2]["id"] == "analyst1"
+
+    valid = c.post(path, json={"ops": _EDITS[:1], "base_version": 1}, headers=owner).json()
+    assert valid["valid"] and valid["definition"]["do"][1]["assess"]["title"] == "Judge the comments"
+    assert valid["definition"]["dsl"] == 1 and "title: Judge the comments" in valid["yaml"]
+    assert [v["version_number"] for v in c.get(f"/api/workflows/{wf}", headers=owner).json()["versions"]] == [1]
+
+    assert c.post(path, json={"ops": []}, headers=other).status_code == 404
+    shared = c.patch(f"/api/artifacts/{wf}", json={"instance_audience": "everyone"}, headers=owner)
+    assert shared.status_code == 200, shared.text
+    denied = c.post(path, json={"ops": []}, headers=other)
+    assert (denied.status_code, denied.json()["detail"]["error"]) == (403, "insufficient_level")
+    with get_engine().begin() as conn:
+        artifacts_repo().upsert_user_grant_in(conn, wf, "other1", "manage", actor_id="analyst1")
+    editor = c.post(path, json={"ops": _EDITS[:1]}, headers=other)
+    assert editor.status_code == 200 and editor.json()["valid"], editor.text
+    assert seen[-1][:2] == ("analyst1", wf) and seen[-1][2]["id"] == "other1"
+    assert c.delete(f"/api/artifacts/{wf}", headers=owner).status_code == 204
+    trashed = c.post(path, json={"ops": []}, headers=owner)
+    assert (trashed.status_code, trashed.json()["detail"]["error"]) == (409, "invalid_state")
+
+
+@pytest.mark.pg_only
+def test_an_edit_preview_starts_from_a_version_or_a_text_and_bounds_its_input(state_backend, seeded_app_both, switch):
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    wf = c.post("/api/workflows", json={"yaml": _yaml()}, headers=tok).json()["artifact_id"]
+    path = f"/api/workflows/{wf}/edits/preview"
+    tighter = _yaml().replace("within 3 hours", "within 2 hours")
+    saved = c.post(f"/api/workflows/{wf}/versions", json={"yaml": tighter, "base_version": 1}, headers=tok)
+    assert saved.status_code == 201, saved.text
+
+    old = c.post(path, json={"ops": [], "base_version": 1}, headers=tok).json()
+    assert (old["base_version"], old["head_version"], old["changes"]["other"]) == (1, 2, [])
+    text = c.post(path, json={"ops": [], "yaml": _yaml()}, headers=tok).json()
+    assert (text["base_version"], text["changes"]["other"]) == (2, ["goal"])
+    missing = c.post(path, json={"ops": [], "base_version": 9}, headers=tok)
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (404, "version_not_found")
+
+    for body, status, code in (
+        ({"ops": [], "yaml": _yaml(), "definition": {"workflow": "x"}}, 400, "invalid_content"),
+        ({"ops": [], "yaml": "a: 1\na: 2"}, 400, "invalid_content"),
+        ({"ops": [], "yaml": "- a list"}, 400, "invalid_content"),
+        ({"ops": [], "definition": {"goal": "x" * 300_000}}, 400, "too_large"),
+        ({"ops": [{"op": "set", "field": "goal", "value": "x" * 300_000}]}, 400, "too_large"),
+        ({"ops": [{"op": "delete", "step": "read"}] * 501}, 422, None),
+        ({"ops": [], "scope_for": ["read"] * 6}, 422, None),
+        ({"ops": [], "scope_for": ["Read me"]}, 422, None),
+        ({"ops": [{"op": "delete", "step": "../x"}]}, 422, None),
+        ({"ops": [{"op": "rename", "step": "read"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd"}]}, 422, None),
+        ({"ops": [{"op": "set", "field": "budget.usd", "vaule": 2}]}, 422, None),
+    ):
+        r = c.post(path, json=body, headers=tok)
+        assert r.status_code == status, (body if len(str(body)) < 200 else status, r.text[:300])
+        if code:
+            assert r.json()["detail"]["error"] == code

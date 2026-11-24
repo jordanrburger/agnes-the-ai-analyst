@@ -2,7 +2,7 @@ import { StatusMark } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import type { OrgChartNode, OrgChartTree } from '../../patterns/OrgChart'
 import { formatNumber } from '../../patterns/numberFormat'
-import { pluralize } from '../../patterns/pluralize'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 import {
   agentHref,
   coverageWords,
@@ -18,12 +18,22 @@ import {
   type LinesNode,
   type LinesTree,
 } from './model'
+import { awayLine } from './away'
 import { AgentBadge, PersonFace } from './PeopleTable'
 import type { PeopleGroup } from './peopleView'
+import type { LayerGroup } from './useGroupsLayer'
+
+const NAMED_GROUPS = 2
+
+export interface ChartLayer {
+  membership: ReadonlyMap<string, readonly LayerGroup[]>
+  hovered?: string
+}
 
 export interface ChartLens {
+  layer?: ChartLayer
   group?: PeopleGroup
-  accessGroup?: string
+  accessGroups?: readonly string[]
   unit?: string
   onOpenPerson?: (email: string) => void
   onOpenAgent?: (id: string) => void
@@ -31,7 +41,9 @@ export interface ChartLens {
 
 export const lensOn = (lens: ChartLens | undefined): boolean =>
   Boolean(
-    lens && !(lens.group === 'access_group' && !lens.accessGroup) && (lens.unit || lens.group),
+    lens &&
+    !(lens.group === 'access_group' && !lens.accessGroups?.length) &&
+    (lens.unit || lens.group),
   )
 
 export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]> = {
@@ -42,6 +54,7 @@ export const LENS_NOUNS: Record<PeopleGroup | 'unit', readonly [string, string]>
   needs_fixing: ['card to fix', 'cards to fix'],
   operations: ['person agents asked', 'people agents asked'],
   coverage: ['gap', 'gaps'],
+  away: ['person away', 'people away'],
   unit: ['person', 'people'],
 }
 
@@ -60,6 +73,29 @@ export function fixWords(node: LinesNode): string | undefined {
   const reason = node.fix_reason
   if (!reason) return undefined
   return FIX_WORDS[reason] ?? personStatusLabel(node) ?? undefined
+}
+
+export function groupDots(groups: readonly LayerGroup[]) {
+  return groups.flatMap((group) =>
+    group.colour
+      ? [
+          {
+            id: group.id,
+            label: group.label ?? '',
+            main: group.colour.main,
+            mainDark: group.colour.mainDark,
+            slot: group.slot,
+          },
+        ]
+      : [],
+  )
+}
+
+export function groupsLabel(groups: readonly LayerGroup[]): string | undefined {
+  const names = groups.flatMap((group) => (group.label ? [group.label] : []))
+  if (names.length === 0) return undefined
+  const rest = names.length - NAMED_GROUPS
+  return `${pluralWord(names.length, 'Group', 'Groups')}: ${names.slice(0, NAMED_GROUPS).join(', ')}${rest > 0 ? ` and ${formatNumber(rest)} more` : ''}`
 }
 
 export function heatOf(count: number | null | undefined): 1 | 2 | 3 | undefined {
@@ -160,7 +196,9 @@ function chartNode(
         ? coverageWords(node)
         : lens?.group === 'operations'
           ? questionsWord(node)
-          : undefined
+          : lens?.group === 'away'
+            ? awayLine(node.away)
+            : undefined
   const [one, many] = lensNoun(lens)
   const below =
     on && (node.highlight_below ?? 0) > 0
@@ -169,6 +207,20 @@ function chartNode(
   const counted = chartNote(node, open || node.children_count === 0)
   const note =
     fix ?? (counted || below ? `${counted ?? ''}${counted ? below : below.slice(3)}` : undefined)
+  const layer = lens?.layer
+  const memberOf =
+    layer && node.kind === 'person' && node.email
+      ? (layer.membership.get(node.email.toLowerCase()) ?? [])
+      : []
+  const lit = layer
+    ? layer.hovered
+      ? memberOf.some((group) => group.id === layer.hovered)
+      : on
+        ? Boolean(node.highlight_match)
+        : memberOf.length > 0 || layer.membership.size === 0
+    : undefined
+  const dotsLabel = groupsLabel(memberOf)
+  const away = awayLine(node.away)
   const missing = linesMissing(node, tree)
   const shown = tree.children.get(node.id)?.length ?? 0
   const base = {
@@ -183,24 +235,29 @@ function chartNode(
       <>
         {node.kind === 'agent' && !unit && <AgentBadge />}
         {word && <StatusMark quiet tone="needs-you" label={word} />}
+        {node.away?.today && <StatusMark quiet tone="paused" label="Away" />}
       </>
     ),
     avatar: <Mark node={node} />,
     photoUrl:
       node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
-    unit: node.kind === 'person' ? (node.unit ?? undefined) : undefined,
+    unit: node.kind === 'person' && !layer ? (node.unit ?? undefined) : undefined,
     subtitle: sub,
     note,
     noteTone:
-      lens?.group === 'operations'
+      lens?.group === 'operations' || (lens?.group === 'away' && fix)
         ? undefined
         : fix || personStatusLabel(node)
           ? 'warning'
           : undefined,
     heat: lens?.group === 'operations' ? heatOf(node.operations_count) : undefined,
-    muted: on && !node.highlight_match,
+    muted: layer ? !lit : on && !node.highlight_match,
+    dots: groupDots(memberOf),
+    dotsLabel,
     matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
-    tooltip: [name, sub, note].filter(Boolean).join(' · '),
+    tooltip: [name, sub, note, note === away ? undefined : away, dotsLabel]
+      .filter(Boolean)
+      .join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
       ? { onOpen: () => lens.onOpenPerson?.(node.email ?? '') }
       : node.kind === 'agent' && lens?.onOpenAgent

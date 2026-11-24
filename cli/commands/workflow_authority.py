@@ -118,6 +118,8 @@ def _echo_fix(check: dict[str, Any]) -> None:
         typer.echo(f"      fix{who}: {check['fix_text']}")
     if check.get("fix_link"):
         typer.echo(f"      where: {check.get('fix_url') or check['fix_link']}")
+    if check.get("fix_in_definition"):
+        typer.echo("      or in a terminal: agnes workflow edit-preview, then agnes workflow update --ops")
 
 
 @workflow_app.command("activate", rich_help_panel="Run and own")
@@ -186,7 +188,7 @@ def workflow_grant_job(
     job: str = typer.Argument(..., metavar="JOB", help="The job's name in the app's jobs.json."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Grant an instance workflow the one service app job it may start (admins)."""
+    """Grant a service workflow the one service app job it may start (admins)."""
     resp = api_put(f"/api/workflows/{artifact_id}/job-grant", json={"app": app, "job": job})
     if resp.status_code != 200:
         _fail(resp)
@@ -197,7 +199,7 @@ def workflow_grant_job(
 
 @workflow_app.command("revoke-job", rich_help_panel="Admin")
 def workflow_revoke_job(artifact_id: str = _WORKFLOW):
-    """Revoke an instance workflow's job grant (admins).
+    """Revoke a service workflow's job grant (admins).
 
     New runs can no longer start the job.
     """
@@ -242,7 +244,7 @@ def workflow_handover(
     body = resp.json()
     if _print(body, as_json):
         return
-    typer.echo(f"Handed to {body['new_owner_user_id']}; the workflow is paused.")
+    typer.echo(f"Handed to {new_owner}; the workflow is paused.")
     typer.echo(
         f"  approvals voided: {body.get('approvals_voided')}, consents lapsed: {body.get('consents_lapsed')}, "
         f"deputies removed: {body.get('deputies_removed')}"
@@ -405,7 +407,7 @@ def deputy_list(artifact_id: str = _WORKFLOW, as_json: bool = typer.Option(False
     if _print(body, as_json):
         return
     for row in body["deputies"]:
-        typer.echo(f"{row['deputy_user_id']} until {row['ends_at']}")
+        typer.echo(f"{row.get('deputy_email') or row['deputy_user_id']} until {row['ends_at']}")
     if not body["deputies"]:
         typer.echo("No active deputies.")
     for event in body["events"]:
@@ -481,7 +483,13 @@ def reply_mailbox_check():
     resp = api_get(_MAILBOX_URL)
     if resp.status_code != 200:
         _fail(resp)
-    typer.echo(f"has_value={resp.json().get('has_value')}")
+    present = resp.json().get("has_value")
+    typer.echo(
+        "The reply mailbox is set."
+        if present
+        else "No reply mailbox is set; set one with agnes workflow reply-mailbox set."
+    )
+    typer.echo(f"has_value={present}")
     typer.echo("source: server")
 
 

@@ -42,8 +42,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | A shadow run of an agent run: its answer and how it compared with the real answer | Only when an admin turns on shadow runs, which repeat some read-only runs of agents on tools only on other models; see [Running an agent without a sandbox](/documentation/agents#running-an-agent-without-a-sandbox) | Not shown to people; admins |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
-| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, email addresses or message text | Only when maintainer access is turned on for this instance; see [What the people who run the instance can see](#what-the-people-who-run-the-instance-can-see) | Not shown to people; admins see the setting in [Instance settings](/admin/server-config) |
-| The same operating numbers, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
+| How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -278,10 +277,7 @@ super admin can change its decision.
 
 - **You.** Your chats are listed in [Chats](/chats), and your uploaded
   sessions are in the [Activity center](/me/activity).
-- **People in a shared conversation.** A shared (co-drive) conversation is
-  a separate conversation that everyone in it can see; it starts from only
-  the original conversation's title, not its messages. Anyone you send a
-  copied transcript to can read what you copied. See
+- **People you send a copied transcript to.** They can read what you copied. See
   [Chats, files and sharing](/documentation/chats).
 - **Admins, or the people your organization gave Transcript access.** By
   default every admin can read web chat and uploaded Claude Code transcripts
@@ -437,47 +433,36 @@ you. That operator can reach the server and what is stored on it. The audit
 log records what happens inside {{ brand }}; what an operator does directly on
 the server is generally not part of it.
 
-**Maintainer access** is an optional way for the operator to see how the
-instance is doing without reading your conversations or files. It is off unless it is
-turned on for this instance, and an admin should turn it on only if your
-organization has agreed to it. When it is on:
+**The ops export** is an optional feature that lets the operator see how the
+instance is doing without reading your conversations or files: once a day the
+instance sends a set of operating numbers to one Keboola Storage bucket the
+operator chose, tagged with the instance's name. It is off unless the
+operator's provisioning or an administrator turns it on, and an administrator
+should turn it on only if your organization has agreed to it. When it is on:
 
-- The operator reads a set of tables of operating numbers about the instance
-  as a whole: LLM spend and errors, sessions, tool and action counts,
-  extraction runs, issue counts, counts of people, the outcomes of analysed
-  conversations and the health of the company-memory loop. Most are totals per
-  day. A few list the most recent calls, failures and sessions, one row each,
-  with opaque ids only (trace, session, correlation and job ids). No table has
-  an account id, an email address or a column holding a prompt, answer,
-  message, file, query or title, and the memory tables cover company-wide
-  memory only, never a person's own.
+- The numbers describe the instance as a whole: LLM spend and errors,
+  sessions, tool and action counts, extraction runs, issue counts, counts of
+  people, the outcomes of analysed conversations and the health of the
+  company-memory loop. Most are totals per day. A few list the most recent
+  calls, failures and sessions, one row each, with opaque ids only (trace,
+  session, correlation and job ids). No table has an account id, an email
+  address or a column holding a prompt, answer, message, file, query or title,
+  and the memory tables cover company-wide memory only, never a person's own.
 - Opaque ids can be matched against logs the operator holds, so you should not
-  read "no account id" as "cannot be linked". Short labels in the tables, such
-  as a tool, origin or model name, pass through a filter that accepts any short
+  read "no account id" as "cannot be linked". Short labels, such as a tool,
+  origin or model name, pass through a filter that accepts any short
   identifier-like text, and some are reported by clients. On an instance with
   one active person, a day's totals are that person's numbers, so a small team
   should weigh that before agreeing.
-- The reading is done by a person an admin has added to the seeded
-  **Maintainer** group, through the same query API as any other table.
-  Membership grants no admin authority, and your chats and agents cannot
-  read these tables. Maintainer access itself sends nothing out; the
-  separate ops export controls sending these numbers to Storage.
-- Turning it off applies at once: nothing can query the tables then, admins
-  included. Turning it on applies after a restart. Admins can also revoke the
-  account's tokens or its grant at any time.
-- Turning it on or off is a settings change, so it is recorded in the audit
-  log like any other.
+- An administrator can switch it off, or clear its token, at any time, and
+  neither is ever undone by the operator's provisioning. Each run and each
+  change is recorded in the audit log.
 
-Ask your admin whether it is on for your instance.
+What it sends and how to stop it: [Ops export](/documentation/ops-export).
+When usage reporting is on and no receiver address is set, the export also
+carries the usage events, with a person only as a one-way hash of their e-mail
+address and the e-mail domain, unless an administrator turned that off.
 
-**The ops export** is a separate, optional feature that writes the same
-operating numbers out instead of waiting for the operator to read them: once a
-day the instance sends them to one Keboola Storage bucket the operator chose,
-tagged with the instance's name. It is off unless the operator's provisioning
-or an administrator turns it on; an administrator can switch it off, or clear its
-token, at any time, and neither is ever undone by the operator's provisioning.
-It is independent of maintainer access: turning maintainer access off does not
-stop it. What it sends and how to stop it: [Ops export](/documentation/ops-export).
 Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data

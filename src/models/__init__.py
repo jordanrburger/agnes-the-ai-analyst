@@ -169,8 +169,10 @@ from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.directory import (
+    DirectoryAbsence,
     DirectoryAdminEdit,
     DirectoryChange,
+    UnitGroup,
     DirectoryIdentity,
     DirectoryImport,
     DirectoryPerson,
@@ -191,6 +193,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.home_pins import HomePin
+from src.models.nav_pins import NavPin
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -338,7 +341,12 @@ from src.models.session_topics import (
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
 from src.models.sharepoint_access import SpContentDependency
-from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
+from src.models.sharepoint_state import (
+    SharepointConnectionState,
+    SharepointCrawlItem,
+    SharepointFactsDoc,
+    SharepointLabelObservation,
+)
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -632,8 +640,10 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectoryAbsence",
     "DirectoryAdminEdit",
     "DirectoryChange",
+    "UnitGroup",
     "DirectoryIdentity",
     "DirectoryImport",
     "DirectoryPerson",
@@ -656,6 +666,7 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "HomePin",
+    "NavPin",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",
@@ -787,6 +798,7 @@ __all__ = [
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SharepointFactsDoc",
+    "SharepointLabelObservation",
     "SpContentDependency",
     "SourceConnection",
     "SsoConfig",

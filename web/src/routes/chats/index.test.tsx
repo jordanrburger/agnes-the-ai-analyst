@@ -32,8 +32,6 @@ function chat(id: string, title: string, agent: string, pinned: boolean, updated
     updated_iso: updated,
     pinned,
     archived: false,
-    shared: false,
-    owned: true,
     status: 'all|active',
     search: `${title} ${agent}`.toLowerCase(),
     last_message_preview: '',
@@ -47,7 +45,7 @@ const OVERVIEW = {
     chat('c', 'Stale customer tables', 'Data catalog guide', true, OLD),
     chat('d', 'Glossary for churn', 'Data catalog guide', false, NOW),
   ],
-  counts: { all: 4, active: 4, archived: 0, pinned: 3, shared: 0 },
+  counts: { all: 4, active: 4, archived: 0, pinned: 3 },
   agent_options: [
     { key: 'agnes', label: 'Agnes', n: 1 },
     { key: 'data catalog guide', label: 'Data catalog guide', n: 3 },

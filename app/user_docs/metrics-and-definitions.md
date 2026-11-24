@@ -140,6 +140,14 @@ If you leave the page with an unsaved draft, {{ brand }} asks before discarding 
 
 Admins can also start from the [semantic coverage report](/admin/semantic-layer?tab=coverage). Its **Add a metric**, **Add glossary terms** and **Author a model** actions open the same model builder, even when Studio is turned off. The builder writes datasets and metrics, but it does not bind a metric to a registered table or add glossary terms, so a model published from it does not close a **Metrics** or **Glossary** gap in the report.
 
+### Importing a model from another tool
+
+Admins can upload a semantic model written in the Apache Ossie format, for example one converted from Power BI. When your instance has Ossie 0.3.0 turned on under **Accept Ossie 0.3.0 semantic models** in server config, models written in version `0.3.0.dev0` are accepted alongside the older `0.2.0.dev0` ones, which keep working as before. A model with any other version is refused, and the message names the versions your instance accepts and the one the model declares.
+
+A metric written in a language {{ brand }} cannot run itself, such as DAX, is kept and shown as a readable definition. It is never run as a query, so an answer never rests on a metric that was only described. When you ask for the number behind such a metric, {{ brand }} shows you the definition and says it cannot calculate it, and it never answers with 0 or an empty result.
+
+Admins can also add a Power BI model directly: with Ossie 0.3.0 turned on, a `model.bim` file, or a Power BI project folder in TMDL format (from a git repository or uploaded), becomes a semantic model with its tables, columns, measures and active relationships. Pick the format when you add a semantic source. Roles, including row-level security, perspectives, hierarchies and partitions are kept next to the model but are not applied, so {{ brand }} does not enforce a Power BI role on anyone's answer.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

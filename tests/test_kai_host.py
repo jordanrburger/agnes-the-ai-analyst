@@ -542,8 +542,8 @@ def test_mcp_rejects_an_unknown_ticket(seeded_app, kai_env, monkeypatch):
 def test_a_cache_hit_cannot_skip_the_authorization_guards(seeded_app, kai_env):
     """The token cache must not be a way around the checks in front of it.
 
-    `_mint_mcp_access_token` fails closed for a missing session, a co-session and
-    a scope-limited agent — but the cache read used to sit ABOVE all three, so a
+    `_mint_mcp_access_token` fails closed for a missing session and
+    a scope-limited agent — but the cache read used to sit ABOVE both, so a
     hit returned a token without consulting any of them and a deleted
     conversation kept serving tools for the rest of the cache's life. The guards
     now run first and the cache is only a way to avoid re-signing a JWT. Found
@@ -826,15 +826,13 @@ def test_mcp_route_refuses_when_the_switch_is_off(seeded_app, kai_env, monkeypat
 
 
 def test_mcp_token_narrows_the_restricted_session_kinds(seeded_app, kai_env, monkeypatch):
-    """A co-session guest and a scope-limited agent must NOT get owner authority.
+    """A scope-limited agent must NOT get owner authority.
 
     `_mint_identity_jwt` (the native replay path) answers a scope-limited
     agent with an `agent_session` JWT whose authority is rebuilt live per
     request (`AgentPrincipal`); this route now mints and REGISTERS the same
     token instead of refusing, so a scoped agent's engine turn reaches the
-    tool surface with exactly the narrowed authority — never the owner's. A
-    co-session still refuses (its copresence surfaces have no engine
-    equivalent yet), and a deleted agent still fails closed.
+    tool surface with exactly the narrowed authority — never the owner's. A deleted agent still fails closed.
     """
     from fastapi import HTTPException
 
@@ -852,7 +850,6 @@ def test_mcp_token_narrows_the_restricted_session_kinds(seeded_app, kai_env, mon
     class _Sess:
         def __init__(self, **kw):
             self.user_email = real.user_email
-            self.is_co_session = False
             self.agent_id = None
             self.__dict__.update(kw)
 
@@ -874,9 +871,6 @@ def test_mcp_token_narrows_the_restricted_session_kinds(seeded_app, kai_env, mon
             _with(session, agent)
         return e.value
 
-    # 1. shared conversation -> still refused, not resolved to its stored owner
-    exc = _refused(_Sess(is_co_session=True))
-    assert (exc.status_code, exc.detail) == (403, "mcp_not_available_to_co_session")
 
     # 2. scope-limited agent -> the SAME narrowed identity the native broker
     # mints: typ=agent_session, no baked-in subject, registered so the MCP
@@ -918,8 +912,7 @@ def test_mcp_token_cache_misses_when_the_agent_scope_shape_changes(seeded_app, k
     """Narrowing an agent mid-conversation must not keep serving the owner
     token for the rest of the cache entry's 15-minute life — the required
     identity SHAPE is recomputed before the cache is read, and a kind
-    mismatch is a miss (the same cache-skips-the-guards class the deleted/
-    co-session cases already fixed)."""
+    mismatch is a miss (the same cache-skips-the-guards class the deleted-session case already fixed)."""
     from app.api import kai as kai_mod
 
     body = _mint_session(seeded_app)
@@ -931,7 +924,6 @@ def test_mcp_token_cache_misses_when_the_agent_scope_shape_changes(seeded_app, k
 
     class _Sess:
         user_email = real.user_email
-        is_co_session = False
         agent_id = "ag_flip"
         id = chat_id
 
@@ -1299,7 +1291,6 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
 
     class _Session:
         user_email = "analyst@test.com"
-        is_co_session = False
         started_at = started
 
     from app.api.kai import _session_memory_members
@@ -1328,30 +1319,9 @@ def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, ka
 
     _stub_memory_render(monkeypatch)
     session = SimpleNamespace(
-        id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
+        id="s-x", agent_id="ag_x", user_email="analyst@test.com", started_at=None
     )
     assert kai_mod._session_memory_members(session, None, None) == {}
-
-
-def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env, monkeypatch):
-    """A co-drive session links no personal workspace by design, and "the
-    caller's granted memory" has no single answer for a session several people
-    drive — they reach the library through the intersection-gated
-    `knowledge_search` instead."""
-    from app.api.kai import _session_memory_members
-
-    _stub_memory_render(monkeypatch)
-
-    class _Solo:
-        user_email = "analyst@test.com"
-        is_co_session = False
-        started_at = None
-
-    class _Co(_Solo):
-        is_co_session = True
-
-    assert _session_memory_members(_Solo()), "a solo session is the case that must work"
-    assert _session_memory_members(_Co()) == {}
 
 
 @pytest.fixture(autouse=True)
@@ -1455,22 +1425,6 @@ def test_serving_the_workspace_records_which_uploads_it_carried(seeded_app, kai_
         reset_coordination_for_tests()
 
 
-def test_workspace_carries_no_uploads_for_a_co_session(seeded_app, kai_env):
-    """``prepare_ephemeral_session_dir`` links no workspace entries at all, so
-    a co-drive sandbox has never had the owner's uploads — and a session
-    several people drive must not be where they start arriving."""
-    from types import SimpleNamespace
-
-    from app.api.kai import _uploads_dir_for
-
-    _write_upload(seeded_app, "private.txt", b"mine")
-    solo = SimpleNamespace(user_email="analyst@test.com", is_co_session=False)
-    co = SimpleNamespace(user_email="analyst@test.com", is_co_session=True)
-
-    assert _uploads_dir_for(solo) is not None, "a solo session is the case that must work"
-    assert _uploads_dir_for(co) is None
-
-
 def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypatch):
     """A 20 MiB per-file cap times a workspace's accumulated uploads would
     walk into the engine's 100 MiB ceiling and turn a slow first token into a
@@ -1540,44 +1494,6 @@ def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkey
     # Deleted agent → nothing, never the un-narrowed caller.
     monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i, include_managed=False: None))
     assert kai_mod._marketplace_identity(SimpleNamespace(id="s4", agent_id="ag_gone"), owner) is None
-
-
-def test_marketplace_identity_narrows_a_co_session(seeded_app, kai_env, monkeypatch):
-    """A guest-driven conversation must not receive the stored owner's whole
-    marketplace text — the overlay resolves through a `SessionPrincipal`
-    carrying the live participant grant-intersection (the same construction
-    the co-session token resolver performs), and a co-session with no live
-    participants ships nothing."""
-    from types import SimpleNamespace
-
-    import src.repositories as repos
-    from app.api import kai as kai_mod
-    from app.auth.session_principal import SessionPrincipal
-
-    owner = {"id": "analyst1", "email": "analyst@test.com"}
-    guest = SimpleNamespace(id="cs1", is_co_session=True, agent_id=None)
-
-    live = [
-        SimpleNamespace(user_id="analyst1", user_email="analyst@test.com", left_at=None),
-        SimpleNamespace(user_id="u2", user_email="guest@test.com", left_at=None),
-    ]
-    monkeypatch.setattr(
-        repos,
-        "chat_session_participants_repo",
-        lambda: SimpleNamespace(get_session_participants=lambda _sid: live),
-    )
-    monkeypatch.setattr("src.grant_intersection.compute_grant_intersection", lambda _emails: {"table": frozenset()})
-    principal = kai_mod._marketplace_identity(guest, owner)
-    assert isinstance(principal, SessionPrincipal)
-    assert principal.participant_emails == ["analyst@test.com", "guest@test.com"]
-
-    # No live participants → nothing, never the un-narrowed owner.
-    monkeypatch.setattr(
-        repos,
-        "chat_session_participants_repo",
-        lambda: SimpleNamespace(get_session_participants=lambda _sid: []),
-    )
-    assert kai_mod._marketplace_identity(guest, owner) is None
 
 
 @pytest.mark.parametrize(
@@ -1748,14 +1664,11 @@ def test_the_rendered_prompt_follows_native_parity_for_restricted_sessions(monke
 
     monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", _render)
 
-    solo = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id=None)
+    solo = SimpleNamespace(user_email="owner@example.com", agent_id=None)
     assert kai_mod._workspace_prompt_for(solo) == "# owner-only\n"
     assert readers == [None]
 
-    guest = SimpleNamespace(user_email="owner@example.com", is_co_session=True, agent_id=None)
-    assert kai_mod._workspace_prompt_for(guest) is None
-
-    scoped = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id="a1")
+    scoped = SimpleNamespace(user_email="owner@example.com", agent_id="a1")
     owner = {"id": "u1", "email": "owner@example.com"}
     agent = {"id": "a1", "deleted_at": None, "tables_mode": "selected"}
     monkeypatch.setattr(
@@ -1888,7 +1801,7 @@ def test_the_pinned_clock_is_the_sessions_own(monkeypatch):
     monkeypatch.setattr(wp, "render_sandbox_workspace_prompt", _spy)
 
     started = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
-    session = SimpleNamespace(user_email="owner@example.com", is_co_session=False, agent_id=None, started_at=started)
+    session = SimpleNamespace(user_email="owner@example.com", agent_id=None, started_at=started)
     assert kai_mod._workspace_prompt_for(session) == "# rendered\n"
     assert seen["now"] == started
 

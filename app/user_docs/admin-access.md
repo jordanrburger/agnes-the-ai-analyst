@@ -37,10 +37,35 @@ Create any other group you need, such as `finance`, `sales-emea` or
 from the **+ Invite person** flow on [People](/admin/users) while you add
 someone.
 
+When owned groups are enabled, groups owned by service accounts appear under
+**Service-managed** in the [Access](/admin/access) group list. Open a group
+there to review its members and grants.
+
 ### Where members come from
 
 Membership can come from more than one place, and [Access](/admin/access)
 labels each member with its source:
+
+- **Followed from the directory**: a unit group is made from a unit of the
+  directory, and its members are the people whose directory record gives the
+  full path of that unit or, by default, of a unit below it. They join and
+  leave as the directory changes and cannot be added or removed by hand. On
+  [Access](/admin/access), **New group** offers **Ordinary group** or **From a
+  unit** while the unit groups switch is on: pick the unit, choose **This unit
+  and everything below it** or **This unit only**, and the dialog shows who
+  would join now, a few names, how many people there have no account yet (they
+  join when it pairs) and how many name only the unit without its path (they
+  don't join until the directory gives it). Access then shows the group as
+  *Directory*, says which unit it follows ("Members follow the directory: Sales
+  and everything below it") and has no add or remove for members. **Change
+  unit** points the group at another unit, for example after the directory
+  renamed it, shows the effect first and reports who joined and left. A unit
+  group can't be granted transcript access, audit log access or memory domain
+  curation, because its members follow the directory rather than a super
+  admin's choice; grant those to a group whose members you choose. Rename and
+  delete work as for any group. You can also use
+  `agnes admin group create <name> --from-unit "Company/Sales"`; see
+  [the directory guide](/documentation/admin-directory#unit-groups).
 
 - **Added by an admin**: on Access, on a person's own page reached from
   [People](/admin/users), or with the CLI. Only these memberships can be
@@ -106,8 +131,10 @@ Library collections, knowledge (memory) domains, marketplace plugins, MCP
 tools and more. On [Access](/admin/access), groups are listed beside the
 open group: pick one to see its members and what it can use, add people (or
 invite someone who has no account yet), change a grant's tier, revoke it, or
-use **Grant access** to give the group more. To start from
-the resource instead, open [Access by resource](/admin/access/resources): it
+use **Grant access** to give the group more. When available, the owner's email
+appears under an agent's name so you can tell it apart from other agents with
+the same name. You can also search by the owner's email. To start from the
+resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 

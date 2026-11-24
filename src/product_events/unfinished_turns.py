@@ -11,10 +11,9 @@ LOOKBACK = timedelta(days=7)
 
 
 def run(now: datetime | None = None) -> dict[str, Any]:
-    from app.switches import switch_value
     from src.repositories import product_events_repo
 
-    if not (emit.enabled() and switch_value("product_events_unfinished_turns")):
+    if not emit.enabled():
         return {"skipped": "disabled"}
     moment = now or datetime.now(UTC)
     written = 0

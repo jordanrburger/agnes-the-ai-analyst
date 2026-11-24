@@ -162,7 +162,6 @@ __all__ = [
     "chat_session_repo",
     "chat_message_repo",
     "user_workdirs_repo",
-    "chat_session_participants_repo",
     # OAuth 2.1 MCP connector
     "oauth_clients_repo",
     # Collections
@@ -271,6 +270,7 @@ __all__ = [
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
     "sharepoint_facts_docs_repo",
+    "sharepoint_label_observations_repo",
     # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
@@ -318,6 +318,7 @@ __all__ = [
     "data_app_collaborators_repo",
     "data_app_files_repo",
     "data_app_tables_repo",
+    "data_app_agent_access_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "artifact_pages_repo",
@@ -326,6 +327,7 @@ __all__ = [
     "artifact_revision_outlines_repo",
     "artifact_media_conversions_repo",
     "artifact_text_edits_repo",
+    "artifact_html_working_copies_repo",
     "artifact_parts_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
@@ -407,6 +409,7 @@ __all__ = [
     "computers_repo",
     "render_jobs_repo",
     "artifact_previews_repo",
+    "artifacts_overview_repo",
     "computer_logins_repo",
     "computer_recordings_repo",
     "agent_pauses_repo",
@@ -443,6 +446,7 @@ __all__ = [
     "google_chat_bindings_repo",
     "home_layouts_repo",
     "home_pins_repo",
+    "nav_pins_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -453,6 +457,8 @@ __all__ = [
     "help_records_repo",
     "directory_corrections_repo",
     "directory_changes_repo",
+    "unit_groups_repo",
+    "directory_absences_repo",
     "agent_place_repo",
     "agent_units_repo",
     "agent_responsibilities_repo",
@@ -777,10 +783,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "user_workdirs": {
         DUCKDB: ("app.chat.persistence", "ChatRepository"),
         PG: ("src.repositories.user_workdirs_pg", "UserWorkdirPgRepository"),
-    },
-    "chat_session_participants": {
-        DUCKDB: ("app.chat.persistence", "ChatRepository"),
-        PG: ("src.repositories.chat_session_participants_pg", "ChatSessionParticipantPgRepository"),
     },
     "oauth_clients": {
         DUCKDB: ("src.repositories.oauth_clients", "OAuthClientsRepository"),
@@ -1181,6 +1183,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "sharepoint_facts_docs": {
         PG: ("src.repositories.sharepoint_facts_docs_pg", "SharepointFactsDocsPgRepository"),
     },
+    "sharepoint_label_observations": {
+        PG: ("src.repositories.sharepoint_label_observations_pg", "SharepointLabelObservationsPgRepository"),
+    },
     "facts_llm_cache": {
         PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
     },
@@ -1288,6 +1293,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_collaborators": {
         PG: ("src.repositories.data_app_collaborators_pg", "DataAppCollaboratorsPgRepository"),
     },
+    "data_app_agent_access": {
+        PG: ("src.repositories.data_app_agent_access_pg", "DataAppAgentAccessPgRepository"),
+    },
     # Artifacts — the artifact row, its versions, above-read grants,
     # quota counters and the blob-deletion outbox
     # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1307,6 +1315,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
     },
     "artifact_text_edits": {PG: ("src.repositories.artifact_text_edits_pg", "ArtifactTextEditsPgRepository")},
+    "artifact_html_working_copies": {
+        PG: ("src.repositories.artifact_html_working_copies_pg", "ArtifactHtmlWorkingCopiesPgRepository")
+    },
     "artifact_parts": {PG: ("src.repositories.artifact_parts_pg", "ArtifactPartsPgRepository")},
     "artifact_search_sections": {
         PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
@@ -1555,6 +1566,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "computers": {PG: ("src.repositories.computers_pg", "ComputersPgRepository")},
     "render_jobs": {PG: ("src.repositories.render_jobs_pg", "RenderJobsPgRepository")},
     "artifact_previews": {PG: ("src.repositories.artifact_previews_pg", "ArtifactPreviewsPgRepository")},
+    "artifacts_overview": {PG: ("src.repositories.artifacts_overview_pg", "ArtifactsOverviewPgRepository")},
     "computer_logins": {PG: ("src.repositories.computer_logins_pg", "ComputerLoginsPgRepository")},
     "computer_recordings": {PG: ("src.repositories.computer_recordings_pg", "ComputerRecordingsPgRepository")},
     # Credentials an agent holds in its own right (0148_agent_credentials) —
@@ -1662,6 +1674,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
+    "nav_pins": {
+        PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
+    },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
     },
@@ -1689,6 +1704,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "job_descriptions": {PG: ("src.repositories.job_descriptions_pg", "JobDescriptionsPgRepository")},
     "help_records": {PG: ("src.repositories.help_records_pg", "HelpRecordsPgRepository")},
     "directory_changes": {PG: ("src.repositories.directory_changes_pg", "DirectoryChangesPgRepository")},
+    "unit_groups": {PG: ("src.repositories.unit_groups_pg", "UnitGroupsPgRepository")},
+    "directory_absences": {PG: ("src.repositories.directory_absences_pg", "DirectoryAbsencesPgRepository")},
     "directory_corrections": {
         PG: ("src.repositories.directory_corrections_pg", "DirectoryCorrectionsPgRepository"),
     },
@@ -2000,10 +2017,6 @@ def chat_message_repo() -> Any:
 
 def user_workdirs_repo() -> Any:
     return _build("user_workdirs")
-
-
-def chat_session_participants_repo() -> Any:
-    return _build("chat_session_participants")
 
 
 def oauth_clients_repo() -> Any:
@@ -2400,6 +2413,10 @@ def sharepoint_facts_docs_repo() -> Any:
     return _build("sharepoint_facts_docs")
 
 
+def sharepoint_label_observations_repo() -> Any:
+    return _build("sharepoint_label_observations")
+
+
 # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
@@ -2568,6 +2585,10 @@ def data_app_usage_repo() -> Any:
 
 def data_app_collaborators_repo() -> Any:
     return _build("data_app_collaborators")
+
+
+def data_app_agent_access_repo() -> Any:
+    return _build("data_app_agent_access")
 
 
 # Artifacts (port of the KBC Artifact Hub, issue #2502) — POSTGRES-ONLY.
@@ -2919,6 +2940,10 @@ def artifact_previews_repo() -> Any:
     return _build("artifact_previews")
 
 
+def artifacts_overview_repo() -> Any:
+    return _build("artifacts_overview")
+
+
 def computer_logins_repo() -> Any:
     return _build("computer_logins")
 
@@ -3061,6 +3086,10 @@ def home_pins_repo() -> Any:
     return _build("home_pins")
 
 
+def nav_pins_repo() -> Any:
+    return _build("nav_pins")
+
+
 def monitoring_repo() -> Any:
     return _build("monitoring")
 
@@ -3117,6 +3146,10 @@ def artifact_text_edits_repo() -> Any:
     return _build("artifact_text_edits")
 
 
+def artifact_html_working_copies_repo() -> Any:
+    return _build("artifact_html_working_copies")
+
+
 def artifact_parts_repo() -> Any:
     return _build("artifact_parts")
 
@@ -3143,6 +3176,14 @@ def help_records_repo() -> Any:
 
 def directory_changes_repo() -> Any:
     return _build("directory_changes")
+
+
+def unit_groups_repo() -> Any:
+    return _build("unit_groups")
+
+
+def directory_absences_repo() -> Any:
+    return _build("directory_absences")
 
 
 def directory_corrections_repo() -> Any:

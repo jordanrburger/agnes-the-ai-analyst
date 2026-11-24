@@ -404,16 +404,6 @@ FIELDS: dict[str, _Field] = {
         "above and the chat gateway key are not used.",
         "control": "text",
     },
-    "chat.vertex_background_default": {
-        "label": "Latest Haiku for chat background work on Vertex AI",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "control": "toggle",
-        "help": "When the model for chat background work is blank, the chat CLI's background work on Vertex AI "
-        "runs on the latest Haiku instead of its own default, which answers 404 in a project that has not "
-        "enabled it. Haiku must be enabled in the project. Applies to the next chat session.",
-    },
     "chat.vertex_background_model": {
         "label": "Model for chat background work on Vertex AI",
         "area": "chat",
@@ -421,8 +411,8 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "text",
         "help": "The Vertex model id the chat CLI uses for background work such as reading a web page it fetched, "
-        "for example claude-haiku-5-5. Leave blank to use the latest Haiku while the switch above is on; "
-        "with it off, the CLI's own default answers 404 in a project that has not enabled it. An agent pinned to another model also needs "
+        "for example claude-haiku-5-5. Leave blank to use the latest Haiku, which must be enabled in the project. "
+        "An agent pinned to another model also needs "
         "this model listed in chat.agent_api_utility_models, or the broker refuses the call. Applies to "
         "the next chat session.",
     },
@@ -574,6 +564,59 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "advanced",
         "help": "Hours after which stored permissions are no longer trusted.",
+    },
+    "sharepoint.label_filter.mode": {
+        "label": "Skip SharePoint files by sensitivity label",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Off reads nothing. Audit reads labels and records what would be skipped without skipping anything, "
+        "so you can check the result first. Enforce skips a file carrying a listed label before it is "
+        "downloaded, removes a copy Agnes already stored and holds back a file whose label could not be read "
+        "until it is read.",
+        "control": "radio",
+        "option_labels": {
+            "off": ["Off", "Labels are not read"],
+            "audit": ["Audit", "Read and record only, nothing is skipped"],
+            "enforce": ["Enforce", "Skip labelled files and remove stored copies"],
+        },
+    },
+    "sharepoint.label_filter.excluded_label_ids": {
+        "label": "Sensitivity labels that keep a file out",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Purview sensitivity label ids (GUIDs). A file carrying any of them is left out. Empty excludes nothing.",
+        "control": "chips",
+    },
+    "sharepoint.label_filter.connection_ids": {
+        "label": "Connections the label filter covers",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "SharePoint connection ids. Empty covers every connection; list one to pilot there first.",
+        "control": "chips",
+    },
+    "sharepoint.label_filter.max_reads_per_run": {
+        "label": "Most label reads per crawl run",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Each label read is one Microsoft Graph call. Bounds an audit pilot only: enforce mode takes no cap. "
+        "0 is unlimited; a split crawl counts per shard.",
+        "control": "number",
+    },
+    "sharepoint.label_filter.on_unreadable": {
+        "label": "Files whose label cannot be read",
+        "area": "privacy",
+        "group": "Sensitivity labels",
+        "tier": "advanced",
+        "help": "Encrypted files can hide their label. Keep crawls them as before; skip leaves them out.",
+        "control": "radio",
+        "option_labels": {
+            "keep": ["Keep", "Crawl the file as before"],
+            "skip": ["Skip", "Leave the file out"],
+        },
     },
     "access_policies.enabled": {
         "label": "Limit which rows people see",
@@ -900,7 +943,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long to keep the steps, sends and results of finished workflow runs. Empty keeps "
-        "instance workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
+        "service workflow runs 30 days and people's workflow runs forever; a number applies to all and is at "
         "least 7, 0 keeps them forever. A short record of each run stays in the audit log for as long as the audit log keeps its entries.",
     },
     "retention.artifact_visits_days": {
@@ -1092,6 +1135,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "A visit also needs real input to send the webhook.",
+    },
+    "artifacts.admin_overview.retry_cap": {
+        "label": "Failed previews retried per call",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "How many failed previews one Retry failed previews action queues again.",
+    },
+    "artifacts.admin_overview.cache_seconds": {
+        "label": "Reuse an overview section for",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long Admin > Activity > Artifacts reuses a computed section before it reads the database again.",
     },
     "artifacts.engagement.max_new_visits_per_hour": {
         "label": "New visits per artifact per hour",
@@ -1387,9 +1445,9 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "Off by default. Turn on to send the queued product events to the table agnes_event while "
+        "help": "On by default. Sends the queued product events to the table agnes_event while "
         "product events are on and have no receiver endpoint. A person appears only as a hashed id, and "
-        "product_events.include_person removes even that.",
+        "product_events.include_person removes even that. Turn off to keep them out of the ops export.",
     },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
@@ -2162,15 +2220,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Use the cheapest model this instance can call.",
         "hidden": "tuning",
     },
-    "session_analysis.failure_issues.enabled": {
-        "label": "File recurring tool failures as issue reports",
-        "area": "knowledge",
-        "group": "Session analysis",
-        "tier": "advanced",
-        "help": "When the same tool keeps failing, or the assistant keeps being "
-        "unable to do something, across several people's conversations, file "
-        "one issue report with links to them. Off by default.",
-    },
     "session_analysis.failure_issues.min_conversations": {
         "label": "Failing conversations before a report",
         "area": "knowledge",
@@ -2240,6 +2289,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "Retries on 429, 5xx and network errors, with backoff. 0 to 10.",
+        "hidden": "tuning",
+    },
+    "session_analysis.sensitivity.http.gzip": {
+        "label": "Compress rating requests",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Sends each request gzip-compressed (Content-Encoding: gzip), about a fifth of the size. "
+        "Turn on only when the rating service accepts it. Off by default.",
         "hidden": "tuning",
     },
     "session_analysis.sensitivity.actions.mnpi": {
@@ -3385,15 +3443,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "characters",
         "help": "Most characters of table rows read in one call, so wide rows are cut sooner.",
     },
-    "extraction.facts.batch_by_default": {
-        "label": "Batch extraction by default",
-        "area": "knowledge",
-        "group": "Fact extraction",
-        "tier": "advanced",
-        "help": "Extraction uses the Anthropic Batches API when no transport is saved: half the price, "
-        "with up to 24 hours before a document reaches the graph.",
-        "control": "toggle",
-    },
     "extraction.facts.ledger_rows_enabled": {
         "label": "Extraction ledger in rows",
         "area": "knowledge",
@@ -3656,7 +3705,7 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Runs workflows (schedules, actions, signed triggers) while agentic workflows stay hidden: "
-        "people get 404, admins see only instance workflows. Off by default.",
+        "people get 404, admins see only service workflows. Off by default.",
     },
     "features.desktop_app_download": {
         "label": "macOS app download",
@@ -3842,6 +3891,16 @@ FIELDS: dict[str, _Field] = {
         "page labels. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
+    "features.agent_data_app_access": {
+        "label": "Agents read hosted apps",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
+        "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
+        "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
+        "control": "toggle",
+    },
     "features.data_app_trash_enabled": {
         "label": "Move apps to trash",
         "area": "integrations",
@@ -3907,24 +3966,6 @@ FIELDS: dict[str, _Field] = {
         "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
-    "features.product_events_unfinished_turns": {
-        "label": "Report chat answers that never finish",
-        "area": "integrations",
-        "group": "Product events",
-        "tier": "advanced",
-        "help": "A chat question still unanswered after 30 minutes is reported as not answered, so a crash or a "
-        "restart mid-answer shows in the product events. Needs product events turned on. Off by default.",
-        "control": "toggle",
-    },
-    "features.product_events_access_denials": {
-        "label": "Report why a table was refused",
-        "area": "integrations",
-        "group": "Product events",
-        "tier": "advanced",
-        "help": "A refused table read is reported with the reason and the next step, so the product events show "
-        "where people are blocked. Needs product events turned on. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -3979,16 +4020,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Support",
         "tier": "advanced",
         "help": "Between 0 and 1. A report triage is less sure of than this goes to the coordinators. Default 0.6.",
-    },
-    "features.maintainer_ops": {
-        "label": "Maintainer operating numbers",
-        "area": "integrations",
-        "group": "Support",
-        "tier": "advanced",
-        "help": "Gives the Maintainer group operating numbers (spend, errors, "
-        "sessions, activity, memory loop), with no account or message columns. On a one-person "
-        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
-        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
@@ -4107,15 +4138,6 @@ FIELDS: dict[str, _Field] = {
         "Cloudflare Access, which signs each request with the person's identity. The agent then "
         "works as that person with the tools allowed below. Off by default.",
     },
-    "features.mcp_edge_full_tools": {
-        "label": "Same tools as any MCP connection",
-        "area": "integrations",
-        "group": "Edge identity",
-        "tier": "advanced",
-        "help": "The agent gets every tool the person's own account may use, including tools that change "
-        "things and, for admins, admin tools, narrowed only by the tools listed below. Off: only read-only "
-        "tools on the list, and never admin tools.",
-    },
     "mcp_edge_identity.header": {
         "label": "Assertion header",
         "area": "integrations",
@@ -4183,8 +4205,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "chips",
         "help": "Tools the agent may list and call. Every tool on the list is served, and an empty list allows "
-        "every tool the person may use. With “Same tools as any MCP connection” off, only read-only tools on "
-        "the list are served and an empty list serves none.",
+        "every tool the person may use. To keep the agent read-only, list only tools that read.",
     },
     "instance.theme": {
         "label": "Colours",
@@ -4580,6 +4601,16 @@ FIELDS: dict[str, _Field] = {
         "help": "One switch for the whole org structure: lets everyone find a colleague, open their card, browse "
         "the units and write their own Job Description, lets admins apply correction reports, lets agents record "
         "whom they helped, and opens the Directory too.",
+        "control": "toggle",
+    },
+    "features.unit_groups": {
+        "label": "Unit groups",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets admins create an access group from a unit of the directory: its members are the people in "
+        "that unit, and by default in every unit below it, and they follow the directory as it changes. Off, nobody "
+        "creates or re-points one; groups that already exist keep following the directory until deleted.",
         "control": "toggle",
     },
     "directory.sync.enabled": {
@@ -5145,15 +5176,6 @@ FIELDS: dict[str, _Field] = {
         "proposal never shows evidence nothing backs. Off by default.",
         "control": "toggle",
     },
-    "features.memory_group_scoped_knowledge": {
-        "label": "Let groups keep their own knowledge",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "New knowledge from a member of a listed group reaches only that group. Only a person can widen it. "
-        "On by default.",
-        "control": "toggle",
-    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
@@ -5199,6 +5221,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
         "daily check budget, and are then re-checked like any other item.",
+        "control": "toggle",
+    },
+    "features.memory_check_measured_estimate": {
+        "label": "Pace memory check recovery by measured cost",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
+        "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
         "control": "toggle",
     },
     "memory.rules_budget_tokens": {
@@ -5273,6 +5304,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "requests",
         "help": "How many decision requests one person, or their agents, may file a minute. Between 1 and 120.",
     },
+    "features.connect_page": {
+        "label": "Use Agnes in your AI tool page",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Adds a page that sets up Claude, Claude Code and other tools in three steps, and sends the Help "
+        "menu, the Getting started checklist and a new person's first sign-in there. The welcome tour no longer "
+        "starts by itself.",
+        "control": "toggle",
+    },
     "features.sharepoint_scope_load": {
         "label": "Load one SharePoint scope",
         "area": "server",
@@ -5309,6 +5350,16 @@ FIELDS: dict[str, _Field] = {
         "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
         "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
         "next group sync. Off by default: a group appears when its first member is synced.",
+        "control": "toggle",
+    },
+    "features.texting_style": {
+        "label": "Agents talk like a colleague texting",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agents write short messages instead of one long reply. In the web chat each one is a bubble "
+        "that arrives whole, one pulsing line in the agent's words says what it is doing while it works, and "
+        "finished steps are not listed. Off by default.",
         "control": "toggle",
     },
     "features.inline_agent_output": {
@@ -5349,6 +5400,15 @@ FIELDS: dict[str, _Field] = {
         "and words from your earlier plain chats with Agnes, and opens the one you pick. Off, they open the classic search.",
         "control": "toggle",
     },
+    "features.diagram_full_screen": {
+        "label": "Open diagrams full screen",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "A diagram or chart in a chat answer or on a guide page opens on the whole screen, fitted to it, with "
+        "zoom in, zoom out and dragging to move it. Off, diagrams keep their own full-screen toggle.",
+        "control": "toggle",
+    },
     "features.person_initials_avatars": {
         "label": "Initials avatars for people",
         "area": "look",
@@ -5365,6 +5425,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "An agent with no conversation yet shows its greeting and suggested first prompts instead of an "
         "empty page. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_views": {
+        "label": "Interactive chat answers",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Agnes may answer with an interactive view (key numbers, charts and tables you can filter, "
+        "checklists, a week planner, comparisons, run timelines) when that helps more than text. Short questions "
+        "still get short answers. Off by default.",
         "control": "toggle",
     },
     "features.answer_card": {
@@ -5414,6 +5484,18 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A person asks the chat to share an artifact with people or groups, and in their own live chat it "
         "is shared at once with an Undo. Sharing with everyone still asks. Off by default.",
+        "control": "toggle",
+    },
+    "features.chat_passthrough_read_only_autoallow": {
+        "label": "Read-only connected tools run without asking",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A connected-service tool that an admin marked read-only (Admin > MCP sources > a source > "
+        "Registered tools for this source, Mark read-only) runs without an "
+        "approval card, also in runs nobody watches. Tools marked read-only only by their own server still ask. "
+        "Has no effect on the legacy DuckDB app-state backend, which does not store the admin's mark. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.settings_follow_approval_level": {
@@ -5493,6 +5575,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets admins approve reviewed caveats and corrections to semantic "
         "models a source owns; every reader of the model then receives them. "
         "Turning it off hides them without deleting them.",
+        "control": "toggle",
+    },
+    "semantic_layer.ossie_0_3_enabled": {
+        "label": "Accept Ossie 0.3.0 semantic models",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Lets admins import semantic models written in the current Apache Ossie schema (0.3.0), "
+        "for example from the Power BI converter, and adds the Power BI import (model.bim or TMDL project) as a semantic source. "
+        "Models in 0.2.0 keep working either way. Off by default.",
         "control": "toggle",
     },
     "semantic_layer.dataset_links_enabled": {
@@ -6036,6 +6128,49 @@ FIELDS: dict[str, _Field] = {
         "unit": "deployments",
         "help": "How many past deployments one hosted app keeps a history row for.",
     },
+    "data_apps.code_open_max_bytes": {
+        "label": "Largest file opened in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "KiB",
+        "display_scale": 1024,
+        "help": "The largest file the Code tab opens as text. A bigger file is listed but not shown.",
+    },
+    "data_apps.code_tree_max_entries": {
+        "label": "Files listed in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files the Code tab lists before it cuts the file tree.",
+    },
+    "data_apps.code_upload_max_file_bytes": {
+        "label": "Largest file added in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The largest single file someone can add to a draft in the Code tab.",
+    },
+    "data_apps.code_upload_max_bytes": {
+        "label": "Largest upload in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "MiB",
+        "display_scale": 1048576,
+        "help": "The total size of one upload to a draft in the Code tab.",
+    },
+    "data_apps.code_upload_max_files": {
+        "label": "Files in one upload in Code",
+        "area": "integrations",
+        "group": "Hosted apps",
+        "tier": "advanced",
+        "unit": "files",
+        "help": "How many files one upload to a draft in the Code tab may hold.",
+    },
     "data_apps.trash_retention_days": {
         "label": "Days an app stays in trash",
         "area": "integrations",
@@ -6300,6 +6435,16 @@ FIELDS: dict[str, _Field] = {
         "help": "The web address people use to reach Agnes. Links in Slack and emails use it.",
         "control": "text",
         "essential": 45,
+    },
+    "server.gateway_url": {
+        "label": "Gateway process address",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "Only for an instance split into api and gateway processes: the address an api process uses "
+        "to reach the gateway process, for example http://gateway:8000. Empty: agent questions go through the "
+        "public address.",
+        "control": "text",
     },
     "server.hostname": {
         "label": "Telegram verification host",
@@ -6616,7 +6761,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty keeps search to word matching.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -6715,6 +6860,34 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Longest a search ranked by meaning may take. Past it the search answers with word matching only.",
         "unit": "milliseconds",
+        "control": "number",
+    },
+    "search.nearby_min_score": {
+        "label": "Nearby artifacts minimum score",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Lowest score, from 0 to 1, a Nearby artifacts result needs to be shown. Higher shows fewer, "
+        "closer results.",
+        "control": "number",
+    },
+    "search.nearby_template_similarity": {
+        "label": "Template similarity",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How similar, from 0.8 to 0.99, two sections must be to count as copies of the same template "
+        "text. Lower catches more templates.",
+        "control": "number",
+    },
+    "search.nearby_template_min_artifacts": {
+        "label": "Template copies",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A section with a near-identical copy in at least this many other artifacts counts as template "
+        "text, which Nearby artifacts ignores. From 2 to 2000.",
+        "unit": "artifacts",
         "control": "number",
     },
     "search.memory_max_sections": {
@@ -6864,6 +7037,17 @@ FIELDS: dict[str, _Field] = {
         "lock on the look. Off: edits and composed publishing are refused and published versions stay as they are.",
         "control": "toggle",
     },
+    "features.artifact_agnes_panel": {
+        "label": "Edit with Agnes",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "An Editor's edits made through Agnes go to a private working copy of an HTML artifact that only "
+        "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
+        "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
+        "be read, changed or published.",
+        "control": "toggle",
+    },
     "features.data_app_query_cost": {
         "label": "Track query cost per data app",
         "area": "server",
@@ -6929,6 +7113,14 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge Graph",
         "tier": "advanced",
         "help": "After each extraction batch, merges existing Nodes the same rules now match, up to 50 a batch, each undoable. Works with or without the setting above.",
+        "control": "toggle",
+    },
+    "features.graph_word_order_key": {
+        "label": "Match names that only start from a different word",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "help": 'With either setting above on, a name of three or more words also matches one that differs only in which word it starts from, such as "Grade-B Ripstop Polyester" and "Ripstop Polyester Grade-B". Never for a type whose ontology marks a person\'s name.',
         "control": "toggle",
     },
     "features.session_topic_name_fit_check": {
@@ -7410,6 +7602,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 50,
     },
+    "features.computer_site_link": {
+        "label": "Link to allow a blocked site",
+        "area": "computers",
+        "group": "What agents get",
+        "tier": "advanced",
+        "help": "When a computer's browser refuses a site that is not among its allowed sites, the agent gives the "
+        "person a link that opens Add an allowed site with that site filled in, for them to confirm. Needs Computers "
+        "and the agent browser.",
+        "control": "toggle",
+    },
     "computers.backend": {
         "label": "Computer backend",
         "area": "server",
@@ -7575,14 +7777,14 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "Computers",
         "tier": "advanced",
-        "help": "Computers that may run at once on this server; a start beyond it is refused.",
+        "help": "A host-safety cap on computers running at once on this server, counted over everyone; 0 means no cap. A conversation that cannot start its computer because of it does not run; the person is told why.",
     },
     "computers.max_per_owner": {
         "label": "Computers per person",
         "area": "computers",
         "group": "Each person",
         "tier": "advanced",
-        "help": "Computers one person may have, their agents' computers included. An agent whose owner is at the limit works on the owner's My computer.",
+        "help": "Computers one person may have, their agents' computers included. A person's agents share one computer; raise this to let someone give an agent a computer of its own, to keep agents' access apart. People above the limit keep their computers but cannot add one.",
     },
     "computers.pool_min_free_gb": {
         "label": "Free space the computers keep on the host",
@@ -7590,7 +7792,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Computers",
         "tier": "advanced",
         "unit": "GiB",
-        "help": "Below this free space in the host's storage pool no new agent computer is created and the agent works on its owner's My computer.",
+        "help": "Below this free space in the host's storage pool no computer of an agent's own is created; asking for one is refused.",
     },
     "computers.idle_stop_minutes": {
         "label": "Minutes before an idle computer sleeps",
@@ -8314,12 +8516,12 @@ FIELDS: dict[str, _Field] = {
         "accepted only with a DMARC pass from this server.",
     },
     "workflows.instance_freshness_minutes": {
-        "label": "Escalate a failing instance workflow after",
+        "label": "Escalate a failing service workflow after",
         "area": "ai",
         "group": "Agents",
         "tier": "advanced",
         "unit": "minutes",
-        "help": "Time since the last successful run of an instance workflow after which admins get a second alert.",
+        "help": "Time since the last successful run of a service workflow after which admins get a second alert.",
     },
     "workflows.recipients_max_per_run": {
         "label": "Most people one workflow step may contact per run",
@@ -8644,7 +8846,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
-    (("mcp_edge_identity.", "features.mcp_edge_full_tools"), {"key": "features.mcp_edge_identity", "values": [True]}),
+    (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
@@ -8661,6 +8863,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
             "features.computer_teach_enabled",
             "features.computer_screens_enabled",
             "features.computer_snapshots_enabled",
+            "features.computer_site_link",
             "computers.",
         ),
         {"key": "features.computers_enabled", "values": [True]},
@@ -8697,7 +8900,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("people.hidden_groups", "people.unlisted_groups", "people.handover_after_hours"),
         {"key": "features.people", "values": [True]},
     ),
-    (("directory.sync.", "directory.sources"), {"key": "features.people", "values": [True]}),
+    (("directory.sync.", "directory.sources", "features.unit_groups"), {"key": "features.people", "values": [True]}),
 ]
 
 

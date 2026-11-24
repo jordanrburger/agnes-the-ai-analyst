@@ -51,10 +51,10 @@ def render_command(
     A render helps find defects (console errors, failed requests, overflow); it does not prove a page looks right.
     """
     body: dict[str, Any] = {"full_page": full_page}
-    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+    from src.artifacts.refs import ArtifactRefError, parse_argument_ref
 
     try:
-        kind, token = ("url", target) if as_url else parse_artifact_ref(target)
+        kind, token = ("url", target) if as_url else parse_argument_ref(target)
     except ArtifactRefError:
         kind, token = "url", target
     if kind == "words":

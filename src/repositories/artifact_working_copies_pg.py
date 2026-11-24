@@ -10,6 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
+from src.artifacts.working_copy_turns import MD_EDIT_CAP
+
 _COLUMNS = (
     "id, owner_user_id, artifact_id, page_id, parent_working_copy_id, position, planned_page_id, "
     "title, markdown, mode, revision, base_version, "
@@ -20,6 +22,11 @@ _LIST_COLUMNS = (
     "title, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
+_EDIT_SUMMARY = (
+    "revision, before_revision, ops, receipt, restored_from, chat_session_id, turn_id, key_sha256, request_sha256, "
+    "created_at"
+)
+_EDIT_CONTENT = f"{_EDIT_SUMMARY}, markdown_before, markdown"
 _DRAFT_COLUMNS = "id, title, position, updated_at, planned_page_id, revision"
 _RESET_CHAT = """assistant_chat = CASE
                                    WHEN published_revision IS NULL OR published_revision < :revision
@@ -431,6 +438,127 @@ class ArtifactWorkingCopiesPgRepository:
                 asset_refs.sync_draft(conn, _owning_artifact(conn, dict(row)), working_copy_id, hashes)
         return dict(row) if row else None
 
+    def update_with_edit(
+        self,
+        working_copy_id: str,
+        owner_user_id: str,
+        *,
+        expected_revision: int,
+        title: str,
+        markdown: str,
+        mode: str,
+        edit: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        from src.artifacts import asset_refs
+
+        hashes = asset_refs.draft_hashes(markdown)
+        with self._engine.begin() as conn:
+            before = (
+                conn.execute(
+                    sa.text(
+                        "SELECT markdown FROM artifact_working_copies "
+                        "WHERE id = :id AND owner_user_id = :owner AND revision = :expected FOR UPDATE"
+                    ),
+                    {"id": working_copy_id, "owner": owner_user_id, "expected": expected_revision},
+                )
+                .mappings()
+                .first()
+            )
+            if before is None:
+                return None
+            row = dict(
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE artifact_working_copies
+                           SET title = :title, markdown = :markdown, mode = :mode,
+                               revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+                         WHERE id = :id
+                        RETURNING {_COLUMNS}
+                        """
+                    ),
+                    {"id": working_copy_id, "title": title, "markdown": markdown, "mode": mode},
+                )
+                .mappings()
+                .one()
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_working_copy_md_edits (working_copy_id, revision, before_revision, "
+                    "markdown_before, markdown, ops, receipt, restored_from, chat_session_id, turn_id, key_sha256, "
+                    "request_sha256) VALUES (:copy, :revision, :before_revision, :before, :markdown, "
+                    "CAST(:ops AS jsonb), CAST(:receipt AS jsonb), :restored_from, :session, :turn, :key, :request)"
+                ),
+                {
+                    "copy": working_copy_id,
+                    "revision": row["revision"],
+                    "before_revision": expected_revision,
+                    "before": before["markdown"],
+                    "markdown": markdown,
+                    "ops": json.dumps(edit.get("ops") or [], sort_keys=True, ensure_ascii=False),
+                    "receipt": json.dumps(edit.get("receipt") or {}, sort_keys=True, ensure_ascii=False),
+                    "restored_from": edit.get("restored_from"),
+                    "session": edit.get("chat_session_id"),
+                    "turn": edit.get("turn_id"),
+                    "key": edit.get("key_sha256"),
+                    "request": edit.get("request_sha256"),
+                },
+            )
+            conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_working_copy_md_edits WHERE working_copy_id = :copy AND revision NOT IN "
+                    "(SELECT revision FROM artifact_working_copy_md_edits WHERE working_copy_id = :copy "
+                    "ORDER BY revision DESC LIMIT :cap)"
+                ),
+                {"copy": working_copy_id, "cap": MD_EDIT_CAP},
+            )
+            asset_refs.sync_draft(conn, _owning_artifact(conn, row), working_copy_id, hashes)
+        return row
+
+    def edit_by_key(self, working_copy_id: str, key_sha256: str) -> dict[str, Any] | None:
+        return self._edit_row(
+            f"SELECT {_EDIT_CONTENT} FROM artifact_working_copy_md_edits "
+            "WHERE working_copy_id = :copy AND key_sha256 = :key",
+            {"copy": working_copy_id, "key": key_sha256},
+        )
+
+    def edit_at(self, working_copy_id: str, revision: int) -> dict[str, Any] | None:
+        return self._edit_row(
+            f"SELECT {_EDIT_CONTENT} FROM artifact_working_copy_md_edits "
+            "WHERE working_copy_id = :copy AND revision = :revision",
+            {"copy": working_copy_id, "revision": revision},
+        )
+
+    def edit_before(self, working_copy_id: str, revision: int) -> dict[str, Any] | None:
+        return self._edit_row(
+            f"SELECT {_EDIT_CONTENT} FROM artifact_working_copy_md_edits "
+            "WHERE working_copy_id = :copy AND before_revision = :revision ORDER BY revision DESC LIMIT 1",
+            {"copy": working_copy_id, "revision": revision},
+        )
+
+    def _edit_row(self, query: str, params: dict[str, Any]) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(query), params).mappings().first()
+        return dict(row) if row else None
+
+    def list_edits(self, working_copy_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"SELECT {_EDIT_SUMMARY}, encode(sha256(convert_to(markdown, 'UTF8')), 'hex') AS markdown_sha256 "
+                    "FROM artifact_working_copy_md_edits WHERE working_copy_id = :copy ORDER BY revision DESC"
+                ),
+                {"copy": working_copy_id},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def clear_edits(self, working_copy_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM artifact_working_copy_md_edits WHERE working_copy_id = :copy"),
+                {"copy": working_copy_id},
+            )
+
     def rebase_if_revision(
         self,
         working_copy_id: str,
@@ -534,6 +662,11 @@ class ArtifactWorkingCopiesPgRepository:
                 .mappings()
                 .first()
             )
+            if row is not None:
+                conn.execute(
+                    sa.text("DELETE FROM artifact_working_copy_md_edits WHERE working_copy_id = :id"),
+                    {"id": working_copy_id},
+                )
         return dict(row) if row else None
 
     def read_chat(self, working_copy_id: str, owner_user_id: str) -> tuple[bool, Any]:

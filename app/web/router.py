@@ -20,7 +20,6 @@ from app.instance_config import (
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
-    get_hidden_login_features,
     get_home_automode_visibility,
     get_home_dashboard_enabled,
     get_home_route,
@@ -40,6 +39,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_connect_page_enabled,
     get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
@@ -223,6 +223,7 @@ templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled
+templates.env.globals["connect_page_enabled"] = get_connect_page_enabled
 
 
 @jinja2.pass_context
@@ -481,7 +482,6 @@ def _config_proxy() -> type:
         LOGO_MARK_SVG = get_instance_logo_mark_svg()
         INSTANCE_OVERVIEW = get_instance_overview()
         INSTANCE_SUPPORT = get_instance_support()
-        HIDE_LOGIN_FEATURES = get_hidden_login_features()
         TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "")
         SSH_ALIAS = "data-analyst"
         SERVER_HOST = os.environ.get("SERVER_HOST", "")

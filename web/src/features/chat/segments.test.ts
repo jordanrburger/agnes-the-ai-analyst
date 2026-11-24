@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessagePart } from './model'
-import { isSilentTool, segmentsOf } from './segments'
+import { isSilentTool, resultSegments, segmentsOf } from './segments'
 
 const tool = (id: string, name: string): MessagePart => ({
   type: 'tool',
@@ -24,5 +24,26 @@ describe('segments', () => {
       { type: 'text', text: 'Done.' },
     ])
     expect(segments.map((segment) => segment.kind)).toEqual(['steps', 'text'])
+  })
+
+  it.each([
+    [
+      ['Checking the docs.', 'query', 'Need the op format.', 'query', 'Proposed two steps.'],
+      ['steps', 'steps', 'Proposed two steps.'],
+    ],
+    [
+      ['Checking the docs.', 'query', 'Need the op format.', 'query'],
+      ['steps', 'Need the op format.', 'steps'],
+    ],
+    [['Just an answer.'], ['Just an answer.']],
+  ])('keeps only the result of a designer turn from %j', (shape, expected) => {
+    const parts: MessagePart[] = shape.map((item, index) =>
+      item === 'query' ? tool(String(index), 'mcp__agnes__query') : { type: 'text', text: item },
+    )
+    expect(
+      resultSegments(segmentsOf(parts)).map((segment) =>
+        segment.kind === 'text' ? segment.text : segment.kind,
+      ),
+    ).toEqual(expected)
   })
 })

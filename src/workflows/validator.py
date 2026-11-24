@@ -38,6 +38,8 @@ from src.workflows.dsl import (
     NAME_PATTERN,
     RUN_VARIABLES,
     STEP_KIND_KEYS,
+    STEP_TITLE_MAX,
+    TRIGGER_KINDS,
     workflow_json_schema,
 )
 from src.workflows.expressions import (
@@ -161,6 +163,7 @@ class ValidationContext:
     policy: ExecutionPolicy | None = None
     resolve_workflow: Callable[[str, str], ResolvedWorkflow | None] | None = None
     resolve_agent_profile: Callable[..., dict[str, Any] | None] | None = None
+    resolve_job_params: Callable[[str, str], tuple[bool, dict[str, Any] | None]] | None = None
     owner_user_id: str | None = None
     artifact_id: str | None = None
     instance_only: bool = False
@@ -428,7 +431,7 @@ class _Walk:
                         "invalid_schedule",
                         "trigger.schedule",
                         f"a person's workflow waits at least {MIN_SCHEDULE_MINUTES} minutes after the previous run; "
-                        "only an instance workflow may start sooner",
+                        "only a service workflow may start sooner",
                     )
                 elif parsed.minutes > MAX_SCHEDULE_MINUTES:
                     self.error(
@@ -644,7 +647,7 @@ class _Walk:
             )
             return {}
         kind = next(iter(distinct))
-        allowed = _ALLOWED_KEYS[kind]
+        allowed = _ALLOWED_KEYS[kind] | {"title"}
         for key in body:
             if key not in allowed:
                 self.error("key_not_allowed", f"{path}.{key}", f"{key!r} is not allowed on a {kind} step")
@@ -658,8 +661,23 @@ class _Walk:
         finally:
             if conditional:
                 self.conditional_stack.pop()
+        out = self.title(body, out, path)
         self.remember_output_schema(name, kind, out)
         return out
+
+    def title(self, body: dict[str, Any], out: dict[str, Any], path: str) -> dict[str, Any]:
+        if "title" not in body:
+            return out
+        value = body["title"]
+        text = value.strip() if isinstance(value, str) else ""
+        if not text or len(text) > STEP_TITLE_MAX:
+            self.error(
+                "step_title_invalid",
+                f"{path}.title",
+                f"a step title is 1 to {STEP_TITLE_MAX} characters of text",
+            )
+            return out
+        return {"title": text, **out}
 
     def remember_output_schema(self, name: str, kind: str, out: dict[str, Any]) -> None:
         schema: dict[str, Any] | None = None
@@ -932,12 +950,13 @@ class _Walk:
                 self.error(
                     "app_job_instance_only",
                     f"{path}.call",
-                    "only an instance workflow starts a service app job; create it as an instance workflow and "
+                    "only a service workflow starts a service app job; create it as a service workflow and "
                     "grant it the job",
                 )
             self.require_time_limit(
                 "a workflow that runs app.run_job", "so the job is stopped when the run is out of time"
             )
+            self.check_job_params(input_value, path)
         if contract.name == PHONE_CONTRACT:
             self.check_phone_inputs(input_value, path)
             if self.rework_stack:
@@ -1304,6 +1323,28 @@ class _Walk:
                 f"{path}.approval",
                 f"{contract.name} needs the approval of a person: write approval: person($bindings.<a person binding>)",
             )
+
+    def check_job_params(self, input_value: dict[str, Any], path: str) -> None:
+        from src.workflows import param_schema
+        from src.workflows.definition_view import resolve_value
+
+        resolve = self.ctx.resolve_job_params
+        if resolve is None or not self.ctx.instance_only:
+            return
+        app = resolve_value(self.definition, input_value.get("app"))
+        job = resolve_value(self.definition, input_value.get("job"))
+        if not isinstance(app, str) or not isinstance(job, str) or references_in(app) or references_in(job):
+            return
+        found, schema = resolve(app, job)
+        if not found:
+            return
+        for name, message, kind in param_schema.literal_problems(schema, input_value.get("params")):
+            where = f"{path}.input.params" + (f".{name}" if name else "")
+            text = f"job {job!r} of app {app!r}: {message}"
+            if kind == param_schema.MISSING:
+                self.warn("job_param_missing", where, f"{text}; readiness refuses to activate until it is set")
+            else:
+                self.error("job_params_invalid", where, text)
 
     def check_phone_inputs(self, input_value: dict[str, Any], path: str) -> None:
         agent = input_value.get("agent")
@@ -1769,8 +1810,51 @@ def _schema_issues(definition: Any) -> list[Issue]:
                 "'default' is not a sibling of 'switch'; put it inside the switch list as its last item: "
                 "- default: <step list or end>"
             )
+        elif error.validator == "minLength" and error.instance == "":
+            key = error.absolute_path[-1] if error.absolute_path else None
+            message = _EMPTY_FIELD.get(key, "Fill this in") if isinstance(key, str) else "Fill this in"
+        elif error.validator in ("oneOf", "anyOf") and list(error.absolute_path) == ["trigger"]:
+            where, message = _trigger_issue(error.instance)
+            parts = [where]
         issues.append(Issue("schema", "".join(parts) or "(root)", message))
     return issues
+
+
+_TRIGGER_WAYS = "by hand, on a schedule, from a webhook, on a Jira event or from a start form"
+
+_TRIGGER_SHAPE = {
+    "manual": "A manual start is written as manual: true",
+    "webhook": "A webhook start is written as webhook: true",
+    "event": "A Jira event names jira: issue_created, the site (name.atlassian.net) and the project key",
+    "form": "A start form lists 1 to 20 fields, and who may submit it as $bindings.<name> of people",
+}
+
+
+def _trigger_issue(trigger: Any) -> tuple[str, str]:
+    if not isinstance(trigger, dict) or not trigger or any(key not in TRIGGER_KINDS for key in trigger):
+        return "trigger", f"Choose how a run starts: {_TRIGGER_WAYS}"
+    if len(trigger) > 1:
+        names = [str(key) for key in trigger]
+        return "trigger", f"A run starts one way: keep one of {', '.join(names[:-1])} and {names[-1]}"
+    ((kind, value),) = trigger.items()
+    if kind == "schedule":
+        if isinstance(value, str) and value.strip():
+            return "trigger.schedule", "Write when it runs in at most 100 characters, for example every 3h"
+        return "trigger.schedule", "Write when it runs, for example every 3h or cron 0 8 * * 1-5"
+    return f"trigger.{kind}", _TRIGGER_SHAPE[kind]
+
+
+_EMPTY_FIELD = {
+    "agent": "Pick the agent that does this step",
+    "human": "Pick the person who answers this step",
+    "task": "Say what this step does",
+    "call": "Pick the action this step takes",
+    "action": "Pick the action this step takes",
+    "when": "Write the condition for this case",
+    "in": "Say what the steps repeat over",
+    "while": "Write the condition the steps repeat while",
+    "goal": "Say what the workflow is for",
+}
 
 
 def _disclosure(walk: _Walk) -> dict[str, Any]:
@@ -1960,6 +2044,13 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
 
         for path, message in instance_definition.issues(raw):
             walk.error(instance_definition.CODE, path, message)
+        budget = raw.get("budget")
+        if not isinstance(budget, dict) or budget.get("usd") is None:
+            walk.warn(
+                "budget_cap_missing",
+                "budget.usd",
+                "readiness refuses to activate a workflow without a dollar cap: add budget.usd",
+            )
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])
     for tool in walk.used_contracts:

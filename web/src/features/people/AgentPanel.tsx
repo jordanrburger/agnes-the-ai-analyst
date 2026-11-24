@@ -1,12 +1,12 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
-import { AppLink, FactList, ListRow, SidePanelSection, StateView } from '../../patterns'
+import { FactList, ListRow, SidePanelSection, StateView } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { humanError } from '../../api/errorMessages'
 import { ProseBlock } from '../../patterns/ProseView'
 import { agentKey, peopleApi } from './api'
 import { UnitLinks } from './PersonFacts'
-import { agentHref, askHref, personName, type AgentBrief } from './model'
+import { personName, type AgentBrief } from './model'
 import { PersonFace } from './PeopleTable'
 import { QuickFilterRows } from './QuickFilter'
 
@@ -43,13 +43,11 @@ function AgentRow({
 
 function Facts({
   agent,
-  isAdmin,
   onPick,
   onPickAgent,
   unitHref,
 }: {
   agent: AgentBrief
-  isAdmin: boolean
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
   unitHref?: (path: readonly string[]) => string
@@ -124,46 +122,26 @@ function Facts({
           </QuickFilterRows>
         </SidePanelSection>
       )}
-      <SidePanelSection title="Next">
-        {use === 'none' ? (
-          <>
-            <ListRow
-              interactive={false}
-              muted
-              title={`Only ${owner ? personName(owner) : 'its owner'} and the people it is shared with can ask it.`}
-            />
-            {isAdmin && (
-              <Button asChild variant="secondary">
-                <AppLink href={`/admin/agents#agent-${encodeURIComponent(agent.id)}`}>
-                  Manage in Admin
-                </AppLink>
-              </Button>
-            )}
-          </>
-        ) : (
-          <>
-            <Button asChild variant="primary">
-              <AppLink href={askHref(agent)}>{`Ask ${agent.name}`}</AppLink>
-            </Button>
-            <Button asChild variant="secondary">
-              <AppLink href={agentHref(agent.id)}>Open agent</AppLink>
-            </Button>
-          </>
-        )}
-      </SidePanelSection>
+      {use === 'none' && (
+        <SidePanelSection title="Who can ask it">
+          <ListRow
+            interactive={false}
+            muted
+            title={`Only ${owner ? personName(owner) : 'its owner'} and the people it is shared with can ask it.`}
+          />
+        </SidePanelSection>
+      )}
     </>
   )
 }
 
 export function AgentPanel({
   id,
-  isAdmin,
   onPick,
   onPickAgent,
   unitHref,
 }: {
   id: string
-  isAdmin: boolean
   onPick: (email: string) => void
   onPickAgent: (id: string) => void
   unitHref?: (path: readonly string[]) => string
@@ -178,13 +156,5 @@ export function AgentPanel({
         action={<Button onClick={() => void query.refetch()}>Try again</Button>}
       />
     )
-  return (
-    <Facts
-      agent={query.data}
-      isAdmin={isAdmin}
-      onPick={onPick}
-      onPickAgent={onPickAgent}
-      unitHref={unitHref}
-    />
-  )
+  return <Facts agent={query.data} onPick={onPick} onPickAgent={onPickAgent} unitHref={unitHref} />
 }

@@ -1092,7 +1092,7 @@ def space_index_page(
 .pubindex-cards li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
-.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; object-position: top center; }
 .pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
 .pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
 .pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
@@ -1130,6 +1130,7 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    sharing_url: str | None = None,
     edit_url: str | None = None,
     edit_label: str | None = None,
     brand: str | None = None,
@@ -1247,6 +1248,8 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if sharing_url:
+        attrs += f' data-sharing="{html.escape(sharing_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
         if edit_label:
@@ -2188,6 +2191,7 @@ def review_page(
     sign_out_csrf: str | None = None,
     guest_note: str | None = None,
     draft_reader: str = "",
+    lang: str | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -2222,6 +2226,8 @@ def review_page(
         )
     else:
         frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    if lang:
+        frame_src += ("&" if "?" in frame_src else "?") + html.escape(urlencode({"lang": lang}), quote=True)
     who = html.escape(
         identity
         if identity

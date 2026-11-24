@@ -69,6 +69,11 @@ describe('today in one line', () => {
     ])
   })
 
+  it('names a small count that moved in units, the same way its card does', () => {
+    const facts = dayLine({ pins: [pin('p1', 'Churned accounts', [4, 3, 'down'])], now: NOW })
+    expect(facts.map((f) => f.text)).toEqual(['churned accounts up 1'])
+  })
+
   it('falls back to the best good move and counts overdue tasks', () => {
     const facts = dayLine({
       needs: 0,

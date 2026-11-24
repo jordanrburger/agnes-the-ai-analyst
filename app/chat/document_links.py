@@ -38,6 +38,7 @@ claims nothing matched.
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 from app.chat.sources import SourceClaim, _document_needles, _normalize
@@ -176,7 +177,7 @@ def resolve_document_file(ref: str, user: Any, scope: ReadScope | None = None) -
 
     ``user`` is whatever `app.auth.access.accessible_collection_ids` accepts
     (a plain user dict, at minimum carrying ``id`` — a restricted
-    ``SessionPrincipal``/``AgentPrincipal`` works too, since that function
+    ``AgentPrincipal`` works too, since that function
     already handles both). ``None``/falsy ``ref`` short-circuits.
 
     The chip only ever needed the URL; the chat's citation panel needs to SAY
@@ -186,6 +187,36 @@ def resolve_document_file(ref: str, user: Any, scope: ReadScope | None = None) -
     """
     matches = resolve_document_matches(ref, user, scope)
     return matches[0] if len(matches) == 1 else None
+
+
+def resolve_document_claim_urls(
+    sources: dict[str, Any], user: Any, scope: ReadScope | None = None, deadline: float | None = None
+) -> dict[int, str]:
+    """The resolved ``url`` for each ``document:`` claim of a serialized
+    verdict that resolves, keyed by the claim's index in ``sources["claims"]``.
+    Reads only; it never touches ``sources``, so it may run on a worker thread
+    while the caller keeps the dict."""
+    claims = sources.get("claims") or []
+    if not user:
+        return {}
+    urls: dict[int, str] = {}
+    for index, claim in enumerate(claims):
+        if claim.get("kind") != "document":
+            continue
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        url = resolve_document_url(claim.get("ref", ""), user, scope)
+        if url:
+            urls[index] = url
+    return urls
+
+
+def apply_document_claim_urls(sources: dict[str, Any], urls: dict[int, str]) -> dict[str, Any]:
+    claims = sources.get("claims") or []
+    for index, url in urls.items():
+        if index < len(claims):
+            claims[index]["url"] = url
+    return sources
 
 
 def attach_document_urls(sources: dict[str, Any], user: Any, scope: ReadScope | None = None) -> dict[str, Any]:
@@ -198,21 +229,14 @@ def attach_document_urls(sources: dict[str, Any], user: Any, scope: ReadScope | 
     Mutates and returns ``sources`` in place; a no-op when there is no
     ``user`` to scope resolution to, or no document claim to resolve.
     """
-    claims = sources.get("claims") or []
-    if not user or not any(c.get("kind") == "document" for c in claims):
-        return sources
-    for claim in claims:
-        if claim.get("kind") != "document":
-            continue
-        url = resolve_document_url(claim.get("ref", ""), user, scope)
-        if url:
-            claim["url"] = url
-    return sources
+    return apply_document_claim_urls(sources, resolve_document_claim_urls(sources, user, scope))
 
 
 __all__ = [
     "SourceClaim",
+    "apply_document_claim_urls",
     "attach_document_urls",
+    "resolve_document_claim_urls",
     "resolve_document_file",
     "resolve_document_matches",
     "resolve_document_url",

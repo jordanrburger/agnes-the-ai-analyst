@@ -8,8 +8,7 @@ A3 ratchet) is the fix — a per-user timestamp floor compared against the
 token's ``iat``, bumped by ``users_repo().revoke_sessions(...)`` (what
 ``POST /auth/logout`` calls).
 
-Runs on both backends via ``state_backend`` (mirrors
-``test_parity_co_session_resolution.py``) so the DUCKDB SIDE OF THE
+Runs on both backends via ``state_backend`` so the DUCKDB SIDE OF THE
 ASYMMETRY IS A CHECKED FACT, not an assumption: DuckDB has no such column
 (frozen post-A3 schema) and ``revoke_sessions()`` is a documented no-op
 there, so a revoked user's OLD token keeps resolving on that backend — the

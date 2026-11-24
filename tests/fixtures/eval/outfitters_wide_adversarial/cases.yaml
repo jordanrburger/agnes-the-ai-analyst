@@ -232,7 +232,7 @@
   shape_name: period-benchmark
   covered_by_slice_1: true
   tier: medium
-  documents_needed: 13
+  documents_needed: 14
   asker: cleo@outfitters.example
   question: What were total sales across the stores in the Prairie region in FY2022?
   params:
@@ -240,14 +240,14 @@
   - '2022'
   answer:
     kind: number
-    value: 65697500.0
+    value: 70114000.0
     tolerance: 1.0
 - id: wide/08-intersection/medium
   shape: 8
   shape_name: intersection
   covered_by_slice_1: false
   tier: medium
-  documents_needed: 9
+  documents_needed: 11
   asker: ada@outfitters.example
   question: How many staff hold the Lean Sourcing certification and have worked on a project that evaluated a supplier based
     in Tunisia?
@@ -312,17 +312,18 @@
   shape_name: range-join
   covered_by_slice_1: false
   tier: medium
-  documents_needed: 8
-  asker: ravi@outfitters.example
-  question: How many products priced between $50.00 and $300.00 in FY2022 use a material supplied by Westerby Mills Ltd?
+  documents_needed: 13
+  asker: maya@outfitters.example
+  question: How many products priced between $50.00 and $300.00 in FY2024 use a material supplied by Ashgrove Leatherworks
+    Co?
   params:
-  - supplier:westerby-mills
-  - '2022'
+  - supplier:ashgrove-leatherworks
+  - '2024'
   - 50
   - 300
   answer:
     kind: count
-    value: 2
+    value: 3
 - id: wide/13-latest-or-range/medium
   shape: 13
   shape_name: latest-or-range
@@ -348,18 +349,18 @@
   shape_name: latest-three-hops
   covered_by_slice_1: false
   tier: medium
-  documents_needed: 6
-  asker: lena@outfitters.example
-  question: Of the projects that evaluated a supplier of any material used by the Calder Canyon Trekking Pole, which started
+  documents_needed: 16
+  asker: maya@outfitters.example
+  question: Of the projects that evaluated a supplier of any material used by the Dunholm Ridge Base Layer, which started
     most recently? Give the project, the team of its lead and the name of its brief document.
   params:
-  - product:calder-canyon-trekking-pole
+  - product:dunholm-ridge-base-layer
   answer:
     kind: record
     fields:
-      project: Birchwick Prairie Range Refresh
-      team: Product Design
-      document: project-brief-birchwick-prairie-range-refresh.md
+      project: Hollowell Ridge Durability Programme
+      team: Logistics
+      document: project-brief-hollowell-ridge-durability-programme.md
 - id: wide/15-filtered-list/medium
   shape: 15
   shape_name: filtered-list
@@ -572,7 +573,7 @@
   - '2023'
   answer:
     kind: number
-    value: 269585500.0
+    value: 282082500.0
     tolerance: 1.0
 - id: wide/08-intersection/wide
   shape: 8
@@ -649,23 +650,24 @@
   shape_name: range-join
   covered_by_slice_1: false
   tier: wide
-  documents_needed: 1124
-  asker: ravi@outfitters.example
-  question: How many products priced between $200.00 and $700.00 in FY2023 use a material supplied by Dunmarsh Fibres Ltd?
+  documents_needed: 772
+  asker: lena@outfitters.example
+  question: How many products priced between $50.00 and $300.00 in FY2024 use a material supplied by Underwood Leatherworks
+    Ltd?
   params:
-  - supplier:dunmarsh-fibres
-  - '2023'
-  - 200
-  - 700
+  - supplier:underwood-leatherworks
+  - '2024'
+  - 50
+  - 300
   answer:
     kind: count
-    value: 637
+    value: 202
 - id: wide/13-latest-or-range/wide
   shape: 13
   shape_name: latest-or-range
   covered_by_slice_1: false
   tier: wide
-  documents_needed: 391
+  documents_needed: 390
   asker: ada@outfitters.example
   question: What is the most recent incident costing between $50,000.00 and $300,000.00 on a product that uses Closed-Cell
     Foam 420D or Silicone Coating Grade-A? Give the incident, the product and the date.
@@ -685,24 +687,24 @@
   shape_name: latest-three-hops
   covered_by_slice_1: false
   tier: wide
-  documents_needed: 94
-  asker: maya@outfitters.example
-  question: Of the projects that evaluated a supplier of any material used by the Greywether Meadow Trail Pack, which started
+  documents_needed: 230
+  asker: lena@outfitters.example
+  question: Of the projects that evaluated a supplier of any material used by the Redbrook Canyon Rain Shell, which started
     most recently? Give the project, the team of its lead and the name of its brief document.
   params:
-  - product:greywether-meadow-trail-pack
+  - product:redbrook-canyon-rain-shell
   answer:
     kind: record
     fields:
-      project: Ironwood Meadow Material Review
-      team: Logistics
-      document: project-brief-ironwood-meadow-material-review.md
+      project: Umberfield Tundra Material Review
+      team: Finance Partnering
+      document: project-brief-umberfield-tundra-material-review.md
 - id: wide/15-filtered-list/wide
   shape: 15
   shape_name: filtered-list
   covered_by_slice_1: false
   tier: wide
-  documents_needed: 150
+  documents_needed: 152
   asker: cleo@outfitters.example
   question: List the projects that evaluated Waxed Canvas Heavy and were cancelled in 2022, each with the reason it ended.
   params:

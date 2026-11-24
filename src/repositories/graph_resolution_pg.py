@@ -25,6 +25,7 @@ from src.facts.match_keys import (
     RULE_QUALIFIER,
     RULE_STRICT,
     RULE_TYPE_WORD,
+    RULE_WORD_ORDER,
     MatchKey,
     TypeIdentity,
     held_identifier_values,
@@ -36,14 +37,13 @@ from src.sharepoint_access.scope import merges_cross_collections
 
 WRITE_TIME_SWITCH = "graph_write_time_resolution"
 RECONCILE_SWITCH = "graph_auto_reconcile"
+WORD_ORDER_SWITCH = "graph_word_order_key"
 RESOLVER_ACTOR = "system:graph-resolver"
 MAX_AUTO_MERGES_PER_BATCH = 50
 _IDENTITY_TTL_S = 60.0
 _LOOKUP_KINDS_SKIPPED = frozenset({INITIAL_FORM, INITIAL_INDEX})
 
-_SOURCED = (
-    "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
-)
+_SOURCED = "EXISTS (SELECT 1 FROM node_match_key_sources s WHERE s.type = k.type AND s.natural_key = k.natural_key)"
 
 _identity_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
@@ -66,6 +66,12 @@ def reconcile_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(RECONCILE_SWITCH))
+
+
+def word_order_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(WORD_ORDER_SWITCH))
 
 
 def ontology_models_from_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -480,6 +486,7 @@ def backfill_merge_groups(conn: Connection) -> int:
 class ResolutionBatch:
     identity: dict[str, TypeIdentity]
     attach: bool = True
+    word_order: bool = False
     added: dict[str, list[MatchKey]] = field(default_factory=lambda: defaultdict(list))
     touched: dict[str, set[MatchKey]] = field(default_factory=lambda: defaultdict(set))
     proposals: list[dict[str, str]] = field(default_factory=list)
@@ -490,7 +497,7 @@ class ResolutionBatch:
     refused: Counter = field(default_factory=Counter)
 
     def keys_for(self, type_: str, natural_key: str, attrs: dict[str, Any] | None) -> list[MatchKey]:
-        return match_keys(natural_key, type_, attrs, self.identity.get(type_))
+        return match_keys(natural_key, type_, attrs, self.identity.get(type_), word_order=self.word_order)
 
     def record_keys(
         self,
@@ -580,7 +587,7 @@ def batch_for_ingest() -> ResolutionBatch | None:
     attach = write_time_enabled()
     if not attach and not reconcile_enabled():
         return None
-    return ResolutionBatch(identity=identity_config(), attach=attach)
+    return ResolutionBatch(identity=identity_config(), attach=attach, word_order=word_order_enabled())
 
 
 def attach_alias(conn: Connection, found: Resolution, type_: str, natural_key: str) -> dict[str, Any]:
@@ -647,6 +654,7 @@ _NAME_RULES = frozenset(
         RULE_IDENTIFIER_SUFFIX,
         RULE_ALIAS,
         RULE_QUALIFIER,
+        RULE_WORD_ORDER,
         RULE_PERSON_ORDER,
         RULE_PERSON_INITIAL,
         RULE_MERGE,
@@ -703,6 +711,18 @@ def _merge_components(
     return sorted((sorted(c, key=rank.__getitem__) for c in components), key=lambda c: rank[c[0]])
 
 
+def related_pairs(conn: Connection, fact_ids: Sequence[str]) -> set[frozenset[str]]:
+    from src.repositories.graph_merge_pg import PROPOSAL_EDGE_TYPE
+
+    if len(fact_ids) < 2:
+        return set()
+    rows = conn.execute(
+        sa.text("SELECT src, dst FROM edges WHERE src = ANY(:ids) AND dst = ANY(:ids) AND type <> :proposal"),
+        {"ids": list(fact_ids), "proposal": PROPOSAL_EDGE_TYPE},
+    ).all()
+    return {frozenset((src, dst)) for src, dst in rows if src != dst}
+
+
 def _split_reason(
     left: Sequence[str],
     right: Sequence[str],
@@ -710,9 +730,12 @@ def _split_reason(
     identifiers: Mapping[str, Mapping[str, frozenset[str]]],
     collections: dict[str, frozenset[str]],
     crosses: bool,
+    related: set[frozenset[str]] | None = None,
 ) -> str:
     if any(frozenset((a, b)) in apart for a in left for b in right):
         return "kept_apart"
+    if any(frozenset((a, b)) in (related or set()) for a in left for b in right):
+        return "related"
     if _components_clash(left, right, identifiers):
         return "identifier_conflict"
     nested = all(_nested(collections.get(a, frozenset()), collections.get(b, frozenset())) for a in left for b in right)
@@ -741,7 +764,8 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                     for b in members[i + 1 :]
                     if kept_apart(conn, type_, aliases.get(a, []), aliases.get(b, []))
                 }
-                components = _merge_components(members, apart, collections, crosses, held)
+                related = related_pairs(conn, members)
+                components = _merge_components(members, apart | related, collections, crosses, held)
                 keep = _name_attrs(type_, rule)
                 for component in components:
                     for other in component[1:]:
@@ -758,7 +782,7 @@ def _reconcile_entries(engine: Any, batch: ResolutionBatch, proposals: list[dict
                         )
                 for i, left in enumerate(components):
                     for right in components[i + 1 :]:
-                        reason = _split_reason(left, right, apart, held, collections, crosses)
+                        reason = _split_reason(left, right, apart, held, collections, crosses, related)
                         proposals.append({"src": right[0], "dst": left[0], "reason": f"{rule}:{reason}"})
     return entries
 

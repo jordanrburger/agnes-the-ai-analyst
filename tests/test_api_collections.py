@@ -927,25 +927,20 @@ class TestDeleteFile:
 
 
 def test_list_collections_session_principal_filters_without_crash(seeded_app):
-    """Regression: a co-session ``SessionPrincipal`` caller must not crash on
+    """Regression: an ``AgentPrincipal`` caller must not crash on
     ``user['id']`` (it is not subscriptable) and must be RBAC-filtered to its
     intersection — not see every collection.
     """
 
     from app.api.collections import list_collections
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
     from src.repositories import file_corpora_repo
 
     repo = file_corpora_repo()
     granted = repo.create(name="SP Granted", slug="sp-granted", description=None, created_by="admin1")
     other = repo.create(name="SP Other", slug="sp-other", description=None, created_by="admin1")
 
-    principal = SessionPrincipal(
-        "chat_sp",
-        ["analyst1"],
-        ["analyst@test.com"],
-        {"collection": frozenset({granted})},
-    )
+    principal = AgentPrincipal(session_id="chat_sp", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({granted})})
     result = list_collections(user=principal)
     ids = {c["id"] for c in result["items"]}
     assert granted in ids
@@ -3125,7 +3120,7 @@ class TestFilePreview:
         from fastapi import HTTPException as _HTTPException
 
         from app.api.collections import preview_file
-        from app.auth.session_principal import SessionPrincipal
+        from app.auth.session_principal import AgentPrincipal
         from src.repositories import corpus_files_repo, file_corpora_repo
 
         repo = file_corpora_repo()
@@ -3137,12 +3132,7 @@ class TestFilePreview:
         fid_out = corpus_files_repo().add(
             corpus_id=outside, filename="out.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None
         )
-        principal = SessionPrincipal(
-            "chat_sp_preview",
-            ["analyst1"],
-            ["analyst@test.com"],
-            {"collection": frozenset({inside})},
-        )
+        principal = AgentPrincipal(session_id="chat_sp_preview", agent_id="agent-restricted", owner_user_id="analyst1", owner_email="analyst@test.com", intersection={"collection": frozenset({inside})})
 
         # Inside the intersection: reached. These rows carry no blob, and a
         # textual row without one degrades to the explanatory shape rather than
@@ -3483,15 +3473,9 @@ class TestAutoShareAdminUploads:
         # TypeError on `user["id"]`.
         monkeypatch.setenv("AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS", "true")
         from app.api.collections import _maybe_auto_share_admin_upload
-        from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+        from app.auth.session_principal import AgentPrincipal
 
         principals = [
-            SessionPrincipal(
-                session_id="s1",
-                participant_user_ids=["admin1"],
-                participant_emails=["admin@test.com"],
-                intersection={},
-            ),
             AgentPrincipal(
                 session_id="s2",
                 agent_id="agent1",

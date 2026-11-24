@@ -73,14 +73,12 @@ class Viewer(str):
 
 
 def viewer_user_id(actor: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     if isinstance(actor, AgentPrincipal):
         return Viewer(str(actor.owner_user_id), restricted=True)
     if isinstance(actor, DataAppViewerPrincipal):
         return Viewer(str(actor.viewer_user_id), restricted=True)
-    if isinstance(actor, SessionPrincipal):
-        return Viewer(str(actor.participant_user_ids[0]), restricted=True)
     if isinstance(actor, dict):
         return str(actor["id"])
     return str(actor)

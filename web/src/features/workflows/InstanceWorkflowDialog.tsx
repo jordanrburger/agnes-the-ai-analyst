@@ -143,7 +143,7 @@ function InstanceWorkflowForm({
   return (
     <DialogShell
       open
-      title="New instance workflow"
+      title="New service workflow"
       onDismiss={onClose}
       dirty={forms.dirty}
       error={failed}
@@ -174,7 +174,7 @@ function InstanceWorkflowForm({
         ? forms.body(
             {
               id: 'instance-workflow',
-              title: 'Instance workflow',
+              title: 'Service workflow',
               fields: [
                 ...picker.fields,
                 {
