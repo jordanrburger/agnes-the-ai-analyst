@@ -267044,11 +267044,11 @@
     },
     "/api/graph/facets": {
       "get": {
-        "description": "Filterable entity values per type, with a document count each \u2014 what\nthe Library's filter menu offers instead of hand-entered tags.\n\nThe vocabulary comes from the extraction pass (client, industry, service\noffering, document type), so it is maintained by ingestion rather than by\nsomebody remembering to tag a file.\n\nGated exactly as :func:`facts_search` is: a facet lists only subjects\nthis caller could reach, and each `document_count` counts only documents\nin collections they can read \u2014 a `revealed` subject's unreadable evidence\nis not tallied, since that would report how many files sit in a\ncollection they cannot open. Response: ``{\"facets\": {type: [{\"subject_id\",\n\"label\", \"document_count\"}]}}``.",
+        "description": "Filterable entity values per type, with a document count each \u2014 what\nthe Library's filter menu offers instead of hand-entered tags.\n\nThe vocabulary comes from the extraction pass and the instance's own\nontology, so it is maintained by ingestion rather than by somebody\nremembering to tag a file.\n\nGated exactly as :func:`facts_search` is: a facet lists only subjects\nthis caller could reach, and each `document_count` counts only documents\nin collections they can read \u2014 a `revealed` subject's unreadable evidence\nis not tallied, since that would report how many files sit in a\ncollection they cannot open. Response: ``{\"facets\": {type: [{\"subject_id\",\n\"label\", \"document_count\"}]}}``.",
         "operationId": "facts_facets_api_graph_facets_get",
         "parameters": [
           {
-            "description": "Comma-separated fact types to facet on. Defaults to the Library's four.",
+            "description": "Comma-separated fact types to facet on. Defaults to the first types of the instance's own ontology.",
             "in": "query",
             "name": "types",
             "required": false,
@@ -267062,7 +267062,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Comma-separated fact types to facet on. Defaults to the Library's four.",
+              "description": "Comma-separated fact types to facet on. Defaults to the first types of the instance's own ontology.",
               "title": "Types"
             }
           },

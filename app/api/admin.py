@@ -10969,6 +10969,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "document status."
             ),
         },
+        "facet_types": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Node types the Library filter menu and `graph_facets` list by default, at most 12. Empty means "
+                "the first four types of the instance's ontology that are not person types. Read on every call."
+            ),
+        },
         "document_status_attributes": {
             "kind": "array",
             "item_kind": "string",

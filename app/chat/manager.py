@@ -4854,6 +4854,8 @@ class ChatManager:
         # Unanswered approval cards replay alongside the turn buffer: they
         # are separate state precisely because they outlive the turn, so
         # they must be re-sent explicitly rather than ridden along.
+        if await self._restore_parked_approvals(live, announce=False):
+            self._publish_status(live)
         await self._replay_pending_approvals_to(live, ws)
         for frame in list(live.turn_buffer):
             await ws.send_json(frame)
@@ -5807,7 +5809,7 @@ class ChatManager:
                 if poster is not None:
                     with contextlib.suppress(Exception):
                         await poster(frame)
-            if frame.get("type") != "confirmation_required":
+            if frame.get("type") != "confirmation_required" and not frame.get("parked"):
                 await self._resolve_if_unattended(live, frame)
 
     async def detach_sink(self, chat_id: str, ws) -> None:
@@ -8962,6 +8964,8 @@ class ChatManager:
                 live.prompt_free_approvals.discard(frame.get("request_id"))
                 if frame.get("decision") in ("allow", "allow_session"):
                     continue
+            if frame.get("type") == "approval_request" and frame.get("durable") and self._streams_turns(live):
+                frame["timeout_seconds"] = int(self._config.approval_timeout_seconds)
             if frame.get("type") == "approval_request":
                 engine = self._is_kai_session(live) is True
                 plain_arguments = approval_plain.arguments_for_sentence(frame)
@@ -9096,6 +9100,8 @@ class ChatManager:
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
+                if frame.get("kind") == "approval_not_delivered" and frame.get("request_id"):
+                    self._card_answers.reopen(live.chat_id, str(frame["request_id"]))
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
@@ -9186,8 +9192,14 @@ class ChatManager:
                         if poster is not None:
                             with contextlib.suppress(Exception):
                                 await poster(frame)
+                resolved = False
                 if ftype != "confirmation_required" and not frame.get("attended"):
-                    await self._resolve_if_unattended(live, frame)
+                    resolved = await self._resolve_if_unattended(live, frame)
+                if ftype == "approval_request" and frame.get("durable") and not resolved:
+                    if self._streams_turns(live):
+                        self._spawn_background(self._expire_unparked(live, str(frame.get("request_id") or "")))
+                    else:
+                        self._park_approval(live, frame)
             if ftype in ("approval_request", "question_request"):
                 card_recipient = self._turn_actor_email(live, live.turn_sender_email)
                 self._push.card_pending(live, frame, card_recipient)
@@ -10512,8 +10524,11 @@ class ChatManager:
         if session_counts_toward_cap(chat_id, live):
             return False
         async with self._get_cap_lock(sender):
-            open_ids, _ = self._open_session_ids(sender)
-            active_ids = self._cap_counted_ids(open_ids)
+            active_ids = (
+                await asyncio.to_thread(self.cap_counted_session_ids, sender)
+                if use_pg()
+                else self.cap_counted_session_ids(sender)
+            )
             active = len(active_ids)
             cap = concurrency_cap_for(self._config, sender)
             if active >= cap:
@@ -10599,6 +10614,7 @@ class ChatManager:
         response_format: dict | None = None,
         continuation_note: str = "",
         pending_admission: dict[str, Any] | None = None,
+        approval_resume: dict[str, str] | None = None,
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
@@ -10694,10 +10710,17 @@ class ChatManager:
                 else _ROUTING_READY_TIMEOUT_SEC
             ),
         )
+        if approval_resume is None:
+            await self._supersede_parked_approvals(live)
         original_text = text
         standing_session: Any = None
         standing_version: str | None = None
         standing_note = ""
+        setup_version: str | None = None
+        computer_notice: str | None = None
+        states_to_tell: dict = {}
+        notes_to_tell: dict = {}
+        posts_consumed_upto: Any = None
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -10720,13 +10743,16 @@ class ChatManager:
                     message_id = claimed.message_id
                     sender_email = claimed.sender_email
                 mark_delivery("pending_claim_complete")
-                text = await self._plugin_command_text(live, text)
-                artifact_states = await self._fresh_artifact_states(live, artifact_states)
-                text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
-                if app_edits:
-                    text = data_app_edit_notes.note_for(app_edits) + text
-                text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
-                text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
+                if approval_resume is None:
+                    text = await self._plugin_command_text(live, text)
+                    artifact_states = await self._fresh_artifact_states(live, artifact_states)
+                    text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                    if app_edits:
+                        text = data_app_edit_notes.note_for(app_edits) + text
+                    text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
+                    text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
+                else:
+                    app_edits = []
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -10769,32 +10795,35 @@ class ChatManager:
                     self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
-                wire_text = await self._text_with_voice_handoff(live, text)
+                wire_text = text if approval_resume is not None else await self._text_with_voice_handoff(live, text)
                 if continuation_note:
                     wire_text = f"{continuation_note}\n{wire_text}"
-                standing_session, standing_version, standing_note = await self._standing_instructions_turn(
-                    live,
-                    turn_id=new_turn_id,
-                    message_id=message_id,
-                    sender_email=self._turn_actor_email(live, sender_email),
-                )
-                if standing_note:
-                    wire_text = f"{standing_note}\n{wire_text}"
-                setup_version, setup_note = await self._own_settings_turn(live)
-                if setup_note:
-                    wire_text = f"{setup_note}\n{wire_text}"
-                computer_notice = self._computer_notices.get(live.chat_id)
-                if computer_notice:
-                    wire_text = f"{computer_notice}\n{wire_text}"
-                opening_note = await self._agent_setup_turn(live)
-                if opening_note:
-                    wire_text = f"{opening_note}\n{wire_text}"
+                if approval_resume is None:
+                    standing_session, standing_version, standing_note = await self._standing_instructions_turn(
+                        live,
+                        turn_id=new_turn_id,
+                        message_id=message_id,
+                        sender_email=self._turn_actor_email(live, sender_email),
+                    )
+                    if standing_note:
+                        wire_text = f"{standing_note}\n{wire_text}"
+                    setup_version, setup_note = await self._own_settings_turn(live)
+                    if setup_note:
+                        wire_text = f"{setup_note}\n{wire_text}"
+                    computer_notice = self._computer_notices.get(live.chat_id)
+                    if computer_notice:
+                        wire_text = f"{computer_notice}\n{wire_text}"
+                    opening_note = await self._agent_setup_turn(live)
+                    if opening_note:
+                        wire_text = f"{opening_note}\n{wire_text}"
                 mark_delivery("notes_complete")
                 frame: dict[str, Any] = {
                     "type": "user_msg",
                     "text": wire_text,
                     "turn_id": live.turn_id,
                 }
+                if approval_resume is not None:
+                    frame["approval_resume"] = approval_resume
                 if self._is_kai_session(live) is not True:
                     if getattr(self._config, "harness", "claude-code") == "copilot":
                         frame.update(await self._copilot_live_policy(live))
@@ -11115,9 +11144,9 @@ class ChatManager:
         return self._answered_delivery(chat_id, request_id, "approval", answered)
 
     def _retire_open_cards(self, live: LiveSession) -> None:
-        cards = [("approval_resolved", rid) for rid in live.pending_approvals] + [
-            ("question_resolved", rid) for rid in live.pending_questions
-        ]
+        cards = [
+            ("approval_resolved", rid) for rid, card in live.pending_approvals.items() if not card.get("parked")
+        ] + [("question_resolved", rid) for rid in live.pending_questions]
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
             self._card_inbox.card_retired(live, frame_type, str(request_id))
@@ -11215,6 +11244,10 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+            if (live.pending_approvals.get(request_id) or {}).get("parked"):
+                return await self._resume_parked_approval(
+                    live, request_id, decision, by_person=by_person, change=change, sender_email=sender_email
+                )
             ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
@@ -11588,8 +11621,9 @@ class ChatManager:
         live.turns_undone.clear()
         live.deferred_turn_opens.clear()
         live.run_bindings.clear()
-        retired = list(live.pending_approvals)
-        live.pending_approvals.clear()
+        retired = [request_id for request_id, card in live.pending_approvals.items() if not card.get("durable")]
+        for request_id in retired:
+            live.pending_approvals.pop(request_id, None)
         live.prompt_free_approvals.clear()
         live.approvals_shadowed = False
         for request_id in retired:
@@ -11622,11 +11656,97 @@ class ChatManager:
         # one's budget count, so there is nothing left for a client to be
         # told about.
         live.pending_confirmation = None
-        if retired or retired_questions:
+        restored = await self._restore_parked_approvals(live) if handle is not None else False
+        if retired or retired_questions or restored:
             # The cards this session was waiting on are gone, so the rail row
             # must stop asking for input. Guarded on an actual retirement:
             # every handle swap lands here, including a pause (handle=None)
             # and a clean resume, and neither of those changes the status.
+            self._publish_status(live)
+
+    def _streams_turns(self, live: LiveSession) -> bool:
+        from app.chat.headless import HeadlessSink
+        from app.chat.streaming_sink import StreamingSink
+
+        return any(isinstance(entry.sink, StreamingSink | HeadlessSink) for entry in live.sinks)
+
+    async def _expire_unparked(self, live: LiveSession, request_id: str) -> None:
+        await asyncio.sleep(self._config.approval_timeout_seconds)
+        card = live.pending_approvals.get(request_id)
+        if card is not None and not card.get("parked") and live.handle is not None:
+            await self._deliver_local_approval(live, request_id, "timeout")
+
+    def _park_approval(self, live: LiveSession, frame: dict) -> None:
+        request_id = str(frame.get("request_id") or "")
+        if not request_id or request_id not in live.pending_approvals:
+            return
+        frame["parked"] = True
+        self._card_facts.card_parked(
+            live.chat_id,
+            {
+                **{key: value for key, value in frame.items() if key not in ("seq", "id")},
+                "critical": request_id in live.critical_approvals,
+                "sharing": request_id in live.sharing_approvals,
+            },
+        )
+        if live.handle is not None:
+            self._spawn_background(self._deliver_park(live, request_id))
+
+    async def _deliver_park(self, live: LiveSession, request_id: str) -> None:
+        payload = json.dumps({"type": "approval_park", "request_id": request_id}) + "\n"
+        handle = live.handle
+        if handle is None:
+            return
+        try:
+            async with live._stdin_lock:
+                handle.stdin.write(payload.encode("utf-8"))
+                await asyncio.wait_for(handle.stdin.drain(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
+        except Exception:
+            logger.warning("approval park for %s could not be written to the sandbox", live.chat_id, exc_info=True)
+
+    async def _restore_parked_approvals(self, live: LiveSession, *, announce: bool = True) -> bool:
+        facts = getattr(self, "_card_facts", None)
+        if facts is None or getattr(self._config, "harness", "") != "copilot" or is_action_mode_session(live):
+            return False
+        cards = await asyncio.to_thread(facts.parked_cards, live.chat_id)
+        restored = False
+        for card in cards:
+            request_id = str(card.get("request_id") or "")
+            if not request_id or request_id in live.pending_approvals:
+                continue
+            if card.pop("critical", False):
+                live.critical_approvals.add(request_id)
+            if card.pop("sharing", False):
+                live.sharing_approvals.add(request_id)
+            card.pop("seq", None)
+            card.pop("id", None)
+            live.pending_approvals[request_id] = {**card, "durable": True, "parked": True}
+            if announce:
+                await self._broadcast(live, live.pending_approvals[request_id])
+            restored = True
+        return restored
+
+    async def _supersede_parked_approvals(self, live: LiveSession) -> None:
+        parked = [request_id for request_id, card in live.pending_approvals.items() if card.get("parked")]
+        for request_id in parked:
+            await self._broadcast(
+                live,
+                {
+                    "type": "approval_resolved",
+                    "request_id": request_id,
+                    "decision": runner.SUPERSEDED,
+                    "reason": "a newer message was sent instead of an answer",
+                },
+            )
+            live.pending_approvals.pop(request_id, None)
+            live.critical_approvals.discard(request_id)
+            live.sharing_approvals.discard(request_id)
+            frame = {"type": "approval_resolved", "request_id": request_id, "decision": runner.SUPERSEDED}
+            self._push.card_resolved(live, frame)
+            self._card_inbox.card_resolved(live, frame)
+            self._card_facts.card_resolved(live.chat_id, frame, self._card_answers.winning_surface)
+            self._card_answers.card_closed(live.chat_id, request_id)
+        if parked:
             self._publish_status(live)
 
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
@@ -11640,7 +11760,7 @@ class ChatManager:
             return False
         return True
 
-    async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
+    async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> bool:
         """Answer an ``approval_request`` that nobody can ever answer.
 
         Called only for a request no attached sink can respond to (``frame
@@ -11673,19 +11793,19 @@ class ChatManager:
             and not getattr(live, "channel_seat", False)
             and not self._only_programmatic_sinks(live)
         ):
-            return
+            return False
         request_id = str(frame.get("request_id", ""))
         if request_id:
             self._card_facts.card_unattended(live.chat_id, request_id)
         if not request_id or live.handle is None:
-            return
+            return False
         is_question = frame.get("type") == "question_request"
         if (
             not is_question
             and not getattr(live, "channel_seat", False)
             and await self._auto_allow_if_approved(live, frame, request_id)
         ):
-            return
+            return True
         logger.info(
             "%s request %s on %s auto-resolved — agent-API session has no client that can answer",
             "question" if is_question else "approval",
@@ -11701,6 +11821,7 @@ class ChatManager:
             await self._deliver_local_question(live, request_id, unattended=True)
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
+        return True
 
     def _only_programmatic_sinks(self, live: LiveSession) -> bool:
         from app.chat.agent_conversations import is_agent_thread
@@ -12144,9 +12265,19 @@ class ChatManager:
             live, str(entry.get("sender") or "") or None
         ):
             return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+        request_id = str(entry.get("request_id", ""))
+        if (live.pending_approvals.get(request_id) or {}).get("parked"):
+            return await self._resume_parked_approval(
+                live,
+                request_id,
+                decision,
+                by_person=entry.get("by_person") is True,
+                change=str(entry.get("change") or ""),
+                sender_email=str(entry.get("sender") or "") or None,
+            )
         ok = await self._deliver_person_decision(
             live,
-            str(entry.get("request_id", "")),
+            request_id,
             decision,
             by_person=entry.get("by_person") is True,
             change=str(entry.get("change") or ""),
@@ -12168,6 +12299,51 @@ class ChatManager:
             dismissed=dismissed,
         )
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
+
+    async def _resume_parked_approval(
+        self,
+        live: LiveSession,
+        request_id: str,
+        decision: str,
+        *,
+        by_person: bool,
+        change: str = "",
+        sender_email: str | None = None,
+    ) -> Delivery:
+        card = live.pending_approvals.get(request_id) or {}
+        if decision == "allow_session" and (
+            approval_level.enabled()
+            or card.get("allow_session") is False
+            or request_id in live.critical_approvals
+            or is_artifact_profile(live.profile)
+        ):
+            decision = "allow"
+        turn_id = str(uuid4())
+        if (
+            by_person
+            and decision == "allow"
+            and request_id in live.critical_approvals
+            and request_id in live.sharing_approvals
+        ):
+            await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, turn_id)
+        resume = {"request_id": request_id, "decision": decision, **({"change": change} if change else {})}
+        sender = sender_email or live.user_email
+        reserved = False
+        try:
+            try:
+                reserved = await self._enforce_concurrency_cap_on_resume(sender, live.chat_id, live)
+            except ConcurrencyCapHit:
+                return Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
+            await self._deliver_local_user_message(
+                live, "", turn_id=turn_id, sender_email=sender, approval_resume=resume
+            )
+        except Exception:
+            logger.warning("resuming parked approval %s in %s failed", request_id, live.chat_id, exc_info=True)
+            return Delivery(DeliveryOutcome.FAILED)
+        finally:
+            if reserved:
+                self._release_resume_reservation(live.chat_id)
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
     async def _deliver_person_decision(
         self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""

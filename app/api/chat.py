@@ -5627,7 +5627,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     dec = frame.get("decision")
                     if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
-                            await mgr.deliver_approval_decision(
+                            delivery = await mgr.deliver_approval_decision(
                                 chat_id_v,
                                 rid,
                                 dec,
@@ -5637,6 +5637,16 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                                 change=_approval_change(frame),
                                 answered_from=answered_from,
                             )
+                            if delivery.reason == "concurrency_cap":
+                                await _send_answer_frame(
+                                    ws,
+                                    chat_id_v,
+                                    {
+                                        "type": "approval_decision_refused",
+                                        "request_id": rid,
+                                        "reason": "concurrency_cap",
+                                    },
+                                )
                         except SessionNotFound:
                             pass
                 elif kind == "question_answer":

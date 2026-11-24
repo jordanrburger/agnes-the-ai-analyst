@@ -11,7 +11,7 @@ const COPY: Readonly<Record<string, (brand: string) => string>> = {
   budget: () => 'This answer stopped because the usage limit was reached.',
 }
 
-const DECLINED = new Set(['deny', 'timeout', 'unattended', 'cancelled'])
+const DECLINED = new Set(['deny', 'timeout', 'unattended', 'cancelled', 'superseded'])
 
 const declinedIn = (state: TranscriptState, message: ChatMessage) =>
   message.parts.some(

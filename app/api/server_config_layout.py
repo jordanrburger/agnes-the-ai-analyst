@@ -3006,6 +3006,15 @@ FIELDS: dict[str, _Field] = {
         "Off, document status is ignored.",
         "control": "toggle",
     },
+    "graph.facet_types": {
+        "label": "Library filter types",
+        "area": "knowledge",
+        "group": "Knowledge Graph",
+        "tier": "advanced",
+        "control": "chips",
+        "help": "Node types the Library filter menu lists by default, at most 12. "
+        "Empty means the first four types of the ontology that are not person types.",
+    },
     "graph.document_status_attributes": {
         "label": "Document status attributes",
         "area": "knowledge",

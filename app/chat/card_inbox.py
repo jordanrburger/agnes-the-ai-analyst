@@ -26,6 +26,7 @@ RESOLVED_FRAMES = {"approval_resolved": APPROVAL, "question_resolved": QUESTION}
 ENDED = "ended"
 GRACE_S = 5
 FALLBACK_TTL_S = 30 * 60
+DURABLE_TTL_S = 30 * 24 * 60 * 60
 TOMBSTONE_TTL_S = FALLBACK_TTL_S
 CLOSED_CAP = 65536
 HEAP_SLACK = 64
@@ -81,6 +82,8 @@ class PendingCard:
 
 
 def _deadline(frame: dict) -> int:
+    if frame.get("durable"):
+        return DURABLE_TTL_S
     timeout = frame.get("timeout_seconds")
     if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0:
         return int(timeout)
@@ -247,7 +250,9 @@ class ChatCardInbox:
         self.card_resolved(live, {"type": frame_type, "request_id": request_id, "decision": ENDED})
 
     def cards_retired(self, live: LiveSession) -> None:
-        for request_id in list(live.pending_approvals):
+        for request_id, card in list(live.pending_approvals.items()):
+            if card.get("parked"):
+                continue
             self.card_retired(live, "approval_resolved", str(request_id))
         for request_id in list(live.pending_questions):
             self.card_retired(live, "question_resolved", str(request_id))
