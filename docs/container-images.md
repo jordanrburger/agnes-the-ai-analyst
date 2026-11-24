@@ -116,8 +116,8 @@ description records the approval, and the copy follows this procedure:
    platform, or another row as its base); the pull request states the digest
    of the published copy or build.
 
-   A built image, such as the pgvector Postgres, replaces steps 1-3. Build for
-   the platform the image runs on (`linux/amd64` for the fleet) with:
+   A pgvector Postgres build replaces steps 1-3. Build for the platform the
+   image runs on (`linux/amd64` for the fleet) with:
    - the base passed by its private reference and digest, one a fleet manifest
      or a row of this register names, of the target Postgres patch (a previous
      platform's base only if the patch is unchanged; a public base is mirrored
