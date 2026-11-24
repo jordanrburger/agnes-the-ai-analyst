@@ -439,22 +439,22 @@ function BindingChecklist({
                   sub={`${bindingKindLabel(choice.kind)}: ${shown || 'not set'}`}
                   tooltip={shown !== choice.value ? choice.value : undefined}
                   trailing={
-                    <Switch
-                      aria-label={`Use ${name}`}
-                      checked={chosen.includes(choice.reference)}
-                      onCheckedChange={(next) => toggle(choice.reference, next)}
-                    />
-                  }
-                  action={
-                    tools ? (
-                      <ButtonInline
-                        type="button"
-                        aria-label={`${change} of the binding ${name}`}
-                        onClick={() => tools.change(choice.name)}
-                      >
-                        {change}
-                      </ButtonInline>
-                    ) : undefined
+                    <span className="tw:flex tw:items-center tw:gap-3">
+                      {tools ? (
+                        <ButtonInline
+                          type="button"
+                          aria-label={`${change} of the binding ${name}`}
+                          onClick={() => tools.change(choice.name)}
+                        >
+                          {change}
+                        </ButtonInline>
+                      ) : null}
+                      <Switch
+                        aria-label={`Use ${name}`}
+                        checked={chosen.includes(choice.reference)}
+                        onCheckedChange={(next) => toggle(choice.reference, next)}
+                      />
+                    </span>
                   }
                 />
               </li>
