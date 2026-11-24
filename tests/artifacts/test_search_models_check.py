@@ -62,6 +62,30 @@ def test_a_half_saved_reranker_is_reported_and_an_empty_one_is_off(monkeypatch, 
     assert search_models_check.check_reranker()["state"] == state
 
 
+@pytest.mark.parametrize(
+    ("keys", "builtin", "model"),
+    [
+        ({("reranker", "builtin_model"): "minilm-multilingual"}, True, "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"),
+        (
+            {
+                ("reranker", "builtin_model"): "minilm-multilingual",
+                ("reranker", "url"): "http://models.internal/v1/rerank",
+                ("reranker", "model"): "Qwen/Qwen3-Reranker-4B",
+            },
+            False,
+            "Qwen/Qwen3-Reranker-4B",
+        ),
+        ({("reranker", "builtin_model"): "none"}, None, None),
+        ({}, None, None),
+    ],
+)
+def test_the_reranker_is_the_endpoint_when_set_else_the_built_in_model_when_chosen(monkeypatch, keys, builtin, model):
+    monkeypatch.setattr(search_models, "_value", lambda *k: keys.get(k))
+    config = search_models.reranker_config()
+    assert (None if config is None else config.builtin) is builtin
+    assert (None if config is None else config.model) == model
+
+
 def test_a_slow_embedding_model_is_not_ready(monkeypatch):
     monkeypatch.setattr(search_models, "embeddings_config", lambda: _embeddings(timeout_ms=-1))
     monkeypatch.setattr(search_models, "probe_embedding", lambda config, text, timeout_s: [0.1] * 4)

@@ -516,12 +516,13 @@ arrays and each app process ranks them in memory, up to
 | Vector length of an endpoint (the built-in model always has 384); changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
-| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
+| Re-ranking model built into the image, on the CPU, used when the address and model below are empty (`none`, `minilm-multilingual` or `minilm-en`; about 0.75 s and 0.25 s for 10 passages of 400 characters on 4 cores, so raise `search.deadline_ms` above 3000); an endpoint is faster and more accurate | `search.reranker.builtin_model` | `none` |
+| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); with the model empty too, the built-in model above or no re-ranking | `search.reranker.url` | empty |
 | Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
 | Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
-| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
-| Results re-ranked | `search.reranker.top_n` | `20` |
-| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
+| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` (`2000` for the built-in model) |
+| Results re-ranked | `search.reranker.top_n` | `20` (`10` for the built-in model) |
+| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` (`400` for the built-in model) |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
 | Failed calls in a row (1 to 100) to one model address before searches stop calling it and use words (the check `agnes admin search-models check` still calls it and shows the pause) | `search.breaker_failures` | `5` |
 | Seconds a paused model is skipped; then one call tries it again | `search.breaker_pause_seconds` | `30` |

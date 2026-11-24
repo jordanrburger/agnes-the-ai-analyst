@@ -2278,6 +2278,7 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     if not isinstance(section, dict):
         return
     from src.artifacts.search_models import TEMPLATE_MIN_ARTIFACTS_MAX
+    from src.ingest.embeddings import BUILTIN_RERANKERS
     from src.orchestrator_security import is_llm_base_url_host_allowed
 
     for part in ("embeddings", "reranker"):
@@ -2331,6 +2332,11 @@ def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
     template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
     if template is not None and str(template).strip().lower() not in ("", "none", "qwen3"):
         raise HTTPException(status_code=422, detail="search.reranker.prompt_template must be none or qwen3")
+    builtin = reranker.get("builtin_model") if isinstance(reranker, dict) else None
+    if builtin is not None and str(builtin).strip().lower() not in ("", "none", *BUILTIN_RERANKERS):
+        raise HTTPException(
+            status_code=422, detail="search.reranker.builtin_model must be none, minilm-multilingual or minilm-en"
+        )
 
 
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -7521,8 +7527,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "reranker": {
             "kind": "object",
-            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on.",
+            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on. With url and model empty, the model built into the image is used when builtin_model names one.",
             "fields": {
+                "builtin_model": {
+                    "kind": "select",
+                    "options": ["none", "minilm-multilingual", "minilm-en"],
+                    "default": "none",
+                    "hint": (
+                        "A small re-ranking model that runs on the instance CPU, used when url and model are empty. "
+                        "none skips re-ranking. minilm-multilingual reads many languages (about 0.75 s for 10 "
+                        "passages of 400 characters on 4 cores); minilm-en is English only and about three times "
+                        "faster. A search time limit above 3000 ms (search.deadline_ms) leaves room for either. "
+                        "Read on every call."
+                    ),
+                },
                 "url": {
                     "kind": "string",
                     "default": "",

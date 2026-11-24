@@ -115,10 +115,12 @@ def check_reranker() -> dict[str, Any]:
     if config is None:
         return _verdict("off", "No re-ranking model; results are ranked by meaning and words only.")
     patient = dataclasses.replace(config, timeout_ms=round(PROBE_TIMEOUT_S * 1000))
+    if config.builtin:
+        _timed(lambda: models.rerank(patient, QUERY, DOCUMENTS[:1], time.monotonic() + PROBE_TIMEOUT_S, probe=True))
     scores, ms = _timed(
         lambda: models.rerank(patient, QUERY, DOCUMENTS, time.monotonic() + PROBE_TIMEOUT_S, probe=True)
     )
-    common = {"model": config.model, "ms": ms}
+    common = {"model": config.model, "ms": ms, "source": "builtin" if config.builtin else "endpoint"}
     if isinstance(scores, models.SearchModelError):
         return _failure(str(scores), _with_breaker(common, config.url, "failed"))
     if scores[0] <= scores[1]:

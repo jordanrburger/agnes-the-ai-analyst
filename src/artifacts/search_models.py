@@ -32,6 +32,9 @@ TEMPLATE_SIMILARITY_DEFAULT = 0.9
 TEMPLATE_SIMILARITY_RANGE = (0.8, 0.99)
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
+BUILTIN_RERANK_TIMEOUT_MS_DEFAULT = 2000
+BUILTIN_RERANK_TOP_N_DEFAULT = 10
+BUILTIN_RERANK_PASSAGE_CHARS_DEFAULT = 400
 EMBED_TIMEOUT_MS_DEFAULT = 300
 EMBED_BATCH_DEFAULT = 32
 MODEL_CALL_SLOTS = 8
@@ -412,6 +415,10 @@ class RerankerConfig:
     top_n: int
     passage_chars: int = 1200
 
+    @property
+    def builtin(self) -> bool:
+        return not self.url
+
 
 def _value(*keys: str) -> Any:
     from app.instance_config import get_value
@@ -473,6 +480,8 @@ def endpoint_embeddings_config() -> EmbeddingsConfig | None:
 
 def reranker_config() -> RerankerConfig | None:
     url, model = _text("reranker", "url"), _text("reranker", "model")
+    if not url and not model:
+        return _builtin_reranker_config()
     if not url or not model:
         return None
     template = _text("reranker", "prompt_template").lower() or "none"
@@ -483,6 +492,22 @@ def reranker_config() -> RerankerConfig | None:
         timeout_ms=_positive_int(800, "reranker", "timeout_ms"),
         top_n=_positive_int(20, "reranker", "top_n"),
         passage_chars=_positive_int(1200, "reranker", "passage_chars"),
+    )
+
+
+def _builtin_reranker_config() -> RerankerConfig | None:
+    from src.ingest.embeddings import BUILTIN_RERANKERS
+
+    model = BUILTIN_RERANKERS.get(_text("reranker", "builtin_model").lower(), "")
+    if not model:
+        return None
+    return RerankerConfig(
+        url="",
+        model=model,
+        prompt_template="none",
+        timeout_ms=_positive_int(BUILTIN_RERANK_TIMEOUT_MS_DEFAULT, "reranker", "timeout_ms"),
+        top_n=_positive_int(BUILTIN_RERANK_TOP_N_DEFAULT, "reranker", "top_n"),
+        passage_chars=_positive_int(BUILTIN_RERANK_PASSAGE_CHARS_DEFAULT, "reranker", "passage_chars"),
     )
 
 
@@ -866,6 +891,8 @@ def rerank(
 ) -> list[float]:
     if not documents:
         return []
+    if config.builtin:
+        return _rerank_builtin(config, query, documents, deadline, probe)
     if config.prompt_template == "qwen3":
         query = _QWEN3_QUERY_PREFIX + query + "\n"
         documents = ["<Document>: " + d + _QWEN3_DOCUMENT_SUFFIX for d in documents]
@@ -878,6 +905,38 @@ def rerank(
         "reranker",
         lambda payload: _scores(payload, len(documents)),
     )
+
+
+def _rerank_builtin(
+    config: RerankerConfig, query: str, documents: list[str], deadline: float, probe: bool
+) -> list[float]:
+    from src.ingest import reranker
+
+    if probe:
+        scores = reranker.score(config.model, query, documents)
+        if scores is None:
+            raise SearchModelError("the built-in re-ranking model is unavailable")
+        return scores
+    end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
+    if end - time.monotonic() <= 0:
+        raise SearchModelSkipped("search deadline exhausted")
+    state = reranker.status(config.model)
+    if state == "failed":
+        raise SearchModelError("the built-in re-ranking model is unavailable")
+    if state == "loading":
+        raise SearchModelSkipped("the built-in re-ranking model is loading")
+
+    def run(call: _Call) -> list[float] | None:
+        try:
+            return reranker.score(config.model, query, documents)
+        finally:
+            call.finished_at = time.monotonic()
+            _SLOTS.release()
+
+    scores = _submit(run).result(end)
+    if scores is None or len(scores) != len(documents):
+        raise SearchModelError("the built-in re-ranking model is unavailable")
+    return scores
 
 
 def _scores(payload: Any, count: int) -> list[float]:

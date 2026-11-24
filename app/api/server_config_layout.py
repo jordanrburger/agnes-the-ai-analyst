@@ -6937,6 +6937,22 @@ FIELDS: dict[str, _Field] = {
         "help": "How many sections indexing sends to the model at once.",
         "control": "number",
     },
+    "search.reranker.builtin_model": {
+        "label": "Built-in re-ranking model",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "A re-ranking model that runs on the instance CPU, for instances without a model server. Used when the re-ranking address and model below are empty. A model server is faster and more accurate when there is one.",
+        "control": "radio",
+        "option_labels": {
+            "none": ["None", "No re-ranking: results are ranked by meaning and words only. The default."],
+            "minilm-multilingual": [
+                "MiniLM, many languages",
+                "About 0.75 s for 10 passages on 4 cores. Raise the search time limit above 3000 ms.",
+            ],
+            "minilm-en": ["MiniLM, English", "English only, about three times faster than the multilingual model."],
+        },
+    },
     "search.reranker.url": {
         "label": "Re-ranking model address",
         "area": "integrations",
