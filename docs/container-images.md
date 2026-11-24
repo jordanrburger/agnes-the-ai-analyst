@@ -113,15 +113,17 @@ description records the approval, and the copy follows this procedure:
 
 An image built rather than copied, such as the pgvector Postgres a fleet platform
 names, replaces steps 1-3: pin the base by digest and the source it adds by
-commit, build for the platform the image runs on (`linux/amd64` for the fleet's
+commit, pass both to the build explicitly rather than relying on the recipe's
+defaults (`POSTGRES_IMAGE` and `PGVECTOR_COMMIT` for the pgvector recipe), build for the platform the image runs on (`linux/amd64` for the fleet's
 VMs), push under an explicit tag, and verify that
 `crane digest <registry>/<name>:<tag>` returns the top-level digest the push
 reported (an index's digest when the push publishes an index). The register's Source column names the base and the pinned source;
 the build toolchain the recipe installs is not pinned.
 
 5. Add a row to the register below. Every later bump of that reference repeats
-   steps 1-4 before its pull request merges and updates the row; the pull
-   request states the digest of the published copy or build.
+   steps 1-4 before its pull request merges and updates the row, or adds a new
+   one while something still runs the earlier digest (a fleet platform keeps
+   naming it); the pull request states the digest of the published copy or build.
 
 ### Register of manual copies
 
