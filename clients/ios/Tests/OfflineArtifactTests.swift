@@ -1719,9 +1719,9 @@ final class OfflineArtifactTests: XCTestCase {
       const end = Date.now() + 10000;
       while ((!window.tried || !window.errors) && Date.now() < end) await new Promise((next) => setTimeout(next, 20));
       await new Promise((next) => setTimeout(next, 100));
-      return String(window.errors);
+      return String(window.tried) + ' ' + String(window.errors);
       """, arguments: [:], in: nil, contentWorld: .page)
-    XCTAssertEqual(seen as? String, "1")
+    XCTAssertEqual(seen as? String, "true 1")
     XCTAssertEqual(view.url.map(OfflineScheme.withoutFragment), OfflineScheme.url(content)?.absoluteString)
     XCTAssertEqual(links, [])
     reader.close()
