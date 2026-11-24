@@ -421,14 +421,14 @@ def _positive_int(default: int, *keys: str) -> int:
 
 
 def _builtin_config() -> EmbeddingsConfig | None:
-    from src.ingest.embeddings import embedding_dimension, embedding_extra_installed, embedding_model_name
+    from src.ingest.embeddings import builtin_dimension, builtin_model_name, embedding_extra_installed
 
     if not embedding_extra_installed():
         return None
     return EmbeddingsConfig(
         url="",
-        model=embedding_model_name(),
-        dimensions=embedding_dimension(),
+        model=builtin_model_name(),
+        dimensions=builtin_dimension(),
         timeout_ms=_positive_int(EMBED_TIMEOUT_MS_DEFAULT, "embeddings", "timeout_ms"),
         batch=_positive_int(EMBED_BATCH_DEFAULT, "embeddings", "batch"),
         revision=_text("embeddings", "model_revision"),

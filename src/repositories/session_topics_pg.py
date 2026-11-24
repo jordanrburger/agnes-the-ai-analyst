@@ -20,7 +20,7 @@ from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.db_transient import is_transient_db_error
-from src.ingest.embeddings import embedding_dimension
+from src.ingest.embeddings import builtin_dimension
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionTopic, SessionTopicAssignment, SessionTopicRun
 from src.repositories.session_taxonomy_pg import apply_fit_match, not_private_sql
@@ -143,7 +143,7 @@ class SessionTopicsPgRepository:
         stale fit's, so the stale fit is recorded as superseded instead of
         activated.
         """
-        dim = embedding_dimension()
+        dim = builtin_dimension()
         for t in topics:
             centroid = t.get("centroid")
             if centroid is not None and len(centroid) != dim:

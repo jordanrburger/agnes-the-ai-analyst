@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import Engine, delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from src.ingest.embeddings import embedding_dimension
+from src.ingest.embeddings import builtin_dimension
 from src.models.session_facets import SessionFacet
 from src.models.session_topics import SessionFacetEmbedding
 
@@ -61,7 +61,7 @@ class SessionFacetEmbeddingsPgRepository:
         """
         if not rows:
             return 0
-        dim = embedding_dimension()
+        dim = builtin_dimension()
         for row in rows:
             embedding = row.get("embedding")
             if embedding is not None and len(embedding) != dim:

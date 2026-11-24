@@ -372,3 +372,18 @@ class TestDeadline:
         state = load_state()
         assert "col_a" in state  # checkpointed despite the interruption
         assert (artifacts_dir() / "col_a.duckdb").exists()
+
+
+def test_the_fingerprint_flips_when_a_vector_of_another_length_is_replaced(monkeypatch):
+    from src.knowledge_packaging import corpus_fingerprint
+
+    monkeypatch.setattr("src.knowledge_packaging.embedding_dimension", lambda: 1024)
+    old = [dict(CHUNKS[1], embedding=[0.1] * 384)]
+    new = [dict(CHUNKS[1], embedding=[0.1] * 1024)]
+    prints = []
+    for chunks in (old, new):
+        p1, p2, p3 = _patched(chunks)
+        with p1, p2, p3:
+            prints.append(corpus_fingerprint("col_a"))
+
+    assert prints[0] != prints[1]

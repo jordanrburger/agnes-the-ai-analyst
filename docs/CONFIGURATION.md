@@ -499,7 +499,7 @@ call through `src/artifacts/search_models.py`. With `search.embeddings.url` and
 `.model` both empty, search ranks by meaning with the model built into the image
 (`search.embeddings.builtin_model`: `bge-m3`, the default, 1024 dimensions and many languages, or the older English `bge-small`, 384 dimensions; on the CPU; re-ranking only when
 `search.reranker.*` is set); with only one of the two set, search stays word matching.
-The same model (the endpoint when `url` and `model` are set, else the built-in one) embeds Collections, corporate memory, the knowledge repository and session analysis, so one instance runs one model. Collections follow the endpoint with no switch; only artifact search waits for `better_search`. Changing
+The same source (the endpoint when `url` and `model` are set, else the built-in model) embeds Collections and artifacts, so one instance runs one model for them. Collections follow the endpoint with no switch; only artifact search waits for `better_search`. Personal and derived text (notes in the knowledge repository, corporate memory, session analysis) is always embedded by the built-in model in the process, so it never leaves the instance; with an endpoint of another vector length those vectors are not comparable with Collections vectors, which is intended. Changing
 `builtin_model` re-embeds stored texts in the background; a text whose vector has another length matches by words only until then.
 The frozen DuckDB backend always uses `bge-small`.
 `search.embeddings.model_revision` also applies to the built-in model: change it after an

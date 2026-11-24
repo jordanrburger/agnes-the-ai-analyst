@@ -10,7 +10,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import embedding_dimension
+from src.ingest.embeddings import builtin_dimension
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
 
@@ -80,7 +80,7 @@ class KnowledgeRepositoryIndexPgRepository:
         links: list[tuple[str, str]],
     ) -> None:
         path = file["path"]
-        dim = embedding_dimension()
+        dim = builtin_dimension()
         for chunk in chunks:
             embedding = chunk.get("embedding")
             if embedding is not None and len(embedding) != dim:
@@ -327,6 +327,18 @@ class KnowledgeRepositoryIndexPgRepository:
                 {"v": str(classifier_version), "limit": limit},
             ).all()
         return [row.user_id for row in rows]
+
+    def paths_with_other_embeddings(self, *, reader: RepositoryReader, dimension: int) -> list[str]:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT path FROM knowledge_repository_chunks WHERE user_id = :u "
+                    "AND embedding IS NOT NULL AND cardinality(embedding) <> :dim ORDER BY path"
+                ),
+                {"u": user_id, "dim": dimension},
+            ).all()
+        return [row.path for row in rows]
 
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
         user_id = reader.require_indexer()

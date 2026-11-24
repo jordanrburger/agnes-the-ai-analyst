@@ -149,6 +149,24 @@ def embedding_available() -> bool:
     return _load_model() is not None
 
 
+def builtin_model_name() -> str:
+    return BUILTIN_MODELS[builtin_model_key()][0]
+
+
+def builtin_dimension() -> int:
+    return BUILTIN_MODELS[builtin_model_key()][1]
+
+
+def builtin_available() -> bool:
+    return _load_model() is not None
+
+
+def builtin_capability() -> bool:
+    if _model is not None:
+        return bool(_model)
+    return importlib.util.find_spec("sentence_transformers") is not None
+
+
 def embedding_capability() -> bool:
     """Cheap availability probe that NEVER triggers a model load.
 
@@ -166,9 +184,7 @@ def embedding_capability() -> bool:
         return False
     if _endpoint_config() is not None:
         return True
-    if _model is not None:
-        return bool(_model)
-    return importlib.util.find_spec("sentence_transformers") is not None
+    return builtin_capability()
 
 
 def embedding_extra_installed() -> bool:
@@ -197,8 +213,9 @@ def embedding_model_name() -> str:
     """
     config = _endpoint_config()
     if config is not None:
-        return f"{config.model}@{config.revision}" if config.revision else config.model
-    return BUILTIN_MODELS[builtin_model_key()][0]
+        revision = f"@{config.revision}" if config.revision else ""
+        return f"{config.model}{revision}#{config.dimensions}"
+    return builtin_model_name()
 
 
 def _endpoint_config():
@@ -225,10 +242,16 @@ def _embed_endpoint(config, texts: list[str], timeout_s: float) -> list[list[flo
     from src.artifacts import search_models
 
     try:
-        return search_models.embed(config, texts, timeout_s=timeout_s)
+        vectors = search_models.embed(config, texts, timeout_s=timeout_s)
     except search_models.SearchModelError as exc:
         logger.warning("embeddings: the embedding endpoint did not answer — lexical-only for this call: %s", exc)
         return None
+    return [_unit(vector) for vector in vectors]
+
+
+def _unit(vector: list[float]) -> list[float]:
+    norm = sum(x * x for x in vector) ** 0.5
+    return [x / norm for x in vector] if norm > 0 else vector
 
 
 def embedding_source_available() -> bool:

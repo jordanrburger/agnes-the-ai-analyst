@@ -252,10 +252,11 @@ def test_every_caller_embeds_through_the_endpoint_when_one_is_set(monkeypatch, e
     served, _ = embedding_endpoint
     monkeypatch.setattr(embeddings, "_model", _BoomModel(RuntimeError("the built-in model must stay unused")))
 
-    assert embeddings.embed_texts(["a", "b"]) == [[0.5] * 8, [0.5] * 8]
-    assert embeddings.embed_query("q") == [0.5] * 8
+    unit = pytest.approx([8**-0.5] * 8)
+    assert embeddings.embed_texts(["a", "b"]) == [unit, unit]
+    assert embeddings.embed_query("q") == unit
     assert [r["model"] for r in served["requests"]] == ["BAAI/bge-m3", "BAAI/bge-m3"]
-    assert (embeddings.embedding_dimension(), embeddings.embedding_model_name()) == (8, "BAAI/bge-m3")
+    assert (embeddings.embedding_dimension(), embeddings.embedding_model_name()) == (8, "BAAI/bge-m3#8")
     assert embeddings.embedding_capability() is True
     assert embeddings.embedding_source_available() is True
     assert embeddings.default_min_cosine() == 0.5
@@ -316,7 +317,33 @@ def test_the_endpoint_names_its_revision_and_picks_the_floor_of_its_model(embedd
 
     _, settings = embedding_endpoint
     settings[("embeddings", "model_revision")] = "r1"
-    assert embeddings.embedding_model_name() == "BAAI/bge-m3@r1"
+    assert embeddings.embedding_model_name() == "BAAI/bge-m3@r1#8"
 
     settings[("embeddings", "model")] = "BAAI/bge-small-en-v1.5"
     assert embeddings.default_min_cosine() == 0.58
+
+
+def test_notes_sessions_and_memory_never_reach_the_endpoint(monkeypatch, embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    served, _ = embedding_endpoint
+
+    class _Built:
+        def encode(self, texts, **kwargs):
+            return [[0.1] * embeddings.builtin_dimension() for _ in texts]
+
+    monkeypatch.setattr(embeddings, "_model", _Built())
+
+    vectors = embeddings.embed_builtin_texts(["a private note"])
+
+    assert len(vectors[0]) == embeddings.builtin_dimension() != embeddings.embedding_dimension()
+    assert embeddings.builtin_model_name() == "BAAI/bge-m3"
+    assert served["requests"] == []
+
+
+def test_endpoint_vectors_are_unit_length(embedding_endpoint):
+    import src.ingest.embeddings as embeddings
+
+    [vector] = embeddings.embed_texts(["a"])
+
+    assert abs(sum(x * x for x in vector) - 1.0) < 1e-9

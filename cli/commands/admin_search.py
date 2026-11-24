@@ -116,15 +116,16 @@ def check_models(
                     f"  paused after {breaker['failures']} failures in a row ({breaker['last_error']}); "
                     f"{effect}, next call in {breaker['retry_in_seconds']} s"
                 )
-        index = body["index"]
-        typer.echo(f"index: {index['state']}")
-        typer.echo(f"  {index['detail']}")
-        if "chunks_total" in index:
+        index = body.get("index")
+        if index:
+            typer.echo(f"index: {index['state']}")
+            typer.echo(f"  {index['detail']}")
+        if index and "chunks_total" in index:
             typer.echo(
                 f"  chunks: {index['chunks_total']} total, {index['chunks_current_model']} with the active model, "
                 f"{index['chunks_to_embed']} to embed"
             )
-        if "chunks_per_second" in index:
+        if index and "chunks_per_second" in index:
             rest = f", about {index['estimated_hours']} h for the rest" if "estimated_hours" in index else ""
             typer.echo(f"  speed: {index['chunks_per_second']} chunks/s{rest}")
         typer.echo("ready: yes" if body["ready"] else "ready: no")

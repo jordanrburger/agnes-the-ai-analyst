@@ -6761,7 +6761,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "The model built into the image. It reads document collections, artifacts, corporate memory and session analysis when no model address is set below. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
+        "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
             "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
@@ -6776,7 +6776,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search, Collections, corporate memory and session analysis.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",

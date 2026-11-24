@@ -7379,15 +7379,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "search": {
         "embeddings": {
             "kind": "object",
-            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on), Collections, corporate memory and session analysis. With url and model empty, the model built into the image is used. Both set: every one of them calls that endpoint.",
+            "hint": "The embedding model that lets search rank by meaning: artifact search (while better_search is on) and Collections. With url and model empty, the model built into the image is used. Both set: those two call that endpoint. Notes, corporate memory and session analysis always use the built-in model, so their text stays on the instance.",
             "fields": {
                 "builtin_model": {
                     "kind": "select",
                     "options": ["bge-m3", "bge-small"],
                     "default": "bge-m3",
                     "hint": (
-                        "The model built into the image, used when url and model are empty, by artifact search, "
-                        "Collections, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
+                        "The model built into the image, used when url and model are empty, by artifact search "
+                        "and Collections, and always by notes, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
                         "numbers per text. bge-small is the older English model with 384 numbers, kept for "
                         "instances that already hold large embedded collections. Changing it re-embeds the stored "
                         "texts in the background; until a text is re-embedded it matches by words only. "

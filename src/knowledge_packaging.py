@@ -244,12 +244,14 @@ def corpus_fingerprint(
     they stream in is equivalent to the old explicit sort-then-hash.
     """
     h = hashlib.md5()
+    dim = embedding_dimension()
     for batch in _package_chunk_batches(corpus_id, batch_size, exclude_sharepoint):
         for ch in batch:
+            embedding = ch.get("embedding")
             h.update(
                 f"{ch.get('id')}|{ch.get('ordinal')}|"
                 f"{hashlib.md5((ch.get('text') or '').encode()).hexdigest()}|"
-                f"{1 if ch.get('embedding') else 0}|".encode()
+                f"{1 if embedding and len(embedding) == dim else 0}|".encode()
             )
     return h.hexdigest()
 
