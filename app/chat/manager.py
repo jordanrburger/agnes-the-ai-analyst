@@ -390,13 +390,26 @@ _CRASH_LOG_KINDS = frozenset(
         "turn_paused",
     }
 )
-_EXCEPTION_TYPE_LABEL = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,79}")
-
-
-def _exception_type_label(value: object) -> str | None:
-    return value if isinstance(value, str) and _EXCEPTION_TYPE_LABEL.fullmatch(value) else None
-
-
+_RUNNER_EXCEPTION_TYPES = frozenset(
+    {
+        "CLIJSONDecodeError",
+        "CLIConnectionError",
+        "CLINotFoundError",
+        "ProcessError",
+        "MessageParseError",
+        "ResultError",
+        "ClaudeSDKError",
+        "ExceptionGroup",
+        "RuntimeError",
+        "TimeoutError",
+        "ConnectionError",
+        "OSError",
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "AttributeError",
+    }
+)
 _UNPERSISTED_TURN_ERRORS = frozenset(
     {
         "human_input_timeout",
@@ -1385,7 +1398,6 @@ class LiveSession:
     #: headless continuation that attaches after the turn ended can still
     #: report the cause (``app/chat/headless.py``). Reset with the kind.
     turn_error_message: str | None = None
-    turn_error_exception: str | None = None
     #: How many of this turn's approval requests ``_resolve_if_unattended``
     #: auto-denied because no client could ever answer them (``Surface.API``
     #: with nobody watching). Counted rather than a flag: the number itself
@@ -9055,6 +9067,8 @@ class ChatManager:
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame, live)
                 await asyncio.to_thread(critical_actions.revoke_person_ok, live.chat_id, str(_executing_turn_id(live)))
+            if ftype == "error" and "exception_type" in frame:
+                self._log_runner_exception_type(live, frame.pop("exception_type"))
             self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
@@ -9114,7 +9128,6 @@ class ChatManager:
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
                 live.turn_error_message = str(frame.get("message") or live.turn_error_kind)
-                live.turn_error_exception = _exception_type_label(frame.get("exception_type"))
                 if live.turn_error_kind == "human_input_timeout":
                     # QuestionGate/ApprovalGate's own graceful timeout just
                     # interrupted this turn (runner.py / kai_engine_provider.py)
@@ -9367,7 +9380,6 @@ class ChatManager:
                         live.turn_tool_spans = {}
                         live.turn_error_kind = None
                         live.turn_error_message = None
-                        live.turn_error_exception = None
                         live.turn_unattended_denials = 0
                         live.turn_unattended_denied_tool = None
                         live.last_turn_outcome = None
@@ -10265,13 +10277,19 @@ class ChatManager:
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
 
+    def _log_runner_exception_type(self, live: LiveSession, exception_type: object) -> None:
+        logger.warning(
+            "session %s: runner reported an unhandled exception of type %s",
+            live.chat_id,
+            exception_type if exception_type in _RUNNER_EXCEPTION_TYPES else "other",
+        )
+
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")
         logger.warning(
-            "session %s: crashed runner's last error kind: %s, exception type: %s",
+            "session %s: crashed runner's last error kind: %s",
             live.chat_id,
             (kind if kind in _CRASH_LOG_KINDS else "unknown") if kind else "none",
-            live.turn_error_exception or "none",
         )
 
     def _emit_chat_message_event(self, *, chat_id: str, surface: str, sender: str) -> None:
@@ -10800,7 +10818,6 @@ class ChatManager:
                     live.turn_tool_spans = {}
                     live.turn_error_kind = None
                     live.turn_error_message = None
-                    live.turn_error_exception = None
                     live.turn_unattended_denials = 0
                     live.turn_unattended_denied_tool = None
                     live.last_turn_outcome = None

@@ -2445,6 +2445,7 @@ def test_real_sdk_turn_survives_reading_a_pdf_over_one_mebibyte(tmp_path):
     deck = work / "deck.pdf"
     _pdf_with_payload(deck, 1_500_000)
     assert deck.stat().st_size > 1024 * 1024
+    document_sizes: list[int] = []
 
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -2474,6 +2475,15 @@ def test_real_sdk_turn_survives_reading_a_pdf_over_one_mebibyte(tmp_path):
                     isinstance(item.get("content"), list)
                     and any(block.get("type") == "tool_result" for block in item["content"])
                     for item in payload.get("messages", [])
+                )
+                document_sizes.extend(
+                    len(str((part.get("source") or {}).get("data", "")))
+                    for item in payload.get("messages", [])
+                    if isinstance(item.get("content"), list)
+                    for block in item["content"]
+                    if block.get("type") == "tool_result" and block.get("tool_use_id") == "read_deck"
+                    for part in (block.get("content") if isinstance(block.get("content"), list) else [])
+                    if part.get("type") == "document"
                 )
                 block = (
                     {"type": "text", "text": ""}
@@ -2557,6 +2567,7 @@ def test_real_sdk_turn_survives_reading_a_pdf_over_one_mebibyte(tmp_path):
             assert not [frame for frame in frames if frame["type"] == "error"], frames
             result = next(frame for frame in frames if frame["type"] == "tool_result")
             assert not result.get("is_error"), result
+            assert max(document_sizes, default=0) > 1024 * 1024, document_sizes
         finally:
             proc.stdin.close()
             try:
