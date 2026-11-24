@@ -155,7 +155,6 @@ def _row_to_session(row) -> ChatSession:
         last_message_at=row["last_message_at"],
         message_count=int(row["message_count"]) if row["message_count"] is not None else 0,
         archived=bool(row["archived"]),
-        is_co_session=bool(row["is_co_session"]),
         ephemeral=bool(row["ephemeral"]),
         sandbox_id=row["sandbox_id"],
         runner_pid=int(row["runner_pid"]) if row["runner_pid"] is not None else None,
@@ -386,16 +385,16 @@ class ChatSessionPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
-    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT id, agent_id, is_co_session FROM chat_sessions WHERE user_email = :user_email "
+                    "SELECT id, agent_id FROM chat_sessions WHERE user_email = :user_email "
                     "AND (last_message_at >= :since OR started_at >= :since)"
                 ),
                 {"user_email": user_email, "since": since},
             ).all()
-        return [(r[0], r[1], bool(r[2])) for r in rows]
+        return [(r[0], r[1]) for r in rows]
 
     def agent_was_used(self, agent_id: str) -> bool:
         with self._engine.connect() as conn:
@@ -668,9 +667,7 @@ class ChatSessionPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND (s.user_email = :email"
-                    " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
-                    " AND p.user_email = :email AND p.left_at IS NULL))"
+                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND s.user_email = :email"
                 ),
                 {"ids": list(session_ids), "email": user_email},
             ).all()
@@ -692,9 +689,8 @@ class ChatSessionPgRepository:
         """Permanently delete ONE session; returns whether a row existed.
 
         Mirrors ``ChatRepository.hard_delete_session``. Postgres has
-        ``ON DELETE CASCADE`` on both child tables (``chat_messages`` in
-        migration 0015, ``chat_session_participants`` in 0017), so the deletes
-        the DuckDB sibling has to spell out happen here for free — the
+        ``ON DELETE CASCADE`` on ``chat_messages`` (migration 0015), so the
+        deletes the DuckDB sibling has to spell out happen here for free — the
         observable contract is identical.
 
         The two tables migration 0117 added carry no such cascade and are
@@ -773,16 +769,13 @@ class ChatSessionPgRepository:
     @staticmethod
     def _private_eligibility(t: str, *, parent_clause: bool = True, refused: bool = False) -> str:
         clause = (
-            f"{t}.is_co_session IS NOT TRUE "
-            f"AND {t}.surface <> 'slack_thread' "
+            f"{t}.surface <> 'slack_thread' "
             f"AND ({t}.origin = ANY(:allowed) "
             f"OR ({t}.origin IS NULL AND {t}.surface = ANY(:legacy_surfaces)) "
             f"OR ({t}.origin = :legacy_slack AND {t}.surface = 'slack_dm')) "
             "AND :uid = COALESCE("
             f"(SELECT u.id FROM users u WHERE u.email = {t}.user_email ORDER BY u.id LIMIT 1), "
             f"(SELECT u.id FROM users u WHERE lower(u.email) = lower({t}.user_email) ORDER BY u.id LIMIT 1)) "
-            f"AND NOT EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = {t}.id "
-            "AND p.left_at IS NULL AND p.user_id IS DISTINCT FROM :uid) "
             f"AND ({t}.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = {t}.agent_id "
             "AND a.owner_user_id = :uid))"
         )
@@ -942,17 +935,6 @@ class ChatSessionPgRepository:
                     f"AND par.delegation_depth = 0 AND {orphan_parent})))"
                 ),
                 params,
-            ).first()
-        return row is not None
-
-    def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
-        with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text(
-                    "UPDATE chat_sessions SET origin = CASE WHEN origin = ANY(:keep) THEN origin ELSE :origin END "
-                    "WHERE id = :id AND private_since IS NULL RETURNING id"
-                ),
-                {"id": chat_id, "origin": origin, "keep": list(keep)},
             ).first()
         return row is not None
 

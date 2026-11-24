@@ -213,7 +213,7 @@ export const FindInASubmenu: Story = {
             label: 'Apps',
             description: 'Run a job of an app',
             disabled: true,
-            disabledReason: 'Only an instance workflow runs a job of an app.',
+            disabledReason: 'Only a service workflow runs a job of an app.',
             items: [{ label: 'Run a job of an app', disabled: true }],
           },
         ],

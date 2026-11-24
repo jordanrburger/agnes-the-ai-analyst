@@ -235,7 +235,7 @@ def _is_alembic_table_diff(diff_entry) -> bool:
     return False
 
 
-_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py",)
+_SECTION_TABLE_FOLLOW_UPS = ("0634_artifact_section_templates.py", "0637_search_section_origin.py")
 
 
 def _migration_module(filename: str, name: str):
@@ -308,37 +308,44 @@ def test_section_embedding_without_pgvector_is_real_array_and_converts_once_it_a
         assert conn.execute(sa.text("SELECT CAST('[1,2,3]' AS vector)::text")).scalar() == "[1,2,3]"
 
 
-def test_the_section_template_column_migration_can_run_again_and_back_twice(pg_engine_at_head):
+@pytest.mark.parametrize(
+    ("filename", "table", "columns"),
+    [
+        ("0634_artifact_section_templates.py", "artifact_search_sections", ("template",)),
+        ("0636_outline_source_kind.py", "artifact_revision_outlines", ("source_kind", "parser_settings")),
+        (
+            "0637_search_section_origin.py",
+            "artifact_search_sections",
+            ("origin", "section_id", "section_sha256", "parser_version"),
+        ),
+    ],
+)
+def test_a_column_migration_ported_from_rnd_can_run_again_and_back_twice(pg_engine_at_head, filename, table, columns):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
-    module = _migration_module("0634_artifact_section_templates.py", "_section_templates_0634")
+    module = _migration_module(filename, f"_ported_{filename[:4]}")
 
-    def has_column() -> bool:
+    def present() -> set[str]:
         with pg_engine_at_head.connect() as conn:
-            return (
-                conn.execute(
-                    sa.text(
-                        "SELECT 1 FROM information_schema.columns "
-                        "WHERE table_name = 'artifact_search_sections' AND column_name = 'template'"
-                    )
-                ).first()
-                is not None
+            rows = conn.execute(
+                sa.text("SELECT column_name FROM information_schema.columns WHERE table_name = :t"), {"t": table}
             )
+            return {row[0] for row in rows} & set(columns)
 
     def run(step) -> None:
         with pg_engine_at_head.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 step()
 
-    assert has_column()
+    assert present() == set(columns)
     run(module.upgrade)
-    assert has_column()
+    assert present() == set(columns)
     run(module.downgrade)
     run(module.downgrade)
-    assert not has_column()
+    assert present() == set()
     run(module.upgrade)
-    assert has_column()
+    assert present() == set(columns)
 
 
 def test_section_embedding_is_vector_when_pgvector_is_installable(pg_engine_at_head):

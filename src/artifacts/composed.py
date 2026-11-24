@@ -401,11 +401,16 @@ def compile_html(parts: Parts, title: str, design: ResolvedDesign) -> str:
     return "\n".join(piece for piece in pieces if piece) + "\n"
 
 
+def generated_headings(parts: Parts) -> tuple[int, int]:
+    has_heading = any(element.tag == "h1" for element in grammar.walk(grammar.parse(parts.content)))
+    return (0 if has_heading else 1), (1 + len(parts.data) if parts.data else 0)
+
+
 def reading_markdown(parts: Parts, title: str) -> str:
     from src.artifacts.export_markdown import markdown_of_html
 
-    has_heading = any(element.tag == "h1" for element in grammar.walk(grammar.parse(parts.content)))
-    heading = "" if has_heading else f"<h1>{html.escape(title)}</h1>"
+    leading, _ = generated_headings(parts)
+    heading = f"<h1>{html.escape(title)}</h1>" if leading else ""
     page = f"<html><body>{heading}{_with_fallbacks(parts.content, parts.data)}</body></html>"
     body = markdown_of_html(page) or f"# {title}\n"
     if not parts.data:

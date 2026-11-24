@@ -385,19 +385,6 @@ def _chat_token(chat_session_id, scope="chat"):
     )
 
 
-def test_session_principal_refused(passthrough):
-    from app.api.query import _passthrough_bq_or_none
-    from app.auth.session_principal import SessionPrincipal
-
-    principal = SessionPrincipal(
-        session_id="co_1", participant_user_ids=["admin1"], participant_emails=["admin@test.com"], intersection={}
-    )
-    with pytest.raises(SourceAccessRefusal) as exc:
-        _passthrough_bq_or_none(principal, None, rows=[UE_ROW])
-    assert exc.value.reason == "principal_unresolvable"
-    assert passthrough.token_calls == []
-
-
 @pytest.mark.parametrize(
     "user",
     [

@@ -162,7 +162,6 @@ __all__ = [
     "chat_session_repo",
     "chat_message_repo",
     "user_workdirs_repo",
-    "chat_session_participants_repo",
     # OAuth 2.1 MCP connector
     "oauth_clients_repo",
     # Collections
@@ -328,6 +327,7 @@ __all__ = [
     "artifact_revision_outlines_repo",
     "artifact_media_conversions_repo",
     "artifact_text_edits_repo",
+    "artifact_html_working_copies_repo",
     "artifact_parts_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
@@ -441,10 +441,12 @@ __all__ = [
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
+    "chat_card_facts_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
     "google_chat_bindings_repo",
     "home_layouts_repo",
+    "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
     "monitoring_repo",
@@ -783,10 +785,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "user_workdirs": {
         DUCKDB: ("app.chat.persistence", "ChatRepository"),
         PG: ("src.repositories.user_workdirs_pg", "UserWorkdirPgRepository"),
-    },
-    "chat_session_participants": {
-        DUCKDB: ("app.chat.persistence", "ChatRepository"),
-        PG: ("src.repositories.chat_session_participants_pg", "ChatSessionParticipantPgRepository"),
     },
     "oauth_clients": {
         DUCKDB: ("src.repositories.oauth_clients", "OAuthClientsRepository"),
@@ -1319,6 +1317,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
     },
     "artifact_text_edits": {PG: ("src.repositories.artifact_text_edits_pg", "ArtifactTextEditsPgRepository")},
+    "artifact_html_working_copies": {
+        PG: ("src.repositories.artifact_html_working_copies_pg", "ArtifactHtmlWorkingCopiesPgRepository")
+    },
     "artifact_parts": {PG: ("src.repositories.artifact_parts_pg", "ArtifactPartsPgRepository")},
     "artifact_search_sections": {
         PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
@@ -1642,6 +1643,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "push_devices": {
         PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
     },
+    "chat_card_facts": {
+        PG: ("src.repositories.chat_card_facts_pg", "ChatCardFactsPgRepository"),
+    },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
@@ -1671,6 +1675,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "home_layouts": {
         PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
+    },
+    "data_package_quality_reports": {
+        PG: ("src.repositories.data_package_quality_reports_pg", "DataPackageQualityReportsPgRepository"),
     },
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
@@ -2018,10 +2025,6 @@ def chat_message_repo() -> Any:
 
 def user_workdirs_repo() -> Any:
     return _build("user_workdirs")
-
-
-def chat_session_participants_repo() -> Any:
-    return _build("chat_session_participants")
 
 
 def oauth_clients_repo() -> Any:
@@ -3051,6 +3054,10 @@ def push_deliveries_repo() -> Any:
     return _build("push_deliveries")
 
 
+def chat_card_facts_repo() -> Any:
+    return _build("chat_card_facts")
+
+
 def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
@@ -3085,6 +3092,10 @@ def agent_voice_settings_repo() -> Any:
 
 def home_layouts_repo() -> Any:
     return _build("home_layouts")
+
+
+def data_package_quality_reports_repo() -> Any:
+    return _build("data_package_quality_reports")
 
 
 def home_pins_repo() -> Any:
@@ -3149,6 +3160,10 @@ def artifact_media_conversions_repo() -> Any:
 
 def artifact_text_edits_repo() -> Any:
     return _build("artifact_text_edits")
+
+
+def artifact_html_working_copies_repo() -> Any:
+    return _build("artifact_html_working_copies")
 
 
 def artifact_parts_repo() -> Any:

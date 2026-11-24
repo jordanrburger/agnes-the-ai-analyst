@@ -100,7 +100,6 @@ def _private_conversation(
         or not copilot_enabled(config)
         or getattr(session.surface, "value", session.surface) != "web"
         or session.archived
-        or session.is_co_session
         or getattr(session, "agent_thread", None) not in (None, "main", "topic")
         or getattr(session, "thread_closed_at", None) is not None
         or getattr(session, "profile", None) is not None

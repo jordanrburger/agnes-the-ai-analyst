@@ -97,30 +97,6 @@ def test_the_outputs_walk_is_capped(seeded_app, monkeypatch, tmp_path):
     assert raised.value.detail == "runtime_workspace_too_large"
 
 
-def test_shared_workspace_and_complete_history_reach_the_engine(seeded_app, monkeypatch, tmp_path):
-    from dataclasses import replace
-
-    from app.api import kai
-    from app.chat.persistence import ChatRepository
-    from app.chat.runtime_handoff import note_engine_answer
-    from src.db import get_system_db
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    session = replace(_session(), is_co_session=True)
-    repo = ChatRepository(get_system_db())
-    repo.append_message(session_id=session.id, role="assistant", content="oldest " + "x" * 30000)
-    root = tmp_path / "ephemeral_sessions" / session.id
-    (root / "work").mkdir(parents=True)
-    (root / "work" / "analysis.sql").write_text("select 1")
-    members = _members(kai._build_workspace_archive(session))
-    assert members["work/analysis.sql"] == b"select 1"
-    assert b"oldest " + b"x" * 30000 in members[".agnes/history.md"]
-    note_engine_answer(session.id)
-    members = _members(kai._build_workspace_archive(session))
-    assert "work/analysis.sql" not in members
-    assert ".agnes/history.md" not in members
-
-
 def test_legacy_engine_workspace_is_unchanged(seeded_app, monkeypatch, tmp_path):
     from app.api import kai
 

@@ -289,40 +289,18 @@ def test_feedback_404_for_a_stranger_never_403(client: TestClient, fake_repo: _R
     assert fake_repo.calls == []
 
 
-def test_feedback_ok_for_a_live_participant(client: TestClient, fake_repo: _RecordingRepo):
-    """A co-drive peer who joined the session — not its owner — can still
-    rate the turn they watched happen."""
-    chat_id = _create_session(client)
-    repo = client.app.state.chat_repo
-    repo.add_session_participant(session_id=chat_id, user_email=BOB["email"], user_id=BOB["id"], role="collaborator")
-
-    app = client.app
-    app.dependency_overrides[get_current_user] = lambda: BOB
-    try:
-        r = client.post(f"/api/chat/sessions/{chat_id}/feedback", json={"turn_id": "t1", "verdict": "up"})
-        assert r.status_code == 200, r.text
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
-    assert fake_repo.calls[0]["user_id"] == BOB["id"]
-
-
 def test_feedback_rejects_a_restricted_principal(client: TestClient, fake_repo: _RecordingRepo):
     """A co-session/agent-session caller has no single identity to rate an
     answer under — 403, matching the sibling routes' restricted-principal
     guard, before the handler ever subscripts `user`. The client fixture
     builds a fresh app per test, so there is nothing to restore afterward."""
     from app.api.chat import require_chat_access
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     chat_id = _create_session(client)
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return SessionPrincipal(
-            session_id="co_1",
-            participant_user_ids=[TEST_USER["id"]],
-            participant_emails=[TEST_USER["email"]],
-            intersection={},
-        )
+        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.post(f"/api/chat/sessions/{chat_id}/feedback", json={"turn_id": "t1", "verdict": "up"})

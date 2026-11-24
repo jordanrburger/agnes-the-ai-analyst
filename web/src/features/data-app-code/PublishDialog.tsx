@@ -23,15 +23,12 @@ export function PublishControl({
 }) {
   const [open, setOpen] = useState(false)
   const changes = session.changes.data
-  if (!session.isDraft || !session.canEdit || !changes) return null
-  const changed = changes.files.length
-  const reason = blockedReason(session, changed)
-  const undeployed = changes.undeployed_main
+  if (!session.isDraft || !session.canEdit) return null
+  const changed = changes?.files.length ?? 0
+  const reason = changes ? blockedReason(session, changed) : 'Checking what changed in the draft'
+  const undeployed = changes?.undeployed_main ?? []
   return (
     <>
-      {session.behind ? (
-        <span className="tw:text-sm tw:text-muted-foreground">Draft is behind live</span>
-      ) : null}
       <Button
         variant="primary"
         size="small"

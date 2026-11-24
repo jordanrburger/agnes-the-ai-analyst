@@ -400,7 +400,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     """The collection ids the caller may access (fail-closed).
 
     Resolves the set **once** via ``accessible_collection_ids`` (admin -> None
-    => every collection; ``SessionPrincipal`` co-session callers get their
+    => every collection; restricted principals get their
     intersection set; other non-admins get granted collections plus the ones
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.
@@ -653,7 +653,7 @@ async def search_collections(
 
     results = [r for r in results if _chunk_text_visible(r.get("corpus_id"))]
     turn_marks.note_files(r.get("file_id") for r in results)
-    payload: dict = {"results": results, "retrieval": retrieval_mode()}
+    payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,

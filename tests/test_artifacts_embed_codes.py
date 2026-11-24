@@ -249,7 +249,9 @@ def test_code_is_bound_to_its_share_and_host(hosts, coordination_reset):
 def test_code_rechecks_the_users_current_access(hosts, instance_artifact):
     code = _code(hosts["main"])
     instance_artifact["owner_user_id"] = "somebody-else"
-    assert _is_gate(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML))
+    refused = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={code}", headers=HTML)
+    assert refused.status_code == 404
+    assert 'data-reason="no_access"' in refused.text
 
 
 def test_code_for_a_trashed_artifact_redeems_nothing(hosts, instance_artifact):
@@ -554,7 +556,7 @@ def test_ask_code_is_bound_to_its_version(hosts, reader_state):
 def test_ask_code_rechecks_the_users_current_access(hosts, instance_artifact):
     code = _ask_code(hosts["main"])
     instance_artifact["owner_user_id"] = "somebody-else"
-    assert _is_gate(_ask(hosts["reader"], code))
+    assert _ask(hosts["reader"], code).status_code == 404
 
 
 def test_ask_mode_does_not_count_as_a_read(hosts, reader_state, monkeypatch):

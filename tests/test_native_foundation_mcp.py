@@ -502,27 +502,6 @@ def test_a_scope_limited_agent_session_gets_the_restricted_principal_not_the_own
     assert user.owner_user_id == owner_id
 
 
-def test_a_foundation_ticket_on_a_co_session_is_refused(seeded_app, monkeypatch):
-    from fastapi import HTTPException
-
-    from app.api import sandbox_foundation as foundation
-
-    session_id = _native_session()
-    real = chat_session_repo().get_session(session_id)
-
-    class _CoSession:
-        user_email = real.user_email
-        is_co_session = True
-        agent_id = None
-
-    monkeypatch.setattr(
-        foundation, "chat_session_repo", lambda: type("R", (), {"get_session": staticmethod(lambda _s: _CoSession())})()
-    )
-    with pytest.raises(HTTPException) as exc:
-        foundation._mint_mcp_access_token(session_id, native_sandbox=True)
-    assert (exc.value.status_code, exc.value.detail) == (403, "mcp_not_available_to_co_session")
-
-
 def test_a_deleted_session_cuts_the_foundation_route_off(seeded_app, forwarded):
     headers = _ticket("chat_that_never_existed", "foundation_mcp")
     resp = seeded_app["client"].post(FOUNDATION_PATH, headers=headers, content=b"{}")

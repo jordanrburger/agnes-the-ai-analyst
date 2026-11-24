@@ -1,5 +1,5 @@
-import { Button, ButtonGroup, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { Button, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import {
@@ -12,10 +12,11 @@ import {
   type ChoiceListItem,
 } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import { seedNewChatDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
-import { TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
-import { missingText, startMessage, templateFacts } from './templateGallery'
+import { handFirstAsk } from './designer'
+import { workflowError } from './errors'
+import { LIST_KEY, TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
+import { missingText, newDraft, templateFacts, type NewDraft } from './templateGallery'
 import type { WorkflowTemplate } from './types'
 
 function TemplateDetail({
@@ -70,24 +71,17 @@ function exampleChips(rows: readonly WorkflowTemplate[], chosen: WorkflowTemplat
 export function NewWorkflowDialog({
   open,
   client,
-  email,
-  canInstance,
   onClose,
-  onWrite,
-  onInstance,
 }: {
   open: boolean
   client: WorkflowsApi
-  email: string
-  canInstance: boolean
   onClose: () => void
-  onWrite: (goal: string) => void
-  onInstance: (goal: string) => void
 }) {
   const notesId = useId()
   const hintId = useId()
   const examplesId = useId()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
   const [pending, setPending] = useState('')
@@ -102,7 +96,7 @@ export function NewWorkflowDialog({
   const rows = templates.data?.templates ?? []
   const chosen = rows.find((t) => t.id === chosenId) ?? null
   const missing = chosen ? missingText(chosen) : null
-  const message = startMessage(chosen, notes)
+  const draft = newDraft(chosen, notes)
   const items: ChoiceListItem<string>[] = rows.map((t) => ({
     value: t.id,
     title: t.title,
@@ -118,19 +112,24 @@ export function NewWorkflowDialog({
     setNotes('')
     setFailed(undefined)
   }
+  const create = useMutation({
+    mutationFn: (next: NewDraft) => client.create(next.yaml, next.title),
+    meta: { errorShownInline: true, success: { inPlace: true } },
+    onSuccess: (saved, next) => {
+      void queryClient.invalidateQueries({ queryKey: LIST_KEY })
+      handFirstAsk(saved.artifact_id, next.ask)
+      reset()
+      onClose()
+      void navigate({
+        to: '/workflows/$artifact_id',
+        params: { artifact_id: saved.artifact_id },
+      })
+    },
+    onError: (error) => setFailed(`Nothing was created: ${workflowError(error)}`),
+  })
   const close = () => {
     reset()
     onClose()
-  }
-  const write = () => {
-    const goal = notes
-    reset()
-    onWrite(goal)
-  }
-  const setUp = () => {
-    const goal = notes
-    reset()
-    onInstance(goal)
   }
   const browse = () => {
     setPending(chosenId ?? rows[0]?.id ?? '')
@@ -141,15 +140,9 @@ export function NewWorkflowDialog({
     setBrowsing(false)
   }
   const start = () => {
-    if (!message) return
-    if (!seedNewChatDraft(email, message)) {
-      setFailed(
-        'Your browser blocked handing the message to the chat. Allow site storage and try again.',
-      )
-      return
-    }
-    setNotes('')
-    void navigate({ to: '/chat' })
+    if (!draft || create.isPending) return
+    setFailed(undefined)
+    create.mutate(draft)
   }
   return (
     <DialogShell
@@ -182,9 +175,15 @@ export function NewWorkflowDialog({
             <Button
               type="button"
               onClick={start}
-              disabledReason={message ? undefined : 'Describe the process, or pick an example.'}
+              disabledReason={
+                create.isPending
+                  ? 'Creating the workflow…'
+                  : draft
+                    ? undefined
+                    : 'Describe the process, or pick an example.'
+              }
             >
-              Start
+              {create.isPending ? 'Starting…' : 'Start'}
             </Button>
           </>
         )
@@ -207,8 +206,8 @@ export function NewWorkflowDialog({
               onValueChange={setNotes}
             />
             <FormGroup.Help id={hintId}>
-              A chat with the designer opens to work out the details. Nothing runs until you turn it
-              on.
+              Start opens an empty workflow in the diagram, and the designer builds the steps from
+              this. Nothing runs until you turn it on.
             </FormGroup.Help>
           </FormGroup>
           {templates.isPending ? (
@@ -249,16 +248,6 @@ export function NewWorkflowDialog({
               ) : null}
             </FormGroup>
           ) : null}
-          <ButtonGroup variant="inline" space="small">
-            <ButtonInline type="button" variant="link" onClick={write}>
-              Write YAML instead
-            </ButtonInline>
-            {canInstance ? (
-              <ButtonInline type="button" variant="link" onClick={setUp}>
-                Run an app job
-              </ButtonInline>
-            ) : null}
-          </ButtonGroup>
         </>
       )}
     </DialogShell>

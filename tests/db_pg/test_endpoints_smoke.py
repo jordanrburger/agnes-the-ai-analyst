@@ -213,6 +213,51 @@ class TestDataAppSecretsSmoke:
 
 
 @pytest.mark.pg_only
+class TestDataPackageQualityReportSmoke:
+    def test_report_is_stored_shown_and_removed(self, seeded_app_both, registered_table_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        table_id = registered_table_both["table_id"]
+        pkg = c.post("/api/admin/data-packages", json={"slug": "quality-smoke", "name": "Quality"}, headers=h)
+        assert pkg.status_code == 201, pkg.text
+        pkg_id = pkg.json()["id"]
+        assert c.post(f"/api/admin/data-packages/{pkg_id}/tables", json={"table_id": table_id}, headers=h).is_success
+        doc = {
+            "schema": "quality-report/v1",
+            "source": {"name": "Example Score", "url": "javascript:alert(1)"},
+            "score": {"value": 87.6, "max": 100},
+            "grade": {"label": "Good", "tone": "good"},
+            "notices": [{"severity": "warning", "label": "Held", "text": "No glossary"}],
+            "tables": [{"table_id": table_id, "score": {"value": 94, "max": 100}}, {"table_id": "not-in-package"}],
+            "findings": [{"text": "Docs disagree with the data", "link": "https://example.org/f"}],
+            "measured_at": "2026-11-05T06:00:00Z",
+        }
+        url = f"/api/admin/data-packages/{pkg_id}/quality-report"
+        put = c.put(url, json=doc, headers=h)
+        assert put.status_code == 200, put.text
+        stored = put.json()["quality_report"]
+        assert stored["source"]["url"] is None
+        assert [t["table_id"] for t in stored["tables"]] == [table_id]
+        assert stored["findings"] == [{"text": "Docs disagree with the data", "link": "https://example.org/f"}]
+        older = c.put(url, json={**doc, "measured_at": "2026-11-01T06:00:00Z"}, headers=h)
+        assert older.status_code == 409
+        bad = c.put(url, json={k: v for k, v in doc.items() if k != "schema"}, headers=h)
+        assert bad.status_code == 422 and "schema" in bad.text
+        assert c.put(url, json=doc, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        assert c.put(url, json={**doc, "findings": ["plain text"]}, headers=h).status_code == 422
+        nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
+        assert nan.status_code == 422 and "score" in nan.text
+        assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
+        detail = c.get("/api/data-packages/quality-smoke/detail", headers=h)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}
+        from app.api.stack_views import package_detail_payload
+
+        assert package_detail_payload(pkg_id)["quality"]["notice"]["label"] == "Held"
+        assert c.delete(url, headers=h).status_code == 204
+        assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
+
+
+@pytest.mark.pg_only
 class TestDataAppLabelsSmoke:
     def test_label_round_trip_and_filter(self, seeded_app_both, monkeypatch):
         from app import instance_config
@@ -1303,6 +1348,85 @@ class TestArtifactsUsageTelemetrySmoke:
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         assert c.get(f"{self._BASE}/headers", headers=h).status_code == 403
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
+
+
+class TestSchedulerJobsSmoke:
+    def test_lists_rows_with_last_results(self, seeded_app_both):
+        import json
+        from datetime import UTC, datetime
+
+        from app.utils import get_data_dir
+        from src.repositories import jobs_repo
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        state = get_data_dir() / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        status_file = state / "scheduler_status.json"
+        now = datetime.now(UTC).isoformat()
+        status_file.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "seen_at": now,
+                    "rows": [
+                        {
+                            "name": "jobs-prune",
+                            "schedule": "every 1h",
+                            "endpoint": "/api/jobs",
+                            "method": "POST",
+                            "kind": "jobs-prune",
+                        },
+                        {
+                            "name": "audit-prune",
+                            "schedule": "daily 05:30",
+                            "endpoint": "/api/admin/run-audit-prune",
+                            "method": "POST",
+                        },
+                        {
+                            "name": "data-app-idle-reaper",
+                            "schedule": "every 5m",
+                            "endpoint": "/api/data-apps/reap-idle",
+                            "method": "POST",
+                        },
+                    ],
+                    "outcomes": {
+                        "audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"},
+                        "data-app-idle-reaper": {
+                            "at": now,
+                            "ok": False,
+                            "status": 404,
+                            "error": 'HTTP 404: {"detail":"data_apps_disabled"}',
+                        },
+                    },
+                    "failures": {
+                        "audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"},
+                        "data-app-idle-reaper": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: earlier"},
+                    },
+                }
+            )
+        )
+        try:
+            repo = jobs_repo()
+            repo.enqueue("jobs-prune", {}, max_attempts=1)
+            claimed = repo.claim_next(kinds=["jobs-prune"], worker_id="smoke")
+            assert claimed is not None
+            repo.fail(claimed["id"], "smoke", claimed["lease_token"], "disk full")
+
+            r = c.get("/api/admin/scheduler/jobs", headers=h)
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["reported"] is True and body["stale"] is False
+            rows = {row["name"]: row for row in body["rows"]}
+            assert rows["jobs-prune"]["label"] == "Job history prune"
+            assert rows["jobs-prune"]["last_result"]["state"] == "failed"
+            assert rows["jobs-prune"]["last_failure"]["error"] == "disk full"
+            assert rows["audit-prune"]["last_failure"]["error"] == "HTTP 500: boom"
+            assert rows["data-app-idle-reaper"]["last_result"]["state"] == "off"
+            assert rows["data-app-idle-reaper"]["last_failure"]["error"] == "HTTP 500: earlier"
+            analyst = c.get("/api/admin/scheduler/jobs", headers=_analyst_headers(seeded_app_both))
+            assert analyst.status_code == 403
+        finally:
+            status_file.unlink(missing_ok=True)
 
 
 class TestMemorySignalsSmoke:
@@ -5110,13 +5234,22 @@ class TestAgentSessionAnswerRoutesSmoke:
                 by_person=False,
                 by_agent=False,
                 idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
+                self,
+                chat_id,
+                request_id,
+                *,
+                answers=None,
+                dismissed=False,
+                sender_email=None,
+                idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6829,7 +6962,7 @@ class TestCantAnswerReportsSmoke:
         monkeypatch.setattr(
             switches,
             "switch_value",
-            lambda name: name in ("cant_answer_reports", "data_request_source_hints") or real(name),
+            lambda name: name == "data_request_source_hints" or real(name),
         )
         filed = c.post(
             "/api/cant-answer-reports",
@@ -6890,20 +7023,22 @@ class TestNotificationInboxSmoke:
         count = c.get("/api/notifications/unread-count", headers=h)
         read_all = c.post("/api/notifications/read-all", headers=h)
         seen = c.post("/api/notifications/seen", headers=h)
+        one = c.get("/api/notifications/nope", headers=h)
         read_one = c.post("/api/notifications/nope/read", headers=h)
         unread_one = c.post("/api/notifications/nope/unread", headers=h)
         delete_one = c.delete("/api/notifications/nope", headers=h)
         delete_read = c.delete("/api/notifications", params={"section": "updates", "read": "true"}, headers=h)
         if s["backend"] != "pg":
-            for r in (listing, count, read_all, seen, read_one, unread_one, delete_one, delete_read):
+            for r in (listing, count, one, read_all, seen, read_one, unread_one, delete_one, delete_read):
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
         counts = count.json()
         assert isinstance(counts.pop("needs_you_new_as_of"), int)
-        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+        assert counts == {"count": 0, "needs_you": 0, "needs_you_new": 0, "needs_you_badge": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
+        assert one.status_code == 404
         assert read_one.status_code == 404
         assert unread_one.status_code == 404 and delete_one.status_code == 404
         assert delete_read.json() == {"deleted": 0}

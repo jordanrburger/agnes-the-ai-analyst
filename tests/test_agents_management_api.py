@@ -317,6 +317,14 @@ def test_put_assigns_and_unassigns_the_agents_computer(mgmt_client, selected_age
     assert repo.get(renamed.json()["computer"])["name"] == "Invoice Watch"
 
 
+def test_put_refuses_a_computer_while_computers_are_off(mgmt_client, selected_agent_id, monkeypatch):
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    url = f"/api/v1/agents/{selected_agent_id}"
+    refused = mgmt_client.put(url, json={"computer": "own"})
+    assert refused.status_code == 404 and refused.json()["detail"] == "computers_disabled"
+    assert mgmt_client.put(url, json={"computer": None}).status_code == 200
+
+
 # ---------------------------------------------------------------------------
 # PUT — mode-value validation
 # ---------------------------------------------------------------------------

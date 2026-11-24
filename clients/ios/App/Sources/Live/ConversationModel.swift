@@ -35,7 +35,7 @@ final class ConversationModel {
   private(set) var loaded = false
   private(set) var notice: String?
   private(set) var loadError: String?
-  private(set) var pending: PendingSubmission?
+  private(set) var pending: PendingSubmission? { didSet { saveDraft() } }
   private(set) var turnNotice: String?
   private(set) var readOnly: String?
   private(set) var stopped: String?
@@ -43,12 +43,14 @@ final class ConversationModel {
   private(set) var finishCount = 0
   private(set) var activity: (kind: String, tool: String?)?
   private(set) var conversationArtifacts: [ConversationArtifactRow] = []
-  var draft = ""
+  var draft = "" { didSet { saveDraft() } }
 
   @ObservationIgnored private let api: any ConversationBackend
   @ObservationIgnored private let onUnauthorized: () -> Void
   @ObservationIgnored private let onRead: (String, Int) -> Void
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
+  @ObservationIgnored private let drafts: DraftStore?
+  @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
   @ObservationIgnored private var socket: ChatSocket?
@@ -70,7 +72,7 @@ final class ConversationModel {
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
-    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }
+    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil
   ) {
     self.sessionID = sessionID
     self.readTarget = readTarget
@@ -78,6 +80,18 @@ final class ConversationModel {
     self.onUnauthorized = onUnauthorized
     self.onRead = onRead
     self.onVisibilityChange = onVisibilityChange
+    self.drafts = drafts
+    if let slot = drafts?.open(sessionID) {
+      draftOwner = slot.owner
+      draft = slot.restored?.text ?? ""
+      if slot.restored?.unconfirmed == true { notice = PhoneText.messageNotConfirmed }
+    }
+  }
+
+  private func saveDraft() {
+    let text = draftIsBlank ? pending?.text : draft
+    let unconfirmed = draftIsBlank || notice == PhoneText.messageNotConfirmed
+    drafts?.save(text.map { DraftStore.Entry(text: $0, unconfirmed: unconfirmed) }, for: sessionID, owner: draftOwner)
   }
 
   static let readOnlyKinds: Set<String> = ["session_plugins_changed", "session_awaiting_import"]
@@ -192,8 +206,8 @@ final class ConversationModel {
     let itemID = "local-\(clientMsgID)"
     items.append(TranscriptItem(id: itemID, kind: .user, role: "user", text: text, isUnconfirmed: true))
     pending = PendingSubmission(clientMsgID: clientMsgID, itemID: itemID, text: text)
-    if clearDraft { draft = "" }
     notice = nil
+    if clearDraft { draft = "" }
     turnNotice = nil
     reducer.beginTurn()
     turnOpID = itemID
@@ -233,6 +247,81 @@ final class ConversationModel {
       frame: .object([
         "type": .string("question_answer"), "request_id": .string(requestID), "dismissed": .bool(true),
       ]))
+  }
+
+  enum CardSearch: Equatable, Sendable {
+    case found
+    case missing
+    case unknown
+  }
+
+  static let maxSearchPages = 10
+  static let searchTicks = 100
+  static let retryTicks = 30
+  static let maxRetryTicks = 600
+  static let replayTicks = 15
+
+  func locateCard(
+    _ requestID: String,
+    tick: @MainActor () async -> Void = { try? await Task.sleep(nanoseconds: 100_000_000) }
+  ) async -> CardSearch {
+    func present() -> Bool { items.card(requestID: requestID) != nil }
+    return await Self.locate(
+      present: present, ready: { self.loaded && self.connection == .connected },
+      search: {
+        await Self.searchPages(
+          present: present, cursor: { self.nextCursor },
+          load: {
+            var waited = 0
+            while self.loadingEarlier, waited < Self.searchTicks {
+              waited += 1
+              await tick()
+            }
+            await self.loadEarlier()
+          })
+      }, tick: tick)
+  }
+
+  static func locate(
+    present: () -> Bool, ready: () -> Bool, search: () async -> CardSearch, tick: () async -> Void
+  ) async -> CardSearch {
+    var pause = retryTicks
+    while !Task.isCancelled {
+      if present() { return .found }
+      guard ready() else {
+        pause = retryTicks
+        await tick()
+        continue
+      }
+      var waited = 0
+      while !present(), ready(), waited < replayTicks, !Task.isCancelled {
+        waited += 1
+        await tick()
+      }
+      guard present() || ready() else { continue }
+      let outcome = await search()
+      if outcome == .found || (outcome == .missing && ready()) { return outcome }
+      waited = 0
+      while !present(), ready(), waited < pause, !Task.isCancelled {
+        waited += 1
+        await tick()
+      }
+      pause = min(pause * 2, maxRetryTicks)
+    }
+    return .unknown
+  }
+
+  static func searchPages(
+    present: () -> Bool, cursor: () -> String?, load: () async -> Void
+  ) async -> CardSearch {
+    var pages = 0
+    while !present(), let before = cursor(), pages < maxSearchPages {
+      guard !Task.isCancelled else { return .unknown }
+      await load()
+      pages += 1
+      if !present(), cursor() == before { return .unknown }
+    }
+    return present() ? .found : .missing
   }
 
   func loadEarlier() async {
@@ -593,8 +682,8 @@ final class ConversationModel {
     guard let pending else { return }
     self.pending = nil
     items.removeAll { $0.id == pending.itemID }
-    if draftIsBlank { draft = pending.text }
     notice = PhoneText.messageNotConfirmed
+    if draftIsBlank { draft = pending.text }
   }
 
   private func abandonSendingCards() {

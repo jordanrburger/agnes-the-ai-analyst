@@ -38,6 +38,27 @@ describe('ContentsTree', () => {
     expect(text.indexOf('Other documents')).toBeLessThan(text.indexOf('Team policies'))
   })
 
+  it('starts every branch closed except the path to the current item when collapsed', () => {
+    const tree: ContentsItem[] = [
+      { id: 'a/', label: 'assets', children: [{ id: 'a/logo.svg', label: 'logo.svg' }] },
+      {
+        id: 'src/',
+        label: 'src',
+        onPath: true,
+        children: [{ id: 'src/app.py', label: 'app.py', current: true }],
+      },
+    ]
+    render(<ContentsTree label="Files" items={tree} collapsed />)
+    expect(screen.queryByText('logo.svg')).toBeNull()
+    expect(screen.getByText('app.py')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'assets' }))
+    const folder = screen.getByRole('treeitem', { name: /assets/ })
+    expect(folder.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(folder)
+    fireEvent.keyDown(folder, { key: 'ArrowDown' })
+    expect((document.activeElement as HTMLElement).textContent).toContain('logo.svg')
+  })
+
   it('marks the current item and does not link it', () => {
     render(<ContentsTree label="Contents" items={items} />)
     const here = screen.getByText('Travel rules').closest('[aria-current="page"]')

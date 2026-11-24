@@ -40,6 +40,18 @@ export function filesUnavailableMessage(reason: unknown): string {
   )
 }
 
+export function audienceExceededMessage({ message, hint }: Info): string {
+  const reason =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : "The service account for this artifact's live data cannot serve everyone selected."
+  const nextStep =
+    typeof hint === 'string' && hint.trim()
+      ? hint.trim()
+      : "Remove the affected recipients or ask an admin to widen the service account's audience."
+  return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
+}
+
 const MESSAGES: Record<string, Message> = {
   computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
   computers_runner_unavailable:
@@ -256,6 +268,7 @@ const MESSAGES: Record<string, Message> = {
     "A mapping table cannot be read by this policy's data source. Check its source, query mode and enforcement mode before saving.",
   resource_not_found: 'That item no longer exists, or you no longer have access to it.',
   resource_not_shareable: 'This cannot be shared.',
+  audience_exceeded: audienceExceededMessage,
   group_not_shareable: 'You cannot share with that group. Pick another one.',
   unknown_user: 'No one with that email exists on this instance. Check the address.',
   invalid_level: 'Pick a valid access level.',

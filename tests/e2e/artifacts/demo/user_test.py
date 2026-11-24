@@ -645,8 +645,8 @@ def c1_6(r: Run) -> str:
         page.get_by_role("radio", name=re.compile(r"^Same data for everyone")).is_checked(),
         "'Same data for everyone' not selected",
     )
-    account = norm(page.get_by_role("combobox", name="Technical account").locator("option:checked").inner_text())
-    need(account == "Artifacts demo", f"technical account: {account!r}")
+    account = norm(page.get_by_role("combobox", name="Service account").locator("option:checked").inner_text())
+    need(account == "Artifacts demo", f"service account: {account!r}")
     row = page.locator("#pd-data-queries-tbody tr").filter(
         has=page.locator("button.pd-sql-toggle", has_text="revenue_by_region")
     )
@@ -1242,7 +1242,7 @@ def _refused_change(r: Run, change: Callable[[Page], None]) -> str:
     err = page.locator("#pd-access-err")
     err.wait_for(state="visible", timeout=10_000)
     msg = norm(err.inner_text())
-    need("technical account" in msg.lower() or "audience" in msg.lower(), f"refusal: {msg!r}")
+    need("service account" in msg.lower() or "audience" in msg.lower(), f"refusal: {msg!r}")
     goto(page, r.detail_url("09"))
     open_section(page, "People & access")
     groups = sorted(_access_groups(page))

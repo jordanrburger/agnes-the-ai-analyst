@@ -59,7 +59,7 @@ function DataPackageDetailRoute() {
       query={query}
       header={packageHeader}
       notes={(overview) => packageNotes(overview)}
-      sections={mainSections}
+      sections={(overview) => mainSections(overview, api)}
       aside={asideSections}
       loading="Loading package…"
       failed={<StateView state="failed" message="Failed to load this package." />}

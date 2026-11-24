@@ -266,6 +266,21 @@ def test_conflicts_do_not_feed_the_nav_badge_twice(world):
     assert "memory_conflicts" not in waiting
 
 
+def test_each_improvement_tab_counts_its_share_of_the_badge(world):
+    for i in range(2):
+        _proposal(world, subject=f"p{i}")
+    _proposal(world, action="resolve_conflict")
+    for _ in range(3):
+        _proposal(world, target_kind="source_gap")
+    resolved = admin_dashboard.resolve_needs_you()
+
+    tabs = {tab["href"]: tab["count"] for tab in admin_dashboard.tab_waiting(resolved)}
+    badge = {item["section"]: item["count"] for item in admin_dashboard.nav_waiting(resolved)}
+
+    assert tabs == {"/admin/improvement": 3, "/admin/improvement/source-gaps": 3}
+    assert badge["improvement"] == sum(tabs.values())
+
+
 def test_a_count_started_before_a_decision_does_not_repopulate_the_memo(world):
     def compute_while_a_decision_lands() -> int:
         memory_queue_counts.invalidate_counts()

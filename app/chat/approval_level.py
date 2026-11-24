@@ -44,6 +44,7 @@ _NARROW_SHARE_TOOLS = frozenset(
     {
         "artifact_share",
         "artifact_unshare",
+        "artifact_share_check",
         "artifact_share_get",
         "data_app_share",
         "data_app_share_get",

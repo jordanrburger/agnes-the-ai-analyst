@@ -946,7 +946,7 @@ export function ArtifactsFiltersPage({
       const rest = { ...selection }
       delete rest[f.key]
       return {
-        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        label: `“${f.label}: ${(selection[f.key] ?? []).map(f.display ?? ((v) => v)).join(', ')}”`,
         next: withSelection(search, rest),
         total: applyFacets(baseRows, facets, rest).length,
       }
@@ -2874,8 +2874,8 @@ export function ArtifactsFiltersPage({
             }}
             onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}
-            onSaved={() => {
-              setShareTarget(null)
+            onSaved={({ leftOut }) => {
+              if (!leftOut) setShareTarget(null)
               void refresh()
             }}
           />

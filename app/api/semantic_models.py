@@ -1592,10 +1592,13 @@ async def sync_semantic_source(source_id: str, user: dict = Depends(require_admi
 
     from dataclasses import asdict
 
+    from src.semantic.adapters import AdapterFeatureDisabled
     from src.semantic.transports import import_source
 
     try:
         report = import_source(source_id)
+    except AdapterFeatureDisabled as exc:
+        raise HTTPException(status_code=409, detail={"error": "feature_disabled", "hint": str(exc)}) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"sync failed: {exc}") from exc
     return asdict(report)

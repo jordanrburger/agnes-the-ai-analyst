@@ -961,6 +961,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
     },
   )
   return {
@@ -984,7 +985,6 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
 
 const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
   'runner_ready',
-  'computer_fallback',
   'token',
   'activity',
   'tool_call',
@@ -1209,15 +1209,6 @@ const onFrame = (
       return onError(state, frame, now, brand)
     case 'context_cleared':
       return onContextCleared(state, frame)
-    case 'computer_fallback':
-      return {
-        ...state,
-        items: notice(state, {
-          id: `computer-fallback-${frame.id ?? frame.seq ?? now}`,
-          tone: 'warn',
-          text: frame.message,
-        }),
-      }
     case 'steer_result': {
       const clientMsgId = `steer:${frame.client_msg_id}`
       const items = setDelivery(state.items, clientMsgId, undefined, frame.message_id)
@@ -1424,6 +1415,9 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+export const answerStarted = (state: TranscriptState) =>
+  state.turnInFlight && state.computerStarting !== true && !hasSending(state)
 
 const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
   items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))

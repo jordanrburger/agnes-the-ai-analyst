@@ -10,7 +10,7 @@ import type {
   ServiceAccountDetail,
   SiteRegistrarConnection,
 } from './types'
-import { SHAREPOINT_SITES_SCOPE } from './types'
+import { DIRECTORY_IMPORT_SCOPE_PREFIX, SHAREPOINT_SITES_SCOPE } from './types'
 
 export function serviceAccountHref(service_account_id: string): string {
   return `/admin/service-accounts/${encodeURIComponent(service_account_id)}`
@@ -36,12 +36,16 @@ function safeJson(text: string): unknown {
 function mintBody(request: Exclude<MintRequest, { kind: 'sharepoint_sites' }>) {
   if (request.kind === 'telemetry')
     return { name: request.name, surface: 'all', scope: 'telemetry', expires_in_days: null }
+  const scopes =
+    request.kind === 'directory_import'
+      ? [`${DIRECTORY_IMPORT_SCOPE_PREFIX}${request.source}`]
+      : request.scopes
   return {
     name: request.name,
     surface: 'all',
     scope: 'general',
     ...(request.expiresInDays === null ? {} : { expires_in_days: request.expiresInDays }),
-    ...(request.scopes.length > 0 ? { scopes: request.scopes } : {}),
+    ...(scopes.length > 0 ? { scopes } : {}),
   }
 }
 
@@ -86,6 +90,10 @@ export function serviceAccountApi(api: ApiClient) {
           body: mintBody(request),
         }),
       )
+    },
+    directorySources: async (): Promise<string[]> => {
+      const list = await unwrap(api.GET('/api/admin/directory/sources'))
+      return list.sources.filter((row) => row.kind === 'import').map((row) => row.source)
     },
     siteRegistrarConnections: async (
       service_account_id: string,

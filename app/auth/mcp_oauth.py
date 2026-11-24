@@ -984,7 +984,7 @@ def _get_session_user(request: Request) -> dict | None:
        this function handed the ``Authorization: Bearer`` header straight to
        ``resolve_token_to_user``, which happily accepts a plain PAT and
        returns a user dict carrying ``"id"`` — so the only filter here (the
-       ``"id" not in user`` co-session exclusion) passed it through, and a
+       ``"id" not in user`` exclusion) passed it through, and a
        stolen PAT could mint a refresh token that survived revoking it.
     2. ``credential_surface`` — a credential resolved onto a NARROWED
        data-read surface (``'stack'``) is an AGENT credential, not a person
@@ -1028,7 +1028,6 @@ def _get_session_user(request: Request) -> dict | None:
     user, _ = resolve_token_to_user(None, token, request)
     if user is None:
         return None
-    # SessionPrincipal has no "id" key; exclude co-session tokens.
     if not isinstance(user, dict) or "id" not in user:
         return None
     surface = user.get("credential_surface")
