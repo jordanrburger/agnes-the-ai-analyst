@@ -68,7 +68,7 @@ function thumbFrame(width: number, height: number): CSSProperties {
     width,
     height,
     background: 'var(--ds-surface-dim, var(--ds-surface))',
-    boxShadow: 'inset 0 0 0 1px var(--ds-border-subtle, transparent)',
+    boxShadow: 'inset 0 0 0 1px var(--ds-border)',
   }
 }
 
