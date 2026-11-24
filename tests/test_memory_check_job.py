@@ -105,8 +105,10 @@ def test_a_requested_job_waits_for_a_check_run_in_progress(job, chat_runtime, mo
     monkeypatch.setattr("src.corporate_memory.check_runner.run_checks", lambda **kwargs: dict(RUN_IN_PROGRESS))
     waited = job.run_corporate_memory_checks({"proposal_ids": ["prop_1"]})
     assert isinstance(waited, Deferred) and waited.payload == {"proposal_ids": ["prop_1"], "busy_waits": 1}
-    assert job.run_corporate_memory_checks({"proposal_ids": ["prop_1"], "busy_waits": job.BUSY_WAITS})["status"] == "ok"
-    assert job.run_corporate_memory_checks({})["status"] == "ok"
+    assert (
+        job.run_corporate_memory_checks({"proposal_ids": ["prop_1"], "busy_waits": job.BUSY_WAITS}) == RUN_IN_PROGRESS
+    )
+    assert job.run_corporate_memory_checks({}) == RUN_IN_PROGRESS
 
 
 def test_the_catalog_lists_registered_tables_and_metrics(monkeypatch):
