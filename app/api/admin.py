@@ -20015,7 +20015,7 @@ def register_table_precheck(
         raise HTTPException(
             status_code=403,
             detail=(
-                f"BigQuery access denied for {fq}: {e}. Service account needs bigquery.metadata.get on the dataset."
+                f"BigQuery access denied for {fq}: {e}. If the error names bigquery.tables.get, grant the service account roles/bigquery.dataViewer on the dataset."
             ),
         ) from e
     except Exception as e:
