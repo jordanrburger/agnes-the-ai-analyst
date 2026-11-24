@@ -465,6 +465,17 @@ def test_search_with_meta_over_cap_is_truncated_and_prefiltered(e2e_env, monkeyp
     assert all("kubernetes" in r["text"] for r in meta["results"])
 
 
+def test_search_finds_a_cyrillic_word_on_the_bounded_path(e2e_env, monkeypatch):
+    from src.ingest import retrieval
+
+    monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 2)
+    rows = ["Где продают лучший квас", "Холодный квас летом", "Домашний квас по рецепту", "Совсем другая тема"]
+    cid = _seed("rs-word-ru", [{"ordinal": i, "text": t} for i, t in enumerate(rows)])
+    meta = retrieval.search_with_meta(collection_scope([cid]), "квас")
+    assert meta["results"]
+    assert all("квас" in r["text"] for r in meta["results"])
+
+
 def test_search_with_meta_cap_is_min_of_both_config_keys(e2e_env, monkeypatch):
     """The P0 SQL-side candidate cap (``knowledge.retrieval.
     max_candidate_chunks``) is applied first; #2151's

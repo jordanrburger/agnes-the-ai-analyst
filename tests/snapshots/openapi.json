@@ -6708,7 +6708,7 @@
         "type": "object"
       },
       "AgentApprovalLevel": {
-        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
+        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
@@ -6738,11 +6738,21 @@
               }
             ],
             "title": "Level"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
           }
         },
         "required": [
           "agent_id",
-          "effective"
+          "effective",
+          "limit"
         ],
         "title": "AgentApprovalLevel",
         "type": "object"
@@ -13198,6 +13208,45 @@
           "level"
         ],
         "title": "ApprovalLevel",
+        "type": "object"
+      },
+      "ApprovalLevelOut": {
+        "description": "Your default approval level. `limit` is the highest level the instance admin allows; `effective` is what applies, your level held to that limit.",
+        "properties": {
+          "effective": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Effective",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "limit",
+          "effective"
+        ],
+        "title": "ApprovalLevelOut",
         "type": "object"
       },
       "ApprovalList": {
@@ -31823,6 +31872,94 @@
           "notes"
         ],
         "title": "BpmnReportOut",
+        "type": "object"
+      },
+      "BrainUseKindRow": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "metric",
+              "glossary",
+              "memory"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "kind"
+        ],
+        "title": "BrainUseKindRow",
+        "type": "object"
+      },
+      "BrainUseSummary": {
+        "properties": {
+          "analysed": {
+            "description": "Conversations analysed while the brain_use_metric switch was on.",
+            "title": "Analysed",
+            "type": "integer"
+          },
+          "by_kind": {
+            "items": {
+              "$ref": "#/components/schemas/BrainUseKindRow"
+            },
+            "title": "By Kind",
+            "type": "array"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "analysed",
+          "by_kind"
+        ],
+        "title": "BrainUseSummary",
         "type": "object"
       },
       "BridgeReason": {
@@ -56595,6 +56732,11 @@
               }
             ]
           },
+          "quality_reports_shown": {
+            "default": false,
+            "title": "Quality Reports Shown",
+            "type": "boolean"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -56651,6 +56793,16 @@
       },
       "DataPackageDetailTable": {
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPackageTableAccess"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -56787,6 +56939,37 @@
           "name"
         ],
         "title": "DataPackageDetailTable",
+        "type": "object"
+      },
+      "DataPackageTableAccess": {
+        "properties": {
+          "hidden_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Columns",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "no_access",
+              "partial",
+              "passthrough"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "reason"
+        ],
+        "title": "DataPackageTableAccess",
         "type": "object"
       },
       "DataPackagesOverview": {
@@ -60186,6 +60369,17 @@
       },
       "DelegateRequest": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -100668,13 +100862,13 @@
           "team_hint_group": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TeamHintGroupOut"
+                "$ref": "#/components/schemas/TeamHintKeptGroupOut"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -101169,13 +101363,13 @@
           "team_hint_group": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TeamHintGroupOut"
+                "$ref": "#/components/schemas/TeamHintKeptGroupOut"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The group a proposal hinted as one team's knowledge was kept to, because its author is in only that group. Null while the `memory_team_hint_scope` switch is off."
+            "description": "The group a proposal hinted as one team's knowledge was kept to: the author's only group, or, when the author is in several, the one of them granted the proposal's memory domain (see `reason`). Null while the `memory_team_hint_scope` switch is off."
           },
           "title": {
             "title": "Title",
@@ -121024,6 +121218,22 @@
             ],
             "title": "Approval Level"
           },
+          "approval_level_limit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Level Limit"
+          },
           "artifact_comment_emails": {
             "anyOf": [
               {
@@ -121306,6 +121516,18 @@
       },
       "PromptDisclosure": {
         "properties": {
+          "brain_use_section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Added to the extraction prompt, for conversations that received a Brain definition, while the brain_use_metric switch is on.",
+            "title": "Brain Use Section"
+          },
           "failure_types": {
             "items": {
               "type": "string"
@@ -125373,6 +125595,61 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "changed_since_opened": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed Since Opened"
+          },
+          "content_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Kind"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
           "last_opened_at": {
             "format": "date-time",
             "title": "Last Opened At",
@@ -125388,6 +125665,28 @@
               }
             ],
             "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
           },
           "reader_url": {
             "anyOf": [
@@ -125444,6 +125743,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "verifiable_numbers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifiable Numbers"
           },
           "web_url": {
             "anyOf": [
@@ -144043,6 +144353,17 @@
             "title": "Behavioral Failures",
             "type": "integer"
           },
+          "brain_use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainUseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain definitions used and accepted. Null while the brain_use_metric switch is off and no conversation was judged."
+          },
           "by_agent": {
             "default": [],
             "items": {
@@ -161150,6 +161471,36 @@
           "name"
         ],
         "title": "TeamHintGroupOut",
+        "type": "object"
+      },
+      "TeamHintKeptGroupOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why Agnes picked this group itself when the author is in several groups, such as the only one of them granted the proposal's memory domain. Null when the author is in only this group.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "TeamHintKeptGroupOut",
         "type": "object"
       },
       "TeamsActivityAck": {
@@ -183050,7 +183401,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -278986,7 +279337,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -279011,7 +279362,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -279040,7 +279391,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -279075,7 +279426,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -279169,7 +279520,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -279886,7 +280237,7 @@
         ]
       },
       "get": {
-        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
         "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
         "parameters": [
           {
@@ -299491,7 +299842,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -305169,7 +305520,7 @@
     },
     "/api/v1/agents/{slug}/delegate": {
       "post": {
-        "description": "Delegate the current turn's ``message`` to agent ``slug``.\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
+        "description": "Delegate the current turn's ``message`` to agent ``slug``, or to ``agent``\nfrom the body when given (a name may hold a ``/`` the path cannot carry).\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
         "operationId": "delegate_to_agent_api_v1_agents__slug__delegate_post",
         "parameters": [
           {
@@ -309235,7 +309586,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled.",
+        "description": "Rename a channel, change its description or archive it (owners and managers). Archiving is final: the channel becomes read-only and its running turn is cancelled; a rename or a new description of an archived channel is `409 channel_archived`.",
         "operationId": "update_channel_api_v1_chat_channels__channel_id__patch",
         "parameters": [
           {

@@ -36,6 +36,14 @@ class RecentArtifact(BaseModel):
     reader_url: str | None = None
     status: str | None = None
     updated_at: datetime | None = None
+    cover_source: str | None = None
+    cover_url: str | None = None
+    content_kind: str | None = None
+    presentation: str | None = None
+    data_mode: str | None = None
+    verifiable_numbers: int | None = None
+    owner_user_id: str | None = None
+    changed_since_opened: bool | None = None
 
 
 class RecentArtifactsResponse(BaseModel):
@@ -244,6 +252,29 @@ def _reader_url(share_id: str) -> str | None:
     return reader_urls_for({"share_id": share_id}, artifacts_config()).get("url")
 
 
+def _cover(readable: dict, artifact_id: str) -> dict[str, str]:
+    from src.artifacts import covers, previews
+
+    if str(readable.get("id") or "") != artifact_id:
+        return {}
+    return covers.cover_fields(previews.apply_rendered(dict(readable), audience=previews.MEMBER))
+
+
+def _verifiable_numbers(readable: dict) -> int:
+    from app import instance_config
+
+    return int(readable.get("verifiable_numbers") or 0) if instance_config.get_metric_governance_enabled() else 0
+
+
+def _mark_changed(repo: Any, user_id: str, items: list[dict]) -> list[dict]:
+    ids = [item["artifact_id"] for item in items if item.get("accessible")]
+    changed = repo.changed_by_others(user_id, ids) if ids else set()
+    for item in items:
+        if item.get("accessible"):
+            item["changed_since_opened"] = item["artifact_id"] in changed
+    return items
+
+
 def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
     base = {
         "artifact_id": str(entry["artifact_id"]),
@@ -259,6 +290,12 @@ def _item(entry: dict, readable: dict | None, public: dict | None) -> dict:
             "reader_url": _reader_url(str(readable["share_id"])) if readable.get("share_id") else None,
             "status": readable.get("status"),
             "updated_at": readable.get("updated_at"),
+            "owner_user_id": str(readable["owner_user_id"]) if readable.get("owner_user_id") else None,
+            "content_kind": readable.get("content_kind"),
+            "presentation": readable.get("presentation"),
+            "data_mode": readable.get("data_mode"),
+            "verifiable_numbers": _verifiable_numbers(readable),
+            **_cover(readable, str(entry["artifact_id"])),
         }
     if public is not None:
         return {
@@ -309,7 +346,12 @@ def list_recent_artifacts(
     minute of each other count once, so the order is approximate within a
     minute. Each item has ``artifact_id``, ``last_opened_at`` and
     ``accessible``. An accessible item adds ``title``, ``owner_name``,
-    ``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no
+    ``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``
+    and ``cover_url`` (the same card cover the artifact list shows),
+    ``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,
+    ``owner_user_id`` and
+    ``changed_since_opened`` (someone else published a change more than a
+    minute after your last open); one you can no
     longer open carries only ``title_seen``, the title it had when you opened
     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
     personal artifact agent sees only the items within its reach. Answers
@@ -349,7 +391,11 @@ def _person_page(
     entries = entries[:limit]
     readable = _readable_rows(caller, [str(e["artifact_id"]) for e in entries])
     public = _public_link_rows([e for e in entries if str(e["artifact_id"]) not in readable])
-    items = [_item(e, readable.get(str(e["artifact_id"])), public.get(str(e["artifact_id"]))) for e in entries]
+    items = _mark_changed(
+        repo,
+        caller.user_id,
+        [_item(e, readable.get(str(e["artifact_id"])), public.get(str(e["artifact_id"]))) for e in entries],
+    )
     return items, (entries[-1] if more and entries else None)
 
 
@@ -370,7 +416,7 @@ def _agent_page(
     )
     more = len(entries) > limit
     entries = entries[:limit]
-    items = [_item(entry, entry, None) for entry in entries]
+    items = _mark_changed(repo, caller.user_id, [_item(entry, entry, None) for entry in entries])
     return items, (entries[-1] if more and entries else None)
 
 

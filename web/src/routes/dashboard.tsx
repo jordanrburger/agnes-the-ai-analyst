@@ -8,6 +8,7 @@ import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/das
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
 import { MonitoringHome } from '../features/dashboard/MonitoringHome'
+import { readRememberedPlace, returnPlace } from '../features/artifacts-filters/rememberedPlace'
 import { usePrepareArtifacts } from '../features/dashboard/prepareArtifacts'
 import { routeEntryFor } from '../bootstrap'
 import { featureGate } from '../routeGate'
@@ -36,6 +37,11 @@ function DashboardRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const features = bootstrap.home ?? ALL_FEATURES
   const artifacts = routeEntryFor(bootstrap, '/artifacts')
+  const opensElsewhere =
+    returnPlace(readRememberedPlace(bootstrap.user.id ? String(bootstrap.user.id) : null), {
+      isAdmin: bootstrap.user.is_admin,
+      recentlyOpened: bootstrap.switches?.artifact_recently_opened === true,
+    }) !== null
   usePrepareArtifacts(
     api,
     Boolean(
@@ -43,6 +49,7 @@ function DashboardRoute() {
       !embedded &&
       !bootstrap.framed &&
       features.artifacts &&
+      !opensElsewhere &&
       artifacts?.spa &&
       !leavesShell(bootstrap.routes, bootstrap.route, '/artifacts', false) &&
       featureGate(bootstrap, artifacts, '/artifacts').state === 'open',

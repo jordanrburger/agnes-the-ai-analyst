@@ -1015,6 +1015,8 @@ def _directory_source_refusal(provider: str, key: str, message: str) -> HTTPExce
 
 
 def _validate_directory_sources(before: dict, prospective: dict) -> None:
+    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
+    from src.directory.sources.hr import validate_source_settings
     from src.directory.sync import (
         INTERVAL_MAX,
         INTERVAL_MIN,
@@ -1022,8 +1024,6 @@ def _validate_directory_sources(before: dict, prospective: dict) -> None:
         SOURCE_KINDS,
         base_url_error,
     )
-    from src.directory.sources.hr import ALLOWED_KEYS as SCIM_SOURCE_KINDS
-    from src.directory.sources.hr import validate_source_settings
 
     def block(config: dict) -> Any:
         directory = config.get("directory")
@@ -2347,6 +2347,19 @@ def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> 
             normalize_run_max_rows(section["run_max_rows"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+def _validate_access_requests_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("access_requests")
+    if not isinstance(section, dict):
+        return
+    text = section.get("decided_by_text")
+    if text is None:
+        return
+    if not isinstance(text, str) or len(text) > 200:
+        raise HTTPException(
+            status_code=422, detail="access_requests.decided_by_text must be text of at most 200 characters"
+        )
 
 
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -5322,6 +5335,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "backup",
     "telemetry",
     "certified_queries",
+    "access_requests",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -5734,6 +5748,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
+    "access_requests": "live",
     "telemetry": "live",
     "backup": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -8448,6 +8463,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "access_requests": {
+        "decided_by_text": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "One plain-text sentence (up to 200 characters) shown to a reader under a locked table of a data "
+                "package, saying who decides access to it. Empty means the generic line: Access is decided by "
+                "the people who manage this package. Needs the package_access_requests switch. Read on every "
+                "page load, no restart."
+            ),
+        },
+    },
     "certified_queries": {
         "check_time": {
             "kind": "string",
@@ -9735,6 +9762,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "The model for this check. Use the cheapest one this instance can call.",
+                },
+            },
+        },
+        "brain_use": {
+            "kind": "object",
+            "hint": (
+                "Brain definitions used and accepted: which Brain definitions each analysed conversation got and "
+                "whether its answer used them, judged in the same analysis call."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("session_analysis", "brain_use", "enabled"), False),
+                    "hint": (
+                        "Off by default. Adds input tokens only to conversations that got a definition; no extra "
+                        "call and no backfill."
+                    ),
                 },
             },
         },
@@ -12587,6 +12631,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Approval levels: each person chooses how much their agents may do without asking. "
                 "OFF by default. Takes effect on the next approval card."
+            ),
+        },
+        "approval_level_limit": {
+            "kind": "select",
+            "options": ["ask", "except_critical", "everything"],
+            "default": _switch_default_path(("features", "approval_level_limit"), "except_critical"),
+            "hint": (
+                "The highest approval level people may choose: ask, except_critical or everything. "
+                "except_critical by default. Takes effect on the next approval card."
             ),
         },
         "agent_surface_parity": {
@@ -16161,6 +16214,7 @@ def update_server_config(
     _validate_graph_section(request.sections)
     _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
+    _validate_access_requests_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a

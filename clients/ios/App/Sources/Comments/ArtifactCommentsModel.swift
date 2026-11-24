@@ -1,0 +1,147 @@
+import AgnesCore
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class ArtifactCommentsModel: Identifiable {
+  enum Phase: Equatable {
+    case loading
+    case loaded
+    case failed(String)
+    case unavailable
+  }
+
+  let target: CommentTarget
+  private(set) var listing: CommentListing?
+  private(set) var phase: Phase = .loading
+  private(set) var changing: String?
+  private(set) var notices: [String: String] = [:]
+
+  @ObservationIgnored private let backend: any CommentsBackend
+  @ObservationIgnored private let drafts: CommentDraftScope?
+  @ObservationIgnored private let onUnauthorized: () -> Void
+  @ObservationIgnored private var composers: [String?: CommentComposer] = [:]
+  @ObservationIgnored private var generation = 0
+
+  init(
+    target: CommentTarget, backend: any CommentsBackend, drafts: CommentDraftScope?,
+    onUnauthorized: @escaping () -> Void
+  ) {
+    self.target = target
+    self.backend = backend
+    self.drafts = drafts
+    self.onUnauthorized = onUnauthorized
+  }
+
+  var mayComment: Bool { listing?.mayComment ?? false }
+
+  func thread(_ id: String) -> CommentThread? { listing?.threads.first { $0.id == id } }
+
+  func actions(_ thread: CommentThread) -> [CommentAction] {
+    CommentAction.available(thread, mayModerate: listing?.mayModerate ?? false)
+  }
+
+  func composer(threadID: String?) -> CommentComposer {
+    if let composer = composers[threadID] { return composer }
+    let composer = CommentComposer(
+      shown: target, threadID: threadID, backend: backend, drafts: drafts,
+      ready: { [weak self] in self?.listing != nil },
+      onPosted: { [weak self] in await self?.reload() },
+      onRefused: { [weak self] in await self?.reload() },
+      onUnauthorized: onUnauthorized)
+    composers[threadID] = composer
+    return composer
+  }
+
+  func flushDrafts() {
+    for composer in composers.values { composer.flush() }
+  }
+
+  func reload() async {
+    generation += 1
+    let current = generation
+    if listing == nil { phase = .loading }
+    do {
+      let fresh = try await backend.comments(artifactID: target.artifactID, pageID: target.pageID)
+      guard current == generation else { return }
+      listing = fresh
+      phase = .loaded
+    } catch {
+      guard current == generation, !Task.isCancelled else { return }
+      let failure = error as? APIError ?? .transport(error.localizedDescription)
+      switch failure {
+      case .unauthorized: onUnauthorized()
+      case .server(403, _, _), .server(404, _, _), .requiresPostgres:
+        listing = nil
+        phase = .unavailable
+      default: phase = .failed("\(CommentText.loadFailed) \(failure.userMessage)")
+      }
+    }
+  }
+
+  func refresh(threadID: String) async {
+    let current = generation
+    do {
+      var fresh = try await backend.comment(artifactID: target.artifactID, threadID: threadID)
+      guard current == generation, let index = listing?.threads.firstIndex(where: { $0.id == threadID }) else { return }
+      fresh.stale = listing?.threads[index].stale ?? fresh.stale
+      listing?.threads[index] = fresh
+    } catch APIError.unauthorized {
+      onUnauthorized()
+    } catch APIError.server(404, _, _) {
+      guard current == generation else { return }
+      listing?.threads.removeAll { $0.id == threadID }
+    } catch {
+      return
+    }
+  }
+
+  func headVersion(for threadID: String) async -> Int? {
+    guard changing == nil else { return nil }
+    changing = threadID
+    defer { changing = nil }
+    notices[threadID] = nil
+    do {
+      if let head = try await backend.commentHeadVersion(artifactID: target.artifactID, pageID: target.pageID) {
+        return head
+      }
+    } catch APIError.unauthorized {
+      onUnauthorized()
+      return nil
+    } catch {
+      notices[threadID] = CommentText.noVersion
+      return nil
+    }
+    notices[threadID] = CommentText.noVersion
+    return nil
+  }
+
+  func change(_ action: CommentAction, threadID: String, version: Int? = nil, note: String = "") async {
+    guard changing == nil, let thread = thread(threadID), actions(thread).contains(action),
+      action != .markAddressed || version != nil
+    else { return }
+    changing = threadID
+    notices[threadID] = nil
+    defer { changing = nil }
+    let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    let bounded = String(String.UnicodeScalarView(trimmed.unicodeScalars.prefix(CommentLimits.noteCharacters)))
+    do {
+      try await backend.setCommentStatus(
+        artifactID: target.artifactID, threadID: threadID, status: action.result,
+        addressedIn: action == .markAddressed ? version : nil,
+        note: bounded.isEmpty || action == .reopen ? nil : bounded)
+      await reload()
+    } catch APIError.unauthorized {
+      onUnauthorized()
+    } catch {
+      await reload()
+      if CommentOutcome.of(error) == .unknown, self.thread(threadID)?.status == action.result { return }
+      if case APIError.server(403, _, _) = error {
+        notices[threadID] = CommentText.refused
+      } else {
+        notices[threadID] = (error as? APIError)?.userMessage ?? APIError.invalidResponse.userMessage
+      }
+    }
+  }
+}

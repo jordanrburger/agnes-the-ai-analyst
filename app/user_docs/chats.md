@@ -121,8 +121,9 @@ conversations and topics with an agent you own use a lightweight conversation.
 These conversations keep the smaller model throughout an answer, including
 follow-up questions; they do not switch
 to a stronger tier within that answer. An explicitly chosen agent model takes
-precedence. Shared conversations and unattended work use their existing model
-selection.
+precedence. You can keep working in the same lightweight conversation past
+one hour, including while an answer is in progress. Shared conversations and
+unattended work use their existing model selection.
 
 With the Copilot engine enabled, the assistant can hand a piece of work to a
 subagent, as it does on the default engine, including the agents the plugins
