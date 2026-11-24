@@ -113,7 +113,8 @@ description records the approval, and the copy follows this procedure:
 5. Add a row to the register below. Every later bump of that reference repeats
    steps 1-4 (for a built image such as the pgvector Postgres: build with a
    private base and the source commit of the target versions passed
-   explicitly, a public base mirrored privately by steps 1-3 first; check that
+   explicitly, a public base mirrored privately by steps 1-3 first, for the
+   platform the image runs on (`linux/amd64` for the fleet); check that
    the versions the built image reports are the ones its destination tag
    names; push that image under that tag and verify the tag resolves to the
    digest the push reported) before its pull request merges and updates the row, or adds a new
