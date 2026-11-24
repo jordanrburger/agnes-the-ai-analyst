@@ -334,6 +334,7 @@ def test_a_late_answer_ends_a_pause_only_when_fewer_failures_than_the_threshold_
     _wait_until(lambda: early.elapsed_ms is not None, 3)
     state["status"] = 500
     _trip(config)
+    assert search_models.breaker_state(config.url)["paused"] is True
 
     assert len(early.result()) == 4
     breaker = search_models.breaker_state(config.url)
