@@ -1544,7 +1544,11 @@ to spare. Separate replicas let Caddy choose a process per request.
   (one line of plain `host:port` addresses, no backticks) on the `caddy`
   service in the source the overlay is rendered from (a managed VM rewrites
   both `.env` and the rendered overlay at boot, so set and clear it there and
-  apply that change so the VM renders it). Recreate `caddy` if the apply did
+  apply that change so the VM renders it; when the overlay comes from the
+  VM's startup script, which `infra/modules/customer-instance` ignores after
+  creation, a plain apply changes nothing on the VM and the change needs the
+  VM replaced, `terraform apply -replace='module.<name>.google_compute_instance.vm["<vm>"]'`).
+  Recreate `caddy` if the apply did
   not, then check with the `/config/` command of the rollout above that both
   stream handlers dial the aliases before counting the split as on. Every request to the MCP transport then
   goes to the available replica with the fewest requests open on the stream aliases, and every other
