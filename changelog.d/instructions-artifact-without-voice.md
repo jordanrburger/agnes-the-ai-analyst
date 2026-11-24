@@ -1,2 +1,0 @@
-### Changed
-- **Instructions from an artifact no longer need voice calls.** An agent's owner can bind the agent to an artifact as its instructions (`/api/v1/agents/{agent_id}/instruction-artifact`, `agnes agent instruction-artifact`, **Instructions from artifact** on `/agents`) while the `voice_calls` switch is off. Chat, team channels and workflow steps already followed a bound artifact without the switch; only setting the binding was gated. The guide moved from `/documentation/voice-calls` to `/documentation/agents#instructions-from-an-artifact`.

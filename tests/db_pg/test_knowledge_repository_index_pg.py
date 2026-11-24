@@ -24,7 +24,7 @@ pytestmark = pytest.mark.pg
 __all__ = ["world"]
 
 CANARY = "zebracorn7q2x"
-NOT_EVEN_A_PERSON = {"channel principal", "co-session"}
+NOT_EVEN_A_PERSON = {"channel principal"}
 INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock", "mark_captured"}
 VAULT = {
     "knowledge-base/people/sam.md": (
@@ -281,14 +281,13 @@ def _other_agent() -> str:
 
 
 def _refusing_callers(world) -> dict[str, dict]:
-    from app.auth.access import mint_agent_session_jwt, mint_channel_session_jwt, mint_co_session_jwt
+    from app.auth.access import mint_agent_session_jwt, mint_channel_session_jwt
 
     on_their_agent = _session("analyst@test.com", agent_id=_other_agent())
     cos_thread = _session("analyst@test.com", origin="cos_thread", agent_id="helper")
     cos_helper = _session("analyst@test.com", origin="cos_helper")
     channel = _session("analyst@test.com", origin="channel", surface=Surface.CHANNEL)
     slack_thread = _session("analyst@test.com", origin="slack_thread", surface=Surface.SLACK_THREAD)
-    shared = _session("analyst@test.com")
     return {
         "someone else's agent": _bearer(_session_token("analyst@test.com", on_their_agent.id)),
         "someone else's agent, agent token": _bearer(mint_agent_session_jwt(on_their_agent.id)),
@@ -296,7 +295,6 @@ def _refusing_callers(world) -> dict[str, dict]:
         "cos_helper origin": _bearer(_session_token("analyst@test.com", cos_helper.id)),
         "channel principal": _bearer(mint_channel_session_jwt(channel.id, "turn-1", 1)),
         "slack channel thread": _bearer(_session_token("analyst@test.com", slack_thread.id)),
-        "co-session": _bearer(mint_co_session_jwt(shared.id)),
     }
 
 
@@ -446,3 +444,40 @@ def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repos
             sandbox_route.resolve_owner(chat_session_repo().get_session(session.id))
         after = chat_session_repo().get_session(session.id)
         assert after.private_since is None and after.knowledge_repository_touched_at is None
+
+
+def test_a_model_change_embeds_unchanged_notes_again(vault, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    def lengths() -> set[int]:
+        with get_engine().connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT cardinality(embedding) FROM knowledge_repository_chunks WHERE embedding IS NOT NULL"
+                )
+            ).all()
+        return {row[0] for row in rows}
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.1::real, ARRAY[7])"))
+    assert lengths() == {7}
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_texts", lambda texts: [[0.2] * 384 for _ in texts])
+
+    assert _index_now()["status"] == "indexed"
+
+    assert lengths() == {384}
+
+
+def test_note_search_never_reaches_a_configured_embedding_endpoint(vault, embedding_endpoint):
+    served, _ = embedding_endpoint
+    from src.ingest.embeddings import embed_texts
+
+    assert embed_texts(["probe"]) is not None and len(served["requests"]) == 1
+    served["requests"].clear()
+
+    answer = _search(vault, _bearer(vault.tokens.owner))
+
+    assert answer.status_code == 200 and answer.json()["results"]
+    assert served["requests"] == []

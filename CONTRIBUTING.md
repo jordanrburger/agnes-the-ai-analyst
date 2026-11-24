@@ -711,8 +711,7 @@ seeded its provenance row explicitly, and every test that omitted it
 happened to assert through an admin token — silently vacuous instead of red.
 
 - The primary assertion for a visibility property must go through a
-  non-admin caller (an ordinary user, a scoped `AgentPrincipal`, a
-  `SessionPrincipal`) that is denied or narrowed by construction — e.g. a
+  non-admin caller (an ordinary user, a scoped `AgentPrincipal`) that is denied or narrowed by construction — e.g. a
   fixture uploaded/owned by someone else, a grant deliberately withheld.
 - An admin-sees-everything case is legitimate and worth keeping, but as a
   **named sibling** ("positive control"), never the only case — see

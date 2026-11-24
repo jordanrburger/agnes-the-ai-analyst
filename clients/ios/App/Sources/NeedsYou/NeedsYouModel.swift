@@ -133,6 +133,7 @@ final class NeedsYouModel {
   private(set) var count = 0
   private(set) var loadingMore = false
   @ObservationIgnored private var nextCursor: String?
+  @ObservationIgnored private var pagesLoaded = 1
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var countSerial = 0
 
@@ -146,11 +147,26 @@ final class NeedsYouModel {
     generation += 1
     let current = generation
     loadingMore = false
+    let last = items.last?.id
     do {
       let page = try await api.needsYou(before: nil, limit: Self.pageSize)
       guard current == generation else { return nil }
-      items = page.items
-      nextCursor = page.nextCursor
+      var fresh = page.items
+      var next = page.nextCursor
+      var pages = 1
+      while let cursor = next,
+        pages < pagesLoaded
+          || (pages == pagesLoaded && last != nil && !fresh.contains { $0.id == last })
+      {
+        let older = try await api.needsYou(before: cursor, limit: Self.pageSize)
+        guard current == generation else { return nil }
+        fresh = NeedsYouPage.appending(older.items, to: fresh)
+        next = older.nextCursor == cursor ? nil : older.nextCursor
+        pages += 1
+      }
+      items = fresh
+      nextCursor = next
+      pagesLoaded = pages
       phase = .loaded
     } catch APIError.unauthorized {
       guard current == generation else { return nil }
@@ -207,6 +223,7 @@ final class NeedsYouModel {
         guard current == generation, nextCursor == cursor, !Task.isCancelled else { return }
         items = NeedsYouPage.appending(page.items, to: items)
         nextCursor = page.nextCursor == cursor ? nil : page.nextCursor
+        pagesLoaded += 1
         if items.count > before { return }
       }
     } catch APIError.unauthorized {

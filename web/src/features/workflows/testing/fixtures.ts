@@ -123,6 +123,7 @@ export const LIST: WorkflowListItem[] = [
     active_version: 1,
     paused_reason: null,
     updated_at: '2026-10-20T09:00:00Z',
+    instance: false,
   },
   {
     artifact_id: 'wf-2',
@@ -134,6 +135,7 @@ export const LIST: WorkflowListItem[] = [
     active_version: null,
     paused_reason: null,
     updated_at: '2026-10-15T09:00:00Z',
+    instance: false,
   },
   {
     artifact_id: 'wf-3',
@@ -145,6 +147,7 @@ export const LIST: WorkflowListItem[] = [
     active_version: 3,
     paused_reason: 'failure_threshold',
     updated_at: '2026-10-12T09:00:00Z',
+    instance: false,
   },
 ]
 

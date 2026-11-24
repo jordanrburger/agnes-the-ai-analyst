@@ -22,11 +22,11 @@ NavPinKind = Literal["app", "app_tab"]
 
 
 def _require_nav_pins(user: Any = Depends(get_current_user)) -> None:
-    from app.instance_config import get_app_nav_pins_enabled
+    from app.instance_config import get_agent_data_app_access_enabled
 
     _feature_gate()
-    if not get_app_nav_pins_enabled():
-        raise HTTPException(status_code=404, detail="app_nav_pins_disabled")
+    if not get_agent_data_app_access_enabled():
+        raise HTTPException(status_code=404, detail="agent_data_app_access_disabled")
 
 
 router = APIRouter(

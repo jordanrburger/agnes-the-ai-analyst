@@ -80,6 +80,8 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "workflow_shared_agents",
         "workflow_web_reads",
         "workflow_phone_calls",
+        "data_app_in_agnes_view",
+        "app_nav_pins",
         "memory_decision_effects",
         "improvement_review_counts",
         "improvement_five_tabs",

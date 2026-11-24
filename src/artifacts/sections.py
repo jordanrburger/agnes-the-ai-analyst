@@ -9,10 +9,14 @@ from typing import Any
 
 from src.artifacts.errors import ArtifactError
 
-PARSER_VERSION = 1
+PARSER_VERSION = 2
 OK = "ok"
 NO_SOURCE = "no_source"
 TOO_MANY = "too_many"
+MARKDOWN = "markdown"
+HTML_COMPANION = "html_companion"
+COMPOSED_READING = "composed_reading"
+SOURCE_KINDS = (MARKDOWN, HTML_COMPANION, COMPOSED_READING)
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 
 
@@ -28,6 +32,7 @@ class Section:
     sha256: str
     content_sha256: str
     size: int
+    plain: str = ""
 
 
 @dataclass(frozen=True)
@@ -36,18 +41,48 @@ class Outline:
     source_sha256: str | None
     section_count: int
     sections: tuple[Section, ...]
+    source_kind: str | None = None
+    settings: dict | None = None
 
 
 @dataclass(frozen=True)
 class SectionHint:
     section_id: str
     ordinal: int
+    settings: dict | None = None
 
 
 def max_sections() -> int:
     from app.instance_config import artifacts_limits
 
     return max(1, int(artifacts_limits()["max_sections_per_revision"]))
+
+
+def current_settings() -> dict:
+    from app.switches import switch_value
+
+    return {"math": bool(switch_value("artifact_web_editor"))}
+
+
+def source_kind(source_type: str | None, has_source: bool, composed: bool = False) -> str | None:
+    if not has_source:
+        return None
+    if source_type == "markdown":
+        return MARKDOWN
+    if source_type == "html":
+        return COMPOSED_READING if composed else HTML_COMPANION
+    return None
+
+
+def effective(row: dict | None) -> dict | None:
+    if row is None or row.get("parser_version") != PARSER_VERSION:
+        return None
+    limit = max_sections()
+    if row["status"] == TOO_MANY and int(row["section_count"]) <= limit:
+        return None
+    if row["status"] == OK and int(row["section_count"]) > limit:
+        return {**row, "status": TOO_MANY, "sections": []}
+    return row
 
 
 def section_id(page_id: str, revision: int, ordinal: int) -> str:
@@ -64,46 +99,63 @@ def _line_starts(text: str) -> list[int]:
     return starts
 
 
-def _parser() -> Any:
-    from app.switches import switch_value
+def _parser(settings: dict) -> Any:
     from src.artifacts.builder import make_markdown
 
-    return make_markdown(math=bool(switch_value("artifact_web_editor")))
+    return make_markdown(math=bool(settings.get("math")))
 
 
-def _headings(text: str) -> list[tuple[int, str, int, int]]:
+_PLAIN_TOKENS = frozenset({"text", "code_inline", "math_inline", "math_display"})
+
+
+def _plain(inline: Any) -> str:
+    if inline is None or inline.type != "inline":
+        return ""
+    parts: list[str] = []
+    for child in inline.children or []:
+        if child.type in _PLAIN_TOKENS:
+            parts.append(child.content)
+        elif child.type in ("softbreak", "hardbreak"):
+            parts.append(" ")
+    return " ".join("".join(parts).split())
+
+
+Span = tuple[int, str, int, int, str]
+
+
+def _headings(text: str, settings: dict) -> list[Span]:
     starts = _line_starts(text)
 
     def offset(line: int) -> int:
         return starts[line] if line < len(starts) else len(text)
 
-    tokens = _parser().parse(text, {})
-    found: list[tuple[int, str, int, int]] = []
+    tokens = _parser(settings).parse(text, {})
+    found: list[Span] = []
     for index, token in enumerate(tokens):
         if token.type != "heading_open" or token.level != 0 or token.map is None:
             continue
         inline = tokens[index + 1] if index + 1 < len(tokens) else None
         heading = inline.content if inline is not None and inline.type == "inline" else ""
-        found.append((int(token.tag[1:]), heading, offset(token.map[0]), offset(token.map[1])))
+        found.append((int(token.tag[1:]), heading, offset(token.map[0]), offset(token.map[1]), _plain(inline)))
     return found
 
 
-def scan(text: str) -> list[tuple[int, str, int, int]]:
-    headings = _headings(text)
+def scan(text: str, settings: dict) -> list[Span]:
+    headings = _headings(text, settings)
     first = headings[0][2] if headings else len(text)
-    spans: list[tuple[int, str, int, int]] = []
+    spans: list[Span] = []
     if text[:first].strip():
-        spans.append((0, "", 0, 0))
+        spans.append((0, "", 0, 0, ""))
     spans.extend(headings)
     return spans
 
 
-def build(text: str, spans: list[tuple[int, str, int, int]]) -> list[Section]:
+def build(text: str, spans: list[Span]) -> list[Section]:
     count = len(spans)
     ends = [len(text)] * count
     parents: list[int | None] = [None] * count
     open_headings: list[int] = []
-    for ordinal, (level, _, start, _) in enumerate(spans):
+    for ordinal, (level, _, start, _, _) in enumerate(spans):
         if level == 0:
             if ordinal + 1 < count:
                 ends[ordinal] = spans[ordinal + 1][2]
@@ -113,7 +165,7 @@ def build(text: str, spans: list[tuple[int, str, int, int]]) -> list[Section]:
         parents[ordinal] = open_headings[-1] if open_headings else None
         open_headings.append(ordinal)
     sections: list[Section] = []
-    for ordinal, (level, heading, start, heading_end) in enumerate(spans):
+    for ordinal, (level, heading, start, heading_end, plain) in enumerate(spans):
         end = ends[ordinal]
         body_start = heading_end if level > 0 else start
         body = text[start:end]
@@ -129,28 +181,29 @@ def build(text: str, spans: list[tuple[int, str, int, int]]) -> list[Section]:
                 sha256=_digest(body),
                 content_sha256=_digest(text[body_start:end]),
                 size=len(body.encode("utf-8")),
+                plain=plain,
             )
         )
     return sections
 
 
-def parse(text: str) -> list[Section]:
-    return build(text, scan(text))
+def parse(text: str, settings: dict) -> list[Section]:
+    return build(text, scan(text, settings))
 
 
-def outline_of(source: bytes | None, source_type: str = "markdown") -> Outline:
-    if source is None or source_type != "markdown":
-        return Outline(NO_SOURCE, None, 0, ())
+def outline_of(source: bytes | None, kind: str | None, settings: dict) -> Outline:
+    if source is None or kind not in SOURCE_KINDS:
+        return Outline(NO_SOURCE, None, 0, (), None, settings)
     digest = hashlib.sha256(source).hexdigest()
     try:
         text = source.decode("utf-8")
     except UnicodeDecodeError:
-        return Outline(NO_SOURCE, digest, 0, ())
-    spans = scan(text)
+        return Outline(NO_SOURCE, digest, 0, (), kind, settings)
+    spans = scan(text, settings)
     if len(spans) > max_sections():
-        return Outline(TOO_MANY, digest, len(spans), ())
+        return Outline(TOO_MANY, digest, len(spans), (), kind, settings)
     sections = build(text, spans)
-    return Outline(OK, digest, len(sections), tuple(sections))
+    return Outline(OK, digest, len(sections), tuple(sections), kind, settings)
 
 
 def lazy_ids(sections: tuple[Section, ...] | list[Section], page_id: str) -> list[str]:
@@ -256,6 +309,7 @@ def rows_of(sections: tuple[Section, ...] | list[Section], ids: list[str]) -> li
             "ordinal": section.ordinal,
             "level": section.level,
             "heading": section.heading,
+            "plain": section.plain,
             "parent_id": ids[section.parent] if section.parent is not None else None,
             "start": section.start,
             "end": section.end,
@@ -300,14 +354,14 @@ def broken(reason: str) -> ArtifactError:
     )
 
 
-def splice(text: str, rows: list[dict], index: int, markdown: str) -> tuple[str, list[Section]]:
+def splice(text: str, rows: list[dict], index: int, markdown: str, settings: dict) -> tuple[str, list[Section]]:
     target = rows[index]
     start, end = int(target["start"]), int(target["end"])
     inserted = markdown
     if end < len(text) and not inserted.endswith(("\n", "\r")):
         inserted += line_ending_at(text, start, end)
     spliced = text[:start] + inserted + text[end:]
-    spans = scan(spliced)
+    spans = scan(spliced, settings)
     if len(spans) > max_sections():
         raise ArtifactError("section_limit", 409, "The page would exceed the section limit")
     check = build(spliced, spans)

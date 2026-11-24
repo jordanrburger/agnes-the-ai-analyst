@@ -16,12 +16,11 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.ingest.embeddings import embedding_dimension
 from src.db_pg import exceeded_statement_bound
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
-
-_EMBED_DIM = 384
 
 # Column-pruned SELECT list for the retrieval candidate-set fetch (#2151) —
 # mirrors src/repositories/corpus_chunks.py's ``_SELECT_NO_EMBED``. Never
@@ -32,10 +31,6 @@ _SELECT_NO_EMBED = "id, corpus_id, file_id, ordinal, text, section_path, page, b
 # also has ``id``/``corpus_id``/``created_at`` columns.
 _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 
-# Same 5s budget as src/repositories/graph_pg.py's ``_STATEMENT_TIMEOUT_MS``
-# (SET LOCAL statement_timeout idiom) — duplicated per-module like
-# ``_EMBED_DIM`` above rather than cross-imported from a sibling repo's
-# private constant.
 _STATEMENT_TIMEOUT_MS = 5_000
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
@@ -144,10 +139,11 @@ class CorpusChunksPgRepository:
         """
         if not chunks:
             return 0
+        dim = embedding_dimension()
         for chunk in chunks:
             embedding = chunk.get("embedding")
-            if embedding is not None and len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if embedding is not None and len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         with self._engine.begin() as conn:
             for chunk in chunks:
                 chunk_id = "ck_" + secrets.token_hex(8)
@@ -258,42 +254,41 @@ class CorpusChunksPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def list_for_corpus_batch(self, corpus_id: str, *, after_id: str | None = None, limit: int) -> list[dict[str, Any]]:
+    def list_for_corpus_batch(
+        self,
+        corpus_id: str,
+        *,
+        after_id: str | None = None,
+        limit: int,
+        outside_sharepoint_only: bool = False,
+    ) -> list[dict[str, Any]]:
         """One bounded, keyset-paginated page of a corpus's chunks, ordered
         by ``id`` ascending — the PG twin of
         ``CorpusChunksRepository.list_for_corpus_batch``. See that
         docstring for the full contract (keyset pagination via
         ``after_id``, the memory-bound rationale, TCRD-296 synthesis C.15).
         """
+        where = "corpus_id = :corpus_id"
+        params: dict[str, Any] = {"corpus_id": corpus_id, "limit": limit}
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint')"
+        if after_id is not None:
+            where += " AND id > :after_id"
+            params["after_id"] = after_id
         with self._engine.connect() as conn:
-            if after_id is None:
-                rows = (
-                    conn.execute(
-                        sa.text(
-                            "SELECT id, corpus_id, file_id, ordinal, text, embedding, "
-                            "       section_path, page, bbox, metadata, created_at "
-                            "FROM corpus_chunks WHERE corpus_id = :corpus_id "
-                            "ORDER BY id LIMIT :limit"
-                        ),
-                        {"corpus_id": corpus_id, "limit": limit},
-                    )
-                    .mappings()
-                    .all()
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, corpus_id, file_id, ordinal, text, embedding, "
+                        "       section_path, page, bbox, metadata, created_at "
+                        f"FROM corpus_chunks WHERE {where} "
+                        "ORDER BY id LIMIT :limit"
+                    ),
+                    params,
                 )
-            else:
-                rows = (
-                    conn.execute(
-                        sa.text(
-                            "SELECT id, corpus_id, file_id, ordinal, text, embedding, "
-                            "       section_path, page, bbox, metadata, created_at "
-                            "FROM corpus_chunks WHERE corpus_id = :corpus_id AND id > :after_id "
-                            "ORDER BY id LIMIT :limit"
-                        ),
-                        {"corpus_id": corpus_id, "after_id": after_id, "limit": limit},
-                    )
-                    .mappings()
-                    .all()
-                )
+                .mappings()
+                .all()
+            )
         return [dict(r) for r in rows]
 
     def list_for_corpora(
@@ -353,14 +348,21 @@ class CorpusChunksPgRepository:
             row = conn.execute(sa.text(f"SELECT COUNT(*) FROM {readable.text}"), readable.params).first()
         return int(row[0]) if row else 0
 
-    def count_for_corpus(self, corpus_id: str) -> int:
+    def count_for_corpus(
+        self, corpus_id: str, *, limit: int | None = None, outside_sharepoint_only: bool = False
+    ) -> int:
         """Unscoped chunk count of one corpus, for the packaging job."""
+        where = "corpus_id = :corpus_id"
+        params: dict[str, Any] = {"corpus_id": corpus_id}
+        if outside_sharepoint_only:
+            where += " AND file_id IN (SELECT id FROM corpus_files WHERE corpus_id = :corpus_id AND sp_origin <> 'sharepoint')"
+        query = f"SELECT COUNT(*) FROM corpus_chunks WHERE {where}"
+        if limit is not None:
+            query = f"SELECT COUNT(*) FROM (SELECT 1 FROM corpus_chunks WHERE {where} LIMIT :limit) AS bounded"
+            params["limit"] = limit
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
-            row = conn.execute(
-                sa.text("SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id = :corpus_id"),
-                {"corpus_id": corpus_id},
-            ).first()
+            row = conn.execute(sa.text(query), params).first()
         return int(row[0]) if row else 0
 
     def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
@@ -388,23 +390,28 @@ class CorpusChunksPgRepository:
             rows = conn.execute(
                 sa.text(
                     "SELECT id, text FROM corpus_chunks "
-                    "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > :after "
+                    "WHERE (embedding IS NULL OR cardinality(embedding) <> :dim) "
+                    "AND text IS NOT NULL AND text <> '' AND id > :after "
                     "ORDER BY id LIMIT :limit"
                 ),
-                {"after": after_id or "", "limit": limit},
+                {"after": after_id or "", "limit": limit, "dim": embedding_dimension()},
             ).all()
         return [{"id": r[0], "text": r[1]} for r in rows]
 
     def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        dim = embedding_dimension()
         for embedding in vectors.values():
-            if len(embedding) != _EMBED_DIM:
-                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+            if len(embedding) != dim:
+                raise ValueError(f"embedding must be {dim}-dim, got {len(embedding)}")
         updated = 0
         with self._engine.begin() as conn:
             for chunk_id, embedding in vectors.items():
                 result = conn.execute(
-                    sa.text("UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id AND embedding IS NULL"),
-                    {"id": chunk_id, "embedding": list(embedding)},
+                    sa.text(
+                        "UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id "
+                        "AND (embedding IS NULL OR cardinality(embedding) <> :dim)"
+                    ),
+                    {"id": chunk_id, "embedding": list(embedding), "dim": dim},
                 )
                 updated += result.rowcount or 0
         return updated

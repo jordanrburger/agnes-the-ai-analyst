@@ -358,7 +358,8 @@ export function RunOverlayDiagram({
             label="Workflow diagram"
             nodes={drawn ? nodes : plain.nodes}
             edges={drawn ? model.edges : plain.edges}
-            lanes={WORKFLOW_LANES}
+            lanes={show.instance === true ? undefined : WORKFLOW_LANES}
+            wrap
             statuses={drawn ? statuses : undefined}
             selectedId={drawn ? opened : plainSelected}
             onOpen={drawn ? open : onPlainOpen}

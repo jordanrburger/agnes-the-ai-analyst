@@ -48,7 +48,7 @@ class DataAppJobRunOut(BaseModel):
     summary: str = Field(description="The last line the run printed, at most 200 characters, or why it did not start.")
     triggered_by: str = Field(
         description="Server-recorded origin: `schedule`, a person's id, `workflow:<run_id>`, "
-        "or `workflow:instance:<owner_id>:<run_id>` for a live instance workflow."
+        "or `workflow:instance:<owner_id>:<run_id>` for a live service workflow."
     )
     triggered_by_email: str | None = Field(default=None, description="The email of the person who started it.")
     deployment_id: str | None = Field(default=None, description="The deployment whose code and jobs file it ran.")

@@ -15,6 +15,7 @@ import { formatUsd } from '../../patterns/numberFormat'
 import { workflowError } from '../workflows/errors'
 import { formAnswers, formValues } from '../workflows/formStart'
 import { isOpen, runMark } from '../workflows/runs'
+import { ServiceIcon } from '../workflows/ServiceWorkflows'
 import { runCardKey, type RunCard, type RunCardRun, type WorkflowRunCardClient } from './api'
 
 const RunCardFields = lazy(() => import('./RunCardFields'))
@@ -27,7 +28,7 @@ function headline(card: RunCard): string {
   const version =
     card.version === null || card.version === undefined ? null : `Version ${card.version}`
   const whose = card.instance
-    ? 'Instance workflow'
+    ? 'Service workflow'
     : card.yours
       ? 'Yours'
       : card.owner_name
@@ -129,6 +130,7 @@ export function WorkflowRunCard({
   return (
     <ChatCard label={`Run ${current.title}`}>
       <ChatCardHead
+        mark={current.instance ? <ServiceIcon size={20} /> : undefined}
         title={current.title}
         sub={headline(outOfDate ? { ...current, version: card.version } : current) || undefined}
         status={status}

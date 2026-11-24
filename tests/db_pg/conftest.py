@@ -441,6 +441,11 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 
 @pytest.fixture(autouse=True)
+def _pin_builtin_embedding_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-small")
+
+
+@pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
     if "pg_engine_with_schema" not in request.fixturenames:
         yield

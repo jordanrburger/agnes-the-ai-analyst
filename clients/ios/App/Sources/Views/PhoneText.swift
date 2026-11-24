@@ -20,6 +20,9 @@ enum PhoneText {
   static let agentsTitle = Vocabulary.agentsTitle
   static let agentsEmpty = "No agents you can talk to yet."
   static let unread = "Unread"
+  static let pickAgent = "Choose an agent to see the conversation here."
+  static let pickArtifact = "Choose an artifact to read it here."
+  static let pickNeedsYou = "Artifacts you open from this list appear here."
   static let mainConversation = Vocabulary.agentsTopicMainConversation
   static let newTopic = Vocabulary.railNewTopic
   static let newTopicEllipsis = "New topic…"
@@ -93,6 +96,8 @@ enum PhoneText {
   static let contents = "Contents"
   static let homePage = "Home Page"
   static let openInSafari = "Open in Safari"
+  static let open = "Open"
+  static func openDestination(_ destination: String) -> String { "Open \(destination)?" }
   static let openingArtifact = "Opening the artifact"
   static let spaceIndexEmpty = "This Space has no artifacts you can open yet."
   static let spaceIndexLocked = "You do not have access"

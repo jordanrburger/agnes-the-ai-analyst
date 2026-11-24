@@ -137,12 +137,16 @@ class OverviewTable(BaseModel):
     age_minutes: Optional[int] = None
     status: Optional[str] = None
     missing: bool
+    has_access_policy: bool = False
+    access_policy_note: Optional[str] = None
+    enforcement: Optional[Literal["service", "passthrough"]] = None
 
 
 class OverviewShare(BaseModel):
     grant_id: str
     group_id: str
     group_name: str
+    group_key: Optional[str] = None
     requirement: Literal["available", "required"]
     member_count: int
     is_everyone: bool
@@ -189,6 +193,25 @@ class PackageOverview(BaseModel):
     group: Optional[OverviewGroup] = None
     newest_sync: Optional[str] = None
     newest_sync_age_minutes: Optional[int] = None
+
+
+def _apply_access(tables: list[OverviewTable], registry: dict[str, dict]) -> None:
+    from src.source_access.modes import effective_modes_for
+
+    rows = [registry[t.id] for t in tables if not t.missing and t.id in registry]
+    try:
+        modes, _errors = effective_modes_for(rows)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("package overview: could not resolve enforcement modes: %s", e)
+        modes = {}
+    for table in tables:
+        row = registry.get(table.id)
+        if table.missing or row is None:
+            continue
+        table.has_access_policy = bool((row.get("access_policy_sql") or "").strip())
+        table.access_policy_note = (row.get("access_policy_note") or None) if table.has_access_policy else None
+        mode = modes.get(table.id)
+        table.enforcement = mode if mode in ("service", "passthrough") else None
 
 
 def build_package_overview(
@@ -281,6 +304,7 @@ def build_package_overview(
                 missing=False,
             )
         )
+    _apply_access(tables, registry)
     tables.sort(key=lambda t: t.display_name or t.name)
     source_types = sorted({t.source_type for t in tables if t.source_type})
 
@@ -294,6 +318,7 @@ def build_package_overview(
             entry = {
                 "id": grp["id"],
                 "name": group_labels.group_label(grp),
+                "key": grp["name"],
                 "is_system": bool(grp.get("is_system")),
                 "is_everyone": is_everyone,
                 "member_count": members_repo.count_members(grp["id"]),
@@ -314,6 +339,7 @@ def build_package_overview(
                     grant_id=g["id"],
                     group_id=g["group_id"],
                     group_name=grp.get("name") or group_labels.group_label(g.get("group_name")) or g["group_id"],
+                    group_key=grp.get("key"),
                     # 'available' | 'required' on the wire; Optional | Automatic
                     # on the page — what each one DOES to a workspace.
                     requirement=g.get("requirement") or "available",

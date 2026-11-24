@@ -19,6 +19,7 @@ Day-one value of `MIN_COMPAT_CLI_VERSION` is `0.0.0` (no enforcement);
 bumped manually when shipping a wire-protocol break.
 """
 
+import os
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
@@ -32,6 +33,11 @@ def _read_app_version() -> str:
 
 APP_VERSION = _read_app_version()
 MIN_COMPAT_CLI_VERSION = "0.0.0"
+
+
+def build_tag() -> str:
+    return os.environ.get("AGNES_BUILD_TAG", "unknown")
+
 
 # Comma-separated list of opt-in wire-protocol capabilities the server
 # accepts, advertised on /api/* responses as `X-Agnes-Accepts`. Clients

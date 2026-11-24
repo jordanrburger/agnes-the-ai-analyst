@@ -289,6 +289,7 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `coordination` Coordination backend — Rate limits, caches, leases, notifications [in-process or Redis]
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones, collection files and queued backend-switch jobs [File]
   - → `worker` role: worker — Queues jobs [job queue]
+  - → `gateway` role: gateway — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 - Used by:
   - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
@@ -500,7 +501,7 @@ Behind the people switch and the directory.sync.enabled setting: reads people fr
 
 *Component · Python*
 
-Turns the caller's credential into an identity: cookie or bearer JWT or PAT by hash lookup, expiry and revocation with a first-use-from-new-IP audit, plus the scheduler secret and X-StorageApi-Token. The result is a user or a restricted SessionPrincipal, AgentPrincipal or DataAppViewerPrincipal, whose authority is rebuilt live on every request and never takes the Admin short-circuit.
+Turns the caller's credential into an identity: cookie or bearer JWT or PAT by hash lookup, expiry and revocation with a first-use-from-new-IP audit, plus the scheduler secret and X-StorageApi-Token. The result is a user or a restricted AgentPrincipal, DataAppViewerPrincipal, ChannelPrincipal or MonitoringPrincipal, whose authority is rebuilt live on every request and never takes the Admin short-circuit.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Builds the AgentPrincipal intersection per request [in-process]
@@ -548,7 +549,7 @@ require_admin, require_resource_access and can_access over user_groups and resou
 
 *Component · Python*
 
-Table-grain checks (can_access_table, get_accessible_tables): restricted principals go through can_access_session; an Admin with an all-surface credential sees every table; everyone else sees only tables in a data package in their stack, plus their collections and owned data apps, and a PAT surface other than all fails closed to stack. Also the closed sets of grant scopes and sources, co-session grant intersection without the Admin short-circuit, SharePoint audience classes, and the service-account and identity naming rules.
+Table-grain checks (can_access_table, get_accessible_tables): restricted principals go through can_access_session; an Admin with an all-surface credential sees every table; everyone else sees only tables in a data package in their stack, plus their collections and owned data apps, and a PAT surface other than all fails closed to stack. Also the closed sets of grant scopes and sources, SharePoint audience classes, and the service-account and identity naming rules.
 
 - Uses:
   - → `apiAccess` Access gates — Admin, principal-session, collection and data-app-owner checks [in-process]
@@ -1373,7 +1374,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, the instance-wide overview from bounded Postgres aggregates cached 60 s per section and window, turning off one public link through the artifact service with the owner notified, requeueing at most 500 failed previews of current versions, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), the Reader, Commenter and Editor role model, and Sheets behind artifact_sheets (creation empty or from xlsx, and the one shared Sheet draft per Sheet with revision-checked, retry-safe writes, change polling for the browser editor, import, reset, rebase and retry-safe publication through the artifact service). Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, ownership offers that take effect only when the offered person accepts, administration (usage, the instance-wide overview from bounded Postgres aggregates cached 60 s per section and window, turning off one public link through the artifact service with the owner notified, requeueing at most 500 failed previews of current versions, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies of an artifact's home page or one of its pages, and the draft pages of a new document published together with it (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), each person's private Recently opened history (behind artifact_recently_opened: recorded from the artifact page and the reader host only for an interactive browser sign-in, readable only by that person and their own personal artifact agent, bounded by a server retention a person can shorten), the Reader, Commenter and Editor role model, Nearby artifacts behind better_search: the artifacts, Pages or sections closest to a source, found from the stored section index with no model call, under the caller's read access, and Content review behind the same switch: clean-up signals for every artifact the caller may read and a bulk move to the trash authorized per artifact, and Sheets behind artifact_sheets (creation empty or from xlsx, and the one shared Sheet draft per Sheet with revision-checked, retry-safe writes, change polling for the browser editor, import, reset, rebase and retry-safe publication through the artifact service). Postgres-only. Data settings change only through ArtifactsService.set_data_settings or the same gate in ArtifactsService.create, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
@@ -1491,7 +1492,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
 
 *Component · Python*
 
-Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
+Direct-grant diffs, the audience rule that keeps a service-account-backed artifact inside that account's groups, the check of who a share would give live data and the partial save that leaves out the others, viewer-mode author approval, access requests, mentions and reader watch channels. A grantee notification re-reads the grant first, so a revoke is never announced. With the artifact guests switch on, Editors invite, list, re-role, extend and remove guests of one artifact; the invitation email is sent only if the invitation is still live, and links the reader host's guest sign-in page.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Grantee, access-request and mention notifications [in-process]
@@ -2024,10 +2025,10 @@ Report-a-problem REST with attachments, mirrored to an external tracker (while a
 
 *Component · FastAPI*
 
-PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
+POST /api/v1/me/push-deliveries/opened records that a notification was tapped; GET /api/admin/cards/report (admin) reads chat card facts and opened deliveries. PUT/GET/DELETE /api/v1/me/push-devices, where the iPhone app registers its APNs device token with the signed-in person's own PAT (agent PATs, sessions and sandbox credentials are refused). The token is bound to the registering PAT and a binding generation, so a token that moves to another account strands the alerts queued for the old one, and revoking the PAT disables its devices; per-person caps and a registration rate limit. The APNs signing keys per environment are write-only vault rows set through /api/admin/push-secrets. enqueue writes one push_deliveries ledger row per device (unique per event and device, so a repeat never sends twice) and queues a push-deliver job after a short grace; with push.apns off, or no key for the device's environment, nothing is queued. Postgres-only.
 
 - Uses:
-  - → `appState` App state — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - → `appState` App state — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — push.apns settings and the push_notifications switch [in-process]
   - → `coordination` Coordination backend — Pending-card markers and the registration rate limit [in-process or Redis]
   - → `wkPush` Push delivery — Queues a push-deliver job per device [job queue]
@@ -2214,6 +2215,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
   - → `worker` role: worker — Queues agent_response and agent_run jobs [job queue]
 - Used by:
   - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\*, /api/teams/messages [HTTP]
+  - ← `api` role: api — MCP tools' chat, agent and session-file calls on an instance split into processes [HTTP]
 
 #### Session lifecycle
 
@@ -2221,7 +2223,7 @@ Live chat and agent sessions: per-conversation executors, the turn pump, streame
 
 *Component · FastAPI, WebSocket*
 
-The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, session files, citations, co-presence) and the Slack HTTP events endpoint. Selected and enabled native Copilot admission on Postgres saves a user message and pending turn atomically, acknowledges the durable receipt before runner readiness, and cancels a queued turn by its exact ID. Routes that drive a live session (create, prepare, stream, join, kill, co-presence leave) answer 503 chat_disabled without a local ChatManager; history reads, uploads, citations, session files and the Slack endpoints work from the repository alone.
+The /api/chat REST and WebSocket routes (sessions, streaming, uploads, session files, citations) and the Slack HTTP events endpoint. Selected and enabled native Copilot admission on Postgres saves a user message and pending turn atomically, acknowledges the durable receipt before runner readiness, and cancels a queued turn by its exact ID. Routes that drive a live session (create, prepare, stream, kill) answer 503 chat_disabled without a local ChatManager; history reads, uploads, citations, session files and the Slack endpoints work from the repository alone.
 
 - Uses:
   - → `gwChatManager` ChatManager — Starts sessions, sends turns, streams frames [in-process]
@@ -2290,7 +2292,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
   - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
-  - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
   - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
@@ -3297,7 +3299,7 @@ knowledge-repository-index: after every change of a person's repository HEAD (a 
 
 *Component · Python*
 
-Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; artifact-thumbs-fill, which writes the WebP card thumbnails of stored covers that have none yet; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
+Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; artifact-visits-close, which every minute closes silent visits and queues their engagement webhooks; artifact-thumbs-fill, which writes the WebP card thumbnails of stored covers that have none yet; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript., and after a sweep marks as template text every section with a near-identical copy in a configured number of other artifacts, which Nearby artifacts ignores
 
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
@@ -3779,7 +3781,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
   - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments, issue_triage, issue_responder_moves and issue_triage_rubric, and the Issue Connector links, messages and feed events, which Postgres triggers write for linked reports [SQL]
-  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
+  - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger with first opens, the chat card report and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
   - ← `apiWalletApi` Agent wallet API — Wallet and finance tables [SQL]
   - ← `apiWalletPayments` Agent wallet payments — Wallets, mandates, purchases and notices; the operating key [SQL]
@@ -3796,7 +3798,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwChatApi` Chat API — chat_sessions, chat_messages and durable pending-turn receipts [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
-  - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs and unseen agent-post cursors [SQL]
+  - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
   - ← `gwWorkspace` Workspace and profile staging — Agent rows for the spawn-time profile and scope [SQL]
   - ← `gwAgentRuns` Agent runs — agent_runs, the agent_job_protocol outbox, execution profiles and permanent Copilot background lineage/update receipts [SQL]
   - ← `gwToolRuntime` Tools runtime — Run session messages, turn outcomes, usage and the llm_calls ledger [SQL]

@@ -63,6 +63,7 @@ export interface CodeSession {
   setCompare: (key: string) => void
   draftRefs: DraftRef[]
   mainAhead: boolean
+  liveDeployed: boolean
   mineChanges: UseQueryResult<CodeChanges>
   theirChanges: UseQueryResult<CodeChanges>
   summaries: Record<string, DraftSummary>
@@ -93,9 +94,10 @@ export interface CodeSession {
   reloadFromServer: () => void
   apply: (ops: CommitOp[], parts?: Record<string, Blob>, openAfter?: string) => Promise<boolean>
   resetError: () => void
-  draftBranch: string
+  draftBranch: string | null
   pushAddress: () => Promise<string>
   gone: boolean
+  noCode: boolean
   notice: string | null
   editorVersion: number
   saved: { count: number; reload: CommitResult['reload'] } | null
@@ -170,21 +172,24 @@ export function useCodeSession({
   active = true,
   othersReadOnly = false,
   initialPath = '',
+  initialView,
   onDraftCreated,
 }: {
   api: ApiClient
-  app: DataAppDetail
+  app: DataAppDetail | undefined
   slug: string
   locked?: boolean
   active?: boolean
   othersReadOnly?: boolean
   initialPath?: string
+  initialView?: string
   onDraftCreated?: (draftSlug: string, path: string) => void
 }): CodeSession {
   const client = useMemo(() => dataAppCodeApi(api), [api])
   const queryClient = useQueryClient()
   const [activeSlug, setActiveSlug] = useState(slug)
   const [picked, setPicked] = useState(initialPath)
+  const [carried, setCarried] = useState<string | null>(null)
   const [showDiff, setShowDiff] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Buffer>>({})
   const editOrder = useRef(0)
@@ -197,28 +202,32 @@ export function useCodeSession({
   const [saved, setSaved] = useState<CodeSession['saved']>(null)
   const [pendingConflicts, setPendingConflicts] = useState<PendingUpdate | null>(null)
   const lastUpdate = useRef<{ base: string; main: string } | null>(null)
-  const [activeBranch, setActiveBranch] = useState<string | null>(
-    app.is_draft ? (app.draft_branch ?? null) : null,
-  )
+  const [chosenBranch, setActiveBranch] = useState<string | null>(null)
+  const activeBranch = chosenBranch ?? (app?.is_draft ? (app?.draft_branch ?? null) : null)
   const [startError, setStartError] = useState<{ slug: string; message: string } | null>(null)
   const [choices, setChoices] = useState<Record<string, Resolution>>({})
   const [publishNote, setPublishNote] = useState<string | null>(null)
-  const [viewing, setViewingState] = useState<Viewing>({ kind: 'mine' })
+  const [viewing, setViewingState] = useState<Viewing>(() =>
+    initialView === 'live' || initialView === 'main' ? { kind: initialView } : { kind: 'mine' },
+  )
+  const wantedDraft = useRef(
+    initialView && initialView !== 'live' && initialView !== 'main' ? initialView : null,
+  )
   const [compareKey, setCompareKey] = useState<string | null>(null)
   const [summariesOn, setSummariesOn] = useState(false)
-  const onDraft = Boolean(app.is_draft) || activeSlug !== slug
-  const liveSlug = app.parent_slug ?? slug
+  const onDraft = Boolean(app?.is_draft) || activeSlug !== slug
+  const liveSlug = app?.parent_slug ?? slug
   const isMine = viewing.kind === 'mine'
   const myEmail = currentEmail()
   const foreignDraft =
     othersReadOnly &&
-    app.is_draft &&
+    app?.is_draft &&
     activeSlug === slug &&
-    !isMyDraftBranch(app.draft_branch, myEmail)
-      ? (app.draft_branch ?? slug)
+    !isMyDraftBranch(app?.draft_branch, myEmail)
+      ? (app?.draft_branch ?? slug)
       : null
-  const canEdit = Boolean(app.can_edit) && foreignDraft === null
-  const editable = isMine && canEdit && app.repo_mode !== 'external' && !locked
+  const canEdit = Boolean(app?.can_edit) && foreignDraft === null
+  const editable = isMine && canEdit && app?.repo_mode !== 'external' && !locked
   const viewRef =
     viewing.kind === 'draft' ? viewing.slug : viewing.kind === 'mine' ? undefined : viewing.kind
 
@@ -226,12 +235,12 @@ export function useCodeSession({
   const parent = useQuery({
     queryKey: DETAIL_QUERY_KEY(liveSlug),
     queryFn: () => detailClient.get(liveSlug),
-    enabled: active && Boolean(app.can_edit) && liveSlug !== slug,
+    enabled: active && Boolean(app?.can_edit) && liveSlug !== slug,
   })
   const deploymentsQuery = useQuery({
     queryKey: DEPLOYMENTS_QUERY_KEY(liveSlug),
     queryFn: () => detailClient.deployments(liveSlug),
-    enabled: active && Boolean(app.can_edit),
+    enabled: active && Boolean(app?.can_edit),
   })
   const mineTree = useQuery({
     queryKey: CODE_TREE_KEY(activeSlug, undefined, undefined),
@@ -246,14 +255,26 @@ export function useCodeSession({
     refetchInterval: active ? 60_000 : false,
   })
   const draftRefs = useMemo<DraftRef[]>(() => {
-    const listed = (app.is_draft ? parent.data?.drafts : app.drafts) ?? []
+    const listed = (app?.is_draft ? parent.data?.drafts : app?.drafts) ?? []
     return listed.map((draft) => ({
       slug: draft.slug,
       who: draft.branch ?? draft.slug,
       mine: onDraft ? draft.slug === activeSlug : isMyDraftBranch(draft.branch, myEmail),
     }))
-  }, [app.is_draft, app.drafts, parent.data, onDraft, activeSlug, myEmail])
+  }, [app?.is_draft, app?.drafts, parent.data, onDraft, activeSlug, myEmail])
+  const draftsKnown =
+    active && Boolean(app) && (!app?.is_draft || !parent.isPending || parent.fetchStatus === 'idle')
+  useEffect(() => {
+    const wanted = wantedDraft.current
+    if (!wanted || !draftsKnown) return
+    wantedDraft.current = null
+    const draft = draftRefs.find((ref) => ref.slug === wanted)
+    if (draft?.mine) return
+    setViewingState({ kind: 'draft', slug: wanted, who: draft?.who ?? wanted })
+  }, [draftRefs, draftsKnown])
   const mainAhead = (mineChanges.data?.undeployed_main.length ?? 0) > 0
+  const liveApp = app?.is_draft ? parent.data : app
+  const liveDeployed = liveApp ? Boolean(liveApp.deployed_sha) : true
   const compareChoices = useMemo(
     () =>
       compareOptions(viewing, {
@@ -262,8 +283,9 @@ export function useCodeSession({
         behind: Boolean(mineChanges.data?.behind),
         mainAhead,
         onDraft,
+        liveDeployed,
       }),
-    [viewing, draftRefs, deploymentsQuery.data, mineChanges.data, mainAhead, onDraft],
+    [viewing, draftRefs, deploymentsQuery.data, mineChanges.data, mainAhead, onDraft, liveDeployed],
   )
   const compare = resolveCompare(compareChoices, compareKey)
   const compareBase = compare.ref || undefined
@@ -273,8 +295,17 @@ export function useCodeSession({
     enabled: active,
   })
   const entries = tree.data?.entries
+  const carriedEntries =
+    carried !== null && picked === carried
+      ? entries?.filter((candidate) => candidate.path === picked)
+      : undefined
+  const pickedGone =
+    carriedEntries !== undefined &&
+    !carriedEntries.some((candidate) => candidate.status !== 'D') &&
+    (carriedEntries.length > 0 || !tree.data?.truncated)
+  const viewKey = `${activeSlug}:${viewRef ?? ''}`
   const openPath =
-    picked ||
+    (pickedGone ? '' : picked) ||
     entries?.find((entry) => !entry.binary && entry.status !== 'D')?.path ||
     entries?.find((entry) => entry.status !== 'D')?.path ||
     ''
@@ -286,7 +317,9 @@ export function useCodeSession({
     queryKey: CODE_FILE_KEY(activeSlug, sha, openPath),
     queryFn: () => client.file(activeSlug, openPath, sha),
     enabled: active && Boolean(sha && openPath),
-    placeholderData: (previous) => (previous?.path === openPath ? previous : undefined),
+    placeholderData: (previous, previousQuery) =>
+      previous?.path === openPath && previousQuery?.meta?.view === viewKey ? previous : undefined,
+    meta: { view: viewKey },
   })
   const baseFile = useQuery({
     queryKey: CODE_FILE_KEY(activeSlug, baseSha, openPath),
@@ -379,7 +412,7 @@ export function useCodeSession({
       let base = mineSha
       movedTo.current = null
       if (!onDraft) {
-        const existing = (app.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))
+        const existing = (app?.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))
         if (existing) {
           target = existing.slug
           setActiveBranch(existing.branch ?? null)
@@ -644,13 +677,30 @@ export function useCodeSession({
   })
 
   const dirty = Object.keys(drafts).length > 0
-  const setViewing = useCallback((next: Viewing) => {
-    setViewingState(next)
-    setCompareKey(null)
-    setPicked('')
-    setShowDiff(false)
-    setReviewRange(null)
+  const setViewing = useCallback(
+    (next: Viewing) => {
+      setViewingState(next)
+      setCompareKey(null)
+      setPicked(openPath)
+      setCarried(openPath || null)
+      setShowDiff(false)
+      setReviewRange(null)
+    },
+    [openPath],
+  )
+  const open = useCallback((path: string) => {
+    setPicked(path)
+    setCarried(null)
   }, [])
+  useEffect(() => {
+    if (!pickedGone) return
+    setCarried(null)
+    setPicked('')
+  }, [pickedGone])
+  const landed = carried !== null && file.data?.path === carried && !file.isPlaceholderData
+  useEffect(() => {
+    if (landed) setCarried(null)
+  }, [landed])
   const setCompare = useCallback((key: string) => setCompareKey(key), [])
   const loadSummaries = useCallback((on: boolean) => setSummariesOn(on), [])
   useEffect(() => {
@@ -668,8 +718,8 @@ export function useCodeSession({
 
   const draftBranch =
     activeBranch ??
-    (app.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))?.branch ??
-    draftBranchFor(myEmail)
+    (app?.drafts ?? []).find((draft) => isMyDraftBranch(draft.branch, myEmail))?.branch ??
+    null
 
   const retryStart = useCallback(() => {
     if (startError) startDraft(startError.slug)
@@ -711,6 +761,11 @@ export function useCodeSession({
   }, [activeSlug, client, conflict, drafts, queryClient])
 
   const gone = onDraft && isMine && isNotFound(mineTree.error)
+  const noCode =
+    !onDraft &&
+    mineTree.error instanceof ApiError &&
+    mineTree.error.status === 404 &&
+    mineTree.error.detail === 'ref_not_found'
   const viewGone =
     viewing.kind === 'draft' && (isNotFound(tree.error) || isNotFound(viewChanges.error))
 
@@ -718,12 +773,14 @@ export function useCodeSession({
   const tellMissing = onDraft && isMine
   useEffect(() => {
     if (!missingPath) return
-    if (tellMissing) setNotice(`${missingPath} no longer exists in this draft`)
+    if (tellMissing && missingPath !== carried)
+      setNotice(`${missingPath} no longer exists in this draft`)
+    setCarried(null)
     const others = (entries ?? []).filter(
       (candidate) => candidate.path !== missingPath && candidate.status !== 'D',
     )
     setPicked(others.find((candidate) => !candidate.binary)?.path ?? others[0]?.path ?? '')
-  }, [missingPath, tellMissing, entries])
+  }, [missingPath, tellMissing, entries, carried])
 
   return {
     slug: activeSlug,
@@ -736,6 +793,7 @@ export function useCodeSession({
     setCompare,
     draftRefs,
     mainAhead,
+    liveDeployed,
     mineChanges,
     theirChanges,
     summaries,
@@ -743,7 +801,7 @@ export function useCodeSession({
     viewGone,
     onDraft,
     openPath,
-    open: setPicked,
+    open,
     showDiff,
     setShowDiff,
     tree,
@@ -769,6 +827,7 @@ export function useCodeSession({
     draftBranch,
     pushAddress,
     gone,
+    noCode,
     notice,
     editorVersion,
     saved,

@@ -40,6 +40,7 @@ work — that is worse than not having the flag.
 |---|---|
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes app code ls\|show\|diff` | An app's code lives in its repository on the server and is never pulled locally; text output ends with `source: server`. |
 | `agnes admin service-account policy-tables list` | Writer allowances are server app-state, never pulled locally; text output labels `source: server`. |
@@ -70,6 +71,8 @@ work — that is worse than not having the flag.
 | `agnes admin directory main-source show\|preview`, `only-in-provider`, `provider-notices` | the main source, its preview and the Review lists are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes app labels` | the caller's private labels on apps are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes artifact nearby` | the section index it compares lives on the server and is built from artifacts, their Pages and their access rules, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact review` | artifacts, their links, readership and Space membership are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact import` and `agnes artifact import-status` | the import runs on the server and its operation record, progress and report are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
@@ -113,6 +116,7 @@ work — that is worse than not having the flag.
 | `agnes admin telemetry llm-route-preview` | the LLM call ledger it prices is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry route-compare` | the stored answers it replays, the LLM call ledger it prices and the run results are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry worker-load` | the per-route, event-loop and database pool numbers are recorded by the server's own processes as server app-state, never pulled locally; text output ends with `source: server` and JSON carries `origin: server`. |
+| `agnes admin cards report` | how chat approvals and questions were answered is recorded by the server as server app-state, never pulled locally; text output ends with `source: server` and JSON carries `origin: server`. |
 | `agnes admin telemetry identities` | client identities and their session counts are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin telemetry claims` | the telemetry batches it decodes are stored only on the server and are never pulled locally; text output ends with `source: server`. |
 

@@ -30,6 +30,8 @@ import {
 } from '../../features/mcp-source-detail/sections'
 import {
   materializeMessage,
+  readOnlyMarkError,
+  readOnlyMarkSaved,
   saveSummary,
   toSelection,
   toolRequest,
@@ -229,6 +231,30 @@ function McpSourceDetailRoute() {
       return refresh()
     },
     onError: (e) => toast(`Delete failed: ${errorMessage(e, 'unknown error')}`, 'error'),
+  })
+
+  const readOnlyMark = useMutation({
+    mutationFn: ({ tool, marked }: { tool: MCPToolSummary; marked: boolean; undo?: boolean }) =>
+      client.updateTool(tool.tool_id, { admin_read_only: marked }),
+    onSuccess: (_, { tool, marked, undo }) => {
+      toast(
+        readOnlyMarkSaved(tool, marked),
+        'success',
+        undo
+          ? {}
+          : {
+              action: {
+                label: 'Undo',
+                onClick: () => readOnlyMark.mutate({ tool, marked: !marked, undo: true }),
+              },
+            },
+      )
+      return refresh()
+    },
+    onError: (e) => {
+      toast(readOnlyMarkError(e), 'error')
+      return refresh()
+    },
   })
 
   const approveInstructions = useMutation({
@@ -442,6 +468,10 @@ function McpSourceDetailRoute() {
             onMaterialize: (tool) => void materialize(tool),
             onDelete: (tool) => setConfirm({ kind: 'delete', tool }),
             busyToolId,
+            onReadOnlyMark: (tool, marked) => readOnlyMark.mutate({ tool, marked }),
+            markingToolId: readOnlyMark.isPending
+              ? (readOnlyMark.variables?.tool.tool_id ?? null)
+              : null,
           },
         })
       }

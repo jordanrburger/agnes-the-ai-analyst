@@ -1305,6 +1305,85 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestSchedulerJobsSmoke:
+    def test_lists_rows_with_last_results(self, seeded_app_both):
+        import json
+        from datetime import UTC, datetime
+
+        from app.utils import get_data_dir
+        from src.repositories import jobs_repo
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        state = get_data_dir() / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        status_file = state / "scheduler_status.json"
+        now = datetime.now(UTC).isoformat()
+        status_file.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "seen_at": now,
+                    "rows": [
+                        {
+                            "name": "jobs-prune",
+                            "schedule": "every 1h",
+                            "endpoint": "/api/jobs",
+                            "method": "POST",
+                            "kind": "jobs-prune",
+                        },
+                        {
+                            "name": "audit-prune",
+                            "schedule": "daily 05:30",
+                            "endpoint": "/api/admin/run-audit-prune",
+                            "method": "POST",
+                        },
+                        {
+                            "name": "data-app-idle-reaper",
+                            "schedule": "every 5m",
+                            "endpoint": "/api/data-apps/reap-idle",
+                            "method": "POST",
+                        },
+                    ],
+                    "outcomes": {
+                        "audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"},
+                        "data-app-idle-reaper": {
+                            "at": now,
+                            "ok": False,
+                            "status": 404,
+                            "error": 'HTTP 404: {"detail":"data_apps_disabled"}',
+                        },
+                    },
+                    "failures": {
+                        "audit-prune": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: boom"},
+                        "data-app-idle-reaper": {"at": now, "ok": False, "status": 500, "error": "HTTP 500: earlier"},
+                    },
+                }
+            )
+        )
+        try:
+            repo = jobs_repo()
+            repo.enqueue("jobs-prune", {}, max_attempts=1)
+            claimed = repo.claim_next(kinds=["jobs-prune"], worker_id="smoke")
+            assert claimed is not None
+            repo.fail(claimed["id"], "smoke", claimed["lease_token"], "disk full")
+
+            r = c.get("/api/admin/scheduler/jobs", headers=h)
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["reported"] is True and body["stale"] is False
+            rows = {row["name"]: row for row in body["rows"]}
+            assert rows["jobs-prune"]["label"] == "Job history prune"
+            assert rows["jobs-prune"]["last_result"]["state"] == "failed"
+            assert rows["jobs-prune"]["last_failure"]["error"] == "disk full"
+            assert rows["audit-prune"]["last_failure"]["error"] == "HTTP 500: boom"
+            assert rows["data-app-idle-reaper"]["last_result"]["state"] == "off"
+            assert rows["data-app-idle-reaper"]["last_failure"]["error"] == "HTTP 500: earlier"
+            analyst = c.get("/api/admin/scheduler/jobs", headers=_analyst_headers(seeded_app_both))
+            assert analyst.status_code == 403
+        finally:
+            status_file.unlink(missing_ok=True)
+
+
 class TestMemorySignalsSmoke:
     def test_list(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
@@ -5110,13 +5189,22 @@ class TestAgentSessionAnswerRoutesSmoke:
                 by_person=False,
                 by_agent=False,
                 idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
                 return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
 
             async def deliver_question_answer(
-                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None, idempotency_key=None
+                self,
+                chat_id,
+                request_id,
+                *,
+                answers=None,
+                dismissed=False,
+                sender_email=None,
+                idempotency_key=None,
+                answered_from="unknown",
             ):
                 if request_id != cls.OPEN_CARD:
                     return Delivery(DeliveryOutcome.FAILED, "unknown_request")
@@ -6829,7 +6917,7 @@ class TestCantAnswerReportsSmoke:
         monkeypatch.setattr(
             switches,
             "switch_value",
-            lambda name: name in ("cant_answer_reports", "data_request_source_hints") or real(name),
+            lambda name: name == "data_request_source_hints" or real(name),
         )
         filed = c.post(
             "/api/cant-answer-reports",

@@ -104,3 +104,47 @@ def test_paths_that_are_not_composed_work_without_the_parts_repository(monkeypat
     assert transfer_export._composed_parts(None, "a1", 1, "base") is None
     composed_publish.enforce_look(None, "a1", None)
     composed_publish.enforce_head_look(None, "a1", 1)
+
+
+def _composed_addresses(content: str, data: dict) -> tuple[dict, list[dict]]:
+    from src.artifacts.sections import build_rows, outline_of
+    from src.artifacts.span_sections import composed_sections
+
+    parts = composed.Parts(design={}, behaviour="", content=composed_content.normalize(content), data=data)
+    reading = composed.reading_markdown(parts, "Plan")
+    rows = build_rows(outline_of(reading.encode("utf-8"), "composed_reading", {"math": False}), [], None, "ap_x", 1)
+    root = composed_content.parse(parts.content)
+    return composed_sections(root, rows, *composed.generated_headings(parts)), rows
+
+
+def _id(rows: list[dict], plain: str, nth: int = 0) -> str:
+    return [row["id"] for row in rows if row["plain"] == plain][nth]
+
+
+def test_an_authored_datasets_heading_maps_and_the_generated_one_does_not():
+    addresses, rows = _composed_addresses(
+        '<h1 id="t">Plan</h1><h2 id="d">Datasets</h2><p id="p">Where the numbers come from.</p>',
+        {"phases": [{"phase": "Build", "weeks": 3}]},
+    )
+
+    assert [(row["level"], row["plain"]) for row in rows] == [
+        (1, "Plan"),
+        (2, "Datasets"),
+        (2, "Datasets"),
+        (3, "phases"),
+    ]
+    authored = _id(rows, "Datasets")
+    assert addresses == {"t": _id(rows, "Plan"), "d": authored, "p": authored}
+    assert _id(rows, "Datasets", 1) not in addresses.values() and _id(rows, "phases") not in addresses.values()
+
+
+def test_a_container_spanning_two_sections_has_no_section_the_generated_title_is_skipped_and_a_br_is_a_space():
+    addresses, rows = _composed_addresses(
+        '<section id="s"><h2 id="a">A</h2><p id="pa">first</p><h2 id="b">B<br>side</h2><p id="pb">second</p></section>',
+        {},
+    )
+
+    a, b = _id(rows, "A"), _id(rows, "B side")
+    assert [(row["level"], row["plain"]) for row in rows] == [(1, "Plan"), (2, "A"), (2, "B side")]
+    assert addresses == {"s": None, "a": a, "pa": a, "b": b, "pb": b}
+    assert _id(rows, "Plan") not in addresses.values()

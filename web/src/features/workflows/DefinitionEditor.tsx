@@ -56,7 +56,7 @@ export function refusalOf(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) {
     const detail = error.detail as { error?: string } | undefined
     return detail?.error === 'not_eligible'
-      ? 'Only an admin can change an instance workflow, so nothing was saved.'
+      ? 'Only an admin can change a service workflow, so nothing was saved.'
       : 'You can no longer change this workflow, so nothing was saved. Ask its owner to make you an Editor.'
   }
   return `Nothing was saved: ${workflowError(error)}`

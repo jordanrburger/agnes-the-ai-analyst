@@ -25,6 +25,7 @@ export interface CompareContext {
   behind: boolean
   mainAhead: boolean
   onDraft: boolean
+  liveDeployed?: boolean
 }
 
 export const DEFAULT_COMPARE: CompareOption = {
@@ -65,16 +66,21 @@ export function compareOptions(viewing: Viewing, ctx: CompareContext): CompareOp
       label: draft.mine ? 'Your draft' : `${draft.who}'s draft`,
       ref: draft.slug,
     }))
-  const live: CompareOption = {
-    key: 'live',
-    label: ctx.behind ? 'Live (changed since the draft started)' : 'Live',
-    ref: 'live',
-  }
+  const live: CompareOption[] =
+    ctx.liveDeployed === false
+      ? []
+      : [
+          {
+            key: 'live',
+            label: ctx.behind ? 'Live (changed since the draft started)' : 'Live',
+            ref: 'live',
+          },
+        ]
   const main: CompareOption[] = ctx.mainAhead ? [{ key: 'main', label: 'Main', ref: 'main' }] : []
-  if (viewing.kind === 'draft') return [DEFAULT_COMPARE, live, ...main, ...drafts, ...earlier]
-  if (viewing.kind === 'main') return [live, ...earlier, ...drafts]
+  if (viewing.kind === 'draft') return [DEFAULT_COMPARE, ...live, ...main, ...drafts, ...earlier]
+  if (viewing.kind === 'main') return [...live, ...earlier, ...drafts]
   if (viewing.kind === 'mine' && ctx.onDraft)
-    return [DEFAULT_COMPARE, live, ...main, ...drafts, ...earlier]
+    return [DEFAULT_COMPARE, ...live, ...main, ...drafts, ...earlier]
   if (earlier.length === 0)
     return [{ key: 'start', label: 'No earlier deployment', ref: '' }, ...main, ...drafts]
   return [...earlier, ...main, ...drafts]

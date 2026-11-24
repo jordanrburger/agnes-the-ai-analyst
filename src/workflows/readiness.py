@@ -396,6 +396,7 @@ def _evaluate(
     run.ok("owner_active", "the owner's account is active")
 
     validated = _definition_checks(run, version, owner)
+    _steps_check(run, definition)
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
@@ -472,6 +473,13 @@ def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
     else:
         run.ok("contracts_current", "every action contract is as it was when the version was saved")
     return result
+
+
+def _steps_check(run: _Run, definition: dict[str, Any]) -> None:
+    if definition.get("do"):
+        run.ok("has_steps", "the workflow has steps", path="do")
+    else:
+        run.red("no_steps", "the workflow has no steps yet: add one", path="do")
 
 
 def _budget_check(run: _Run, definition: dict[str, Any]) -> None:

@@ -50,7 +50,7 @@ describe('approval control', () => {
   })
 })
 
-describe('an instance workflow’s app job', () => {
+describe('a service workflow’s app job', () => {
   const JOB_CONTRACT: ContractView = {
     name: 'app.run_job',
     title: 'Run a job of an app',
@@ -81,6 +81,7 @@ describe('an instance workflow’s app job', () => {
       ],
       loading: false,
       grant: (app: string, job: string) => `grant ${app}/${job}`,
+      appHelp: (help: string, app: string) => `${help} settings of ${app}`,
     },
   }
 
@@ -101,6 +102,8 @@ describe('an instance workflow’s app job', () => {
         unavailable: 'Runs on its own schedule; set it to manual first',
       },
     ])
+    const appHelp = app!.help as (values: Record<string, string>) => unknown
+    expect(appHelp({ [app!.name]: 'demo-sync' })).toMatch(/settings of demo-sync$/)
     const help = job!.help as (values: Record<string, string>) => unknown
     expect(help({ [job!.name]: 'sync' })).toEqual([
       expect.stringContaining('own schedule'),
@@ -189,7 +192,7 @@ describe('an instance workflow’s app job', () => {
     expect(control!.fields[0]).toMatchObject({
       kind: 'readonly',
       value: 'Nobody',
-      help: 'An instance workflow starts its granted job without an approval.',
+      help: 'A service workflow starts its granted job without an approval.',
     })
   })
 })
@@ -230,37 +233,12 @@ describe('a destination that takes several bindings', () => {
     problems: (key: string) => (key === 'input.to' ? [DUPLICATE] : []),
   }
 
-  it('picks bindings with toggles and writes a list, keeping values it does not offer', () => {
+  it('writes the recipients back, keeping the values it does not offer, and shows their problems', () => {
     const body = { call: 'email.send', input: { to: ['$bindings.ops', 'cfo@example.com'] } }
     const [control] = fieldControls(INPUTS, body, ctx)
-    const [summary, ops, sales] = control!.fields
-    expect(summary).toMatchObject({ kind: 'readonly', label: 'To' })
-    expect(ops).toMatchObject({
-      kind: 'toggle',
-      label: 'Ops (ops@example.com)',
-      problems: [DUPLICATE],
-    })
-    expect(sales).toMatchObject({
-      kind: 'toggle',
-      label: 'Sales (sales@example.com)',
-      problems: [],
-    })
-    expect(control!.read(body)).toEqual({ [ops!.name]: true, [sales!.name]: false })
-    expect(control!.write!({ [ops!.name]: true, [sales!.name]: true }, body)).toEqual([
-      'cfo@example.com',
-      '$bindings.ops',
-      '$bindings.sales',
-    ])
-    expect(
-      control!.write!(
-        { [ops!.name]: false, [sales!.name]: false },
-        { call: 'email.send', input: { to: ['$bindings.ops'] } },
-      ),
-    ).toBeNull()
-    const value = summary!.kind === 'readonly' ? summary!.value : null
-    expect(typeof value === 'function' && value({ [ops!.name]: true })).toBe(
-      'cfo@example.com, Ops (ops@example.com)',
-    )
+    expect(control!.fields.flatMap((field) => field.problems ?? [])).toContain(DUPLICATE)
+    expect(control!.write!(control!.read(body), body)).toEqual(['cfo@example.com', '$bindings.ops'])
+    expect(control!.write!({}, { call: 'email.send', input: { to: ['$bindings.ops'] } })).toBeNull()
   })
 })
 

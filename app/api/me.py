@@ -599,7 +599,7 @@ class HomeStatsResponse(BaseModel):
 
 
 @router.get("/home-stats", response_model=HomeStatsResponse)
-async def get_home_stats(
+def get_home_stats(
     window: str = "24h",
     user: dict = Depends(get_current_user),
 ):

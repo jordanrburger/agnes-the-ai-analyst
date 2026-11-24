@@ -604,7 +604,7 @@ def run_data_app_jobs_due(payload: dict | None = None) -> dict[str, Any]:
     report_job_problems(sorted(touched), ended=set().union(*touched.values()), retry=retry)
     quiet = sorted({run["app_id"] for run in waiting} - touched.keys())
     report_job_problems(quiet, retry=retry, waiting_only=True)
-    return {"reaped": reaped, "started": started}
+    return {"reaped": reaped, "started": started, **({} if allowed else {"switched_off": "data_app_jobs"})}
 
 
 PROBLEM_STATUSES = frozenset({grammar.FAILED, grammar.TIMED_OUT, grammar.LOST})

@@ -376,21 +376,16 @@ def test_chat_id_must_not_be_an_archived_chat(data_dir: Path) -> None:
 
 
 def test_co_session_principal_rejected(data_dir: Path) -> None:
-    """A SessionPrincipal (co-drive runner) has no personal workspace and no
+    """A AgentPrincipal (co-drive runner) has no personal workspace and no
     ['email'] — the endpoint must 403, not 500 on the dict subscript."""
 
     from app.api.chat_uploads import require_chat_access
     from app.api.chat_uploads import router as chat_uploads_router
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     app = FastAPI()
     app.include_router(chat_uploads_router)
-    principal = SessionPrincipal(
-        session_id="s1",
-        participant_user_ids=["u1", "u2"],
-        participant_emails=["a@test.com", "b@test.com"],
-        intersection={},
-    )
+    principal = AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email="a@test.com", intersection={})
     app.dependency_overrides[require_chat_access] = lambda: principal
     c = TestClient(app, raise_server_exceptions=False)
 

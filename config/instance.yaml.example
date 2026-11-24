@@ -153,6 +153,9 @@ instance:
                                   # Used to build absolute links from request-less
                                   # surfaces — notably the Slack bot's /slack/bind
                                   # magic links. The PUBLIC_URL env var overrides this.
+#   gateway_url: ""               # Split deployments: where a process without the gateway
+                                  # role sends its MCP tools' chat and agent calls, e.g.
+                                  # "http://gateway:8000". Empty → agent_ask uses public_url.
 
 # --- Deployment ---
 deployment:
@@ -517,6 +520,7 @@ auth:
 #       url: ""
 #       timeout_s: 120
 #       retries: 5
+#       gzip: false        # compress requests (Content-Encoding: gzip)
 #     actions:
 #       mnpi: restrict
 #       personal: erase

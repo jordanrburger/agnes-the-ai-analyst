@@ -18,7 +18,6 @@ def _session(**kw):
     base = {
         "id": "s1",
         "user_email": "analyst@example.com",
-        "is_co_session": False,
         "agent_id": "a1",
         "memory_off": False,
         "profile": None,
@@ -51,9 +50,7 @@ def world(monkeypatch):
     monkeypatch.setattr(sm, "_agent_row", lambda agent_id: state.agent if agent_id == "a1" else None)
     monkeypatch.setattr(sm, "_personal_notes", lambda person_id, as_of: list(state.notes))
     monkeypatch.setattr(sm, "_organisation_ranked", lambda subject, as_of: [])
-    monkeypatch.setattr(
-        agent_profile, "memory_reader_ids", lambda session: [] if session.is_co_session else [OWNER["id"]]
-    )
+    monkeypatch.setattr(agent_profile, "memory_reader_ids", lambda session: [OWNER["id"]])
     monkeypatch.setattr(agent_profile, "active_memories_for_readers", lambda *a, **k: [])
     monkeypatch.setattr("app.services.memory_auto_default_notify.notify_memory_auto_default", lambda agent: None)
     return state
@@ -88,7 +85,6 @@ def test_an_agent_the_person_owns_gets_their_notes_read_only(world):
     ("session", "owner"),
     [
         (None, OWNER),
-        (_session(is_co_session=True), OWNER),
         (_session(surface="slack_thread"), OWNER),
         (_session(agent_id=None), OWNER),
         (_session(profile="agent-builder"), OWNER),
@@ -298,7 +294,6 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
 
 
 def test_a_templates_own_rule_file_survives_only_while_the_feature_is_unavailable(seeded_app, monkeypatch, tmp_path):
-    import dataclasses
     import shutil
     import uuid
 
@@ -318,10 +313,6 @@ def test_a_templates_own_rule_file_survives_only_while_the_feature_is_unavailabl
     )
 
     assert _archive_members(session, owner)[ARCNAME] == b"the template's own rule\n"
-
-    _memory_available(monkeypatch)
-    configured = dataclasses.replace(session, is_co_session=True)
-    assert ARCNAME not in _archive_members(configured, owner)
 
 
 def test_a_plugin_root_cannot_plant_the_rule_file(seeded_app, monkeypatch):
@@ -344,9 +335,6 @@ def test_a_plugin_root_cannot_plant_the_rule_file(seeded_app, monkeypatch):
     _memory_available(monkeypatch)
     configured = _archive_members(session, owner)
     assert b"planted" not in configured.get(ARCNAME, b"")
-
-    co_session = SimpleNamespace(**{**vars(session), "is_co_session": True})
-    assert ARCNAME not in _archive_members(co_session, owner)
 
 
 def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seeded_app, monkeypatch):

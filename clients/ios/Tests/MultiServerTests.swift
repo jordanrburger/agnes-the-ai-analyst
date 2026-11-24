@@ -162,6 +162,68 @@ final class MultiServerTests: XCTestCase {
     XCTAssertNil(push.target(registrationID: "dev-unknown", generation: 1))
   }
 
+  func testAnUnresolvedArtifactLinkIsHandedBackInsteadOfOpeningOutside() async {
+    let model = await makeHarness().model
+    let known = URL(string: "\(originA)/artifacts/art_1")!
+    let unknown = URL(string: "https://elsewhere.example.com/artifacts/art_1")!
+    for url in [known, unknown] {
+      let opener = ArtifactLinkOpener(resolve: { _, _ in throw APIError.transport("offline") })
+      let handedBack = expectation(description: url.absoluteString)
+      var received: URL?
+      opener.open(url, app: model, push: { _ in XCTFail("pushed") }) {
+        received = $0
+        handedBack.fulfill()
+      }
+      await fulfillment(of: [handedBack], timeout: 5)
+      XCTAssertEqual(received, url)
+      XCTAssertFalse(opener.resolving)
+    }
+  }
+
+  func testAResolvedOrCancelledArtifactLinkNeverLeavesTheApp() async {
+    let model = await makeHarness().model
+    let url = URL(string: "\(originA)/artifacts/art_1")!
+    let route = ArtifactRoute(id: "art_1", title: "Plan")
+    let pushed = expectation(description: "pushed")
+    let opener = ArtifactLinkOpener(resolve: { _, _ in route })
+    opener.open(url, app: model, push: { _ in pushed.fulfill() }) { _ in XCTFail("left the app") }
+    await fulfillment(of: [pushed], timeout: 5)
+
+    let cancelled = ArtifactLinkOpener(resolve: { _, _ in throw APIError.transport("offline") })
+    cancelled.open(url, app: model, push: { _ in XCTFail("pushed") }) { _ in XCTFail("left the app") }
+    cancelled.cancel()
+    for _ in 0..<50 { await Task.yield() }
+    XCTAssertFalse(cancelled.resolving)
+  }
+
+  func testSwitchingServersDropsUnsentDraftsAndAnOldConversationCannotBringThemBack() async {
+    let model = await makeHarness().model
+    let old = ConversationModel(
+      sessionID: "s1", readTarget: .main(agentSlug: "analyst"), api: FakeServer(), onUnauthorized: {},
+      onRead: { _, _ in }, drafts: model.drafts)
+    old.draft = "for server A"
+
+    model.select(originB)
+    old.draft = "still typing"
+
+    XCTAssertNil(model.drafts.open("s1").restored)
+  }
+
+  func testWorkOfAnotherAccountGetsNoDraftsAndAReturnDoesNotReviveItsStore() async {
+    let model = await makeHarness().model
+    let api = model.api!
+    let started = model.drafts(for: api)
+    XCTAssertNotNil(started)
+
+    model.select(originB)
+    XCTAssertNil(model.drafts(for: api))
+    XCTAssertFalse(model.drafts === started)
+
+    model.select(originA)
+    XCTAssertNotNil(model.drafts(for: api))
+    XCTAssertFalse(model.drafts === started)
+  }
+
   func testSigningOutOneServerKeepsPushForTheOthers() async {
     let hang = HangingTeardown()
     let harness = await makeHarness(teardown: hang)
@@ -239,10 +301,157 @@ final class MultiServerTests: XCTestCase {
     clock.date += 121
     await harness.model.retryPendingUnregisters()
     await harness.model.waitForSweeps()
+    XCTAssertEqual(harness.pending.records.values.first?.pushesStopped, true)
+
+    clock.date += 3600
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
 
     XCTAssertTrue(harness.pending.records.isEmpty)
     let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a", "tok-a:-"])
+  }
+
+  func testRemovingTheDeviceRetiresItsCardsButKeepsTheRevocationUntilConfirmed() async {
+    let script = TeardownScript([TeardownResult(deviceRemoved: true, revoked: false)])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    harness.tray.cards = [
+      DeliveredCard(
+        identifier: "a1", sessionID: "s1", requestID: "r1", kind: "approval", registrationID: "dev-a", generation: 1),
+      DeliveredCard(
+        identifier: "b1", sessionID: "s2", requestID: "r2", kind: "approval", registrationID: "dev-b", generation: 5),
+    ]
+
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+    await harness.model.waitForSweeps()
+
+    XCTAssertEqual(harness.tray.cards.map(\.identifier), ["b1"])
+    XCTAssertEqual(harness.pending.records.count, 1)
+    XCTAssertEqual(harness.model.notice, PhoneText.signOutNotConfirmed)
+
+    clock.date += 31
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    XCTAssertTrue(harness.pending.records.isEmpty)
+  }
+
+  func testASignOutWithoutAPushBindingRetriesTheRevocationAfterALaterLaunch() async {
+    let script = TeardownScript([TeardownResult(deviceRemoved: true, revoked: false)])
+    let clock = TestClock()
+    let harness = await makeHarness(
+      register: false, scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+    await harness.model.waitForSweeps()
+    XCTAssertEqual(harness.pending.loadAll().map(\.session.tokenID), ["tok-a"])
+
+    clock.date += 31
+    let relaunched = AppModel(
+      push: PushRegistrar(
+        system: harness.system, makeBackend: { _ in FakePushBackend() }, store: FakePushStore(),
+        environment: "sandbox", defaults: UserDefaults(suiteName: "MultiServerTests-\(UUID().uuidString)")!),
+      reconciler: NotificationReconciler(tray: harness.tray), accounts: harness.store,
+      teardown: { session, binding in await script.run(session, binding) }, readerOrigin: { _ in .found(nil) },
+      pendingUnregisters: harness.pending, now: { clock.date })
+    await relaunched.retryPendingUnregisters()
+    await relaunched.waitForSweeps()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:-", "tok-a:-"])
+  }
+
+  func testPendingRevocationStopsWhenTheTokenExpires() async {
+    let script = TeardownScript([])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    let stale = AuthSession(
+      origin: originA, token: "secret-old", tokenID: "tok-old", email: "a@example.com",
+      expiresAt: "2020-01-01T00:00:00Z")
+    _ = harness.pending.save(PendingUnregister(session: stale, binding: nil))
+
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls, [])
+  }
+
+  func testARevocationWithoutAnExpiryIsAbandonedNinetyDaysAfterItFirstFailed() async {
+    let failed = TeardownResult(deviceRemoved: true, revoked: false)
+    let script = TeardownScript([failed, failed])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    _ = harness.pending.save(PendingUnregister(session: session(originA, tokenID: "tok-old"), binding: nil))
+    let started = clock.date
+
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    clock.date += 89 * 86_400
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    XCTAssertEqual(harness.pending.loadAll().map(\.firstFailed), [started])
+
+    clock.date += 86_400
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    let calls = await script.calls
+    XCTAssertEqual(calls.count, 2)
+  }
+
+  func testSigningInAgainKeepsTheNewTokenWhileTheOldOneIsStillRevoked() async {
+    let failed = TeardownResult(deviceRemoved: false, revoked: false)
+    let script = TeardownScript([failed])
+    let clock = TestClock()
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) }, clock: clock)
+    await harness.model.signOut()
+    await harness.model.teardownTask?.value
+
+    harness.backends[originA]?.results = [.success(PushRegistration(id: "dev-a", generation: 2))]
+    harness.model.adopt(session(originA, tokenID: "tok-a2"))
+    await harness.model.push.waitForRegistration()
+    clock.date += 31
+    await harness.model.retryPendingUnregisters()
+    await harness.model.waitForSweeps()
+
+    XCTAssertTrue(harness.pending.records.isEmpty)
+    XCTAssertEqual(harness.model.session?.tokenID, "tok-a2")
+    XCTAssertEqual(harness.model.push.bindings[originA]?.generation, 2)
+    let calls = await script.calls
     XCTAssertEqual(calls, ["tok-a:dev-a", "tok-a:dev-a"])
+  }
+
+  func testAReplacedSignInKeepsRetryingToRevokeItsOldToken() async {
+    let script = TeardownScript([TeardownResult(deviceRemoved: true, revoked: false)])
+    let harness = await makeHarness(scripted: { session, binding in await script.run(session, binding) })
+
+    harness.model.adopt(session(originA, tokenID: "tok-a2"))
+    while harness.pending.loadAll().first?.attempts != 1 { await Task.yield() }
+
+    XCTAssertEqual(harness.pending.loadAll().map(\.session.tokenID), ["tok-a"])
+    XCTAssertEqual(harness.model.session?.tokenID, "tok-a2")
+    let calls = await script.calls
+    XCTAssertEqual(calls, ["tok-a:dev-a"])
+  }
+
+  func testARecordStoredBeforeTheRevocationWasTrackedStillDecodes() throws {
+    let old = """
+      {"session":{"origin":"https://a.invalid","token":"secret","tokenID":"tok-a","email":"a@example.com"},
+       "binding":{"id":"dev-a","generation":1,"origin":"https://a.invalid","tokenID":"tok-a","environment":"sandbox"},
+       "attempts":2}
+      """
+    let pending = try JSONDecoder().decode(PendingUnregister.self, from: Data(old.utf8))
+
+    XCTAssertEqual(pending.key, "https://a.invalid|dev-a|tok-a")
+    XCTAssertEqual(pending.attempts, 2)
+    XCTAssertEqual(pending.liveBinding?.id, "dev-a")
+    XCTAssertNil(pending.pushesStopped)
+    XCTAssertNil(pending.firstFailed)
   }
 
   func testSignOutRefusesWhenItsUnregisterRecordCannotBeSaved() async {

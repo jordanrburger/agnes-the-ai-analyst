@@ -138,7 +138,7 @@ def test_the_reminder_goes_once_inside_the_window_with_title_target_and_date(wor
     assert _tick()["reminded"] == 0
     assert len(sent["email"]) == 1 and len(sent["telegram"]) == 1 and len(sent["inbox"]) == 1
     text = sent["email"][0]["text"]
-    assert "Quarterly <plan>" in text and EVERYONE_TEXT in text and "UTC" in text
+    assert "Quarterly <plan>" in text and "Everyone loses access" in text and "UTC" in text
     assert "https://agnes.example.com/artifacts/a1#pd-access" in text
     assert sent["email"][0]["to"] == "own1@test.com"
     assert _row(world, "a1", "everyone")["reminded_at"] is not None
