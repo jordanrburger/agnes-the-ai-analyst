@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { chatApi } from './api'
 import { AppPreviewPane } from './AppPreviewPane'
-import type { AppPreview } from './useAppPreview'
+import { type AppPreview, useAppPreview } from './useAppPreview'
+import { useSidePane } from './useSidePane'
 
 vi.mock('@keboola/design/editors', () => ({
   CodeEditor: ({
@@ -163,9 +166,30 @@ function mount(
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+function OpenedFromChat({ slug }: { slug: string }): ReactNode {
+  const api = createApiClient('csrf', 'http://localhost')
+  const preview = useAppPreview(chatApi(api), 'chat_demo', useSidePane())
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current) return
+    opened.current = true
+    preview.open(slug, `/apps/${slug}/`)
+  }, [preview, slug])
+  return (
+    <AppPreviewPane
+      preview={preview}
+      api={api}
+      turnInFlight={false}
+      onAsk={() => undefined}
+      onSendToAgnes={() => undefined}
+    />
+  )
+}
 
 describe('AppPreviewPane tabs', () => {
   it('reads no code until Code opens, then shows the change count', async () => {
@@ -238,7 +262,7 @@ describe('AppPreviewPane tabs', () => {
 
   it('previews the new draft on this origin after the first save, also when the app has its own address', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const open = vi.fn()
+    const grants: string[] = []
     const live = {
       ...DRAFT,
       slug: 'demo',
@@ -248,13 +272,13 @@ describe('AppPreviewPane tabs', () => {
       last_deploy_at: new Date().toISOString(),
       drafts: [],
     }
-    const preview: AppPreview = {
-      ...previewOf(),
-      state: { slug: 'demo', url: '/apps/demo/', href: '/apps/demo/', error: null, reload: 0 },
-      open,
-    }
-    mount(false, undefined, undefined, preview, {
+    stubServer({
       handle: async (pathname, request) => {
+        const grant = /^\/api\/data-apps\/([^/]+)\/preview-grant$/.exec(pathname)
+        if (grant && request.method === 'POST') {
+          grants.push(decodeURIComponent(grant[1] ?? ''))
+          return json({})
+        }
         if (pathname === '/api/data-apps/demo') return json(live)
         if (pathname === '/api/data-apps/demo/drafts' && request.method === 'POST')
           return json({ slug: 'demo--zs', branch: 'zs' }, 201)
@@ -265,15 +289,26 @@ describe('AppPreviewPane tabs', () => {
         return undefined
       },
     })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <OpenedFromChat slug="demo" />
+      </QueryClientProvider>,
+    )
+    const frame = () => {
+      const src = screen.getByTitle('App preview').getAttribute('src') ?? ''
+      return `${new URL(src).origin === window.location.origin ? '' : 'elsewhere:'}${new URL(src).pathname}`
+    }
+    await waitFor(() => expect(frame()).toBe('/apps/demo/'))
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    await user.click(await screen.findByRole('radio', { name: 'Code' }))
+    await user.click(screen.getByRole('radio', { name: 'Code' }))
     await user.type(await screen.findByLabelText('Type into Code of public/app.js'), 'y')
     await user.keyboard('{Meta>}s{/Meta}')
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3500)
     })
-    await waitFor(() => expect(open).toHaveBeenCalledWith('demo--zs', '/apps/demo--zs/'))
-    vi.useRealTimers()
+    await waitFor(() => expect(frame()).toBe('/apps/demo--zs/'))
+    expect(grants).toEqual(['demo', 'demo--zs'])
   })
 
   it('attaches selected lines as a code ask', async () => {
