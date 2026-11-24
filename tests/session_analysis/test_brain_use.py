@@ -122,7 +122,8 @@ def test_semantic_context_lookup_inside_the_mcp_envelope_the_engine_forwards():
 
     payload = {
         "results": [
-            {"semantic_type": "metric", "mode": "full", "objects": [{"name": "revenue/arr", "model": "finance"}]}
+            {"semantic_type": "metric", "mode": "full", "objects": [{"name": "revenue/arr", "model": "finance"}]},
+            {"semantic_type": "dataset", "mode": "full", "objects": [{"name": "orders", "model": "finance"}]},
         ],
         "unknown_types": [],
     }
@@ -130,7 +131,9 @@ def test_semantic_context_lookup_inside_the_mcp_envelope_the_engine_forwards():
         tool_results=(
             ToolResult(
                 tool_name="mcp__agnes__get_semantic_context",
-                input=json.dumps({"semantic_type": "metric", "ids": ["revenue/arr", "revenue/gone"]}),
+                input=json.dumps(
+                    {"semantic_type": ["metric", "dataset"], "ids": ["revenue/arr", "revenue/gone", "orders"]}
+                ),
                 output=tool_text(_mcp_envelope(payload)),
             ),
         )

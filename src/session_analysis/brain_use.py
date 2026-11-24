@@ -139,26 +139,28 @@ def _returned(ref: str, output: str) -> bool:
     return re.search(pattern, output, re.IGNORECASE) is not None
 
 
-def _names_in(value: Any, depth: int = 0) -> set[str]:
+def _metric_names_in(value: Any, depth: int = 0) -> set[str]:
     if depth > MAX_PARSE_DEPTH:
         return set()
     if isinstance(value, str):
         stripped = value.strip()
         if stripped[:1] in "[{":
             try:
-                return _names_in(json.loads(stripped), depth + 1)
+                return _metric_names_in(json.loads(stripped), depth + 1)
             except ValueError:
                 return set()
         return set()
     found: set[str] = set()
     if isinstance(value, dict):
-        if isinstance(value.get("name"), str):
-            found.add(value["name"].casefold())
+        if value.get("semantic_type") == METRIC and isinstance(value.get("objects"), list):
+            found |= {
+                o["name"].casefold() for o in value["objects"] if isinstance(o, dict) and isinstance(o.get("name"), str)
+            }
         for nested in value.values():
-            found |= _names_in(nested, depth + 1)
+            found |= _metric_names_in(nested, depth + 1)
     elif isinstance(value, list):
         for nested in value:
-            found |= _names_in(nested, depth + 1)
+            found |= _metric_names_in(nested, depth + 1)
     return found
 
 
@@ -175,7 +177,7 @@ def _from_tool(result: ToolResult) -> list[BrainDefinition]:
     elif name in _CONTEXT_TOOLS and _is_metric_type(args.get("semantic_type")):
         ids = args.get("ids")
         requested = [_ref(i) for i in (ids if isinstance(ids, list) else []) if isinstance(i, str)]
-        returned = _names_in(result.output)
+        returned = _metric_names_in(result.output)
         refs.extend((METRIC, ref) for ref in requested if ref and ref.casefold() in returned)
     elif name in _SHELL_TOOLS and isinstance(args.get("command"), str):
         refs.extend((kind, _ref(ref)) for kind, ref in _shell_refs(args["command"]) if _returned(ref, result.output))
