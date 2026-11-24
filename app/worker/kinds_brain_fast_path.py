@@ -9,6 +9,7 @@ from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config, memory_fast_path_catch_target
 from app.switches import switch_value
+from app.worker.registry import Deferred
 from src.corporate_memory.fast_path import Scoring, Window, score, windows
 from src.session_analysis.record import ConversationRecord
 
@@ -18,6 +19,9 @@ KIND = "brain-fast-path"
 CHAT = "chat"
 TELEMETRY = "telemetry"
 TELEMETRY_DELAY = timedelta(seconds=30)
+READY_WAIT = timedelta(seconds=60)
+READY_WAITS = 15
+NOT_READY = "not_ready"
 BUDGET_SECONDS = 240
 _NOT_QUEUED = (
     "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :fast_path_kind AND status = 'queued' "
@@ -173,34 +177,18 @@ def _improve(record: ConversationRecord, deadline: float) -> list[str]:
     return proposal_ids
 
 
-def run_brain_fast_path(payload: dict) -> dict:
-    if not fast_path_on():
-        return {"status": "skipped", "reason": "brain_fast_path off"}
-    if get_session_analysis_config() is None or get_memory_config() is None:
-        return {"status": "skipped", "reason": "session_analysis or corporate_memory_v2 off"}
-    from src.observability.llm_context import current_llm_context
+def _early(
+    source: str, key: str, record: ConversationRecord, context: Any, turn: int, attempt: int
+) -> dict[str, Any] | Deferred:
     from src.repositories import fast_path_decisions_repo
 
-    source, key = str(payload.get("source") or ""), str(payload.get("key") or "")
-    loaded = _chat_record(key) if source == CHAT else _telemetry_record(key) if source == TELEMETRY else None
-    if loaded is None:
-        return {"status": "skipped", "reason": "no conversation"}
-    record, context = loaded
-    decisions = fast_path_decisions_repo()
-    found = windows(record, after=decisions.last_turn_index(source=record.source, thread_id=record.thread_id))
-    if not found:
-        return {"status": "ok", "scored": 0}
-    scoring = score(found)
-    rows, flagged = _rows(record, found, scoring, memory_fast_path_catch_target(), current_llm_context().job_id)
-    decisions.record(rows)
-    result: dict[str, Any] = {"status": "ok", "scored": len(rows), "flagged": len(flagged)}
-    if scoring.skipped_reason:
-        result["skipped_reason"] = scoring.skipped_reason
-    if not flagged:
-        return result
-    turn = flagged[-1]
     deadline = time.monotonic() + BUDGET_SECONDS
     status = _analyse(source, record, context, deadline)
+    if status == NOT_READY and attempt < READY_WAITS:
+        return Deferred(
+            datetime.now(UTC) + READY_WAIT, {"source": source, "key": key, "turn": turn, "attempt": attempt + 1}
+        )
+    decisions = fast_path_decisions_repo()
     signals = _fast_signals(record) if status == "analysed" else []
     decisions.mark_analysed(
         source=record.source,
@@ -210,8 +198,7 @@ def run_brain_fast_path(payload: dict) -> dict:
         status=status,
         signals=signals,
     )
-    result["analysis"] = status
-    result["signals"] = len(signals)
+    result: dict[str, Any] = {"analysis": status, "signals": len(signals), "waits": attempt}
     if not signals:
         return result
     proposal_ids = _improve(record, deadline)
@@ -224,3 +211,35 @@ def run_brain_fast_path(payload: dict) -> dict:
     )
     result["proposals"] = len(proposal_ids)
     return result
+
+
+def run_brain_fast_path(payload: dict) -> dict | Deferred:
+    if not fast_path_on():
+        return {"status": "skipped", "reason": "brain_fast_path off"}
+    if get_session_analysis_config() is None or get_memory_config() is None:
+        return {"status": "skipped", "reason": "session_analysis or corporate_memory_v2 off"}
+    from src.observability.llm_context import current_llm_context
+    from src.repositories import fast_path_decisions_repo
+
+    source, key = str(payload.get("source") or ""), str(payload.get("key") or "")
+    loaded = _chat_record(key) if source == CHAT else _telemetry_record(key) if source == TELEMETRY else None
+    if loaded is None:
+        return {"status": "skipped", "reason": "no conversation"}
+    record, context = loaded
+    if payload.get("turn") is not None:
+        waited = _early(source, key, record, context, int(payload["turn"]), int(payload.get("attempt") or 0))
+        return waited if isinstance(waited, Deferred) else {"status": "ok", **waited}
+    decisions = fast_path_decisions_repo()
+    found = windows(record, after=decisions.last_turn_index(source=record.source, thread_id=record.thread_id))
+    if not found:
+        return {"status": "ok", "scored": 0}
+    scoring = score(found)
+    rows, flagged = _rows(record, found, scoring, memory_fast_path_catch_target(), current_llm_context().job_id)
+    decisions.record(rows)
+    result: dict[str, Any] = {"status": "ok", "scored": len(rows), "flagged": len(flagged)}
+    if scoring.skipped_reason:
+        result["skipped_reason"] = scoring.skipped_reason
+    if not flagged:
+        return result
+    early = _early(source, key, record, context, flagged[-1], 0)
+    return early if isinstance(early, Deferred) else {**result, **early}
