@@ -1944,9 +1944,26 @@ description: `agnes-config/views.json` read at the app's deployed version (`depl
   and repeated in the assertion's `hdr` claim so the app can verify them. An agent can set none
   of them. Only an app that runs in a container Agnes runs is reachable this way; an app behind
   another platform's proxy needs that proxy to accept a verified person from Agnes first.
-- Surfaces: REST, `agnes app agent-info | agent-access | views | actions`, and the MCP tools
-  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read` and `data_app_action_call`.
-  Every read and call is audited without rows, parameters or answers.
+- **UI commands** drive the person's open view (`POST /api/data-apps/{slug}/ui-commands`): the
+  app declares named UI targets under `ui` in `views.json`, the agent sends a target name and typed
+  parameters, and the command goes into an in-memory queue per process, keyed by (person, app slug)
+  in `src/data_apps/ui_commands.py` (no table, no Redis: the product runs as one process, so a
+  restart drops pending commands, which expire after 60 seconds anyway; a queue holds at most 20).
+  The viewer page long-polls `GET /api/data-apps/{slug}/ui-commands?wait=25` for its own person only
+  and reports `POST .../ui-commands/{id}/result`. The agent's call waits up to about 15 seconds and
+  answers `done`, `failed`, `declined`, `timeout` or, when no viewer polled in the last 40 seconds,
+  `no_viewer` with the page's `open_url`.
+- Frame protocol of `/apps/view/{slug}` (`web/src/features/data-app-view/`): the app posts
+  `agnes:ask` and `agnes:ready` to the page, the page posts `agnes:theme` and
+  `agnes:command` (`{id, target, kind, parameters}`) to the app with the app's origin as target
+  origin. The app answers `agnes:command-result` (`{id, ok, message, result}`); the page accepts it
+  only from the framed window and origin, and reports a frame silent for 12 seconds as failed. A
+  destructive target first shows an Allow / Decline bar; the app's own confirmation dialogs stay a
+  human step.
+- Surfaces: REST, `agnes app agent-info | agent-access | views | actions | ui`, and the MCP tools
+  `data_app_agent_info`, `data_app_views_list`, `data_app_view_read`, `data_app_action_call` and
+  `data_app_ui_command`. Every read and call is audited without rows, parameters or answers. The Ask
+  panel's chat profile (`data-app-ask`) may call actions and UI targets too, behind the usual approval card.
 
 An app opens inside Agnes at `/apps/view/{slug}` (under the `agent_data_app_access` switch, like everything on this page), where an
 Ask bar answers a question from a chat that reads the app through these views, and a person
