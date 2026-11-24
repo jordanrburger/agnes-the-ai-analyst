@@ -411,6 +411,12 @@ class CertifiedQueriesPgRepository:
         )
         return dict(row) if row else None
 
+    def certifications(self, certification_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not certification_ids:
+            return {}
+        with self._engine.connect() as conn:
+            return self.certifications_in(conn, certification_ids)
+
     def certifications_in(self, conn: Connection, certification_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not certification_ids:
             return {}

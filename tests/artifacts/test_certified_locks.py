@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 
 from src.artifacts import certified_entries
 from src.artifacts.errors import ArtifactError, InsufficientLevel
@@ -106,9 +108,11 @@ def test_a_revoked_lock_withholds_its_rows_and_can_still_be_unlocked(svc, certif
     _set(svc, report, big=True)
     certified["repo"].revoke_active(certified["query"]["id"], "u1", "wrong")
     certified["recertify"](NEW_SQL)
-    assert _shown(live, report)[:3] == ([], "lapsed", "certification_revoked")
+    assert _shown(live, report) == ([], "lapsed", "certification_revoked", True)
+    entry = certified_entries.version_locks(live.manifest(report))["big"]
+    (lock,) = _locks(svc, report)
+    assert (entry["behind"], entry["revoked"]) == (lock["behind"], lock["revoked"]) == (True, True)
     assert "unlock" in live.snapshot(report, "big")["last_error"]
-    assert _locks(svc, report)[0]["revoked"] is True
     with pytest.raises(ArtifactError) as refused:
         _publish(svc, report, [dict(ENTRY)])
     assert refused.value.code == "certified_query_not_certified" and "unlock" in refused.value.hint
@@ -140,11 +144,19 @@ def test_publishing_locks_keeps_and_unlocks(svc, repos, certified, live, store, 
     assert _locks(svc, report) == []
 
 
-@pytest.mark.parametrize("entry", [{**ENTRY, "lock": "yes"}, {"name": "s", "sql": "SELECT 1", "lock": True}])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**ENTRY, "lock": "yes"},
+        {"name": "s", "sql": "SELECT 1", "lock": True},
+        {"name": "m", "metric": "revenue", "time_range": {"last": "30d"}, "lock": True},
+    ],
+)
 def test_a_lock_is_a_boolean_on_a_certified_entry_only(svc, report, entry):
     with pytest.raises(ArtifactError) as refused:
         _publish(svc, report, [entry])
     assert refused.value.code == "invalid_queries"
+    assert "lock" in refused.value.findings[0]["error"]
 
 
 def _during_upload(svc, monkeypatch, act) -> None:
@@ -255,12 +267,17 @@ def test_the_commit_fence_knows_the_lock(svc, repos, certified, live, runner, re
         assert (shown["rows"], shown["verification"]["reason"]) == ([[5]], "locked_to_earlier_definition")
 
 
-def test_an_entry_resolves_only_with_its_artifact(svc, repos, certified, live, report):
+def test_an_entry_resolves_only_with_its_artifact(svc, repos, certified, live, report, monkeypatch):
     other = _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
     _set(svc, report, big=True)
+    reads = []
+    real = certified["repo"].certifications
+    monkeypatch.setattr(certified["repo"], "certifications", lambda ids: reads.append(ids) or real(ids))
     with certified_entries.run_scope():
         mine, theirs = (live.manifest(p).get("big") for p in (report, other))
         assert [certified_entries.current(q).locked for q in (mine, theirs)] == [True, False]
+        assert certified_entries.current(replace(mine, certified={**mine.certified, "params": {"n": 4}})).locked
+    assert [len(ids) for ids in reads] == [1, 0]
     with pytest.raises(RuntimeError, match="without its artifact"):
         certified_entries.fresh(parse_manifest(live._stored_manifest(report)).get("big"))
 
@@ -292,3 +309,62 @@ def test_a_locked_entry_keeps_its_mcp_inputs(svc, live, viewer_pub, joined, upst
     switch["on"] = True
     _set(svc, viewer_pub, big=False)
     assert live.snapshot(viewer_pub, "big", viewer=VIEWER) is None
+
+
+def test_locking_a_name_again_for_another_query_replaces_the_lock(svc, certified, live, report, pg_engine):
+    _set(svc, report, big=True)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO certified_queries (id, slug, title, question, sql, parameters, inputs, definition, "
+                "definition_hash, canon_version, created_by, owner_user_id) SELECT 'q2', 'second', title, question, "
+                "sql, parameters, inputs, definition, definition_hash, canon_version, created_by, owner_user_id "
+                "FROM certified_queries WHERE slug = 'big_values'"
+            )
+        )
+    certified["repo"].certify(
+        query_id="q2",
+        expected_definition_hash=certified["query"]["definition_hash"],
+        owner_user_id="svc",
+        reference_params={"n": 1},
+        expected_result={"columns": ["total"], "rows": [[1]]},
+        tolerance={},
+        certified_by="u1",
+        admin_override=False,
+    )
+    _publish(svc, report, [{**ENTRY, "certified_query": "second"}])
+    assert _locks(svc, report)[0]["in_use"] is False
+    (lock,) = _set(svc, report, big=True)
+    assert (lock["certified_query_slug"], lock["in_use"]) == ("second", True)
+    assert not certified_entries.fresh(live.manifest({**report, "head_version": 1}).get("big")).locked
+
+
+def test_the_numbers_panel_says_what_a_lock_means():
+    from app.artifacts.pages import _numbers_item
+
+    verification = {
+        "status": "unverified",
+        "reason": "locked_to_earlier_definition",
+        "kind": "certified_query",
+        "locked": True,
+        "behind": True,
+    }
+    item = {"name": "big", "mode": "shared", "rows": [], "columns": [], "verification": verification}
+    page = _numbers_item(item)
+    assert "not checked for an earlier version" in page and "Locked to an earlier version" in page
+    revoked = _numbers_item({**item, "verification": {**verification, "reason": "certification_revoked"}})
+    assert "numbers are hidden" in revoked
+
+
+def test_publish_lock_choices_are_listed_for_the_card_and_the_audit():
+    from app.api.artifacts import _lock_params
+    from app.chat.approval_preview import build_artifact_preview
+
+    queries = [{"name": f"q{n}", "certified_query": "s", "lock": n != 29} for n in range(30)]
+    assert _lock_params(queries)["certified_locks"] == {q["name"]: q["lock"] for q in queries}
+    assert _lock_params([dict(ENTRY)]) == {}
+    preview = build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": "x", "html": "<p>a</p>", "queries": queries}, None
+    )
+    assert "q28" in preview["facts"][0]["value"] and preview["facts"][1]["value"] == "q29"
+    assert "cannot lock back" in preview["warnings"][0]

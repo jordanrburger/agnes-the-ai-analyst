@@ -64,7 +64,7 @@ import logging
 import re
 from typing import Any
 
-from src.artifacts.queries import MAX_SQL_CHARS
+from src.artifacts.queries import MAX_SQL_CHARS, lock_choices_of
 
 logger = logging.getLogger(__name__)
 
@@ -444,6 +444,11 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
     }
 
 
+UNLOCK_WARNING = (
+    "Numbers of an earlier version disappear until the newest certified version has run, and stay hidden while the "
+    "query is not certified or metric governance is off. Agnes cannot lock back to an earlier version."
+)
+
 #: The fields of a query that are published with it — every one
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
@@ -478,23 +483,18 @@ def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | No
     except InvalidQueries:
         return None, []
     invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
-    return _submitted_queries(manifest), invalid
+    return [q.as_dict() for q in manifest.queries], invalid
 
 
-def _submitted_queries(manifest: Any) -> list[dict]:
-    return [{**q.as_dict(), **({"lock": q.lock} if q.lock is not None else {})} for q in manifest.queries]
-
-
-def _described(query: dict) -> str | None:
-    lock = query.get("lock")
-    if lock is None:
-        return query["description"]
-    note = (
-        "Version lock: stays on the version certified now"
-        if lock
-        else "Version unlock: follows the newest certified version; the earlier one cannot be locked again"
-    )
-    return f"{note}. {query['description']}" if query["description"] else note
+def version_lock_facts(choices: dict[str, bool]) -> tuple[list[dict[str, str]], list[str]]:
+    locked = [name for name, value in choices.items() if value]
+    unlocked = [name for name, value in choices.items() if not value]
+    facts = []
+    if locked:
+        facts.append({"label": "Keeps at its current certified version", "value": ", ".join(locked)})
+    if unlocked:
+        facts.append({"label": "Follows the newest certified version", "value": ", ".join(unlocked)})
+    return facts, [UNLOCK_WARNING] if unlocked else []
 
 
 def _query_change(before: dict, after: dict) -> dict | None:
@@ -592,7 +592,7 @@ def _live_data(
                 "sql": sql or "",
                 "sql_truncated": cut,
                 "max_rows": q.get("max_rows"),
-                "description": _described(q),
+                "description": q["description"],
                 **({"metric": q["metric"]} if q.get("metric") else {}),
             }
         )
@@ -1180,7 +1180,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             preview["summary"], preview["summary_truncated"] = _text(checked["summary"], limits["summary"])
             preview["keywords"], preview["keywords_omitted"] = _keywords(checked["keywords"], limits["keywords"])
             manifest = checked["queries"]
-            submitted = _submitted_queries(manifest) if manifest is not None else None
+            submitted = [q.as_dict() for q in manifest.queries] if manifest is not None else None
             invalid: list[dict] = []
         else:
             preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])
@@ -1208,6 +1208,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
+        lock_facts, lock_warnings = version_lock_facts(lock_choices_of(args.get("queries")))
+        if lock_facts:
+            preview["facts"], preview["warnings"] = lock_facts, lock_warnings
         preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
             args,

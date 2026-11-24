@@ -26,7 +26,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["certified_query_id"], ["certified_queries.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["certification_id"], ["certified_query_certifications.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("artifact_id", "query_name", "certified_query_id", name="pk_artifact_certified_locks"),
+        sa.PrimaryKeyConstraint("artifact_id", "query_name", name="pk_artifact_certified_locks"),
     )
     op.create_index(
         "ix_artifact_certified_locks_certified_query_id", "artifact_certified_locks", ["certified_query_id"]

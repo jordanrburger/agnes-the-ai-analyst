@@ -725,15 +725,14 @@ def _data_settings(ctx: _Ctx) -> None:
 
 
 def _version_locks(ctx: _Ctx, choices: Any) -> None:
+    from app.chat.approval_preview import version_lock_facts
+
     if not isinstance(choices, dict):
         return
-    locked = [str(name) for name, value in choices.items() if value is True]
-    unlocked = [str(name) for name, value in choices.items() if value is False]
-    if locked:
-        ctx.fact("Keeps at its current certified version", _names(locked))
-    if unlocked:
-        ctx.fact("Follows the newest certified version", _names(unlocked))
-        ctx.warn("After an unlock the earlier version of the query cannot be locked again.")
+    facts, warnings = version_lock_facts({str(n)[:64]: v for n, v in choices.items() if isinstance(v, bool)})
+    ctx.facts.extend(facts)
+    for text in warnings:
+        ctx.warn(text)
 
 
 def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
@@ -1445,7 +1444,6 @@ def _live_queries(ctx: _Ctx, queries: list) -> None:
                 "max_rows": rows,
             }
         )
-    _version_locks(ctx, {str(q.get("name") or "unnamed query"): q["lock"] for q in shaped if "lock" in q})
     ctx.queries_omitted = max(0, len(shaped) - LIVE_DATA_MAX_QUERIES)
 
 
@@ -1483,6 +1481,9 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    from src.artifacts.queries import lock_choices_of
+
+    _version_locks(ctx, lock_choices_of(queries))
     settings = ctx.get("data_settings")
     if isinstance(settings, str):
         try:

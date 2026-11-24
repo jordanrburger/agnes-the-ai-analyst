@@ -1500,8 +1500,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   `{"certified_locks": {"<query name>": true}}`, or `"lock": true` on the
   entry in `queries.json`. `false` unlocks, an absent key keeps what is
   stored. The lock (`artifact_certified_locks`) copies the SQL, the parameters
-  and the MCP inputs; no answer, export, approval card, audit row or log
-  carries them, and the person who locks need not be able to read the query's
+  and the MCP inputs; no answer, export, approval card, audit row (names and
+  booleans only) or log carries them, and the person who locks need not be able to read the query's
   tables. It is separate from `artifact_lock` (*Lock the look*).
   - **What runs.** The locked definition, for as long as its certification is
     not revoked, also after the query is changed or certified again, and also
@@ -1524,18 +1524,24 @@ An entry may also carry `"reader_filters": ["country"]` and
   - **No way back.** A lock always takes what is certified at that moment
     (`409 certified_query_not_certified` when nothing is); an earlier version
     cannot be locked. Locking a locked entry changes nothing: unlock and lock
-    to move. Unlocking is an idempotent delete of every lock kept under the
-    name; it needs neither a valid certification nor an entry in the current
-    version, and works with `metric_governance` off. After it the stored rows
-    of the earlier version are `certification_superseded` until the next run,
-    which is queued for `shared` data.
-  - **Scope.** A lock belongs to the artifact, the query name and the certified
-    query, across versions: publishing with or without queries, pinning or
-    following the head, restoring, transferring and trash keep it, and a name
-    that now points at another query follows. Locks the current version does
-    not use are listed (`in_use: false`) and can be unlocked; an artifact keeps
-    at most 200 (`409 too_many_certified_locks`). Purging removes them. An
-    export carries no lock, and an imported copy follows.
+    to move. Unlocking is an idempotent delete of the lock under the name; it
+    needs neither a valid certification nor an entry in the current version,
+    and works with `metric_governance` off. After it the stored rows of an
+    earlier version are `certification_superseded` and hidden until the newest
+    certified version has run; they stay hidden while the query is not
+    certified or `metric_governance` is off. For `shared` data a run is
+    queued; when a refresh is already running, the new version is computed at
+    the next open or scheduled refresh instead.
+  - **Scope.** A lock belongs to the artifact and the query name, and holds for
+    one certified query, across versions: publishing with or without queries,
+    pinning or following the head, restoring, transferring and trash keep it.
+    A name that now points at another query follows, and locking it replaces
+    the earlier lock, so restoring an older version whose name pointed at the
+    first query then follows. Every lock is listed, with `in_use: false` when
+    the current version does not use it, and can be unlocked whatever the data
+    mode; an artifact keeps at most 200 (`409 too_many_certified_locks`).
+    Purging removes them. An export carries no lock, and an imported copy
+    follows.
   - **At publish.** `lock` is accepted only from the author and is not stored
     in the version. The change is applied in the transaction that makes the
     version the head, after re-checking that the actor still manages the

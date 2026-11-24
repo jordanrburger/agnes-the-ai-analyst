@@ -379,6 +379,17 @@ MAX_READER_FILTERS = 8
 _CERTIFIED_PIN_KEYS = ("certified_query_id", "certification_id", "definition_hash", "reference_owner_user_id")
 
 
+def lock_choices_of(raw: Any) -> dict[str, bool]:
+    items = raw.get("queries") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        return {}
+    return {
+        str(item.get("name") or "unnamed query")[:64]: item["lock"]
+        for item in items[:MAX_QUERIES]
+        if isinstance(item, dict) and isinstance(item.get("lock"), bool)
+    }
+
+
 def parse_manifest(raw: Any) -> Manifest:
     """Rebuild a manifest from already-validated JSON (the stored object).
 
@@ -593,10 +604,10 @@ def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[M
             error = "pins, approvals, evidence and compiled SQL are set by Agnes, not by the bundle"
         elif "over" in item and (over_error := _over_error(item, is_metric or is_certified)) is not None:
             error = over_error
-        elif is_metric:
-            error = _metric_error(item, metric_id, trusted)
         elif "lock" in item and not is_certified:
             error = "lock only applies to a certified query entry"
+        elif is_metric:
+            error = _metric_error(item, metric_id, trusted)
         elif is_certified:
             error = _certified_error(item, certified_slug, trusted)
         elif "params" in item:

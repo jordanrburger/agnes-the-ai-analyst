@@ -17,9 +17,9 @@ import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
 import { SelectRow, SwitchRow, errorText } from './autosave'
 import {
-  UnusedVersionLocks,
   VersionLock,
-  type CertifiedLock,
+  VersionLocks,
+  lockLabel,
   type SaveVersionLock,
 } from '../../artifact-detail/VersionLock'
 import {
@@ -319,9 +319,9 @@ export function DataSection({
         savedMode={savedMode}
         refreshing={refresh.isPending}
         onRefresh={() => refresh.mutate()}
-        locks={settings?.certified_locks ?? []}
         saveLock={saveLock}
       />
+      <VersionLocks locks={settings?.certified_locks ?? []} save={saveLock} />
       {savedMode === 'viewer' && review.data?.applies && (
         <SecurityCheck api={api} id={id} review={review.data} isAdmin={isAdmin} />
       )}
@@ -337,7 +337,6 @@ function DataStatus({
   savedMode,
   refreshing,
   onRefresh,
-  locks,
   saveLock,
 }: {
   data: DataResponse | undefined
@@ -347,7 +346,6 @@ function DataStatus({
   savedMode: DataMode
   refreshing: boolean
   onRefresh: () => void
-  locks: CertifiedLock[]
   saveLock: SaveVersionLock
 }) {
   if (loading) return <StateView state="loading" message="Loading data…" />
@@ -399,7 +397,6 @@ function DataStatus({
       ) : (
         data.queries.map((q) => <QueryRow key={q.name} q={q} saveLock={saveLock} />)
       )}
-      <UnusedVersionLocks locks={locks} save={saveLock} />
     </>
   )
 }
@@ -420,7 +417,7 @@ function QueryRow({
         sub={[
           q.description,
           q.row_count != null ? `${q.row_count} rows${q.truncated ? ' (capped)' : ''}` : null,
-          q.locked ? (q.behind ? 'locked to an earlier version' : 'version locked') : null,
+          q.locked ? lockLabel(q) : null,
           q.refreshed_at ? `refreshed ${relativeAgo(q.refreshed_at)}` : 'never refreshed',
         ]
           .filter(Boolean)

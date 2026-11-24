@@ -18,7 +18,7 @@ import {
   type DataForm,
 } from './data'
 import { DataQueries } from './DataQueries'
-import { UnusedVersionLocks, type SaveVersionLock } from './VersionLock'
+import { VersionLocks, type SaveVersionLock } from './VersionLock'
 import { ViewerAuthorsNote } from './ViewerAuthorsNote'
 import { humanError } from '../../api/errorMessages'
 
@@ -279,10 +279,10 @@ export function DataSection({
               fetches={manifest.data.fetches ?? []}
               saveLock={saveLock}
             />
-            <UnusedVersionLocks locks={panel.settings?.certified_locks ?? []} save={saveLock} />
           </>
         )
       )}
+      <VersionLocks locks={panel.settings?.certified_locks ?? []} save={saveLock} />
       {review.data?.applies && (
         <CodeReviewPanel
           client={client}

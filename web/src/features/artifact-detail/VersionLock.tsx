@@ -34,7 +34,7 @@ function UnlockVersion({ name, save }: { name: string; save: SaveVersionLock }) 
       <ConfirmAction
         open={asking}
         title={`Unlock the version of ${name}?`}
-        body="The report follows the newest certified version again, at its next refresh. Agnes cannot lock back to an earlier version."
+        body="Numbers of an earlier version disappear until the newest certified version has run. They stay hidden while the query is not certified or metric governance is off. Agnes cannot lock back to an earlier version."
         confirmLabel="Unlock version"
         busyLabel="Unlocking…"
         busy={unlock.isPending}
@@ -46,13 +46,34 @@ function UnlockVersion({ name, save }: { name: string; save: SaveVersionLock }) 
   )
 }
 
-export function VersionLockBadge({ query }: { query: DataQuery }) {
-  if (!query.locked) return null
+interface LockState {
+  behind?: boolean | null
+  revoked?: boolean | null
+}
+
+const REVOKED = 'The locked version was revoked, numbers are hidden; unlock to follow.'
+
+export const lockLabel = (lock: LockState) =>
+  lock.behind ? 'Locked to an earlier version' : 'Locked to this version'
+
+function LockBadge({ lock }: { lock: LockState }) {
   return (
     <Badge variant="pill" color="gray-inverse">
-      {query.behind ? 'Locked to an earlier version' : 'Version locked'}
+      {lockLabel(lock)}
     </Badge>
   )
+}
+
+export function VersionLockBadge({ query }: { query: DataQuery }) {
+  return query.locked ? <LockBadge lock={query} /> : null
+}
+
+const lockText = (query: DataQuery) => {
+  if (!query.locked) return `Follows the newest certified version of ${query.certified_query}.`
+  if (query.revoked) return REVOKED
+  return query.behind
+    ? `Keeps an earlier version of the certified query ${query.certified_query}. Its numbers are not marked verified.`
+    : `Stays on this version of the certified query ${query.certified_query} when it is certified again.`
 }
 
 export function VersionLock({ query, save }: { query: DataQuery; save: SaveVersionLock }) {
@@ -63,16 +84,8 @@ export function VersionLock({ query, save }: { query: DataQuery; save: SaveVersi
   })
   return (
     <div className="tw:flex tw:flex-col tw:items-start tw:gap-2 tw:text-sm">
-      <p className="tw:m-0 tw:text-muted-foreground">
-        {query.locked
-          ? query.behind
-            ? `Keeps an earlier version of the certified query ${query.certified_query}. Its numbers are not marked verified.`
-            : `Stays on this version of the certified query ${query.certified_query} when it is certified again.`
-          : `Follows the newest certified version of ${query.certified_query}.`}
-      </p>
-      {query.locked ? (
-        <UnlockVersion name={query.name} save={save} />
-      ) : (
+      <p className="tw:m-0 tw:text-muted-foreground">{lockText(query)}</p>
+      {!query.locked && (
         <Button
           variant="secondary"
           size="small"
@@ -86,30 +99,35 @@ export function VersionLock({ query, save }: { query: DataQuery; save: SaveVersi
   )
 }
 
-export function UnusedVersionLocks({
-  locks,
-  save,
-}: {
-  locks: CertifiedLock[]
-  save: SaveVersionLock
-}) {
-  const unused = locks.filter((lock) => !lock.in_use)
-  if (unused.length === 0) return null
+export function VersionLocks({ locks, save }: { locks: CertifiedLock[]; save: SaveVersionLock }) {
+  if (locks.length === 0) return null
   return (
-    <CollapsibleList
-      label="Version locks the current version does not use"
-      items={unused.map((lock) => ({
-        id: `${lock.query_name}:${lock.certification_id}`,
-        summary: (
-          <span className="tw:flex tw:flex-wrap tw:gap-x-2">
-            <span className="tw:font-semibold">{lock.query_name}</span>
-            <span className="tw:text-muted-foreground">
-              {lock.certified_query_slug}, not used by the current version
+    <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
+      <p className="tw:m-0 tw:font-semibold">Version locks</p>
+      <CollapsibleList
+        label="Version locks"
+        initialCount={locks.length}
+        items={locks.map((lock) => ({
+          id: lock.query_name,
+          defaultOpen: lock.revoked,
+          summary: (
+            <span className="tw:flex tw:flex-wrap tw:gap-x-2">
+              <span className="tw:font-semibold">{lock.query_name}</span>
+              <span className="tw:text-muted-foreground">{lock.certified_query_slug}</span>
+              <LockBadge lock={lock} />
+              {!lock.in_use && (
+                <span className="tw:text-muted-foreground">not used by the current version</span>
+              )}
             </span>
-          </span>
-        ),
-        detail: <UnlockVersion name={lock.query_name} save={save} />,
-      }))}
-    />
+          ),
+          detail: (
+            <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
+              {lock.revoked && <p className="tw:m-0 tw:text-muted-foreground">{REVOKED}</p>}
+              <UnlockVersion name={lock.query_name} save={save} />
+            </div>
+          ),
+        }))}
+      />
+    </div>
   )
 }

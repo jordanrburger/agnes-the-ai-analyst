@@ -1124,6 +1124,9 @@ class ArtifactDataQuery(_Out):
     behind: bool | None = Field(
         default=None, description="Editors only: a newer version of the query is certified or its definition changed."
     )
+    revoked: bool | None = Field(
+        default=None, description="Editors only: the locked version was revoked, so the entry shows no rows."
+    )
     parameters: list[dict[str, Any]] | None = Field(
         default=None,
         description=(

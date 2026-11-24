@@ -33,10 +33,7 @@ DATA_TOO_OLD = "data_too_old"
 TRUNCATED = "truncated"
 FEATURE_DISABLED = "feature_disabled"
 LOCKED_TO_EARLIER_DEFINITION = "locked_to_earlier_definition"
-LOCK_REVOKED_TEXT = (
-    "this report is locked to a version of this query whose certification was revoked, so no rows are shown; "
-    "an Editor can unlock it"
-)
+LOCK_REVOKED_TEXT = "the locked version was revoked, numbers are hidden; unlock to follow"
 NOT_FOLLOWED_TEXT = (
     "this query was certified again; reports do not follow a new certification "
     "while metric governance is turned off on this instance"
@@ -247,7 +244,7 @@ def assess_locked(
 ) -> Current:
     if definition is None or cert is None or cert.get("revoked_at") is not None:
         shown = _overlaid(definition, lock) if definition is not None else None
-        return replace(_lapsed(shown, CERTIFICATION_REVOKED, LOCK_REVOKED_TEXT), locked=True)
+        return replace(_lapsed(shown, CERTIFICATION_REVOKED, LOCK_REVOKED_TEXT), locked=True, behind=True)
     behind = (
         newest is None
         or newest["id"] != cert["id"]
@@ -309,7 +306,7 @@ def pinned(query: Query) -> dict[str, Any]:
 
 
 def current(query: Query) -> Current:
-    return scoped(("certified_current", *entry_key(query)), lambda: _resolve(query, _known_lock(query)))
+    return scoped(("certified_current", *entry_key(query)), lambda: _resolve(query, *_known_lock(query)))
 
 
 def entry_key(query: Query) -> tuple[str | None, str, bool, str, str]:
@@ -318,7 +315,15 @@ def entry_key(query: Query) -> tuple[str | None, str, bool, str, str]:
 
 
 def fresh(query: Query) -> Current:
-    return _resolve(query, _stored_lock(query))
+    from src.repositories import artifact_certified_locks_repo, certified_queries_repo
+
+    artifact_id = _artifact_of(query)
+    lock = None
+    if query.lock is not False:
+        lock = artifact_certified_locks_repo().get(artifact_id, query.name, query_id(query))
+    return _resolve(
+        query, lock, certified_queries_repo().get_certification(lock["certification_id"]) if lock is not None else None
+    )
 
 
 def _artifact_of(query: Query) -> str:
@@ -327,32 +332,47 @@ def _artifact_of(query: Query) -> str:
     return query.artifact_id
 
 
-def _stored_lock(query: Query) -> dict[str, Any] | None:
-    from src.repositories import artifact_certified_locks_repo
+LockPair = tuple[dict[str, Any] | None, dict[str, Any] | None]
 
+
+def _known_lock(query: Query) -> LockPair:
     artifact_id = _artifact_of(query)
     if query.lock is False:
-        return None
-    return artifact_certified_locks_repo().get(artifact_id, query.name, query_id(query))
+        return None, None
+    held = scoped(("certified_locks", artifact_id), lambda: _held_locks(artifact_id))
+    return held.get((query.name, query_id(query)), (None, None))
 
 
-def _known_lock(query: Query) -> dict[str, Any] | None:
-    from src.repositories import artifact_certified_locks_repo
+def _held_locks(artifact_id: str) -> dict[tuple[str, str], LockPair]:
+    from src.repositories import artifact_certified_locks_repo, certified_queries_repo
 
-    artifact_id = _artifact_of(query)
-    keys = scoped(("certified_locks", artifact_id), lambda: artifact_certified_locks_repo().keys(artifact_id))
-    return _stored_lock(query) if (query.name, query_id(query)) in keys else None
+    locks = artifact_certified_locks_repo().all(artifact_id)
+    certifications = certified_queries_repo().certifications([lock["certification_id"] for lock in locks])
+    return {
+        (lock["query_name"], lock["certified_query_id"]): (lock, certifications.get(lock["certification_id"]))
+        for lock in locks
+    }
 
 
-def _resolve(query: Query, lock: dict[str, Any] | None) -> Current:
+def _resolve(query: Query, lock: dict[str, Any] | None, own: dict[str, Any] | None) -> Current:
     from src.repositories import certified_queries_repo
 
     repo = certified_queries_repo()
     definition = repo.get(query_id(query))
     cert = repo.newest_active_certifications([definition["id"]]).get(definition["id"]) if definition else None
-    if lock is not None:
-        return assess_locked(query, lock, definition, cert, repo.get_certification(lock["certification_id"]))
-    return assess(query, definition, cert)
+    return _assess_entry(query, lock, definition, cert, own)
+
+
+def _assess_entry(
+    query: Query,
+    lock: dict[str, Any] | None,
+    definition: dict[str, Any] | None,
+    newest: dict[str, Any] | None,
+    own: dict[str, Any] | None,
+) -> Current:
+    if lock is None:
+        return assess(query, definition, newest)
+    return assess_locked(query, lock, definition, newest, own)
 
 
 def locked_current(conn: Any, queries: list[Query]) -> dict[str, Current]:
@@ -362,17 +382,16 @@ def locked_current(conn: Any, queries: list[Query]) -> dict[str, Current]:
         return {}
     repo = certified_queries_repo()
     found = repo.lock_current_in(conn, [query_id(q) for q in queries])
-    stored = artifact_certified_locks_repo().for_names_in(conn, _artifact_of(queries[0]), [q.name for q in queries])
+    following = {q.name for q in queries if q.lock is False}
+    rows = artifact_certified_locks_repo().all_in(conn, _artifact_of(queries[0]))
+    stored = {(r["query_name"], r["certified_query_id"]): r for r in rows if r["query_name"] not in following}
     certifications = repo.certifications_in(conn, [lock["certification_id"] for lock in stored.values()])
     states: dict[str, Current] = {}
     for query in queries:
-        definition, cert = found.get(query_id(query), (None, None))
         lock = stored.get((query.name, query_id(query)))
-        if lock is None:
-            states[query.name] = assess(query, definition, cert)
-        else:
-            own = certifications.get(lock["certification_id"])
-            states[query.name] = assess_locked(query, lock, definition, cert, own)
+        own = certifications.get(lock["certification_id"]) if lock is not None else None
+        definition, newest = found.get(query_id(query), (None, None))
+        states[query.name] = _assess_entry(query, lock, definition, newest, own)
     return states
 
 
@@ -385,6 +404,7 @@ def version_locks(manifest: Any) -> dict[str, dict[str, Any]]:
                 "certified_query": query.certified_slug,
                 "locked": state.locked,
                 "behind": state.behind,
+                "revoked": state.locked and state.lapse == CERTIFICATION_REVOKED,
             }
     return locks
 

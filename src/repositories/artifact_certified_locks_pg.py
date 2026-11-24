@@ -20,18 +20,23 @@ class ArtifactCertifiedLocksPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
-    def keys(self, artifact_id: str) -> frozenset[tuple[str, str]]:
+    def all(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
-            return self.keys_in(conn, artifact_id)
+            return self.all_in(conn, artifact_id)
 
-    def keys_in(self, conn: Connection, artifact_id: str) -> frozenset[tuple[str, str]]:
-        rows = conn.execute(
-            sa.text(
-                "SELECT query_name, certified_query_id FROM artifact_certified_locks WHERE artifact_id = :artifact_id"
-            ),
-            {"artifact_id": artifact_id},
-        ).all()
-        return frozenset((r[0], r[1]) for r in rows)
+    def all_in(self, conn: Connection, artifact_id: str) -> list[dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {_COLUMNS} FROM artifact_certified_locks "
+                    "WHERE artifact_id = :artifact_id ORDER BY query_name"
+                ),
+                {"artifact_id": artifact_id},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in rows]
 
     def get(self, artifact_id: str, query_name: str, certified_query_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -51,22 +56,6 @@ class ArtifactCertifiedLocksPgRepository:
                 .first()
             )
         return dict(row) if row else None
-
-    def for_names_in(
-        self, conn: Connection, artifact_id: str, query_names: list[str]
-    ) -> dict[tuple[str, str], dict[str, Any]]:
-        rows = (
-            conn.execute(
-                sa.text(
-                    f"SELECT {_COLUMNS} FROM artifact_certified_locks "
-                    "WHERE artifact_id = :artifact_id AND query_name = ANY(:query_names)"
-                ),
-                {"artifact_id": artifact_id, "query_names": query_names},
-            )
-            .mappings()
-            .all()
-        )
-        return {(r["query_name"], r["certified_query_id"]): dict(r) for r in rows}
 
     def overview(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -94,7 +83,7 @@ class ArtifactCertifiedLocksPgRepository:
                           ORDER BY n.certified_at DESC, n.id DESC LIMIT 1
                         ) newest ON TRUE
                         WHERE l.artifact_id = :artifact_id
-                        ORDER BY l.query_name, q.slug, l.certified_query_id
+                        ORDER BY l.query_name
                         """
                     ),
                     {"artifact_id": artifact_id},
@@ -123,7 +112,11 @@ class ArtifactCertifiedLocksPgRepository:
                 VALUES
                   (:artifact_id, :query_name, :certified_query_id, :certification_id, :definition_hash, :sql,
                    CAST(:parameters AS JSONB), CAST(:inputs AS JSONB), :locked_by)
-                ON CONFLICT (artifact_id, query_name, certified_query_id) DO NOTHING
+                ON CONFLICT (artifact_id, query_name) DO UPDATE
+                SET certified_query_id = EXCLUDED.certified_query_id, certification_id = EXCLUDED.certification_id,
+                    definition_hash = EXCLUDED.definition_hash, sql = EXCLUDED.sql, parameters = EXCLUDED.parameters,
+                    inputs = EXCLUDED.inputs, locked_by = EXCLUDED.locked_by, locked_at = EXCLUDED.locked_at
+                WHERE artifact_certified_locks.certified_query_id <> EXCLUDED.certified_query_id
                 """
             ),
             {

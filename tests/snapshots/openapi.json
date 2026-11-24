@@ -16432,6 +16432,18 @@
             "description": "Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | budget_exhausted, source, connect_url?}.",
             "title": "Refusal"
           },
+          "revoked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Editors only: the locked version was revoked, so the entry shows no rows.",
+            "title": "Revoked"
+          },
           "row_count": {
             "anyOf": [
               {
@@ -57040,7 +57052,7 @@
                 "type": "null"
               }
             ],
-            "description": "Version locks of certified query entries, by query name: true keeps the entry on the version of its query that is certified now (already locked: no change), false removes every lock kept under that name, so the entry follows the newest certified version again. Names you leave out keep their state. A name the current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`).",
+            "description": "Version locks of certified query entries, by query name: true keeps the entry on the version of its query that is certified now (already locked: no change), false removes the lock kept under that name, so the entry follows the newest certified version again. Names you leave out keep their state. A name the current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`).",
             "title": "Certified Locks"
           },
           "data_identity_user_id": {

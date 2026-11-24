@@ -230,7 +230,7 @@ class DataSettingsUpdate(_DataSettingsFields):
         default=None,
         description=(
             "Version locks of certified query entries, by query name: true keeps the entry on the version of its query "
-            "that is certified now (already locked: no change), false removes every lock kept under that name, so the "
+            "that is certified now (already locked: no change), false removes the lock kept under that name, so the "
             "entry follows the newest certified version again. Names you leave out keep their state. A name the "
             "current version has no certified query entry for cannot be locked (422 `not_a_certified_entry`)."
         ),
@@ -1446,9 +1446,21 @@ def create_artifact(
         user_id=human_id(user),
         action="artifact.create",
         resource=pub["id"],
-        params={"visibility": pub["visibility"], "source_type": pub.get("source_type"), **data_settings},
+        params={
+            "visibility": pub["visibility"],
+            "source_type": pub.get("source_type"),
+            **data_settings,
+            **_lock_params(body.queries),
+        },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
+
+
+def _lock_params(queries: Any) -> dict[str, Any]:
+    from src.artifacts.queries import lock_choices_of
+
+    choices = lock_choices_of(queries)
+    return {"certified_locks": choices} if choices else {}
 
 
 def _refuse_mixed_parts(body: Any) -> None:
@@ -1504,6 +1516,7 @@ def _create_composed(body: ArtifactCreate, actor: dict, user: Any, cfg: dict, da
             "composed": True,
             "datasets": len((pub.get("composed") or {}).get("data") or {}),
             **data_settings,
+            **_lock_params(body.queries),
         },
     )
     return {**pub, "notices": publish_notices(pub, pub)}
@@ -1989,7 +2002,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"]},
+        params={"number": v["number"], "state": v["state"], **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {
@@ -2026,7 +2039,7 @@ def _submit_composed(body: VersionSubmit, user: Any, pub: dict, level: str, svc:
         user_id=human_id(user),
         action="artifact.version.submit",
         resource=pub["id"],
-        params={"number": v["number"], "state": v["state"], "composed": True},
+        params={"number": v["number"], "state": v["state"], "composed": True, **_lock_params(body.queries)},
     )
     fresh = svc.repo.get(pub["id"]) or pub
     return {

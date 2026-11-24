@@ -30331,6 +30331,7 @@ export interface components {
             refusal?: {
                 [key: string]: unknown;
             } | null;
+            revoked?: boolean | null;
             row_count?: number | null;
             run_date?: string | null;
             sql?: string | null;

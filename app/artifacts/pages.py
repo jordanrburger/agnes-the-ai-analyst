@@ -2054,8 +2054,8 @@ def _numbers_next_step(item: dict, request: dict | None) -> str:
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
     if verification.get("locked") and reason == "certification_revoked":
         text, can_request = (
-            "The certification of the version the author locked this number to was withdrawn. Ask the author to"
-            " unlock it.",
+            "The locked version was revoked, numbers are hidden. Ask the author to unlock it to follow the newest"
+            " version.",
             False,
         )
     link = ""
@@ -2098,8 +2098,13 @@ def _numbers_item(item: dict, request: dict | None = None) -> str:
             ("Last check", _when(verification.get("last_check_at"), "never")),
         ]
         if verification.get("locked"):
-            version = "Locked to an earlier version" if verification.get("behind") else "Locked to this version"
-            origin.append(("Version lock", version))
+            behind = verification.get("behind")
+            lock = "Locked to an earlier version" if behind else "Locked to this version"
+            if reason == "certification_revoked":
+                lock = "The locked version was revoked, numbers are hidden; unlock to follow"
+            if behind:
+                origin = [*origin[:2], ("Daily check", "not checked for an earlier version")]
+            origin.append(("Version lock", lock))
     else:
         origin = [
             ("Metric", _numbers_metric(item, verification)),

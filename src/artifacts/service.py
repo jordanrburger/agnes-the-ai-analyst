@@ -3018,15 +3018,15 @@ class ArtifactsService:
                     hint="lock an entry that names a certified query",
                 )
             wanted.append(query)
-        kept = repo.keys_in(conn, artifact_id)
-        new = [q for q in wanted if (q.name, certified_entries.query_id(q)) not in kept]
+        kept = {lock["query_name"]: lock["certified_query_id"] for lock in repo.all_in(conn, artifact_id)}
+        new = [q for q in wanted if kept.get(q.name) != certified_entries.query_id(q)]
         if not new:
             return
         if not get_metric_governance_enabled():
             raise CertifiedLockRefused(
                 "feature_disabled", 422, "verified numbers from certified queries are turned off on this instance"
             )
-        if len(kept) + len(new) > MAX_CERTIFIED_LOCKS:
+        if len({*kept, *(q.name for q in new)}) > MAX_CERTIFIED_LOCKS:
             raise CertifiedLockRefused(
                 "too_many_certified_locks",
                 409,
