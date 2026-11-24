@@ -369,6 +369,27 @@ class TestArchiveRestoreDelete:
         assert r.json()["detail"]["error"] == "not_archived"
         assert repo.get_session(sid) is not None, "a conversation restored mid-flight must survive"
 
+    @pytest.mark.parametrize("query", ["", "?require_archived=true"])
+    def test_a_concurrent_permanent_delete_returns_not_found(self, web_client, admin_cookie, monkeypatch, query):
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Deleted during teardown")
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        import app.api.chat as chat_api
+
+        async def _delete_during_teardown(request, chat_id, *, reason, confirm=False):
+            assert repo.hard_delete_session(chat_id, require_archived=True)
+            return True, ""
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _delete_during_teardown)
+
+        url = f"/api/chat/sessions/{sid}/permanent{query}"
+        response = web_client.delete(url, cookies=admin_cookie)
+        assert response.status_code == 404, response.text
+        retry = web_client.delete(url, cookies=admin_cookie)
+        assert retry.status_code == 404, retry.text
+
     def test_a_failed_teardown_keeps_the_row_and_says_so(self, web_client, admin_cookie, monkeypatch):
         """Devin #2529 round 10: the session row is the only handle an
         operator has on a sandbox that is still running, so a teardown that
