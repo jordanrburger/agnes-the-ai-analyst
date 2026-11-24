@@ -46,6 +46,17 @@ NARROWED_ADMIN_MESSAGE = (
     "This credential reads artifacts like any analyst, so its Admin level does not apply here. "
     "Use a browser session or a full-surface personal token."
 )
+NARROWED_ADMIN_CLI_MESSAGE = (
+    "This CLI sign-in reads artifacts like any analyst, so its Admin level does not apply here. "
+    "Run `agnes auth elevate` for one hour of full admin access, or use a browser session."
+)
+
+
+def narrowed_admin_message(user: Any) -> str:
+    if isinstance(user, dict) and user.get("token_type") == "pat":
+        return NARROWED_ADMIN_CLI_MESSAGE
+    return NARROWED_ADMIN_MESSAGE
+
 
 #: The grantable levels, and the role names accepted for them.
 GRANTABLE_LEVELS: tuple[str, ...] = ("read", "contribute", "manage")
@@ -387,7 +398,7 @@ def _insufficient_level(user: Any, required: str, message: str | None = None, hi
     if admin_level_narrowed(user):
         return HTTPException(
             status_code=403,
-            detail={"error": "insufficient_level", "required": required, "message": NARROWED_ADMIN_MESSAGE},
+            detail={"error": "insufficient_level", "required": required, "message": narrowed_admin_message(user)},
         )
     if required == "owner":
         message, hint = message or _OWNER_ONLY_MESSAGE, hint or _OWNER_ONLY_HINT

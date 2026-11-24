@@ -502,9 +502,14 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     could leave an analyst who interrupted a slow/offline revoke still
     signed in locally.
     """
-    token = get_token()
+    from cli.config import base_token, elevation_token
+
+    token = base_token(get_token())
+    elevated = elevation_token()
     clear_token()
     telemetry_token_state = _drop_telemetry_token(token)
+    if elevated:
+        _revoke_server_token(elevated)
     revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
@@ -687,7 +692,9 @@ def whoami(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
         _whoami_sandbox()
         return
 
-    token = get_token()
+    from cli.config import base_token
+
+    token = base_token(get_token())
     body: dict | None = None
     try:
         body = _fetch_me()
@@ -801,9 +808,10 @@ def _auth_status_payload() -> dict:
     use — the server has no separate "expires_at" field on `/api/me` to
     prefer).
     """
+    from cli.config import base_token
     from cli.token_status import decode_expiry
 
-    token = get_token()
+    token = base_token(get_token())
     if not token:
         return {
             "signed_in": False,
@@ -865,7 +873,14 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     """
     from cli.profile import active_profile
 
-    payload = {**_auth_status_payload(), "profile": active_profile(), "server": resolve_server_url(None)}
+    from cli.config import elevation_status
+
+    payload = {
+        **_auth_status_payload(),
+        "profile": active_profile(),
+        "server": resolve_server_url(None),
+        "elevation": elevation_status(),
+    }
     if as_json:
         import json as _json
 
@@ -891,6 +906,101 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
     typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")
+    elevation = payload.get("elevation")
+    if elevation and elevation.get("active"):
+        typer.echo(f"Elevated  : until {_local_time(elevation['expires_at'])} (agnes auth elevate --drop ends it)")
+
+
+DEFAULT_ELEVATION_MINUTES = 60
+MIN_ELEVATION_MINUTES = 5
+MAX_ELEVATION_MINUTES = 24 * 60
+
+
+def _local_time(iso: str) -> str:
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(iso).astimezone().strftime("%H:%M %Z").strip()
+    except ValueError:
+        return iso
+
+
+def _end_elevation() -> bool:
+    from cli.config import clear_elevation
+
+    record = clear_elevation()
+    token = (record or {}).get("token")
+    if token:
+        _revoke_server_token(str(token))
+    return record is not None
+
+
+@auth_app.command("elevate")
+def elevate(
+    minutes: int = typer.Option(
+        DEFAULT_ELEVATION_MINUTES,
+        "--minutes",
+        min=MIN_ELEVATION_MINUTES,
+        max=MAX_ELEVATION_MINUTES,
+        help="How long the elevation lasts, 5 to 1440 minutes.",
+    ),
+    drop: bool = typer.Option(False, "--drop", help="End the elevation now and revoke its token."),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+):
+    """Use your full admin access from the CLI for a limited time.
+
+    For admins. The sign-in that agnes auth login stores reads data like an
+    analyst, so an admin-only action, such as exporting someone else's
+    artifact, is refused with 403. This adds a short-lived token with your
+    full access, one hour by default, and the CLI uses it until it expires,
+    then goes back to your normal sign-in on its own. The server checks that
+    you are an admin and records every elevation in the audit log. A chat or
+    agent sandbox and a Claude connector cannot elevate. --drop ends it
+    early.
+    """
+    import json as _json
+    import os
+
+    from cli.config import _with_token_override, save_elevation, signed_in_token
+
+    if drop:
+        ended = _end_elevation()
+        if as_json:
+            typer.echo(_json.dumps({"elevated": False, "ended": ended}))
+        else:
+            typer.echo("Elevation ended." if ended else "Not elevated.")
+        return
+    if os.environ.get("AGNES_SESSION_ID"):
+        _emit_typed_error(
+            "sandbox_credential_not_allowed",
+            "A chat or agent sandbox cannot elevate. Ask the person to do it in the web UI.",
+            as_json=as_json,
+        )
+        raise typer.Exit(1)
+    base = signed_in_token()
+    if not base:
+        _emit_typed_error("not_signed_in", "Not signed in. Run: agnes auth login", as_json=as_json)
+        raise typer.Exit(1)
+    _end_elevation()
+    with _with_token_override(base):
+        resp = api_post("/cli/auth/rescope-surface", json={"ttl_minutes": minutes})
+    if resp.status_code != 200:
+        if resp.status_code == 403:
+            message = f"Elevation refused: only an admin can elevate ({error_detail(resp)})."
+            code = "elevation_refused"
+        else:
+            message = f"Elevation failed: {error_detail(resp)}"
+            code = "request_failed"
+        _emit_typed_error(code, message, as_json=as_json)
+        raise typer.Exit(1)
+    body = resp.json()
+    save_elevation(body["token"], str(body.get("expires_at") or ""), body.get("token_id"))
+    if as_json:
+        typer.echo(_json.dumps({"elevated": True, "expires_at": body.get("expires_at")}))
+        return
+    until = _local_time(str(body.get("expires_at") or ""))
+    typer.echo(f"Elevated: full admin access until {until}.")
+    typer.echo("After that the CLI uses your normal sign-in again. End it early: agnes auth elevate --drop")
 
 
 @auth_app.command("set-name")

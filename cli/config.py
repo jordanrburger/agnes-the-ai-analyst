@@ -5,6 +5,7 @@ import os
 import tempfile
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Iterator, Optional
 from urllib.parse import quote
@@ -120,8 +121,91 @@ def get_token() -> Optional[str]:
         data = json.loads(token_file.read_text(encoding="utf-8"))
         if _saved_token_belongs_elsewhere(data):
             return os.environ.get("AGNES_TOKEN") or None
-        return data.get("access_token")
+        return active_elevation_token(data) or data.get("access_token")
     return os.environ.get("AGNES_TOKEN")
+
+
+ELEVATION_KEY = "elevated"
+_ELEVATION_MARGIN = timedelta(seconds=30)
+
+
+def _elevation_expiry(record: object) -> Optional[datetime]:
+    if not isinstance(record, dict):
+        return None
+    try:
+        expiry = datetime.fromisoformat(str(record.get("expires_at") or ""))
+    except ValueError:
+        return None
+    return expiry if expiry.tzinfo else expiry.replace(tzinfo=UTC)
+
+
+def active_elevation_token(data: dict) -> Optional[str]:
+    record = data.get(ELEVATION_KEY)
+    expiry = _elevation_expiry(record)
+    if expiry is None or not isinstance(record, dict) or not record.get("token"):
+        return None
+    if expiry - _ELEVATION_MARGIN <= datetime.now(UTC):
+        return None
+    return str(record["token"])
+
+
+def saved_tokens(data: Optional[dict]) -> set[str]:
+    if not data:
+        return set()
+    tokens = {data.get("access_token")}
+    record = data.get(ELEVATION_KEY)
+    if isinstance(record, dict):
+        tokens.add(record.get("token"))
+    return {t for t in tokens if t}
+
+
+def base_token(token: Optional[str] = None) -> Optional[str]:
+    token = token if token is not None else get_token()
+    data = _read_token_file()
+    if data and token and token == active_elevation_token(data):
+        return data.get("access_token") or token
+    return token
+
+
+def elevation_token() -> Optional[str]:
+    data = _read_token_file()
+    record = (data or {}).get(ELEVATION_KEY)
+    return str(record["token"]) if isinstance(record, dict) and record.get("token") else None
+
+
+def signed_in_token() -> Optional[str]:
+    data = _read_token_file()
+    if not data or _saved_token_belongs_elsewhere(data):
+        return None
+    return data.get("access_token") or None
+
+
+def save_elevation(token: str, expires_at: str, token_id: Optional[str]) -> None:
+    data = _read_token_file()
+    if not data or not data.get("access_token"):
+        raise RuntimeError("no saved sign-in to elevate")
+    data[ELEVATION_KEY] = {"token": token, "expires_at": expires_at, "token_id": token_id}
+    _write_token_file(data)
+
+
+def clear_elevation() -> Optional[dict]:
+    data = _read_token_file()
+    if not data or ELEVATION_KEY not in data:
+        return None
+    record = data.pop(ELEVATION_KEY)
+    _write_token_file(data)
+    return record if isinstance(record, dict) else None
+
+
+def elevation_status() -> Optional[dict]:
+    data = _read_token_file()
+    if not data or _saved_token_belongs_elsewhere(data):
+        return None
+    record = data.get(ELEVATION_KEY)
+    expiry = _elevation_expiry(record)
+    if expiry is None:
+        return None
+    return {"expires_at": expiry.isoformat(), "active": active_elevation_token(data) is not None}
 
 
 # One warning per process: `get_token()` runs on every request.

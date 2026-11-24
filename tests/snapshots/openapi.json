@@ -130556,6 +130556,25 @@
         "title": "RerunStepOut",
         "type": "object"
       },
+      "RescopeSurfaceRequest": {
+        "properties": {
+          "ttl_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Minutes"
+          }
+        },
+        "title": "RescopeSurfaceRequest",
+        "type": "object"
+      },
       "RescopeSurfaceResponse": {
         "properties": {
           "email": {
@@ -130580,6 +130599,17 @@
           "token": {
             "title": "Token",
             "type": "string"
+          },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
           }
         },
         "required": [
@@ -332062,7 +332092,7 @@
     },
     "/cli/auth/rescope-surface": {
       "post": {
-        "description": "Mint a fresh ``surface='all'`` PAT for an ADMIN caller (v106).\n\nThe `agnes init` exchange deliberately mints ``surface='stack'`` PATs\n(workspace read surface = the owner's stack, admins included). This is\nthe explicit opt-up behind ``agnes init --as-admin``: the CLI calls it\nwith its freshly-saved stack PAT and persists the returned full-surface\ntoken instead. Requirements, both re-checked server-side per request:\n\n- Admin-group membership NOW \u2014 ``Depends(require_admin)`` (which also\n  hard-denies agent principals before any admin lookup). A\n  later demotion doesn't matter: enforcement in ``src/rbac.py``\n  requires admin AND surface=all at every read, so a demoted owner's\n  'all' PAT reads as stack anyway.\n- A PAT credential (not a session JWT) \u2014 this is a CLI-only surface,\n  mirroring the exchange endpoint; checked below via the\n  ``token_type`` stamp from ``get_current_user``.\n\nThe caller's current PAT is left untouched (revoking it here would\nyank credentials out from under the very `agnes init` run that is\nstill using it; both tokens are the same user, listed side by side in\n/auth/tokens with their surface).",
+        "description": "Mint a fresh ``surface='all'`` PAT for an ADMIN caller (v106).\n\nThe `agnes init` exchange deliberately mints ``surface='stack'`` PATs\n(workspace read surface = the owner's stack, admins included). This is\nthe explicit opt-up behind ``agnes init --as-admin``: the CLI calls it\nwith its freshly-saved stack PAT and persists the returned full-surface\ntoken instead. Requirements, both re-checked server-side per request:\n\n- Admin-group membership NOW \u2014 ``Depends(require_admin)`` (which also\n  hard-denies agent principals before any admin lookup). A\n  later demotion doesn't matter: enforcement in ``src/rbac.py``\n  requires admin AND surface=all at every read, so a demoted owner's\n  'all' PAT reads as stack anyway.\n- A PAT credential (not a session JWT) \u2014 this is a CLI-only surface,\n  mirroring the exchange endpoint; checked below via the\n  ``token_type`` stamp from ``get_current_user``.\n\nThe caller's current PAT is left untouched (revoking it here would\nyank credentials out from under the very `agnes init` run that is\nstill using it; both tokens are the same user, listed side by side in\n/auth/tokens with their surface).\n\n``ttl_minutes`` (5 to 1440) mints a short elevation instead of the\n90-day token: ``agnes auth elevate`` asks for one hour and keeps the\ncaller's stack PAT for when it expires.",
         "operationId": "rescope_surface_cli_auth_rescope_surface_post",
         "parameters": [
           {
@@ -332082,6 +332112,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RescopeSurfaceRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

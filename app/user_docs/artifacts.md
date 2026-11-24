@@ -1873,7 +1873,8 @@ with me**, **Recent** and **All on instance**. A link that names a view, such as
 browser only.
 
 An admin's extra reach over other people's artifacts belongs to the browser and
-to a full-surface personal token. A chat agent, an MCP connector and the token
+to a full-surface personal token, such as the one-hour one `agnes auth elevate`
+adds. A chat agent, an MCP connector and the token
 `agnes auth login` stores see artifacts as any other person would, so someone
 else's private artifact is not found there and **All on instance** is refused. A
 chat cannot be opened about an artifact that is not shared with you, even from

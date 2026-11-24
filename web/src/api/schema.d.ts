@@ -47156,11 +47156,15 @@ export interface components {
             iteration: number;
             step_path: string;
         };
+        RescopeSurfaceRequest: {
+            ttl_minutes?: number | null;
+        };
         RescopeSurfaceResponse: {
             email: string;
             expires_at: string | null;
             surface: string;
             token: string;
+            token_id?: string | null;
         };
         ReservedPageIds: {
             page_ids: string[];
@@ -146305,7 +146309,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RescopeSurfaceRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {

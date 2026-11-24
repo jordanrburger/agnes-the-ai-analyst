@@ -89,6 +89,14 @@ an administrator set your password, it is refused until you choose your own:
 sign in once with that password in the browser, set a new one on the page it
 takes you to, then run the command again.
 
+An admin who needs their admin access from the CLI for a short task, such as
+exporting someone else's artifact, runs `agnes auth elevate`. It adds a token
+with full access that lasts one hour (`--minutes` sets 5 to 1440), the CLI uses
+it until it expires and then goes back to your normal sign-in on its own.
+`agnes auth status` shows until when, and `agnes auth elevate --drop` ends it
+early. Every elevation is recorded in the audit log. A chat or agent sandbox and
+a Claude connector cannot elevate.
+
 `agnes auth token revoke <id|prefix|name>` revokes one of your tokens; `agnes
 auth token list` shows them. A name or prefix matches only tokens that are not
 revoked yet. Every sign-in on one machine names its token the same way, so

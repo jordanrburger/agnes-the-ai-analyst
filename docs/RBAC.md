@@ -142,7 +142,7 @@ table for the visibility half, and forks in two for the row half:
   make queryable — see
   [`observability.md`](observability.md#self-service-usage-data-the-agnes-usage-package).
 - **Full-surface admins** (a browser session, a regular PAT,
-  `agnes init --as-admin`) need no grant (god-mode short-circuit), so admin
+  `agnes init --as-admin`, the short-lived token `agnes auth elevate` adds) need no grant (god-mode short-circuit), so admin
   usage dashboards are unaffected.
 - **A narrowed admin credential** (`surface='stack'`: the PAT `agnes init` /
   `agnes login` mint by default, the web-chat sandbox, a Claude Desktop or

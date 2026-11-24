@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, require_person_credential, require_session_token
@@ -20,7 +20,7 @@ from app.auth.pat_resolver import ANCESTOR_TOKEN_IDS_CLAIM, lineage_claims
 from app.coordination.factory import coordination, resolve_backend_name
 from app.instance_config import get_public_url, get_value
 from src.audit_helpers import log_safe
-from src.repositories import access_token_repo, audit_repo
+from src.repositories import access_token_repo
 from src.repositories.cli_auth_codes import CliAuthCodeRepository
 
 router = APIRouter(prefix="/cli/auth", tags=["cli-auth"])
@@ -335,11 +335,20 @@ async def exchange(
     )
 
 
+MIN_ELEVATION_MINUTES = 5
+MAX_ELEVATION_MINUTES = 24 * 60
+
+
+class RescopeSurfaceRequest(BaseModel):
+    ttl_minutes: int | None = Field(default=None, ge=MIN_ELEVATION_MINUTES, le=MAX_ELEVATION_MINUTES)
+
+
 class RescopeSurfaceResponse(BaseModel):
     token: str
     email: str
     surface: str
     expires_at: str | None
+    token_id: str | None = None
 
 
 def max_rescope_ancestors() -> int:
@@ -358,8 +367,9 @@ def max_rescope_ancestors() -> int:
     response_model=RescopeSurfaceResponse,
     dependencies=[Depends(require_person_credential)],
 )
-async def rescope_surface(
+def rescope_surface(
     request: Request,
+    body: RescopeSurfaceRequest | None = None,
     user=Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -384,6 +394,10 @@ async def rescope_surface(
     yank credentials out from under the very `agnes init` run that is
     still using it; both tokens are the same user, listed side by side in
     /auth/tokens with their surface).
+
+    ``ttl_minutes`` (5 to 1440) mints a short elevation instead of the
+    90-day token: ``agnes auth elevate`` asks for one hour and keeps the
+    caller's stack PAT for when it expires.
     """
     caller = getattr(request.state, "token_payload", None) or {}
     lineage = lineage_claims(caller)
@@ -399,7 +413,9 @@ async def rescope_surface(
 
     token_id = str(uuid.uuid4())
     now = datetime.now(UTC)
-    expires_at = now + timedelta(days=_PAT_TTL_DAYS)
+    ttl_minutes = body.ttl_minutes if body is not None else None
+    lifetime = timedelta(minutes=ttl_minutes) if ttl_minutes is not None else timedelta(days=_PAT_TTL_DAYS)
+    expires_at = now + lifetime
     if isinstance(caller.get("exp"), int):
         expires_at = min(expires_at, datetime.fromtimestamp(caller["exp"], UTC))
     jwt_token = create_access_token(
@@ -413,24 +429,22 @@ async def rescope_surface(
     access_token_repo().create(
         id=token_id,
         user_id=user["id"],
-        name="Agnes CLI (--as-admin)",
+        name=f"Agnes CLI (elevated, {ttl_minutes} min)" if ttl_minutes is not None else "Agnes CLI (--as-admin)",
         token_hash=hashlib.sha256(jwt_token.encode()).hexdigest(),
         prefix=token_id.replace("-", "")[:8],
         expires_at=expires_at,
         surface="all",
     )
-    try:
-        audit_repo().log(
-            user_id=user["id"],
-            action="cli_auth.surface_rescoped",
-            resource=f"token:{token_id}",
-            params={"surface": "all"},
-        )
-    except Exception:
-        pass
+    log_safe(
+        user_id=user["id"],
+        action="cli_auth.surface_rescoped",
+        resource=f"token:{token_id}",
+        params={"surface": "all", "ttl_minutes": ttl_minutes},
+    )
     return RescopeSurfaceResponse(
         token=jwt_token,
         email=user.get("email", ""),
         surface="all",
         expires_at=str(expires_at),
+        token_id=token_id,
     )

@@ -10235,7 +10235,11 @@ minted from, is revoked, deleted or expires; its `expires_at` is never later
 than the calling token's. A token that is itself the end of a chain of more
 than `auth.max_rescope_ancestors` rescopes (8 by default, 0-32, read on every
 call) gets `409`; `agnes auth login`, then `agnes init --as-admin`, starts a
-new chain.
+new chain. An optional body `{"ttl_minutes": n}` (5 to 1440, else `422`) makes
+the token expire after `n` minutes instead of 90 days and names it
+`Agnes CLI (elevated, n min)`; `agnes auth elevate` asks for 60 and keeps the
+calling token for when it expires. The response carries the new token's
+`token_id`, and the audit entry `cli_auth.surface_rescoped` records `ttl_minutes`.
 
 ### `POST /cli/auth/start` and `POST /cli/auth/exchange` — browser sign-in
 

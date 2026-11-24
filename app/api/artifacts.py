@@ -607,7 +607,7 @@ def _list_filters(
         if pub_access.admin_level_narrowed(user):
             raise HTTPException(
                 status_code=403,
-                detail={"error": "admin_required", "message": pub_access.NARROWED_ADMIN_MESSAGE},
+                detail={"error": "admin_required", "message": pub_access.narrowed_admin_message(user)},
             )
         raise HTTPException(
             status_code=403,

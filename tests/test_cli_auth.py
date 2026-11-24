@@ -955,3 +955,33 @@ def test_refresh_groups_shows_server_message_for_a_refusal(monkeypatch):
     assert result.exit_code == 1
     assert message in result.output
     assert "{'error'" not in result.output
+
+
+def test_elevate_asks_with_the_sign_in_and_falls_back_when_it_expires(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from cli.config import get_token, save_elevation, save_token
+
+    monkeypatch.setenv("AGNES_SERVER", "https://example.test")
+    save_token("signed-in", email="a@example.com")
+    save_elevation("old-elevated", (datetime.now(UTC) + timedelta(minutes=10)).isoformat(), "old")
+    asked_with = []
+
+    def fake_post(path, **kwargs):
+        asked_with.append((path, get_token(), kwargs.get("json")))
+        expires = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+        return _make_response(200, {"token": "elevated", "expires_at": expires, "token_id": "t1", "surface": "all"})
+
+    with (
+        patch("cli.commands.auth.api_post", side_effect=fake_post),
+        patch("cli.commands.auth._revoke_server_token", return_value=True) as revoke,
+    ):
+        result = runner.invoke(app, ["auth", "elevate"])
+
+    assert result.exit_code == 0, result.output
+    assert asked_with == [("/cli/auth/rescope-surface", "signed-in", {"ttl_minutes": 60})]
+    revoke.assert_called_once_with("old-elevated")
+    assert get_token() == "elevated"
+
+    save_elevation("elevated", (datetime.now(UTC) - timedelta(minutes=1)).isoformat(), "t1")
+    assert get_token() == "signed-in"

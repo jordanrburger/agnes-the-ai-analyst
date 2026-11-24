@@ -170,3 +170,21 @@ def test_artifact_credentials_minted_with_a_rescoped_token_end_with_the_first_pa
 
     assert not origin_credential_live(origin, admin)
     assert not _binding_holds({"bnd": binding}, admin["id"])
+
+
+def test_rescope_with_ttl_minutes_mints_a_short_full_surface_token(admin_client):
+    from src.repositories import access_token_repo
+
+    client, admin = admin_client
+    client.cookies.clear()
+    parent = {"Authorization": f"Bearer {_mint_pat(admin, 'cli-login')}"}
+
+    assert client.post("/cli/auth/rescope-surface", json={"ttl_minutes": 1}, headers=parent).status_code == 422
+    resp = client.post("/cli/auth/rescope-surface", json={"ttl_minutes": 60}, headers=parent)
+
+    assert resp.status_code == 200, resp.text
+    left = datetime.fromisoformat(resp.json()["expires_at"]) - datetime.now(UTC)
+    assert timedelta(minutes=59) < left <= timedelta(minutes=60)
+    row = access_token_repo().get_by_id(resp.json()["token_id"])
+    assert (row["surface"], row["name"]) == ("all", "Agnes CLI (elevated, 60 min)")
+    assert client.get("/api/me", headers={"Authorization": f"Bearer {resp.json()['token']}"}).status_code == 200
