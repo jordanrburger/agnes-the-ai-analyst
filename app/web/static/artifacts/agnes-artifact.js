@@ -357,10 +357,15 @@
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
       return send(url, method, payload).catch(function (error) {
-        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
-        return renew().then(function () { return send(url, method, payload); }, function () { throw error; });
+        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { return locked(error); }
+        return renew().then(function () { return send(url, method, payload).catch(locked); }, function () { throw error; });
       });
     });
+  }
+
+  function locked(error) {
+    if (token && error.status === 403 && error.code === "password_required") { disconnect(); }
+    throw error;
   }
 
   function minInterval() {

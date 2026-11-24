@@ -312,6 +312,7 @@ def _send_claimed(
             request_id=claimed["target_id"] if card else None,
             badge=count,
             badge_as_of=as_of,
+            delivery_id=claimed["id"],
         ),
         collapse_id=apns.collapse_id_for("card", thread_id)
         if card

@@ -125,6 +125,11 @@ def check_models(
                 f"  chunks: {index['chunks_total']} total, {index['chunks_current_model']} with the active model, "
                 f"{index['chunks_to_embed']} to embed"
             )
+        if index and "artifacts_to_index" in index:
+            count = (
+                f"more than {index['artifacts_to_index']}" if index["artifacts_more"] else index["artifacts_to_index"]
+            )
+            typer.echo(f"  artifacts: {count} waiting for the search index")
         if index and "chunks_per_second" in index:
             rest = f", about {index['estimated_hours']} h for the rest" if "estimated_hours" in index else ""
             typer.echo(f"  speed: {index['chunks_per_second']} chunks/s{rest}")

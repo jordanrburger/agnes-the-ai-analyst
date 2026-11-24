@@ -540,7 +540,7 @@ answers `ok`, `slow` (slower than its `timeout_ms`, so a search would skip it), 
 the reason (host not allowlisted, no answer, a malformed answer, a vector length other than
 `search.embeddings.dimensions`, a re-ranker that puts an unrelated text first) or `off`. A
 failed call also prints a hint with the setting or step that fixes it (allowlist, key, wrong
-route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
+route, unreachable server, wrong answer shape). The command exits 1 when the models are not ready. It also prints how many collection chunks still need a vector of the active model and, with the switch on, how many artifacts the indexer still has to work on (to embed, or to clear from the index once trashed; up to 1000), which shows the progress of a reindex after an upgrade or a model change; `--throughput` embeds eight full-size chunks through the active source (endpoint or built-in) and prints chunks per second and the hours the rest would take, which is the estimate to read before changing the model on an instance with a large collection.
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

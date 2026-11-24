@@ -1,4 +1,4 @@
-import { Button, ButtonInline, FieldItem, Select, useFieldContext } from '@keboola/design'
+import { Button, ButtonInline, FieldItem, Select, Switch, useFieldContext } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -6,7 +6,10 @@ import { unwrap } from '../../../api/errors'
 import {
   DialogShell,
   ListRow,
+  ListSearch,
+  matchesAllTerms,
   OverflowMenu,
+  QUICK_FILTER_THRESHOLD,
   ResourcePicker,
   SidePanelSection,
   StateView,
@@ -345,6 +348,186 @@ export function bindingField(spec: {
         kinds={spec.kinds}
         tools={spec.tools}
         required={spec.required}
+      />
+    ),
+  }
+}
+
+export interface BindingChoice {
+  reference: string
+  name: string
+  kind: string
+  value: string
+}
+
+const ADDRESS_KINDS = new Set(['email', 'phone'])
+
+export function bindingAddLabel(kinds: readonly string[]): string {
+  return kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
+    ? 'Add an address…'
+    : 'Add a binding…'
+}
+
+export function creatableKinds(kinds: readonly string[], tools?: BindingTools): string[] {
+  return tools ? kinds.filter((kind) => tools.kinds.includes(kind)) : []
+}
+
+function BindingChecklist({
+  label,
+  help,
+  value,
+  onChange,
+  choices,
+  fixed,
+  kinds,
+  tools,
+}: CustomFieldProps & {
+  choices: readonly BindingChoice[]
+  fixed: readonly string[]
+  kinds: readonly string[]
+  tools?: BindingTools
+}) {
+  const chosen = value.split('\n').filter(Boolean)
+  const toggle = (reference: string, on: boolean) => {
+    const rest = chosen.filter((each) => each !== reference)
+    onChange((on ? [...rest, reference] : rest).join('\n'))
+  }
+  const [term, setTerm] = useState('')
+  const creatable = creatableKinds(kinds, tools)
+  const addresses = kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
+  const searchable = choices.length > QUICK_FILTER_THRESHOLD || term !== ''
+  const shownChoices = choices.filter((choice) =>
+    matchesAllTerms([humanize(choice.name), choice.value], term),
+  )
+  return (
+    <FieldItem
+      label={label}
+      help={help}
+      labelling="aria-labelledby"
+      action={
+        tools && creatable.length > 0 ? (
+          <ButtonInline
+            type="button"
+            onClick={() => tools.create(creatable, (reference) => toggle(reference, true))}
+          >
+            {bindingAddLabel(kinds)}
+          </ButtonInline>
+        ) : undefined
+      }
+    >
+      {(control) => (
+        <>
+          {searchable ? (
+            <ListSearch
+              count={choices.length}
+              noun={
+                addresses
+                  ? { one: 'address', other: 'addresses' }
+                  : { one: 'binding', other: 'bindings' }
+              }
+              value={term}
+              onChange={setTerm}
+            />
+          ) : null}
+          {searchable && shownChoices.length === 0 ? (
+            <StateView state="nothing_found" size="inline" message="Nothing matches your search." />
+          ) : null}
+          <ul
+            id={control.id}
+            aria-labelledby={control['aria-labelledby']}
+            aria-describedby={control['aria-describedby']}
+            className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0"
+          >
+            {fixed.map((text) => {
+              const shown = clip(text, 60)
+              const binding = text.startsWith('$bindings.') ? text.slice('$bindings.'.length) : null
+              const fromData = binding === null && text.startsWith('$')
+              return (
+                <li key={`fixed-${text}`}>
+                  <ListRow
+                    interactive={false}
+                    title={
+                      binding !== null
+                        ? `Binding ${humanize(binding)}`
+                        : fromData
+                          ? `From ${shown}`
+                          : `Fixed value: ${shown}`
+                    }
+                    sub={
+                      binding !== null
+                        ? 'Not one of the bindings this field takes; change it with Edit as YAML.'
+                        : fromData
+                          ? 'Filled in from the run when it sends; change it with Edit as YAML.'
+                          : 'Written in the definition; change it with Edit as YAML.'
+                    }
+                    tooltip={text}
+                  />
+                </li>
+              )
+            })}
+            {shownChoices.map((choice) => {
+              const name = humanize(choice.name)
+              const shown = clip(choice.value, 60)
+              const change = addresses ? 'Change address' : 'Change'
+              return (
+                <li key={choice.reference}>
+                  <ListRow
+                    interactive={false}
+                    title={name}
+                    sub={`${bindingKindLabel(choice.kind)}: ${shown || 'not set'}`}
+                    tooltip={choice.value || undefined}
+                    trailing={
+                      <span className="tw:flex tw:items-center tw:gap-3">
+                        {tools ? (
+                          <ButtonInline
+                            type="button"
+                            aria-label={`${change} of the binding ${name}`}
+                            onClick={() => tools.change(choice.name)}
+                          >
+                            {change}
+                          </ButtonInline>
+                        ) : null}
+                        <Switch
+                          aria-label={`Use ${name}`}
+                          checked={chosen.includes(choice.reference)}
+                          onCheckedChange={(next) => toggle(choice.reference, next)}
+                        />
+                      </span>
+                    }
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+    </FieldItem>
+  )
+}
+
+export function bindingChecklistField(spec: {
+  name: string
+  label: string
+  help?: ComputedNode
+  choices: readonly BindingChoice[]
+  fixed: readonly string[]
+  kinds: readonly string[]
+  tools?: BindingTools
+  problems?: readonly string[]
+}): FormField {
+  return {
+    kind: 'custom',
+    name: spec.name,
+    label: spec.label,
+    help: spec.help,
+    problems: spec.problems,
+    render: (field) => (
+      <BindingChecklist
+        {...field}
+        choices={spec.choices}
+        fixed={spec.fixed}
+        kinds={spec.kinds}
+        tools={spec.tools}
       />
     ),
   }

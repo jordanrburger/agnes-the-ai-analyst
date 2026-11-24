@@ -1575,6 +1575,11 @@ class LiveDataService:
         return verified_metrics.resolve_for_run(query, clock)
 
     def tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
+        from app.auth.elevation import run_unnarrowed
+
+        return run_unnarrowed(lambda: self._tables_unreadable_by(identity_user_id, manifest))
+
+    def _tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
         identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
         missing: list[str] = []
         for query in manifest.queries if manifest is not None else ():
@@ -1871,6 +1876,12 @@ class LiveDataService:
         """
         if self._policy_fingerprint is not None:
             return self._policy_fingerprint(table_id, viewer)
+        from connectors.internal.access import is_internal_table
+
+        if is_internal_table(table_id):
+            from app.api.query import internal_scope_revision
+
+            return internal_scope_revision(viewer, table_id, None)
         row = next((r for r in self.catalog.list_all() if str(r.get("id") or "") == table_id), None)
         if row is None or not row.get("access_policy_sql"):
             # No policy on the table (an internal table is not a registry row
