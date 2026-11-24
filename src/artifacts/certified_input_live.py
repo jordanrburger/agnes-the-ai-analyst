@@ -197,9 +197,11 @@ def _rows_key(key: str, run_id: str) -> str:
 
 
 def with_rows(live: Any, artifact: dict, viewer: Any, name: str, entry: dict) -> dict | None:
-    key = _rows_key(_key(artifact, live.manifest(artifact), viewer, name), str(entry[ROWS_OF]))
-    raw = live.cache.kv_get(key)
+    base = _key(artifact, live.manifest(artifact), viewer, name)
+    raw = live.cache.kv_get(_rows_key(base, str(entry[ROWS_OF])))
     if raw is None:
+        if (_load(live, base) or {}).get("run_id") == entry[ROWS_OF]:
+            live.cache.kv_delete(base)
         return None
     rows: list[Any] = []
     for line in raw.split("\n") if raw else ():

@@ -1468,7 +1468,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   `feature_disabled` (rows that are withheld below stay withheld). While it is
   off, an entry whose pin is not the newest certification runs nothing:
   rows computed for the pinned definition, while it is unchanged, or for a
-  certification the report already followed stay; other rows are withheld.
+  certification the report already followed stay; other rows are withheld,
+  and so are all rows of such an entry with MCP inputs.
 - **Following the certification.** At every run Agnes binds the stored
   parameters into the current definition and resolves the tables from that
   SQL, so after the query is changed and certified again the entry runs the

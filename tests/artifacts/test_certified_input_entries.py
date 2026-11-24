@@ -530,3 +530,5 @@ def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, 
     assert len(rows_keys) == 1 and real(rows_keys[0]) is None
     cache.kv_delete(next(key for key in reversed(read) if ":rows:" in key))
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
+    assert live.refresh_viewer(pub, viewer=VIEWER)["refreshed"] is True
+    assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [["new"]]
