@@ -727,9 +727,14 @@ def _pat_surface(jti: str) -> str:
 def _narrowed_to_credential(user: dict, admin_id: str | None, origin: dict | None) -> dict:
     if admin_id and str(admin_id) != str(user.get("id") or ""):
         return {**user, "credential_surface": "stack"}
-    if isinstance(origin, dict) and origin.get("k") == "pat":
+    if origin is None:
+        return user
+    kind = origin.get("k") if isinstance(origin, dict) else None
+    if kind in ("session", "dev"):
+        return user
+    if kind == "pat":
         return {**user, "credential_surface": _pat_surface(str(origin.get("jti") or ""))}
-    return user
+    return {**user, "credential_surface": "stack"}
 
 
 def _narrowed_to_binding(user: dict, binding: dict) -> dict:
@@ -740,7 +745,7 @@ def _narrowed_to_binding(user: dict, binding: dict) -> dict:
         return _narrowed_to_credential(user, binding.get("sadm"), binding.get("org"))
     if kind == "code":
         return _narrowed_to_credential(user, binding.get("cadm"), binding.get("org"))
-    return user
+    return {**user, "credential_surface": "stack"}
 
 
 def origin_credential_live(origin: dict, owner: Any) -> bool:

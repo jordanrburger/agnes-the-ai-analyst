@@ -1025,8 +1025,10 @@ credential that opened the page (claim `bnd`): the reader session's
 issue time, expiry and the admin whose view-as governs it, or the PAT's id.
 Data is read with that credential's reach: a token whose page was opened with
 a PAT, directly or through a code or reader session the PAT minted, reads with
-the PAT's current `surface` (`stack` when its row cannot be read), and a
-view-as session reads an admin's data as any analyst's.
+the PAT's current `surface` (`stack` when its row cannot be read). A page
+opened while viewing as someone reads with `stack` too, so viewing as another
+admin never gives that admin's full access. A binding of any kind this code
+does not know also reads with `stack`.
 A view-as change, a logout / session revocation, a deactivation of the
 reader or of the admin behind a view-as session, or a revoked PAT ends it on
 the next call, and it never outlives its session cookie. A token without a
