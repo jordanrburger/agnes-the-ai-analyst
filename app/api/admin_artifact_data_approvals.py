@@ -146,18 +146,52 @@ def _decode(raw: str | None) -> tuple[datetime, str] | None:
         raise HTTPException(status_code=422, detail={"error": "invalid_cursor", "message": "invalid cursor"}) from exc
 
 
-def _why(artifact: dict | None, row: dict[str, Any]) -> str | None:
-    from src.artifacts.audience import artifact_part_covers
-    from src.artifacts.data_approvals import BLOCKED, holds
+def _covered(artifact: dict, groups: dict[str, list[str]]) -> bool:
+    from src.artifacts.audience import audience_covers, live_reach
     from src.request_memo import memoized
+
+    artifact_id = str(artifact["id"])
+    return memoized(
+        ("artifact_part_covers", artifact_id),
+        lambda: audience_covers(artifact, **live_reach(artifact, groups.get(artifact_id, []), [])),
+    )
+
+
+def _why(artifact: dict | None, row: dict[str, Any], groups: dict[str, list[str]]) -> str | None:
+    from src.artifacts.data_approvals import BLOCKED, holds
 
     if row["why"] is not None or artifact is None:
         return row["why"] or "trashed"
     reason = holds(artifact, row)
     if reason is not None:
         return reason
-    covered = memoized(("artifact_part_covers", str(artifact["id"])), lambda: artifact_part_covers(artifact))
-    return None if covered else BLOCKED
+    return None if _covered(artifact, groups) else BLOCKED
+
+
+def _share_groups(artifact_ids: list[str]) -> dict[str, list[str]]:
+    from src.repositories import artifact_data_approvals_repo, resource_grants_repo
+
+    out = artifact_data_approvals_repo().grant_groups(artifact_ids)
+    wanted = set(artifact_ids)
+    for grant in resource_grants_repo().list_all(resource_type="artifact"):
+        if grant.get("resource_id") in wanted and grant.get("group_id"):
+            out.setdefault(str(grant["resource_id"]), []).append(str(grant["group_id"]))
+    return out
+
+
+def _prepare(artifacts: dict[str, dict]) -> None:
+    from src.artifacts.audience import prefetch_ended_targets
+    from src.artifacts.data_approvals import tables_read
+    from src.artifacts.live_data import MANIFEST_PREFETCH_WORKERS, live_data_service
+
+    prefetch_ended_targets(artifacts)
+    live = live_data_service()
+    shared = [a for a in artifacts.values() if a.get("data_mode") == "shared"]
+    for start in range(0, len(shared), MANIFEST_PREFETCH_WORKERS):
+        batch = shared[start : start + MANIFEST_PREFETCH_WORKERS]
+        with live.prefetch_manifests(batch):
+            for artifact in batch:
+                tables_read(artifact)
 
 
 def _out(row: dict[str, Any], why: str | None, title: str | None, names: dict[str, str]) -> ArtifactDataApprovalOut:
@@ -181,13 +215,21 @@ def _out(row: dict[str, Any], why: str | None, title: str | None, names: dict[st
     )
 
 
+def _matches(row: dict[str, Any], q: str, titles: dict[str, tuple[str | None, bool]]) -> bool:
+    title = (titles.get(row["artifact_id"]) or (None, True))[0]
+    seen = " ".join(str(v).lower() for v in (row["person_name"], row["person_email"], title) if v)
+    return all(word in seen for word in q.lower().split())
+
+
 @router.get("", response_model=ArtifactDataApprovalList)
 def list_artifact_data_approvals(
     artifact_id: str | None = Query(None, max_length=64),
     user_id: str | None = Query(None, max_length=64),
-    q: str | None = Query(None, max_length=200, description="Part of the person's name or email."),
+    q: str | None = Query(
+        None, max_length=200, description="Part of the person's name or email, or of the artifact's title."
+    ),
     state: Literal["valid", "not_valid"] | None = Query(None),
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=50),
     cursor: str | None = Query(None, max_length=400),
     user: dict = Depends(require_admin),
 ) -> ArtifactDataApprovalList:
@@ -201,23 +243,30 @@ def list_artifact_data_approvals(
     repo = artifact_data_approvals_repo()
     before = _decode(cursor)
     found: list[tuple[dict[str, Any], str | None]] = []
+    titles: dict[str, tuple[str | None, bool]] = {}
     scanned = 0
     more = True
     with ensure_request_memo():
         while more and len(found) <= limit and scanned < SCAN_LIMIT:
             rows = repo.page(artifact_id=artifact_id, user_id=user_id, q=q, before=before, limit=limit + 1)
             more = len(rows) > limit
-            artifacts = artifacts_repo().get_many(sorted({str(r["artifact_id"]) for r in rows}))
+            artifact_ids = sorted({str(r["artifact_id"]) for r in rows})
+            artifacts = artifacts_repo().get_many(artifact_ids)
+            groups = _share_groups(artifact_ids)
+            judged = {str(r["artifact_id"]) for r in rows if r["why"] is None}
+            _prepare({aid: a for aid, a in artifacts.items() if aid in judged})
+            titles.update(_title_view(artifacts_repo(), user, artifact_ids))
             for row in rows:
                 before = (row["created_at"], row["id"])
-                why = _why(artifacts.get(row["artifact_id"]), row)
+                if q and not _matches(row, q, titles):
+                    continue
+                why = _why(artifacts.get(row["artifact_id"]), row, groups)
                 if state is None or (why is None) == (state == "valid"):
                     found.append((row, why))
             scanned += len(rows)
     page = found[:limit]
     has_more = len(found) > limit or more
     last = page[-1][0] if len(found) > limit else ({"created_at": before[0], "id": before[1]} if before else None)
-    titles = _title_view(artifacts_repo(), user, sorted({str(r["artifact_id"]) for r, _ in page}))
     names = {t["id"]: t["name"] for t in table_labels(sorted({t for r, _ in page for t in r["tables"]}))}
     return ArtifactDataApprovalList(
         data=[_out(row, why, (titles.get(row["artifact_id"]) or (None, True))[0], names) for row, why in page],
@@ -268,6 +317,7 @@ def create_artifact_data_approvals(
             found = data_approvals.expected_tables(artifact, body.expected_tables)
             data_approvals.require_needed(artifact, body.user_ids)
             with repo.engine.begin() as conn:
+                data_approvals.lock_people(conn, [*body.user_ids, str(artifact["data_identity_user_id"])])
                 granted = data_approvals.grant_in(
                     conn,
                     artifact,

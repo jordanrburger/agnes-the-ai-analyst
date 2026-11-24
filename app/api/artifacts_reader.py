@@ -5912,7 +5912,11 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     state — not even a row count — plus ``held`` with the reason the reader
     chrome shows."""
     hold = _viewer_hold(ctx)
-    manifest = live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    from src.artifacts.data_approvals import open_manifest
+
+    manifest = open_manifest(
+        ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=None if hold else ctx.user)
+    )
     if hold or ctx.user is None or view_as_refresh_refused(ctx.artifact, ctx.claims):
         # A public-snapshot reader reads; it never refreshes. Nor does a
         # view-as session on a shared snapshot (read-only by design), nor a
@@ -6018,7 +6022,11 @@ def data_snapshot(name: str, request: Request, ctx: DataContext = _DATA_READ, li
     if ctx.user is not None and (ctx.artifact.get("data_mode") or "none") == "viewer":
         if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
             live.require_person_session(ctx.artifact, ctx.user, request)
+    from src.artifacts.data_approvals import result_closed
+
     snapshot = live.snapshot(ctx.artifact, name, viewer=ctx.user)
+    if snapshot is not None and result_closed(ctx.artifact, ctx.reader, name, snapshot.get("generation")):
+        snapshot = None
     if snapshot is None:
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
             raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
@@ -6062,8 +6070,10 @@ def data_refresh(request: Request, ctx: DataContext = _DATA, live=_LIVE) -> Resp
         return _data_json(live.refresh_viewer(ctx.artifact, viewer=ctx.user))
     from src.artifacts.live_data import shared_refresh_pending
 
+    from src.artifacts.data_approvals import open_manifest
+
     if shared_refresh_pending(live, ctx.artifact) is not None:
-        manifest = live.manifest_for(ctx.artifact, viewer=ctx.user)
+        manifest = open_manifest(ctx.artifact, ctx.reader, live.manifest_for(ctx.artifact, viewer=ctx.user))
         return _data_json(
             {
                 "refreshed": False,
@@ -6244,7 +6254,15 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
         item["error"] = message
         item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
         return item
-    if snapshot is None:
+    from app.artifacts.reader_auth import bound_reader
+    from src.artifacts.data_approvals import result_closed
+
+    if snapshot is None or result_closed(
+        artifact,
+        bound_reader(ctx.user, ctx.binding, view_as=ctx.read_only),
+        query.name,
+        snapshot.get("generation"),
+    ):
         return _pending_item(query, mode)
     item["verification"] = snapshot["verification"]
     item["error"] = snapshot.get("last_error")

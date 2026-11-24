@@ -186958,7 +186958,7 @@
             }
           },
           {
-            "description": "Part of the person's name or email.",
+            "description": "Part of the person's name or email, or of the artifact's title.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -186972,7 +186972,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Part of the person's name or email.",
+              "description": "Part of the person's name or email, or of the artifact's title.",
               "title": "Q"
             }
           },
@@ -187002,7 +187002,7 @@
             "required": false,
             "schema": {
               "default": 50,
-              "maximum": 200,
+              "maximum": 50,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

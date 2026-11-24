@@ -2061,8 +2061,18 @@ the approved list too.
   head whose tables are not all approved or cannot be worked out. Undoing the
   change does not revive it. The access-ends job stamps what time ended. A
   catalog change without a new head is checked at read time only, so it can come
-  back once the tables are inside the approved list again. Fewer tables, and a
-  query change over the same tables, keep it.
+  back once the tables are inside the approved list again. Fewer tables, a
+  query change over the same tables and a publish that leaves the head where it
+  was keep it. The person deactivated, and the service account deactivated or its
+  artifact audience cleared, lapse too. The tables of a new head are worked out
+  before the artifact is locked; a store or registry that does not answer lapses
+  nothing (the read predicate still decides), a query that cannot be resolved
+  lapses every approval.
+- *Stored results.* Each shared snapshot keeps the tables it was read from
+  (`artifact_data_snapshots.source_tables`). An approved reader gets one only when
+  all of them are in the approved list; one without them reads as not computed
+  until the next refresh. Other readers are not affected. A filtered result
+  closed this way answers as failed and is not computed again.
 - *Lock order.* Reach lock, artifact row (`FOR NO KEY UPDATE`) on the writing
   connection, approval rows by id.
 - *Audit.* `artifact.data_approval.granted`, `.revoked`, `.lapsed`, `.repeat`,

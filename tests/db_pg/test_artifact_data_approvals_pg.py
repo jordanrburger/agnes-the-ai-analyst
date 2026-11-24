@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import time
+import types
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 from starlette.testclient import TestClient
 
+from src.artifacts.live_data import LiveDataService
 from tests.db_pg import test_artifact_reader_check_pg as base
 from tests.db_pg.test_artifact_reader_check_pg import (
     BOB,
@@ -32,15 +34,14 @@ _artifacts_env = base._artifacts_env
 world = base.world
 pytestmark = pytest.mark.pg_only
 
+REAL_QUERY_TABLES, REAL_CAN_READ = LiveDataService._query_tables, LiveDataService._can_read
 API = "/api/admin/artifact-data-approvals"
 
 
 @pytest.fixture(autouse=True)
 def _named_tables(monkeypatch):
-    from src.artifacts.live_data import LiveDataService
-
     monkeypatch.setattr(
-        LiveDataService, "_query_tables", lambda self, sql: sorted(set(re.findall(r"t_\w+", sql))) or ["t_sales"]
+        LiveDataService, "_query_tables", lambda self, sql, *rest: sorted(set(re.findall(r"t_\w+", sql))) or ["t_sales"]
     )
     monkeypatch.setattr("app.api.sharing._charge_outcome_call", lambda user_id: None)
     monkeypatch.setattr(LiveDataService, "_can_read", lambda self, viewer, table: True)
@@ -278,8 +279,37 @@ def _end_share(world) -> None:
 
 
 def _transfer(world) -> None:
+    from src.artifacts.ownership import transfer_ownership
+    from src.repositories import artifacts_repo, user_group_members_repo, users_repo
+
+    members = user_group_members_repo()
+    members.add_member(CAROL, world.allowed, source="test")
     for owner in (BOB, OWNER):
-        _run(lambda repo, conn, o=owner: repo.update_settings_in(conn, world.id, owner_user_id=o))
+        transfer_ownership(artifacts_repo(), world.id, owner, precheck=lambda: None, check=lambda pub: None)
+    members.remove_member(CAROL, world.allowed)
+    assert users_repo().get_by_id(CAROL) is not None
+
+
+def _person_off_and_on(world) -> None:
+    _off_and_on(CAROL)
+
+
+def _account_off_and_on(world) -> None:
+    _off_and_on(world.account)
+
+
+def _off_and_on(user_id: str) -> None:
+    from src.repositories import users_repo
+
+    users_repo().update(user_id, active=False, deactivated_at=datetime.now(UTC))
+    users_repo().update(user_id, active=True, deactivated_at=None)
+
+
+def _audience_cleared_and_back(world) -> None:
+    from src.repositories import users_repo
+
+    users_repo().set_artifact_audience(world.account, None)
+    users_repo().set_artifact_audience(world.account, [world.allowed, world.second])
 
 
 @pytest.mark.parametrize(
@@ -293,6 +323,9 @@ def _transfer(world) -> None:
         (_ended_share_reopened, "share_ended"),
         (_ended_share_extended, "share_ended"),
         (_transfer, "owner_changed"),
+        (_person_off_and_on, "person_inactive"),
+        (_account_off_and_on, "account_unavailable"),
+        (_audience_cleared_and_back, "account_unavailable"),
     ],
 )
 def test_undoing_a_change_never_revives_an_approval(world, change, reason):
@@ -327,16 +360,15 @@ def test_fewer_tables_and_an_unrelated_save_keep_the_approval(world):
 
 def test_the_predicate_needs_no_stored_lapse(world, monkeypatch):
     from src.artifacts import data_approvals
-    from src.repositories import artifacts_repo, users_repo
+    from src.repositories import artifacts_repo
 
     assert _grant(world, ends_at=(datetime.now(UTC) + timedelta(days=1)).isoformat()).status_code == 201
     engine = artifacts_repo().engine
     for table, column, key, value, back in (
         ("artifact_data_approvals", "ends_at", "user_id", "2020-01-01", None),
         ("artifacts", "status", "id", "trashed", "draft"),
-        ("users", "active", "id", False, True),
     ):
-        target = {"user_id": CAROL, "id": CAROL if table == "users" else world.id}[key]
+        target = {"user_id": CAROL, "id": world.id}[key]
         statement = sa.text(f"UPDATE {table} SET {column} = :v WHERE {key} = :k")
         with engine.begin() as conn:
             conn.execute(statement, {"v": value, "k": target})
@@ -347,7 +379,6 @@ def test_the_predicate_needs_no_stored_lapse(world, monkeypatch):
     monkeypatch.setattr(data_approvals, "tables_read", lambda artifact: None)
     assert _refusal(world, _browser(CAROL)) == "reader"
     assert [r["status"] for r in _rows()] == ["approved"]
-    assert users_repo().get_by_id(CAROL) is not None
 
 
 def test_a_version_published_before_the_decision_lands_refuses_it(world, monkeypatch):
@@ -367,17 +398,118 @@ def test_a_version_published_before_the_decision_lands_refuses_it(world, monkeyp
     assert _rows() == []
 
 
-def test_the_unresolvable_head_lapses_everything(world, monkeypatch):
-    from src.artifacts.live_data import LiveDataService
+def _pin_to_first(world) -> None:
+    def pin(repo, conn) -> None:
+        before = repo.get_in(conn, world.id, for_update=True)["head_version"]
+        repo.update_settings_in(conn, world.id, head_mode="pinned", head_version=1)
+        repo.recompute_head(conn, world.id, previous_head=before)
 
+    _run(pin)
+
+
+@pytest.mark.parametrize("failure,lapsed", [("store", False), ("registry", False), ("query", True)])
+def test_only_a_query_that_cannot_be_resolved_lapses(world, monkeypatch, failure, lapsed):
+    from app.api.query import UnresolvedTableDependency
+    from src.artifacts.live_data import live_data_service
+
+    _publish(world, "SELECT 7 AS n")
     assert _grant(world).status_code == 201
 
-    def broken(self, sql):
-        raise ValueError("no such table")
+    def broken(self, sql, *rest):
+        raise {"registry": OSError("down"), "query": UnresolvedTableDependency("gone")}[failure]
 
-    monkeypatch.setattr(LiveDataService, "_query_tables", broken)
+    if failure == "store":
+        store = live_data_service().store
+
+        def unreachable(key):
+            raise OSError("object store timeout")
+
+        monkeypatch.setattr(store, "get_bytes", unreachable)
+    else:
+        monkeypatch.setattr(LiveDataService, "_query_tables", broken)
     _run(lambda repo, conn: repo.recompute_head(conn, world.id))
-    assert [(r["status"], r["lapse_reason"]) for r in _rows()] == [("lapsed", "tables_unknown")]
+    assert [r["status"] for r in _rows()] == ["approved"]
+    _pin_to_first(world)
+    expected = ("lapsed", "tables_unknown") if lapsed else ("approved", None)
+    assert [(r["status"], r["lapse_reason"]) for r in _rows()] == [expected]
+    if lapsed:
+        assert _refusal(world, _browser(CAROL)) == "reader"
+
+
+def test_a_publish_resolves_the_tables_before_it_locks_the_artifact(world, monkeypatch):
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    assert _grant(world).status_code == 201
+    locked: list[bool] = []
+    resolved_locked: list[bool] = []
+    get_in, tables = ArtifactsPgRepository.get_in, LiveDataService._query_tables
+
+    def lock(self, conn, artifact_id, **kw):
+        if kw.get("for_update"):
+            locked.append(True)
+        return get_in(self, conn, artifact_id, **kw)
+
+    def resolve(self, sql, *rest):
+        resolved_locked.append(bool(locked))
+        return tables(self, sql, *rest)
+
+    monkeypatch.setattr(ArtifactsPgRepository, "get_in", lock)
+    monkeypatch.setattr(LiveDataService, "_query_tables", resolve)
+    finalize = ArtifactsPgRepository.recompute_head
+    during: list[int] = []
+
+    def recompute(self, *args, **kwargs):
+        before = len(resolved_locked)
+        out = finalize(self, *args, **kwargs)
+        during.append(len(resolved_locked) - before)
+        return out
+
+    monkeypatch.setattr(ArtifactsPgRepository, "recompute_head", recompute)
+    _publish(world, "SELECT 7 AS n -- t_sales t_payroll")
+    assert during == [0]
+    assert [r["lapse_reason"] for r in _rows()] == ["tables_changed"]
+
+
+def _set_stored_tables(value: str | None) -> None:
+    _run(
+        lambda repo, conn: conn.execute(
+            sa.text("UPDATE artifact_data_snapshots SET source_tables = CAST(:v AS JSONB)"), {"v": value}
+        )
+    )
+
+
+def test_a_stored_snapshot_opens_only_with_the_tables_it_was_read_from(world):
+    from src.repositories import home_pins_repo
+
+    home_pins_repo().add(CAROL, world.id, "revenue", limit=8)
+    assert _grant(world).status_code == 201
+    stored = _rows("SELECT query_name, source_tables FROM artifact_data_snapshots ORDER BY query_name")
+    assert {r["query_name"]: r["source_tables"] for r in stored} == {"asked": ["t_sales"], "revenue": ["t_sales"]}
+
+    def seen(uid: str) -> tuple:
+        whole = _data(world, uid, "data").json()
+        pins = world.c.get("/api/me/home/pins?with_values=true", headers=_bearer(uid)).json()["pins"]
+        one = _data(world, uid)
+        host = _host_call(world, uid, _cookie(uid, _org()))
+        manifest = _host_call(world, uid, _cookie(uid, _org()), "data").json()
+        return (
+            one.status_code,
+            whole["snapshots"]["revenue"] is not None,
+            [q["row_count"] for q in whole["queries"] if q["name"] == "revenue"],
+            host.status_code,
+            [q["row_count"] for q in manifest["queries"] if q["name"] == "revenue"],
+            [(p.get("last_value") or {}).get("rows") for p in pins],
+        )
+
+    assert seen(CAROL) == (200, True, [1], 200, [1], [[[7]]])
+    for closed in (None, '["t_sales", "t_payroll"]', '"t_sales"'):
+        _set_stored_tables(closed)
+        assert seen(CAROL) == (404, False, [None], 404, [None], [None]), closed
+        assert seen(BOB)[:5] == (200, True, [1], 200, [1]), closed
+        status = _data(world, CAROL, "data-status?version=1").json()
+        assert status["latest_refresh"] is None if "latest_refresh" in status else True
+    _set_stored_tables('["t_sales"]')
+    assert seen(CAROL)[0] == 200
 
 
 def test_repeats_expired_rows_and_duplicates(world):
@@ -429,6 +561,7 @@ def test_an_admin_shares_and_allows_the_data_in_one_save(world):
         assert _put(world, headers, **body).status_code == status, headers
     for wrong, code in (
         ({"expected_tables": None}, "expected_tables_required"),
+        ({"users": None, "approve_data": [{"user_id": CAROL}]}, "approval_without_access"),
         ({"expected_tables": "other"}, "data_tables_changed"),
         ({"approve_data": [{"email": f"{DAVE}@example.com"}]}, "approval_without_access"),
         ({"approve_data": [{"email": "nobody@example.com"}]}, "approval_without_access"),
@@ -476,6 +609,10 @@ def test_a_stored_result_with_other_tables_stays_closed(world, monkeypatch):
     monkeypatch.setattr(FilteredRuns, "_serve_denial", lambda self, *a, **k: None)
     refused = world.c.get(run, headers=_bearer(CAROL)).json()
     assert refused["status"] == "failed" and "rows" not in refused
+    queued = len(jobs_repo().list_by_idempotency_prefix(f"{JOB_KIND}:"))
+    again = world.c.post(url, json={"params": {"n": 5}}, headers=_bearer(CAROL))
+    assert (again.status_code, again.json()["status"]) == (200, "failed")
+    assert len(jobs_repo().list_by_idempotency_prefix(f"{JOB_KIND}:")) == queued
     assert world.c.get(run, headers=_bearer(BOB)).json()["rows"] == [[5]]
 
 
@@ -499,6 +636,9 @@ def test_the_list_and_revoking(world):
     second = listed(limit=1, cursor=first["next_cursor"])
     assert (first["has_more"], second["has_more"]) == (True, False)
     assert {r["person"]["user_id"] for r in (*first["data"], *second["data"])} == {CAROL, "erin1"}
+    assert world.c.get(API, params={"limit": 51}, headers=world.admin).status_code == 422
+    for q, found in (("doc", 2), ("CAROL", 1), ("nothing", 0)):
+        assert len(listed(q=q)["data"]) == found, q
     row = listed(user_id=CAROL, artifact_id=world.id, state="valid")["data"][0]
     assert (row["state"], row["tables"], row["account"]["user_id"]) == (
         "valid",
@@ -547,6 +687,16 @@ def test_switched_off_nothing_of_it_is_there(world):
         assert (response.status_code, response.json()["detail"]["error"]) == (404, "feature_disabled")
     assert _data(world, CAROL).status_code == 409 and _data(world, BOB).status_code == 409
     assert _outcome(world)["data_tables"] is None
+    for path in ("data", "data/revenue"):
+        refused = _host_call(world, CAROL, _cookie(CAROL, _org()), path)
+        assert refused.status_code == 403 and refused.json() == base.TODAY
+        assert _data(world, CAROL, path).json()["detail"] == base.TODAY
+    from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+    assert "admin_artifacts_data_approvals" in feature_hidden_tool_names()
+    _switch(True)
+    assert "admin_artifacts_data_approvals" not in feature_hidden_tool_names()
+    _switch(False)
     assert [u["data_approval"] for u in _state(world)["users"]] == [None] * 3
     assert [r["status"] for r in _rows()] == ["approved"]
 
@@ -611,3 +761,150 @@ def test_publishing_and_deciding_at_once_neither_deadlock_nor_block(world, monke
     publisher.join(10)
     assert saved.status_code == 200 and not publisher.is_alive(), saved.text
     assert _refusal(world, _browser(CAROL)) is None
+
+
+def test_local_dev_never_makes_a_supplied_credential_a_person(world, monkeypatch):
+    from starlette.requests import Request
+
+    from app.artifacts.reader_auth import bound_reader, browser_reader, origin_credential, person_origin
+    from app.auth.jwt import create_access_token
+    from src.artifacts.session_readers import BrowserReader
+
+    monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
+
+    def request(*headers: tuple[bytes, bytes]) -> Request:
+        scope = {"type": "http", "headers": list(headers), "state": {}, "method": "GET", "path": "/"}
+        return Request(scope)
+
+    def bearer(**claims) -> tuple[bytes, bytes]:
+        typ = claims.pop("typ", None)
+        token = create_access_token(
+            CAROL, "c@example.com", extra_claims=claims, **({"typ": typ, "token_id": "t"} if typ else {})
+        )
+        return b"authorization", f"Bearer {token}".encode()
+
+    for headers, person in (
+        ((), True),
+        ((bearer(),), True),
+        ((bearer(typ="pat"),), False),
+        ((bearer(scope="chat"),), False),
+        ((bearer(scope="mcp-oauth"),), False),
+        ((bearer(driving_chat_session_id="s"),), False),
+        (((b"x-storageapi-token", b"x"),), False),
+    ):
+        origin = origin_credential(request(*headers))
+        assert person_origin(origin) is person, headers
+        bound = bound_reader({"id": CAROL}, {"sb": "code", "cadm": CAROL, "org": origin})
+        assert isinstance(bound, BrowserReader) is person, headers
+        assert isinstance(browser_reader(request(*headers), {"id": CAROL}), BrowserReader) is person, headers
+
+
+def _token_in(page) -> str:
+    found = re.search(r'data-token="([^"]+)"', page.text)
+    assert found, page.text[:400]
+    return found.group(1)
+
+
+def test_an_embed_code_and_a_handoff_from_the_browser_open_the_data(world, monkeypatch):
+    from app.auth.access import mint_session_jwt
+    from src.artifacts.secrets import nonce_hash
+    from tests.test_artifacts_embed_codes import HTML
+    from tests.test_artifacts_handoff import HANDOFF_NONCE_COOKIE, _browser as browser_headers, _path_of
+
+    assert _grant(world).status_code == 201
+    share = _artifact(world)["share_id"]
+    mint = f"/api/artifacts/{world.id}/embed-codes"
+
+    def data_through(headers: dict) -> int:
+        codes = world.c.post(mint, json={"versions": [1], "purpose": "view"}, headers=headers)
+        if codes.status_code != 200:
+            return codes.status_code
+        host = TestClient(world.c.app, base_url=f"https://{HOST}")
+        page = host.get(f"/p/{share}/v/1/embed?c={codes.json()['codes']['1']}&view=1", headers=HTML)
+        token = {"Authorization": f"Bearer {_token_in(page)}"}
+        return host.get(f"/p/{share}/data/revenue", headers=token).status_code
+
+    chat = {"Authorization": f"Bearer {mint_session_jwt(f'{CAROL}@example.com', _session(CAROL))}"}
+    assert [data_through(h) for h in (_bearer(CAROL), _pat(CAROL), chat)] == [200, 403, 403]
+
+    reader = TestClient(world.c.app, base_url=f"https://{HOST}", follow_redirects=False)
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    from app import switches
+
+    stored = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "artifact_viewer" else stored(name))
+    gate = reader.get(f"/p/{share}", headers=browser_headers())
+    assert gate.status_code == 401, (gate.status_code, gate.text[:300])
+    nonce = nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])
+    session = {"access_token": _bearer(CAROL)["Authorization"].removeprefix("Bearer ")}
+    main = TestClient(world.c.app, base_url="https://agnes.example.com", cookies=session, follow_redirects=False)
+    minted = main.get(f"/artifacts/handoff?share={share}&n={nonce}")
+    assert minted.status_code == 302, minted.text
+    reader.get(_path_of(minted.headers["location"]), headers=browser_headers())
+    page = reader.get(f"/p/{share}", headers=browser_headers())
+    assert page.status_code == 200, (page.status_code, dict(page.headers), page.text[:200])
+    token = {"Authorization": f"Bearer {_token_in(page)}"}
+    assert reader.get(f"/p/{share}/data/revenue", headers=token).json()["rows"] == [[7]]
+
+
+def test_every_other_way_to_give_access_keeps_refusing_an_uncovered_person(world):
+    from fastapi import HTTPException
+
+    from app.api.sharing import add_artifact_user_grant
+    from src.repositories import users_repo
+
+    users_repo().create(id="erin1", email="erin1@example.com", name="Erin")
+    owner = users_repo().get_by_id(OWNER)
+    _end_share(world)
+    for person, kw in (("erin1", {}), (CAROL, {"reopen_ended": True})):
+        with pytest.raises(HTTPException) as refused:
+            add_artifact_user_grant(world.id, person, "read", actor=owner, **kw)
+        assert (refused.value.status_code, refused.value.detail["error"]) == (409, "audience_exceeded")
+    assert _rows() == []
+
+
+def test_real_table_resolution_including_a_certified_entry(world, monkeypatch):
+    from src.artifacts import data_approvals
+    from src.artifacts.live_data import live_data_service
+    from src.artifacts.queries import parse_manifest
+
+    monkeypatch.setattr(LiveDataService, "_query_tables", REAL_QUERY_TABLES)
+    monkeypatch.setattr(LiveDataService, "_can_read", REAL_CAN_READ)
+    for name in ("real_sales", "real_payroll"):
+        registered = world.c.post(
+            "/api/admin/register-table",
+            json={"name": name, "source_type": "keboola", "bucket": "in.c-x", "source_table": name},
+            headers=world.admin,
+        )
+        assert registered.status_code == 201, registered.text
+    live = live_data_service()
+    assert LiveDataService._query_tables(live, "SELECT n FROM real_sales") == ["real_sales"]
+    plain = parse_manifest(
+        {"schema": 1, "queries": [{"name": "a", "sql": "SELECT n FROM real_sales JOIN real_payroll USING (n)"}]}
+    )
+    certified = parse_manifest(
+        {
+            "schema": 1,
+            "queries": [
+                {
+                    "name": "c",
+                    "certified_query": "big",
+                    "params": {},
+                    "pin": {
+                        "certified_query_id": "q",
+                        "certification_id": "c",
+                        "definition_hash": "h",
+                        "reference_owner_user_id": "u",
+                        "tables": ["real_payroll"],
+                    },
+                }
+            ],
+        }
+    )
+    assert sorted(data_approvals.manifest_tables(live, plain)) == ["real_payroll", "real_sales"]
+    current = types.SimpleNamespace(sql="SELECT n FROM real_payroll", input_names=frozenset())
+    monkeypatch.setattr("src.artifacts.certified_entries.current", lambda query: current)
+    assert data_approvals.manifest_tables(live, certified) == ["real_payroll"]
+    unknown = parse_manifest({"schema": 1, "queries": [{"name": "a", "sql": "SELECT n FROM nowhere.real_sales"}]})
+    with pytest.raises(data_approvals.TablesUnresolvable):
+        data_approvals.manifest_tables(live, unknown)

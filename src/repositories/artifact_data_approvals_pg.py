@@ -43,6 +43,7 @@ _WHY = (
     f"WHEN {user_ended_sql('d.artifact_id', 'd.user_id')} THEN '{SHARE_ENDED}' "
     f"WHEN NOT COALESCE(p.active, TRUE) OR p.deactivated_at IS NOT NULL THEN '{PERSON_INACTIVE}' "
     "WHEN NOT COALESCE(i.active, TRUE) OR i.deactivated_at IS NOT NULL OR i.artifact_audience_group_ids IS NULL "
+    "OR i.artifact_audience_group_ids = '[]'::jsonb "
     f"THEN '{ACCOUNT_UNAVAILABLE}' "
     "END"
 )
@@ -50,11 +51,19 @@ _WHY = (
 _COLUMNS = (
     "d.id, d.artifact_id, d.user_id, d.identity_user_id, d.tables, d.status, d.lapse_reason, d.decided_by, "
     "d.decided_at, d.ends_at, d.closed_by, d.closed_at, d.reason, d.revision, d.created_at, "
-    "p.email AS person_email, p.name AS person_name, i.email AS account_email, i.name AS account_name, "
+    "a.title AS artifact_title, p.email AS person_email, p.name AS person_name, i.email AS account_email, i.name AS account_name, "
     f"c.name AS decided_by_name, c.email AS decided_by_email, {_WHY} AS why"
 )
 
-_STAMPED = (ENDED, SHARE_ENDED, ACCESS_REMOVED, ACCOUNT_CHANGED, TRASHED)
+_STAMPED = (
+    ENDED,
+    SHARE_ENDED,
+    ACCESS_REMOVED,
+    ACCOUNT_CHANGED,
+    TRASHED,
+    PERSON_INACTIVE,
+    ACCOUNT_UNAVAILABLE,
+)
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -70,6 +79,7 @@ def lapse_in(
     *,
     user_ids: list[str] | None = None,
     within_tables: list[str] | None = None,
+    identity: str | None = None,
 ) -> int:
     from src.repositories.audit_pg import insert_audit_row
 
@@ -78,6 +88,9 @@ def lapse_in(
     if user_ids is not None:
         where += " AND user_id = ANY(:users)"
         params["users"] = list(user_ids)
+    if identity is not None:
+        where += " AND identity_user_id = :identity"
+        params["identity"] = identity
     if within_tables is not None:
         where += " AND NOT (tables @> CAST(:tables AS JSONB))"
         params["tables"] = json.dumps(sorted(within_tables))
@@ -115,6 +128,31 @@ def has_approved_in(conn: Connection, artifact_id: str) -> bool:
             {"a": artifact_id},
         ).scalar()
     )
+
+
+def lapse_for_person_in(conn: Connection, user_id: str) -> None:
+    _lapse_where_in(conn, "user_id", user_id, PERSON_INACTIVE)
+
+
+def lapse_for_account_in(conn: Connection, user_id: str) -> None:
+    _lapse_where_in(conn, "identity_user_id", user_id, ACCOUNT_UNAVAILABLE)
+
+
+def _lapse_where_in(conn: Connection, column: str, user_id: str, reason: str) -> None:
+    artifact_ids = (
+        conn.execute(
+            sa.text(
+                f"SELECT DISTINCT artifact_id FROM artifact_data_approvals "
+                f"WHERE {column} = :u AND status = 'approved' ORDER BY artifact_id"
+            ),
+            {"u": user_id},
+        )
+        .scalars()
+        .all()
+    )
+    for artifact_id in artifact_ids:
+        people = [user_id] if column == "user_id" else None
+        lapse_in(conn, artifact_id, reason, user_ids=people, identity=None if people else user_id)
 
 
 def lapse_for_settings_in(conn: Connection, artifact_id: str, fields: dict[str, Any]) -> None:
@@ -298,7 +336,9 @@ class ArtifactDataApprovalsPgRepository:
             where.append("d.user_id = :u")
             params["u"] = user_id
         for i, word in enumerate((q or "").split()):
-            where.append(f"(p.name ILIKE :q{i} ESCAPE '!' OR p.email ILIKE :q{i} ESCAPE '!')")
+            where.append(
+                f"(p.name ILIKE :q{i} ESCAPE '!' OR p.email ILIKE :q{i} ESCAPE '!' OR a.title ILIKE :q{i} ESCAPE '!')"
+            )
             params[f"q{i}"] = "%" + word.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
         if before is not None:
             where.append("(d.created_at, d.id) < (:ts, :id)")
@@ -312,6 +352,17 @@ class ArtifactDataApprovalsPgRepository:
                 params,
             ).mappings()
             return [_row(r) for r in rows]
+
+    def grant_groups(self, artifact_ids: list[str]) -> dict[str, list[str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT artifact_id, group_id FROM artifact_grants WHERE artifact_id = ANY(:ids)"),
+                {"ids": artifact_ids},
+            ).all()
+        out: dict[str, list[str]] = {}
+        for artifact_id, group_id in rows:
+            out.setdefault(str(artifact_id), []).append(str(group_id))
+        return out
 
     def lapse_stale(self, limit: int) -> int:
         with self._engine.connect() as conn:

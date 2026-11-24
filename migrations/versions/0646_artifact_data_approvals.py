@@ -46,9 +46,11 @@ def upgrade() -> None:
     )
     op.create_index("ix_artifact_data_approvals_user", "artifact_data_approvals", ["user_id"])
     op.create_index("ix_artifact_data_approvals_identity", "artifact_data_approvals", ["identity_user_id"])
+    op.add_column("artifact_data_snapshots", sa.Column("source_tables", postgresql.JSONB(), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("artifact_data_snapshots", "source_tables")
     op.drop_index("ix_artifact_data_approvals_identity", table_name="artifact_data_approvals")
     op.drop_index("ix_artifact_data_approvals_user", table_name="artifact_data_approvals")
     op.drop_index("uq_artifact_data_approvals_open", table_name="artifact_data_approvals")

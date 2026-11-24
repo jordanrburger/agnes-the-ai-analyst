@@ -3055,8 +3055,9 @@ def get_data(
 
     user, pub, level = ctx
     pub = as_seen_at(pub, level)
+    disclosed_to = browser_reader(request, user)
     try:
-        require_audience(pub, reader=browser_reader(request, user))
+        require_audience(pub, reader=disclosed_to)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
@@ -3086,7 +3087,12 @@ def get_data(
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    from src.artifacts.data_approvals import open_manifest, result_closed
+
+    manifest = open_manifest(pub, disclosed_to, manifest)
     for name, snapshot in snapshots.items():
+        if snapshot is not None and result_closed(pub, disclosed_to, name, snapshot.get("generation")):
+            snapshots[name] = snapshot = None
         if snapshot is not None:
             snapshot["verification_detail"] = live.verification_detail(
                 pub,

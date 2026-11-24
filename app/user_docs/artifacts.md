@@ -741,12 +741,12 @@ and the inline **Sharing** section also say who will get the numbers:
   changes nobody sees the data, also the people you add now. Where your admin
   has turned on **Live data decided per person**, a person is not in this list:
   only that person does not see the data, and everyone else keeps it.
-- An admin can then choose **Allow data…** for a person who needs data approval.
-  The dialog lists every table and view the service account reads for this
+- An admin can then choose **Allow data…** for the people who need data approval,
+  and who of them when there are several. The dialog lists every table and view the service account reads for this
   artifact; they see everything it reads from them, also when a view behind the
   same name changes later. **Share and allow data** saves it, with an end date if
   you set one. Beside the person it then says who allowed the data and until
-  when, and an admin can **Revoke…** it.
+  when, and an admin can **Revoke data…** it.
 - An approved person sees the numbers only in their own browser. Their agents,
   the CLI and other tools do not get them. The approval lasts as long as the
   share. It stops when the artifact reads another table, its service account or

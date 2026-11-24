@@ -504,8 +504,12 @@ class FilteredRuns:
         entry = self._load(plan.run_key)
         if entry is None or entry.get("status") != "ready":
             return None
+        from src.artifacts.data_approvals import result_open
+
         body = self._body(artifact, plan.run_key, entry, viewer, viewer, disclosed_to=reader)
-        return body if body["status"] == "ready" else None
+        if body["status"] == "ready" or not result_open(artifact, reader, entry.get("tables")):
+            return body
+        return None
 
     def result(
         self,

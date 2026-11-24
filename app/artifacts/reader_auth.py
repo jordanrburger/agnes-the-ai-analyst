@@ -593,7 +593,7 @@ def origin_credential(request: Request) -> dict | None:
     from app.auth.dependencies import is_local_dev_mode, non_interactive_credential_kind
 
     if is_local_dev_mode():
-        return {"k": "dev"}
+        return _dev_origin(request)
     if non_interactive_credential_kind(request) in _AGENT_DRIVEN_CREDENTIAL_KINDS:
         return None
     header = request.headers.get("authorization") or ""
@@ -620,6 +620,14 @@ def origin_credential(request: Request) -> dict | None:
     return None
 
 
+def _dev_origin(request: Request) -> dict:
+    from app.auth.dependencies import _request_credential, non_interactive_credential_kind
+
+    _token, payload = _request_credential(request)
+    supplied = non_interactive_credential_kind(request) is not None or _drives_a_chat(payload or {})
+    return {"k": "dev"} if supplied else {"k": "dev", "person": True}
+
+
 def _drives_a_chat(payload: dict) -> bool:
     from app.auth.session_binding import CARRIED_SESSION_CLAIM
 
@@ -627,7 +635,7 @@ def _drives_a_chat(payload: dict) -> bool:
 
 
 def person_origin(origin: Any) -> bool:
-    return interactive_origin(origin) and (origin.get("k") == "dev" or origin.get("person") is True)
+    return interactive_origin(origin) and origin.get("person") is True
 
 
 def browser_reader(request: Request, user: Any) -> Any:

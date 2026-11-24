@@ -2834,6 +2834,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not skill_read_on:
         hidden.add("skill_read")
     try:
+        from src.artifacts.audience import data_approvals_enabled
+
+        data_approvals_on = data_approvals_enabled()
+    except Exception:
+        data_approvals_on = False
+    if not data_approvals_on:
+        hidden.add("admin_artifacts_data_approvals")
+    try:
         from app.switches import switch_value
 
         agent_views_on = bool(switch_value("agent_data_app_access"))
@@ -23789,7 +23797,7 @@ def register_foundation_tools(
             artifact_id: Only this artifact.
             user_id:     Only this person.
             state:       ``valid`` or ``not_valid``; leave out for both.
-            limit:       Page size (1 to 200, default 50).
+            limit:       Page size (1 to 50, default 50).
             cursor:      The ``next_cursor`` of the previous page.
 
         Returns ``{data: [{id, artifact_id, artifact_title, person, account,

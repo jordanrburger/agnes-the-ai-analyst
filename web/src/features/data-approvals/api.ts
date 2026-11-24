@@ -9,13 +9,19 @@ export const DATA_APPROVALS_KEY = ['admin-artifact-data-approvals'] as const
 
 export function dataApprovalsApi(api: ApiClient) {
   return {
-    list: (params: { q?: string; state?: DataApprovalState; cursor?: string | null }) =>
+    list: (params: {
+      q?: string
+      state?: DataApprovalState
+      artifactId?: string
+      cursor?: string | null
+    }) =>
       unwrap(
         api.GET('/api/admin/artifact-data-approvals', {
           params: {
             query: {
               ...(params.q ? { q: params.q } : {}),
               ...(params.state ? { state: params.state } : {}),
+              ...(params.artifactId ? { artifact_id: params.artifactId } : {}),
               ...(params.cursor ? { cursor: params.cursor } : {}),
             },
           },

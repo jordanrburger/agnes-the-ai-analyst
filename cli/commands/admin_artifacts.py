@@ -421,7 +421,7 @@ def data_approvals(
     artifact: str | None = typer.Option(None, "--artifact", help="Only this artifact"),
     user: str | None = typer.Option(None, "--user", help="Only this person (user id or email)"),
     state: str | None = typer.Option(None, "--state", help="valid or not_valid"),
-    limit: int = typer.Option(50, "--limit", min=1, max=200, help="Most approvals to list"),
+    limit: int = typer.Option(50, "--limit", min=1, max=50, help="Most approvals to list"),
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from the cursor a previous page printed"),
     as_json: bool = typer.Option(False, "--json"),
 ):

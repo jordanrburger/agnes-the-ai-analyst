@@ -85,7 +85,7 @@ from src.artifacts.access_ends import (
     parse_access_end,
     plan_ends,
 )
-from src.artifacts.data_approvals import DataTables, grant_in
+from src.artifacts.data_approvals import DataTables, grant_in, lock_people
 from src.artifacts.errors import ArtifactError
 from src.artifacts.events import enqueue_sequencer, record_share_events
 from src.artifacts.follows import follow_recipients
@@ -937,7 +937,7 @@ async def get_share_state(
         "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _share_levels(resource_type, resource_id),
-        "users": _share_users(resource_id) if resource_type == "artifact" else None,
+        "users": await run_in_threadpool(_share_users, resource_id) if resource_type == "artifact" else None,
         "group_ends": _share_group_ends(resource_id) if resource_type == "artifact" else None,
         "share_generation": generation,
         "declined": unseen_declines(resource_type, resource_id) if approval_gated(resource_type, resource_id) else None,
@@ -1188,7 +1188,7 @@ def _approving(payload: SetSharesRequest, artifact: dict, share: _ArtifactShare)
     from src.artifacts.data_approvals import require_needed, without_access
     from src.repositories import users_repo
 
-    desired = share.user_grants if share.user_grants is not None else share.held
+    desired = share.user_grants or {}
     people: dict[str, datetime | None] = {}
     for entry in payload.approve_data or []:
         row = users_repo().get_by_email_ci(entry.email.strip()) if entry.email else None
@@ -1752,6 +1752,8 @@ def _validate_and_write_artifact_shares(
         # direct grants and the share-generation bump commit or roll back
         # together, so a failure part-way can never leave half a share.
         with repo.engine.begin() as conn:
+            if found is not None:
+                lock_people(conn, [*share.approving, str(artifact["data_identity_user_id"])])
             if group_ids is not None:
                 result = set_shares(
                     resource_type="artifact",
@@ -2290,7 +2292,7 @@ async def put_share_state(
 
         sync_template_declines(resource_id)
     levels = _share_levels(resource_type, resource_id)
-    users = _share_users(resource_id) if resource_type == "artifact" else None
+    users = await run_in_threadpool(_share_users, resource_id) if resource_type == "artifact" else None
     if collection_levels_wanted is not None:
         log_safe(
             user_id=user.get("id"),

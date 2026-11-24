@@ -3624,13 +3624,32 @@ class ArtifactsPgRepository:
             raise KeyError(f"{artifact_id}@v{number}")
         return dict(row)
 
-    def recompute_head(self, conn: Connection, artifact_id: str) -> int | None:
-        head = self._recompute_head(conn, artifact_id)
-        if data_approvals.has_approved_in(conn, artifact_id):
-            from src.artifacts.data_approvals import lapse_for_head_in
+    def has_data_approvals(self, artifact_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return data_approvals.has_approved_in(conn, artifact_id)
 
-            version = self.get_version_in(conn, artifact_id, head) if head is not None else None
-            lapse_for_head_in(conn, artifact_id, version)
+    def recompute_head(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        *,
+        previous_head: int | None = -1,
+        head_tables: dict[int, Any] | None = None,
+    ) -> int | None:
+        if previous_head == -1:
+            previous_head = conn.execute(
+                sa.text("SELECT head_version FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+            ).scalar()
+        head = self._recompute_head(conn, artifact_id)
+        if head is not None and head != previous_head and data_approvals.has_approved_in(conn, artifact_id):
+            from src.artifacts.data_approvals import lapse_for_head_in, version_tables
+
+            prepared = head_tables or {}
+            if head in prepared:
+                tables = prepared[head]
+            else:
+                tables = version_tables(artifact_id, self.get_version_in(conn, artifact_id, head))
+            lapse_for_head_in(conn, artifact_id, tables)
         return head
 
     def _recompute_head(self, conn: Connection, artifact_id: str) -> int | None:

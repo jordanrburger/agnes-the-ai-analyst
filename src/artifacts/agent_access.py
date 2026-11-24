@@ -121,12 +121,12 @@ def fence_comment_thread(thread: dict) -> dict:
         if isinstance(out.get(key), str) and out[key]:
             out[key] = fence_untrusted(out[key])
     if isinstance(out.get("selector"), dict):
-        out["selector"] = {
-            k: fence_untrusted(v) if isinstance(v, str) and v else v for k, v in out["selector"].items()
-        }
+        out["selector"] = {k: fence_untrusted(v) if isinstance(v, str) and v else v for k, v in out["selector"].items()}
     if isinstance(out.get("mentions"), list):
         out["mentions"] = [
-            {**m, "name": fence_untrusted(m["name"])} if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"] else m
+            {**m, "name": fence_untrusted(m["name"])}
+            if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]
+            else m
             for m in out["mentions"]
         ]
     if isinstance(out.get("replies"), list):
@@ -512,8 +512,13 @@ def read_query(
     if mode == "shared":
         from src.artifacts.audience import require_audience
 
-        require_audience(artifact, reader=reader if reader is not None else viewer)
+        from src.artifacts.data_approvals import result_closed
+
+        disclosed_to = reader if reader is not None else viewer
+        require_audience(artifact, reader=disclosed_to)
         snapshot = live.snapshot(artifact, name)
+        if snapshot is not None and result_closed(artifact, disclosed_to, name, snapshot.get("generation")):
+            snapshot = None
     elif mode == "viewer":
         from app.auth.session_principal import PRINCIPAL_TYPES
 

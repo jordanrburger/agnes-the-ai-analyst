@@ -28,6 +28,7 @@ import {
   clearedDeclines,
   endChangeOf,
   endKey,
+  everyPerson,
   isEveryoneId,
   groupName,
   needsMarkReady,
@@ -293,6 +294,7 @@ export function ShareDialog({
   const [confirmBroad, setConfirmBroad] = useState<{ hint: string } | null>(null)
   const [allowing, setAllowing] = useState<AllowTarget | null>(null)
   const [revoking, setRevoking] = useState<RevokeTarget | null>(null)
+  const deciding = allowing !== null || revoking !== null
   const [readied, setReadied] = useState(false)
   const [notReady, setNotReady] = useState(false)
   const listRef = useRef<HTMLUListElement | null>(null)
@@ -549,7 +551,7 @@ export function ShareDialog({
           ...shareBody(model),
           confirm_broad_share: confirmBroadShare,
           ...(model.artifact ? { skip_uncovered: true } : {}),
-          ...approval,
+          ...(approval ? { ...approval, users: everyPerson(model) } : {}),
           ...(model.artifact && model.generation !== null
             ? { expected_share_generation: model.generation }
             : {}),
@@ -610,7 +612,6 @@ export function ShareDialog({
           'success',
         )
         setSavedAll(true)
-        recheck()
       } else {
         toast(
           extra
@@ -638,7 +639,7 @@ export function ShareDialog({
       setLeftOut(left)
       if (left.length === 0 || !unchanged || hadExtras)
         onSaved({ state: data, queued: res.status === 202, leftOut: left.length > 0 })
-      if (model.artifact && hadExtras) await reload()
+      if (model.artifact && (hadExtras || approval)) await reload()
     } catch {
       await undoReady()
       if (model.artifact) setError((await reload()) ? SAVE_UNCONFIRMED : RELOAD_FAILED)
@@ -670,7 +671,7 @@ export function ShareDialog({
       return {
         ...line,
         action: {
-          label: 'Revoke…',
+          label: 'Revoke data…',
           description: `Revoke the data approval of ${person.name}`,
           onClick: () =>
             setRevoking({
@@ -685,12 +686,13 @@ export function ShareDialog({
       ? { text: CHECKING, attention: false }
       : null
   }
-  const waiting = check.fresh
-    ? waitingForData(
-        check.data,
-        (personId) => !hasEnded(model?.people.find((p) => p.id === personId)?.endsAt),
-      )
-    : null
+  const waiting =
+    check.fresh && model?.editPeople
+      ? waitingForData(
+          check.data,
+          (personId) => !hasEnded(model?.people.find((p) => p.id === personId)?.endsAt),
+        )
+      : null
   const allowTarget = (): AllowTarget | null =>
     waiting && {
       people: waiting.ids.map((personId) => ({
@@ -717,7 +719,7 @@ export function ShareDialog({
 
   return (
     <>
-      <Modal open onOpenChange={(next) => !next && requestClose()}>
+      <Modal open onOpenChange={(next) => !next && !deciding && requestClose()}>
         <Modal.Content
           size="medium"
           className="share-dialog-react"
@@ -732,13 +734,15 @@ export function ShareDialog({
             opener.current = null
           }}
           onEscapeKeyDown={(e) => {
-            if (unsaved) {
+            if (deciding) e.preventDefault()
+            else if (unsaved) {
               e.preventDefault()
               requestClose()
             }
           }}
           onInteractOutside={(e) => {
-            if (unsaved) {
+            if (deciding) e.preventDefault()
+            else if (unsaved) {
               e.preventDefault()
               requestClose()
             }

@@ -1,4 +1,3 @@
-import { Button } from '@keboola/design'
 import { Note, pluralize } from '../../patterns'
 import {
   APPROVAL_STEP,
@@ -103,17 +102,6 @@ export function OutcomeText({ line }: { line: OutcomeLine }) {
       style={line.attention ? { color: 'var(--ds-status-warn-ink)' } : undefined}
     >
       {line.text}
-      {line.action && (
-        <Button
-          type="button"
-          variant="invisible"
-          size="small"
-          aria-label={line.action.description}
-          onClick={line.action.onClick}
-        >
-          {line.action.label}
-        </Button>
-      )}
     </span>
   )
 }

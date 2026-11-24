@@ -54,16 +54,28 @@ def _tables_read(artifact: dict) -> list[str] | None:
 
     try:
         live = live_data_service()
-        return _manifest_tables(live, live.manifest(artifact))
+        return manifest_tables(live, live.manifest(artifact))
     except Exception:
         logger.warning("artifacts: could not resolve the tables of %s", artifact.get("id"), exc_info=True)
         return None
 
 
-def _manifest_tables(live: Any, manifest: Any) -> list[str] | None:
+class TablesUnresolvable(Exception):
+    pass
+
+
+def manifest_tables(live: Any, manifest: Any) -> list[str]:
+    from app.api.query import UnresolvedTableDependency
+
     if manifest.fetches:
-        return None
-    return live.manifest_tables(manifest)
+        raise TablesUnresolvable("fetches")
+    tables: set[str] = set()
+    for name in manifest.names:
+        try:
+            tables.update(str(t) for t in live._query_table_ids(manifest.get(name)))
+        except (UnresolvedTableDependency, ValueError) as exc:
+            raise TablesUnresolvable(str(name)) from exc
+    return sorted(tables)
 
 
 def holds(artifact: dict, row: dict[str, Any]) -> str | None:
@@ -104,7 +116,51 @@ def result_open(artifact: dict, reader: Any, tables: Any) -> bool:
     if not data_approvals_enabled() or not needs_approval(artifact, reader):
         return True
     row = approved_people(artifact).get(str(reader.user.get("id") or ""))
-    return row is not None and isinstance(tables, list) and {str(t) for t in tables} <= set(row["tables"])
+    return _within(tables, set(row["tables"]) if row is not None else None)
+
+
+def result_closed(artifact: dict, reader: Any, name: str, generation: Any) -> bool:
+    stored = _stored_results(artifact, reader)
+    if stored is None:
+        return False
+    wanted = (name, int(generation or 0))
+    return not any(opened and (row["query_name"], int(row.get("generation") or 0)) == wanted for row, opened in stored)
+
+
+def open_manifest(artifact: dict, reader: Any, manifest: dict) -> dict:
+    closed = {row["query_name"] for row, opened in _stored_results(artifact, reader) or () if not opened}
+    if not closed:
+        return manifest
+    hidden = {
+        "refreshed_at": None,
+        "stale_seconds": None,
+        "row_count": None,
+        "truncated": False,
+        "last_error": None,
+        "last_attempt_at": None,
+    }
+    queries = [{**q, **hidden} if q.get("name") in closed else q for q in manifest.get("queries") or []]
+    return {**manifest, "queries": queries}
+
+
+def _stored_results(artifact: dict, reader: Any) -> list[tuple[dict[str, Any], bool]] | None:
+    from src.artifacts.audience import data_approvals_enabled, needs_approval
+    from src.repositories import artifact_data_repo
+    from src.request_memo import memoized
+
+    if (artifact.get("data_mode") or "none") != "shared" or not isinstance(reader, BrowserReader):
+        return None
+    if not data_approvals_enabled() or not needs_approval(artifact, reader):
+        return None
+    artifact_id = str(artifact["id"])
+    row = approved_people(artifact).get(str(reader.user.get("id") or ""))
+    allowed = set(row["tables"]) if row is not None else None
+    stored = memoized(("artifact_stored_results", artifact_id), lambda: artifact_data_repo().list(artifact_id))
+    return [(result, _within(result.get("source_tables"), allowed)) for result in stored]
+
+
+def _within(tables: Any, allowed: set[str] | None) -> bool:
+    return allowed is not None and isinstance(tables, list) and {str(t) for t in tables} <= allowed
 
 
 def data_tables(artifact: dict) -> DataTables | None:
@@ -146,6 +202,12 @@ def expected_tables(artifact: dict, fingerprint: str) -> DataTables:
     if found.fingerprint != fingerprint:
         raise tables_changed()
     return found
+
+
+def lock_people(conn: Connection, user_ids: list[str]) -> None:
+    conn.execute(
+        sa.text("SELECT id FROM users WHERE id = ANY(:ids) ORDER BY id FOR SHARE"), {"ids": sorted(set(user_ids))}
+    )
 
 
 def grant_in(
@@ -215,24 +277,55 @@ def without_access(user_ids: list[str]) -> ArtifactError:
     )
 
 
-def lapse_for_head_in(conn: Connection, artifact_id: str, version: dict[str, Any] | None) -> None:
-    tables = _version_tables(artifact_id, version)
+UNKNOWN: Any = object()
+
+
+def prepare_heads(repo: Any, artifact_id: str, versions: list[dict[str, Any]]) -> dict[int, Any]:
+    if not repo.has_data_approvals(artifact_id):
+        return {}
+    return {int(v["number"]): version_tables(artifact_id, v) for v in versions}
+
+
+def prepare_manifest(repo: Any, artifact_id: str, number: int, manifest: Any) -> dict[int, Any]:
+    if not repo.has_data_approvals(artifact_id):
+        return {}
+    return {number: _tables_or_unknown(artifact_id, lambda live: manifest)}
+
+
+def lapse_for_head_in(conn: Connection, artifact_id: str, tables: Any) -> None:
+    if tables is UNKNOWN:
+        return
     lapse_in(conn, artifact_id, TABLES_CHANGED if tables is not None else TABLES_UNKNOWN, within_tables=tables)
 
 
-def _version_tables(artifact_id: str, version: dict[str, Any] | None) -> list[str] | None:
-    from src.artifacts.live_data import live_data_service
+def version_tables(artifact_id: str, version: dict[str, Any] | None) -> Any:
     from src.artifacts.queries import parse_manifest
 
     key = (version or {}).get("queries_key")
     if not key:
         return []
+
+    def stored(live: Any) -> Any:
+        raw = live.store.get_bytes(key)
+        if not raw:
+            raise OSError("the queries object is missing")
+        return parse_manifest(json.loads(raw))
+
+    return _tables_or_unknown(artifact_id, stored)
+
+
+def _tables_or_unknown(artifact_id: str, manifest_of: Any) -> Any:
+    from src.artifacts.live_data import live_data_service
+
     try:
         live = live_data_service()
-        return _manifest_tables(live, parse_manifest(json.loads(live.store.get_bytes(key) or "")))
-    except Exception:
-        logger.warning("artifacts: could not resolve the tables of the head of %s", artifact_id, exc_info=True)
+        manifest = manifest_of(live)
+        return [] if manifest is None else manifest_tables(live, manifest)
+    except TablesUnresolvable:
         return None
+    except Exception:
+        logger.warning("artifacts: the tables of the new head of %s are not known now", artifact_id, exc_info=True)
+        return UNKNOWN
 
 
 def _notice(artifact: dict, approval_id: str, kind: str, body: str) -> dict[str, Any]:

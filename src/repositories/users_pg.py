@@ -406,6 +406,11 @@ class UsersPgRepository:
                 sa.text(f"UPDATE users SET {set_clause} WHERE id = :user_id"),
                 {**updates, "user_id": id},
             )
+            if updates.get("active") is False or updates.get("deactivated_at") is not None:
+                from src.repositories.artifact_data_approvals_pg import lapse_for_account_in, lapse_for_person_in
+
+                lapse_for_person_in(conn, id)
+                lapse_for_account_in(conn, id)
 
     def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
         """Atomically consume a password-reset token (PG sibling of the DuckDB
@@ -731,6 +736,10 @@ class UsersPgRepository:
                 sa.text("UPDATE users SET artifact_audience_group_ids = CAST(:g AS JSONB) WHERE id = :id"),
                 {"g": json.dumps(list(group_ids)) if group_ids is not None else None, "id": user_id},
             )
+            if not group_ids:
+                from src.repositories.artifact_data_approvals_pg import lapse_for_account_in
+
+                lapse_for_account_in(conn, user_id)
 
     def artifact_audience(self, user_id: str) -> list[str] | None:
         """The account's audience, or ``None`` when it may not back an

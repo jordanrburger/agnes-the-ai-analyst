@@ -27,6 +27,7 @@ export const approvalColumns: Column<DataApproval>[] = [
   },
   {
     id: 'data',
+    compact: 'hide',
     header: 'Data',
     cell: (row) => (
       <>
@@ -42,6 +43,7 @@ export const approvalColumns: Column<DataApproval>[] = [
   },
   {
     id: 'allowed',
+    compact: 'hide',
     header: 'Allowed by',
     cell: (row) => (
       <>
@@ -52,6 +54,7 @@ export const approvalColumns: Column<DataApproval>[] = [
   },
   {
     id: 'ends',
+    compact: 'hide',
     header: 'Lasts',
     cell: (row) => (row.ends_at ? untilText(row.ends_at) : 'As long as the share'),
   },

@@ -21,16 +21,26 @@ export const Route = createFileRoute('/admin/artifact-data-approvals')({
 
 const STATE_LABELS: Record<string, string> = { valid: 'Valid', not_valid: 'Not valid' }
 
-const FACETS: Facet<DataApproval>[] = [
-  {
-    key: 'state',
-    label: 'State',
-    values: (row) => [row.state],
-    options: ['valid', 'not_valid'],
-    single: true,
-    display: (value) => STATE_LABELS[value] ?? value,
-  },
-]
+function facetsFor(rows: DataApproval[]): Facet<DataApproval>[] {
+  const titles = new Map(rows.map((row) => [row.artifact_id, row.artifact_title]))
+  return [
+    {
+      key: 'state',
+      label: 'State',
+      values: (row) => [row.state],
+      options: ['valid', 'not_valid'],
+      single: true,
+      display: (value) => STATE_LABELS[value] ?? value,
+    },
+    {
+      key: 'artifact',
+      label: 'Artifact',
+      values: (row) => [row.artifact_id],
+      single: true,
+      display: (value) => titles.get(value) ?? 'An artifact not shared with you',
+    },
+  ]
+}
 
 function AdminArtifactDataApprovalsRoute() {
   const { api } = Route.useRouteContext()
@@ -49,14 +59,16 @@ function AdminArtifactDataApprovalsRoute() {
   )
   const list = useListState(search, update)
   const state = search.f?.state?.[0] as DataApprovalState | undefined
+  const artifactId = search.f?.artifact?.[0]
 
   const approvals = useInfiniteQuery({
-    queryKey: [...DATA_APPROVALS_KEY, search.q ?? '', state ?? ''],
-    queryFn: ({ pageParam }) => client.list({ q: search.q, state, cursor: pageParam }),
+    queryKey: [...DATA_APPROVALS_KEY, search.q ?? '', state ?? '', artifactId ?? ''],
+    queryFn: ({ pageParam }) => client.list({ q: search.q, state, artifactId, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
   })
   const rows = useMemo(() => approvals.data?.pages.flatMap((page) => page.data), [approvals.data])
+  const facets = useMemo(() => facetsFor(rows ?? []), [rows])
   const revoke = (row: DataApproval) =>
     setRevoking({
       id: row.id,
@@ -72,8 +84,8 @@ function AdminArtifactDataApprovalsRoute() {
           'People an admin allowed to see the live data of one artifact although its service account may not serve them. Allow data in the artifact’s Share dialog.',
       }}
       search={{
-        label: 'Search people',
-        placeholder: 'Search name or email',
+        label: 'Search people or artifacts',
+        placeholder: 'Search name, email or artifact',
         value: list.term,
         onChange: list.setTerm,
         server: true,
@@ -81,7 +93,7 @@ function AdminArtifactDataApprovalsRoute() {
       facets={{
         label: 'Filter approvals',
         noun: 'approval',
-        list: FACETS,
+        list: facets,
         selection: list.selection,
         onChange: list.setSelection,
       }}

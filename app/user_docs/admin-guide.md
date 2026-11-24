@@ -1669,7 +1669,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
   decided per person** is on. Everyone an admin allowed to see the live data of
   one artifact although its service account may not serve them: the person, the
   artifact, the service account and its tables, who allowed it and until when.
-  An approval that no longer holds says why. **Revoke…** takes one away; the
+  An approval that no longer holds says why. Search by person or artifact, or
+  filter by state and artifact. **Revoke…** takes one away; the
   person keeps the document. Allow data in the artifact's Share dialog. The same
   list: `agnes admin artifacts data-approvals` and the
   `admin_artifacts_data_approvals` tool.

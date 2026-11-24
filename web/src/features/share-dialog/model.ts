@@ -547,13 +547,15 @@ export function groupsDirty(m: Model): boolean {
 export function peopleBody(
   m: Model,
 ): { email: string; level: string; ends_at?: string | null }[] | null {
-  return peopleDirty(m)
-    ? m.people.map((p) => ({
-        email: p.email,
-        level: p.level,
-        ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
-      }))
-    : null
+  return peopleDirty(m) ? everyPerson(m) : null
+}
+
+export function everyPerson(m: Model) {
+  return m.people.map((p) => ({
+    email: p.email,
+    level: p.level,
+    ...(personEndChanged(m, p) ? { ends_at: p.endsAt ?? null } : {}),
+  }))
 }
 
 export function addPerson(m: Model, person: SharePerson): Model {

@@ -608,6 +608,7 @@ class ArtifactDataSnapshot(Base):
     source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    source_tables: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
 
 
 class ArtifactMetricUsage(Base):
