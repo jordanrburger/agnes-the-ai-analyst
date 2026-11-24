@@ -26,6 +26,7 @@ LANGUAGE_LABELS: dict[str, str] = {
 FIRST_CHUNK_CHARS = 280
 CHUNK_CHARS = 900
 MAX_DOCUMENT_CHARS = 120_000
+STALLED_AFTER_S = 600
 VOICE_ID = re.compile(r"^[a-z]{2}-[a-z0-9-]{1,40}$")
 LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$")
 VOICES_DIR = Path(__file__).resolve().parent / "read_aloud_voices"

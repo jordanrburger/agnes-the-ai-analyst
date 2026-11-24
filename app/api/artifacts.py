@@ -2233,7 +2233,12 @@ def read_aloud_plan(
     chosen = _read_aloud_voice(pub["id"], number, lang, voice)
     pointer = read_aloud.read_default(pub["id"], number) or {}
     manifest = read_aloud.read_manifest(pub["id"], number, chosen.id) if chosen else None
-    if manifest is None or manifest.get("status") == "failed":
+    stalled = (
+        manifest is not None
+        and manifest.get("status") == "preparing"
+        and time.time() - float(manifest.get("updated_at") or 0) > read_aloud.STALLED_AFTER_S
+    )
+    if manifest is None or manifest.get("status") == "failed" or stalled:
         enqueue_render(pub["id"], number, chosen.id if chosen else None)
     view = read_aloud.manifest_view(manifest)
     read_aloud.touch(pub["id"], number)
