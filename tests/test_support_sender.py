@@ -239,6 +239,50 @@ def test_a_file_response_without_a_key_is_not_a_success(monkeypatch):
     assert not result.ok and result.permanent_error is None
 
 
+_EVERY_OP = {
+    "changes": lambda put: sender.post_changes({"contract_version": 1, "op": "changes"}),
+    "file": lambda put: sender.post_file(_row()),
+    "comment": lambda put: sender.post_comment(_comment()),
+    "comment_attachment": lambda put: (put(_upload()), sender.post_comment_attachment(_upload())),
+    "participant": lambda put: sender.post_participant(
+        {"id": "isp_1", "issue_id": "iss_abc123", "action": "add", "email": "p@example.com"}
+    ),
+    "rebind": lambda put: sender.post_rebind("iss_abc123", "SUP-1", 42),
+    "withdraw": lambda put: sender.post_withdraw(
+        {"issue_id": "iss_abc123", "issue_number": 42, "external_key": "SUP-7"}
+    ),
+    "attachment_get": lambda put: sender._attachment_get(
+        {"issue_id": "iss_abc123", "external_attachment_id": "26872"}, None
+    ),
+}
+
+
+@pytest.mark.parametrize("op", sorted(_EVERY_OP))
+def test_every_op_carries_the_build_tag(monkeypatch, _stored, op):
+    monkeypatch.setenv("AGNES_BUILD_TAG", "stable-2026.11.8241")
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True}))
+
+    with contextlib.suppress(Exception):
+        _EVERY_OP[op](_stored)
+
+    assert sent["headers"]["X-Agnes-Build"] == "stable-2026.11.8241"
+    assert sent["json"]["op"] == op
+
+
+@pytest.mark.parametrize("tag", [None, "", "unknown", "two words"])
+def test_no_build_header_without_a_known_tag(monkeypatch, tag):
+    if tag is None:
+        monkeypatch.delenv("AGNES_BUILD_TAG", raising=False)
+    else:
+        monkeypatch.setenv("AGNES_BUILD_TAG", tag)
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True}))
+
+    sender.post_changes({"contract_version": 1, "op": "changes"})
+
+    assert sent["headers"]["Authorization"] == "Bearer " + "s" * 40
+    assert "X-Agnes-Build" not in sent["headers"]
+
+
 # ---------------------------------------------------------------------------
 # Failure classification
 # ---------------------------------------------------------------------------
