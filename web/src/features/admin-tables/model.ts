@@ -154,7 +154,7 @@ export function policyEligible(row: RegistryRow): boolean {
 }
 
 export const UNKNOWN_GROUP_FIX =
-  "Nobody is in a group that does not exist, so that audience gets no rows. Use the group's key as shown on Access, for example okta:…."
+  "Nobody is in a group that does not exist, so that audience gets no rows. Use the group's key, not its display name: for a group from Okta, okta: plus its Okta group ID."
 
 export function unknownGroupPolicies(
   rows: TableRow[],
