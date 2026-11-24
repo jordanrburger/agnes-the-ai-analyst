@@ -44365,9 +44365,12 @@ export interface components {
             requirement: "available" | "required";
         };
         OverviewTable: {
+            access_policy_note?: string | null;
             age_minutes?: number | null;
             bucket?: string | null;
             display_name?: string | null;
+            enforcement?: ("service" | "passthrough") | null;
+            has_access_policy: boolean;
             id: string;
             last_sync?: string | null;
             missing: boolean;
@@ -45314,6 +45317,7 @@ export interface components {
             name: string;
         };
         PolicyPreviewGroupsRequest: {
+            groups?: string[] | null;
             sql?: string | null;
         };
         PolicyPreviewGroupsResponse: {

@@ -1,5 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Button } from '@keboola/design'
+import { Badge, Button, Tooltip, TooltipProvider } from '@keboola/design'
 import {
   FactList,
   IndexBody,
@@ -11,7 +11,9 @@ import {
   type Fact,
   useNarrow,
 } from '../../patterns'
+import type { ApiClient } from '../../api/client'
 import { deliveryLines } from './delivery'
+import { GroupVisibility } from './GroupVisibility'
 import { ageAgo, editHref } from './format'
 import type { OverviewShare, OverviewTable, PackageOverview } from './types'
 import { StateView } from '../../patterns/StateView'
@@ -69,6 +71,37 @@ function modeCell(t: OverviewTable) {
   )
 }
 
+const PASSTHROUGH_HELP =
+  'Reads run as each person, with their own permissions in the source. The source decides what they see; access policies can only narrow it.'
+
+function accessCell(t: OverviewTable) {
+  const badges = []
+  if (t.has_access_policy)
+    badges.push(
+      <Tooltip
+        key="policy"
+        tooltip={t.access_policy_note || 'Filters rows or hides columns per reader.'}
+        placement="top"
+      >
+        <AppLink href={`/admin/tables?edit=${encodeURIComponent(t.id)}`}>
+          <Badge color="gray-inverse">Access policy</Badge>
+        </AppLink>
+      </Tooltip>,
+    )
+  if (t.enforcement === 'passthrough')
+    badges.push(
+      <Tooltip key="passthrough" tooltip={PASSTHROUGH_HELP} placement="top">
+        <Badge color="gray-inverse">Passthrough</Badge>
+      </Tooltip>,
+    )
+  if (badges.length === 0) return null
+  return (
+    <TooltipProvider>
+      <span className="tw:inline-flex tw:flex-wrap tw:gap-1">{badges}</span>
+    </TooltipProvider>
+  )
+}
+
 function syncedCell(t: OverviewTable) {
   return t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>
 }
@@ -76,6 +109,7 @@ function syncedCell(t: OverviewTable) {
 const tableColumns: Column<OverviewTable>[] = [
   { id: 'table', header: 'Table', cell: tableCell },
   { id: 'mode', header: 'Mode', className: 'apd-mode', cell: modeCell },
+  { id: 'access', header: 'Access', cell: accessCell },
   { id: 'synced', header: 'Synced', className: 'apd-synced', cell: syncedCell },
 ]
 
@@ -83,6 +117,7 @@ function TableCard({ table }: { table: OverviewTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <div className="tw:min-w-0 tw:break-words">{tableCell(table)}</div>
+      {accessCell(table)}
       <div className="tw:text-sm">
         <span className="apd-mode">{modeCell(table)}</span>
         {' · '}
@@ -122,7 +157,7 @@ function detailFacts(overview: PackageOverview): Fact[] {
 
 /** Tables + Sharing (with the delivery read-out inside it) — the left,
     "things you act on" column of the page's `.apd-cols`. */
-export function mainSections(overview: PackageOverview): DetailSection[] {
+export function mainSections(overview: PackageOverview, api: ApiClient): DetailSection[] {
   const { package: pkg, tables, sharing, group } = overview
   const fromGroup = group?.group_id ?? null
   const ordered = fromGroup
@@ -183,6 +218,7 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
               ))}
             </div>
           )}
+          <GroupVisibility api={api} tables={tables} sharing={ordered} />
         </>
       ),
       footer: (
