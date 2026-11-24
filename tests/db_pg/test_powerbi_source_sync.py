@@ -10,6 +10,10 @@ def headers(seeded_app):
 
 
 class TestPowerBiSourceSync:
+    @pytest.fixture(autouse=True)
+    def _isolate_server_config(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+
     @pytest.mark.parametrize("adapter", ["powerbi_tmsl", "powerbi_tmdl"])
     def test_powerbi_source_sync_respects_ossie_switch(self, seeded_app_both, adapter):
         c = seeded_app_both["client"]
