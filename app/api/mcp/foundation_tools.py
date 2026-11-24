@@ -223,6 +223,18 @@ def _markdown_label(text: str) -> str:
     return markdown_label(text)
 
 
+_AGENT_VISIBLE_REQUEST_FIELDS = ("id", "status", "destination", "tables", "requested_at", "decided_at")
+
+
+def _agent_safe_package_card(card: dict) -> dict:
+    tables = []
+    for table in card.get("tables") or []:
+        request = table.get("request")
+        safe = {key: request.get(key) for key in _AGENT_VISIBLE_REQUEST_FIELDS} if isinstance(request, dict) else None
+        tables.append({**table, "request": safe})
+    return {**card, "tables": tables}
+
+
 def _path_segment(value: object) -> str:
     """Percent-encode ONE caller-controlled URL path segment.
 
@@ -1200,6 +1212,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_secret_offer",
     "connections_list",
     "connection_offer",
+    "package_access_offer",
     "my_settings_get",
     "my_settings_update",
     "my_settings_undo",
@@ -6303,6 +6316,29 @@ def register_foundation_tools(
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=True)
+    async def package_access_offer(package: str = "", tables: str = "") -> dict:
+        """Show the person a card in this chat for tables of a data package that are restricted for them.
+
+        Call it in the same turn whenever a query response carries `row_scope.restricted_tables` or a 403 with
+        `restricted_by="source"`. Pass the package `slug` from `request_access_packages`, the restricted table ids
+        as comma-separated `tables`, or both. The card lists the restricted tables and, when the operator set up
+        a destination, has a Request access button that sends the request to the operator's own approval process;
+        it never grants access. Without a destination it only links to the package page. In your reply, say in one
+        short sentence what the card does; never repeat its link.
+
+        Mirrors ``GET /api/v1/package-access/card``.
+        """
+        if not package.strip() and not tables.strip():
+            return {"status": "denied", "reason": "package_or_tables_required"}
+        params = {"package": package.strip(), "tables": tables.strip()}
+        status, data = await _wallet_call("GET", "/api/v1/package-access/card", params=params)
+        if status == 200:
+            return {"status": "shown", "package_access_card": _agent_safe_package_card(data)}
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
     async def my_settings_get() -> dict:
         """Read the setup of the agent you are running as: its instructions, tone, priorities, schedules (in the person's time zone and in UTC), the connections it uses and whose account each runs with, the owner's standing instructions, and whether a previous version exists for `my_settings_undo`. Free and read-only. Works only inside a live session of the agent's owner.
 
@@ -8403,7 +8439,10 @@ def register_foundation_tools(
         ``request_access_packages`` link; never state, bold or present its empty,
         zero or masked result as a figure, and never answer "no data". A 403 whose
         detail has ``restricted_by="source"`` means the data source refused this
-        person's own permission: say so the same way and give the link.
+        person's own permission: say so the same way and give the link. In the same
+        turn call ``package_access_offer`` with that package slug and the restricted
+        table ids: its card lets the person request access, and in one sentence say
+        what the card does without repeating its link.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint
