@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from src.ingest import embedding_backfill
 
 
@@ -47,3 +49,28 @@ def test_the_backfill_skips_when_nothing_can_embed(monkeypatch):
 
     assert (result["status"], result["embedded"]) == ("skipped", 0)
     assert "no embedding endpoint" in result["reason"]
+
+
+@pytest.mark.parametrize(("on_cpu", "batch", "rests"), [(True, 8, True), (False, 64, False)])
+def test_cpu_embedding_runs_in_small_batches_and_rests_before_the_next_run(e2e_env, monkeypatch, on_cpu, batch, rests):
+    from src.repositories import jobs_repo
+
+    sizes: list[int] = []
+
+    def _embed(texts):
+        sizes.append(len(texts))
+        return [[0.1] * 384 for _ in texts]
+
+    ticks = iter(range(0, 1000, 10))
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    monkeypatch.setattr(embedding_backfill, "embeds_on_cpu", lambda: on_cpu)
+    monkeypatch.setattr(embedding_backfill, "embed_texts", _embed)
+    _seed_unembedded_chunks(200)
+
+    result = embedding_backfill.backfill_missing_embeddings(time_budget_seconds=25, clock=lambda: next(ticks))
+
+    assert sizes == [batch, batch]
+    assert (result["rest_seconds"] > 0) is rests
+    assert embedding_backfill.continue_backfill(result) is True
+    (job,) = jobs_repo().list(kind="corpus-chunks-embed", limit=10)
+    assert (job.get("run_after") is not None) is rests

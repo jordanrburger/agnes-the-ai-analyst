@@ -5,7 +5,7 @@ returns ``None`` and retrieval falls back to lexical (BM25/term) search only.
 Install with ``agnes[embeddings]`` to enable semantic search.
 
 One built-in model is active per instance, chosen by ``search.embeddings.builtin_model``
-(``bge-m3``, 1024 dimensions, or the legacy ``bge-small``, 384 dimensions). The PG
+(``bge-small``, 384 dimensions, the default, or ``bge-m3``, 1024 dimensions). The PG
 ``embedding`` columns are unbounded ``real[]``; callers validate the length against
 ``embedding_dimension()`` and ignore stored vectors of another length. The frozen
 DuckDB backend keeps ``FLOAT[384]`` columns and so always uses ``bge-small``.
@@ -27,7 +27,7 @@ BUILTIN_MODELS = {
     "bge-m3": ("BAAI/bge-m3", 1024),
     "bge-small": ("BAAI/bge-small-en-v1.5", 384),
 }
-DEFAULT_BUILTIN = "bge-m3"
+DEFAULT_BUILTIN = "bge-small"
 MIN_COSINE_DEFAULT = {"bge-m3": 0.5, "bge-small": 0.58}
 LEGACY_BUILTIN = "bge-small"
 MAX_SEQ_LENGTH = 1024
@@ -69,6 +69,10 @@ def default_min_cosine() -> float:
     if config is not None:
         return MIN_COSINE_DEFAULT["bge-small" if "bge-small" in config.model.lower() else "bge-m3"]
     return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
+def embeds_on_cpu() -> bool:
+    return _endpoint_config() is None
 
 
 def embedding_dimension() -> int:

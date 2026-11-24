@@ -6795,10 +6795,10 @@ FIELDS: dict[str, _Field] = {
         "help": "The model built into the image. It reads document collections and artifacts when no model address is set below, and always reads notes, corporate memory and session analysis. Changing it re-embeds the stored texts in the background; until then a text matches by words only.",
         "control": "radio",
         "option_labels": {
-            "bge-m3": ["BGE-M3", "Many languages, 1024 numbers per text. The default."],
-            "bge-small": [
-                "BGE-small",
-                "English only, 384 numbers per text. For instances that already hold large embedded collections.",
+            "bge-small": ["BGE-small", "English only, 384 numbers per text. The default."],
+            "bge-m3": [
+                "BGE-M3",
+                "Many languages, 1024 numbers per text. About 10 times slower on a CPU: set it on one instance and watch the CPU.",
             ],
         },
     },

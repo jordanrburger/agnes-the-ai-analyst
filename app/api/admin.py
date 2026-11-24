@@ -7399,14 +7399,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "builtin_model": {
                     "kind": "select",
                     "options": ["bge-m3", "bge-small"],
-                    "default": "bge-m3",
+                    "default": "bge-small",
                     "hint": (
                         "The model built into the image, used when url and model are empty, by artifact search "
-                        "and Collections, and always by notes, corporate memory and session analysis. bge-m3 (default) reads many languages with 1024 "
-                        "numbers per text. bge-small is the older English model with 384 numbers, kept for "
-                        "instances that already hold large embedded collections. Changing it re-embeds the stored "
-                        "texts in the background; until a text is re-embedded it matches by words only. "
-                        "Read on every call."
+                        "and Collections, and always by notes, corporate memory and session analysis. bge-small "
+                        "(default) is English only with 384 numbers per text. bge-m3 reads many languages with "
+                        "1024 numbers but runs about 10 times slower on a CPU: set it on one instance, watch the "
+                        "CPU while the stored texts are embedded again, then the next. Changing it re-embeds the "
+                        "stored texts in the background in small steps; until a text is re-embedded it matches by "
+                        "words only. Read on every call."
                     ),
                 },
                 "url": {

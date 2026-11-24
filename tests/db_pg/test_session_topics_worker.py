@@ -206,6 +206,20 @@ def test_assign_embeds_only_new_or_changed_facets(pg_app, clustering_on, fake_em
     assert fake_embedder == [], "unchanged facets must be a cache hit"
 
 
+def test_assign_embeds_in_slices_and_leaves_the_rest_when_the_run_budget_is_spent(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    monkeypatch.setattr(worker, "EMBED_SLICE", 1)
+    monkeypatch.setattr(worker, "EMBED_SECONDS_PER_RUN", 0.0)
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta"), ("chat", "t3", "gamma")])
+
+    first = worker.run_assign({})
+    assert (first["embedded"], len(fake_embedder)) == (1, 1)
+
+    second = worker.run_assign({})
+    assert (second["embedded"], len(fake_embedder)) == (1, 2)
+
+
 def test_embedding_version_bump_re_embeds_unchanged_text(
     monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
 ):

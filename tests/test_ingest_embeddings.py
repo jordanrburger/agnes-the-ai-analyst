@@ -157,10 +157,10 @@ def test_encode_threads_take_half_the_container_cpus_up_to_four(tmp_path, monkey
 @pytest.mark.parametrize(
     ("configured", "postgres", "key", "dimension", "min_cosine"),
     [
-        (None, True, "bge-m3", 1024, 0.5),
+        (None, True, "bge-small", 384, 0.58),
         (" BGE-M3 ", True, "bge-m3", 1024, 0.5),
         ("bge-small", True, "bge-small", 384, 0.58),
-        ("not-a-model", True, "bge-m3", 1024, 0.5),
+        ("not-a-model", True, "bge-small", 384, 0.58),
         ("bge-m3", False, "bge-small", 384, 0.58),
     ],
 )
@@ -299,7 +299,7 @@ def test_notes_sessions_and_memory_never_reach_the_endpoint(monkeypatch, embeddi
     assert len(embeddings.embed_builtin_query("a question about it")) == embeddings.builtin_dimension()
 
     assert len(vectors[0]) == embeddings.builtin_dimension() != embeddings.embedding_dimension()
-    assert embeddings.builtin_model_name() == "BAAI/bge-m3"
+    assert embeddings.builtin_model_name() == "BAAI/bge-small-en-v1.5"
     assert served["requests"] == []
 
 

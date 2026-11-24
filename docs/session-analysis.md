@@ -3035,7 +3035,7 @@ Both gates are `_clustering_availability`, called with and without
 - **Only the built-in models' weights are in the image.** The image
   downloads `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5` at build time into
   `HF_HOME`, so both load with no network. `search.embeddings.builtin_model`
-  picks one of them; a bare-metal install with an
+  picks one of them (`bge-small` unless set); one assign run embeds for at most 300 s; a bare-metal install with an
   empty cache, downloads weights from the Hugging Face Hub on first use. On
   an egress-restricted host that download fails, and `embed_texts` degrades
   exactly like a real encode failure would: the cached model latches to
