@@ -567,6 +567,10 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     }
     assert check_job_start(wf, app_id, "sync") is None
     assert check_job_start(wf, app_id, "report") == "job_not_granted"
+    not_running = c.post(f"/api/workflows/{wf}/activation", json={}, headers=admin)
+    assert not_running.status_code == 422 and "app_not_runnable" in not_running.text, not_running.text
+    apps.record_deploy(app_id, "abc")
+    apps.set_state(app_id, "running")
     scheduled = {"name": "sync", "command": "python sync.py", "schedule": "every 15m", "timeout_s": 600, "position": 0}
     data_app_jobs_repo().replace_jobs(app_id, [scheduled], deployment_id=None, sha="abd")
     assert check_job_start(wf, app_id, "sync") == "job_has_schedule"
@@ -606,7 +610,9 @@ def test_admins_operate_instance_workflows_that_may_only_start_their_granted_job
     assert c.post(f"/api/workflows/{personal}/pause", headers=admin).status_code in (403, 404)
     agnes_id = users_repo().get_by_email("agnes@system.local")["id"]
     handed = c.post(f"/api/workflows/{personal}/handover", json={"new_owner_user_id": agnes_id}, headers=user)
-    assert handed.status_code in (400, 409), handed.text
+    assert (handed.status_code, handed.json()["detail"]["error"]) == (409, "instance_workflow_owner_fixed"), handed.text
+    fixed = c.post(f"/api/workflows/{wf}/handover", json={"new_owner_user_id": "analyst1"}, headers=admin)
+    assert (fixed.status_code, fixed.json()["detail"]["error"]) == (409, "instance_workflow_owner_fixed"), fixed.text
     assert wf not in [row["artifact_id"] for row in c.get("/api/workflows", headers=user).json()["data"]]
     assert wf in [row["artifact_id"] for row in c.get("/api/workflows", headers=admin).json()["data"]]
 

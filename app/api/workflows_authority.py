@@ -293,6 +293,8 @@ class WorkflowHandoverOut(BaseModel):
 
 _STATUS: dict[type[Exception], int] = {
     E.NotEligible: 403,
+    E.OwnerFixed: 409,
+    E.OwnerNotPerson: 409,
     E.EpochMismatch: 409,
     E.ActivationConflict: 409,
     E.PayloadConflict: 409,

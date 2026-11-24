@@ -5,7 +5,7 @@ from typing import Any
 from urllib.parse import quote
 
 from src.workflows import rights
-from src.workflows.errors import NotEligible, WorkflowError
+from src.workflows.errors import NotEligible, OwnerFixed, OwnerNotPerson, WorkflowError
 
 logger = logging.getLogger(__name__)
 
@@ -17,9 +17,13 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
     from src.repositories import artifacts_repo, workflows_repo
 
     def precheck() -> None:
+        from src.workflows import exposure
+
         workflow = workflows_repo().get(artifact_id)
         if workflow is None:
             raise WorkflowError("no such workflow")
+        if exposure.is_instance_owner(workflow["owner_user_id"]) or exposure.is_instance_owner(new_owner_user_id):
+            raise OwnerFixed("a service workflow stays owned by Agnes, and no workflow is handed to Agnes")
         if workflow["owner_user_id"] != user_id:
             raise NotEligible("only the workflow's owner hands it over")
         if new_owner_user_id == user_id:
@@ -27,7 +31,10 @@ def hand_over(*, user_id: str, artifact_id: str, new_owner_user_id: str) -> dict
         from src.repositories import users_repo
         from src.service_accounts import is_person
 
-        if not rights.user_is_active(new_owner_user_id) or not is_person(users_repo().get_by_id(new_owner_user_id)):
+        new_owner = users_repo().get_by_id(new_owner_user_id)
+        if new_owner is not None and not is_person(new_owner):
+            raise OwnerNotPerson("a workflow is owned by a person, not a service account or system identity")
+        if new_owner is None or not rights.user_is_active(new_owner_user_id):
             raise WorkflowError("the new owner has to be an active person, named by email or user id")
 
     def check(pub: dict[str, Any]) -> None:

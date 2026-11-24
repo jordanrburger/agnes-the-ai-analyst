@@ -1510,7 +1510,8 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
 
 
 def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
-    from src.repositories import data_app_jobs_repo
+    from app.services.data_app_jobs import schedulable
+    from src.repositories import data_app_jobs_repo, data_apps_repo
     from src.workflows import exposure, job_grants
 
     steps = [
@@ -1532,6 +1533,14 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
             run.red(
                 "job_not_granted",
                 f"the step starts job {job!r} of app {app!r}, but the workflow is granted {granted}",
+                subject=name,
+            )
+            continue
+        app_row = data_apps_repo().get(grant["app_id"])
+        if app_row is None or not schedulable(app_row):
+            run.red(
+                "app_not_runnable",
+                f"app {grant['app_slug']!r} is not deployed and running, so the {granted} cannot start",
                 subject=name,
             )
             continue
