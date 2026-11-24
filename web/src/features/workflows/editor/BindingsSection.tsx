@@ -6,7 +6,10 @@ import { unwrap } from '../../../api/errors'
 import {
   DialogShell,
   ListRow,
+  ListSearch,
+  matchesAllTerms,
   OverflowMenu,
+  QUICK_FILTER_THRESHOLD,
   ResourcePicker,
   SidePanelSection,
   StateView,
@@ -389,8 +392,13 @@ function BindingChecklist({
     const rest = chosen.filter((each) => each !== reference)
     onChange((on ? [...rest, reference] : rest).join('\n'))
   }
+  const [term, setTerm] = useState('')
   const creatable = creatableKinds(kinds, tools)
   const addresses = kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
+  const searchable = choices.length > QUICK_FILTER_THRESHOLD || term !== ''
+  const shownChoices = choices.filter((choice) =>
+    matchesAllTerms([humanize(choice.name), choice.value], term),
+  )
   return (
     <FieldItem
       label={label}
@@ -408,59 +416,81 @@ function BindingChecklist({
       }
     >
       {(control) => (
-        <ul
-          id={control.id}
-          aria-labelledby={control['aria-labelledby']}
-          aria-describedby={control['aria-describedby']}
-          className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0"
-        >
-          {fixed.map((text) => {
-            const shown = clip(text, 60)
-            return (
-              <li key={`fixed-${text}`}>
-                <ListRow
-                  interactive={false}
-                  title={`Fixed value: ${shown}`}
-                  sub="Written in the definition; change it with Edit as YAML."
-                  tooltip={shown !== text ? text : undefined}
-                />
-              </li>
-            )
-          })}
-          {choices.map((choice) => {
-            const name = humanize(choice.name)
-            const shown = clip(choice.value, 60)
-            const change = addresses ? 'Change address' : 'Change'
-            return (
-              <li key={choice.reference}>
-                <ListRow
-                  interactive={false}
-                  title={name}
-                  sub={`${bindingKindLabel(choice.kind)}: ${shown || 'not set'}`}
-                  tooltip={shown !== choice.value ? choice.value : undefined}
-                  trailing={
-                    <span className="tw:flex tw:items-center tw:gap-3">
-                      {tools ? (
-                        <ButtonInline
-                          type="button"
-                          aria-label={`${change} of the binding ${name}`}
-                          onClick={() => tools.change(choice.name)}
-                        >
-                          {change}
-                        </ButtonInline>
-                      ) : null}
-                      <Switch
-                        aria-label={`Use ${name}`}
-                        checked={chosen.includes(choice.reference)}
-                        onCheckedChange={(next) => toggle(choice.reference, next)}
-                      />
-                    </span>
-                  }
-                />
-              </li>
-            )
-          })}
-        </ul>
+        <>
+          {searchable ? (
+            <ListSearch
+              count={choices.length}
+              noun={
+                addresses
+                  ? { one: 'address', other: 'addresses' }
+                  : { one: 'binding', other: 'bindings' }
+              }
+              value={term}
+              onChange={setTerm}
+            />
+          ) : null}
+          {searchable && shownChoices.length === 0 ? (
+            <StateView state="nothing_found" size="inline" message="Nothing matches your search." />
+          ) : null}
+          <ul
+            id={control.id}
+            aria-labelledby={control['aria-labelledby']}
+            aria-describedby={control['aria-describedby']}
+            className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0"
+          >
+            {fixed.map((text) => {
+              const shown = clip(text, 60)
+              const fromData = text.startsWith('$')
+              return (
+                <li key={`fixed-${text}`}>
+                  <ListRow
+                    interactive={false}
+                    title={fromData ? `From ${shown}` : `Fixed value: ${shown}`}
+                    sub={
+                      fromData
+                        ? 'Filled in from the run when it sends; change it with Edit as YAML.'
+                        : 'Written in the definition; change it with Edit as YAML.'
+                    }
+                    tooltip={text}
+                  />
+                </li>
+              )
+            })}
+            {shownChoices.map((choice) => {
+              const name = humanize(choice.name)
+              const shown = clip(choice.value, 60)
+              const change = addresses ? 'Change address' : 'Change'
+              return (
+                <li key={choice.reference}>
+                  <ListRow
+                    interactive={false}
+                    title={name}
+                    sub={`${bindingKindLabel(choice.kind)}: ${shown || 'not set'}`}
+                    tooltip={choice.value || undefined}
+                    trailing={
+                      <span className="tw:flex tw:items-center tw:gap-3">
+                        {tools ? (
+                          <ButtonInline
+                            type="button"
+                            aria-label={`${change} of the binding ${name}`}
+                            onClick={() => tools.change(choice.name)}
+                          >
+                            {change}
+                          </ButtonInline>
+                        ) : null}
+                        <Switch
+                          aria-label={`Use ${name}`}
+                          checked={chosen.includes(choice.reference)}
+                          onCheckedChange={(next) => toggle(choice.reference, next)}
+                        />
+                      </span>
+                    }
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
     </FieldItem>
   )

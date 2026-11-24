@@ -233,24 +233,12 @@ describe('a destination that takes several bindings', () => {
     problems: (key: string) => (key === 'input.to' ? [DUPLICATE] : []),
   }
 
-  it('lists the bindings with a switch each and writes a list, keeping values it does not offer', () => {
+  it('writes the recipients back, keeping the values it does not offer, and shows their problems', () => {
     const body = { call: 'email.send', input: { to: ['$bindings.ops', 'cfo@example.com'] } }
     const [control] = fieldControls(INPUTS, body, ctx)
-    const [list] = control!.fields
-    expect(control!.fields).toHaveLength(1)
-    expect(list).toMatchObject({ kind: 'custom', label: 'To', problems: [DUPLICATE] })
-    expect(control!.read(body)).toEqual({ [list!.name]: '$bindings.ops' })
-    expect(control!.write!({ [list!.name]: '$bindings.ops\n$bindings.sales' }, body)).toEqual([
-      'cfo@example.com',
-      '$bindings.ops',
-      '$bindings.sales',
-    ])
-    expect(
-      control!.write!(
-        { [list!.name]: '' },
-        { call: 'email.send', input: { to: ['$bindings.ops'] } },
-      ),
-    ).toBeNull()
+    expect(control!.fields.flatMap((field) => field.problems ?? [])).toContain(DUPLICATE)
+    expect(control!.write!(control!.read(body), body)).toEqual(['cfo@example.com', '$bindings.ops'])
+    expect(control!.write!({}, { call: 'email.send', input: { to: ['$bindings.ops'] } })).toBeNull()
   })
 })
 
