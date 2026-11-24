@@ -85,7 +85,13 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from src.db_pg import exceeded_statement_bound
-from src.ingest.embeddings import default_min_cosine, embed_query, embedding_capability
+from src.ingest.embeddings import (
+    builtin_capability,
+    builtin_min_cosine,
+    default_min_cosine,
+    embed_query,
+    embedding_capability,
+)
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.source_links import source_urls_for_files
 
@@ -286,7 +292,7 @@ _HIGH_MARGIN = 0.2  # top-vs-runner-up normalized-score gap required for "high"
 _LOW_MARGIN = 0.05  # below this gap, ranking is effectively a toss-up → "low"
 
 
-def retrieval_mode() -> str:
+def retrieval_mode(*, builtin: bool = False) -> str:
     """``"hybrid"`` when semantic scoring is active, else ``"lexical_only"``.
 
     Surfaces the silent lexical-only degradation (no ``agnes[embeddings]``
@@ -297,7 +303,7 @@ def retrieval_mode() -> str:
     probe that never loads the model — so labeling a response can't force
     an expensive model init on requests where no ranking ran.
     """
-    return "hybrid" if embedding_capability() else "lexical_only"
+    return "hybrid" if (builtin_capability() if builtin else embedding_capability()) else "lexical_only"
 
 
 def _tokenize(text: str) -> list[str]:
@@ -440,6 +446,7 @@ def rank_chunks(
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
     relevance_floor: bool | None = None,
+    builtin_vectors: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -491,7 +498,7 @@ def rank_chunks(
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
-        min_cosine = _float_setting("min_cosine", default_min_cosine())
+        min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
         if q_vec is None:
             relevant = [lex_content[i] > 0 for i in range(len(chunks))]
         else:

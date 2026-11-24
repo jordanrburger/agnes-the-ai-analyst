@@ -348,3 +348,19 @@ def test_endpoint_vectors_are_unit_length(embedding_endpoint):
     [vector] = embeddings.embed_texts(["a"])
 
     assert abs(sum(x * x for x in vector) - 1.0) < 1e-9
+
+
+def test_notes_are_ranked_with_the_floor_and_mode_of_the_built_in_model(monkeypatch, embedding_endpoint):
+    from src.ingest import retrieval
+
+    monkeypatch.setattr("src.ingest.embeddings.builtin_model_key", lambda: "bge-small")
+    monkeypatch.setattr("src.ingest.retrieval.builtin_capability", lambda: True)
+    chunks = [{"id": "c", "file_id": "f", "text": "unrelated words only", "embedding": [0.54, 0.8417]}]
+
+    shared, _ = retrieval.rank_chunks(chunks, "sourdough starter", q_vec=[1.0, 0.0], relevance_floor=True)
+    notes, _ = retrieval.rank_chunks(
+        chunks, "sourdough starter", q_vec=[1.0, 0.0], relevance_floor=True, builtin_vectors=True
+    )
+
+    assert (bool(shared), bool(notes)) == (True, False)
+    assert retrieval.retrieval_mode(builtin=True) == "hybrid"

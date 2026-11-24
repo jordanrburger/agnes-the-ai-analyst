@@ -59,6 +59,10 @@ def builtin_model_key() -> str:
     return key
 
 
+def builtin_min_cosine() -> float:
+    return MIN_COSINE_DEFAULT[builtin_model_key()]
+
+
 def default_min_cosine() -> float:
     config = _endpoint_config()
     if config is not None:

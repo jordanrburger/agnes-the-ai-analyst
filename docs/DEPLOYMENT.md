@@ -1201,7 +1201,7 @@ chunks per second and bge-small about 9 (900-character chunks, one machine); a
 model server set under `search.embeddings` replaces the built-in model for
 artifacts and collections, and their text goes to that server. Notes, session
 analysis and corporate memory always use the built-in model, so their text stays
-on the instance and the worker still loads that model.
+on the instance; the worker and the API process still load that model on demand.
 
 Chunks indexed before an instance had the extra have no vector. The
 `corpus-chunks-embed` job fills them in, with no re-ingest. The scheduler

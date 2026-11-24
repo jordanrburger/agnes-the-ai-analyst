@@ -128,7 +128,9 @@ def search(
         live.prime([chunk["path"] for chunk in candidates])
         candidates = [chunk for chunk in candidates if live.normal(chunk["path"])]
     ranked, confidence = (
-        rank_chunks(candidates, query, k=k, q_vec=embed_builtin_query(query)) if candidates else ([], "low")
+        rank_chunks(candidates, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        if candidates
+        else ([], "low")
     )
     results = [
         {
@@ -150,7 +152,7 @@ def search(
         "source": "server",
         "scope": ORIGIN,
         "query": query,
-        "retrieval_mode": retrieval_mode(),
+        "retrieval_mode": retrieval_mode(builtin=True),
         "confidence": confidence,
         "private_notes_excluded": reader.normal_notes_only,
         "index_pending": pending,
