@@ -993,9 +993,13 @@ answering cards and the first-answer rule work with the switch off.
    could answer: chat, request, kind, when it was raised, its deadline, outcome,
    when it closed and the client that answered. No prompt, title, command or
    answer. A card closed because nobody could answer it (an unattended
-   `api`-surface session, a channel seat) is left out. Writes are best effort
-   on a worker thread and are dropped once 256 wait; a raise and its outcome
-   land in either order, and the first outcome stays. An outcome nobody saw (a
+   `api`-surface session, a channel seat) or a call answered without a card is
+   left out. The outcome, its time and the answering client are taken when the
+   runner reports them, before the frame goes out to any client. Writes are best
+   effort, in event order on one thread per gateway process, and are dropped
+   once 256 wait. The first outcome stays, except that a person's answer
+   replaces `ended`; a conversation that ends after an answer was sent but
+   before its result came back records nothing. An outcome nobody saw (a
    restart, a takeover, a lost write) stays unset and is reported as `unknown`
    once the deadline passed. The answering client comes from the `X-Agnes-Client`
    header (`iphone`, `macos`, `web`, `cli`, anything else `unknown`) on the REST

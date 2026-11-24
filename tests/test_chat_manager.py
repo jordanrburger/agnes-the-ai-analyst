@@ -7795,6 +7795,37 @@ def test_answers_beyond_the_in_flight_bound_are_refused_and_an_open_hold_is_neve
     asyncio.run(_run())
 
 
+def test_a_blocked_client_neither_delays_nor_replaces_the_recorded_answer(manager: ChatManager, monkeypatch):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        unblock = asyncio.Event()
+
+        class _BlockedWS(FakeWS):
+            async def send_json(self, data: dict) -> None:
+                await unblock.wait()
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", _BlockedWS())
+        _open_card(live, "approval", "appr-1")
+        recorded: list[dict] = []
+        monkeypatch.setattr(manager._card_facts, "_submit", lambda method, **fields: recorded.append(fields))
+        await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x", answered_from="iphone")
+        sending = asyncio.create_task(
+            manager._broadcast(live, {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"})
+        )
+        await asyncio.sleep(0)
+        before = datetime.now(UTC)
+        manager._retire_open_cards(live)
+        unblock.set()
+        await sending
+        [answer] = recorded
+        assert (answer["outcome"], answer["resolved_surface"]) == ("approved", "iphone")
+        assert answer["resolved_at"] <= before
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("kind", ["approval", "question"])
 def test_a_forwarded_answer_after_the_card_closed_is_not_written(manager: ChatManager, monkeypatch, kind):
     async def _run():

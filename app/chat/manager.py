@@ -4221,6 +4221,7 @@ class ChatManager:
             await self._durable.release_all(5.0 if _remaining() is None else max(min(_remaining() or 0.0, 5.0), 0.1))
             await self._settle_bound_outcomes(_remaining())
             await self._settle_audit_writes(_remaining())
+            await self._card_facts.close(2.0 if _remaining() is None else min(_remaining() or 0.0, 2.0))
 
     async def _settle_audit_writes(self, remaining: float | None) -> None:
         writes = list(self._audit_writes)
@@ -8802,6 +8803,7 @@ class ChatManager:
                 if rid:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
+                    self._card_facts.card_opening(live.chat_id, frame, card_raised_at)
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
                 apply_held_action(live.unpaired_timeout_actions, frame)
@@ -9660,6 +9662,8 @@ class ChatManager:
         ``app.coordination.memory``/``app.coordination.redis_backend``).
         """
         dead: list[SinkEntry] = []
+        if frame.get("type") in ("approval_resolved", "question_resolved"):
+            self._card_facts.card_resolved(live.chat_id, frame, self._card_answers.winning_surface)
         async with live._broadcast_lock:
             # The turn's id rides the same envelope as its seq (spec 3.2), so
             # a client can group a turn's frames and name the turn it is
@@ -9691,7 +9695,6 @@ class ChatManager:
         self._push.card_resolved(live, frame)
         if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
             self._card_inbox.card_resolved(live, frame)
-            self._card_facts.card_resolved(live.chat_id, frame, self._card_answers.winning_surface)
             self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:

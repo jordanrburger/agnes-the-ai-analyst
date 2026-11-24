@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -279,43 +280,80 @@ def _frame(kind: str, request_id: str, **fields) -> dict:
     return {"type": kind, "request_id": request_id, "timeout_seconds": 600, **fields}
 
 
-def test_card_facts_keep_the_first_outcome_in_either_order_and_the_report_counts_them(env):
+def _drive_facts(facts, *steps) -> None:
+    async def run() -> None:
+        for step in steps:
+            step()
+        await facts.close(10)
+
+    asyncio.run(run())
+
+
+def test_card_facts_keep_event_order_and_the_report_counts_them(env):
     from app.chat.card_facts import ChatCardFacts
 
     facts = ChatCardFacts()
     raised = datetime.now(UTC) - timedelta(seconds=40)
 
+    def opening(request_id: str, at: datetime = raised):
+        return lambda: facts.card_opening("c1", _frame("approval_request", request_id), at)
+
     def up(request_id: str, at: datetime = raised):
         return lambda: facts.card_raised("c1", _frame("approval_request", request_id), at)
 
     def down(request_id: str, decision: str, surface: str | None = None):
-        frame = _frame("approval_resolved", request_id, decision=decision)
+        frame = _frame("approval_resolved", request_id, decision=decision, remembered=True)
         return lambda: facts.card_resolved("c1", frame, lambda card: surface)
 
     def auto(request_id: str):
         return lambda: facts.card_unattended("c1", request_id)
 
-    _drive(facts, up("a"), up("open"), up("lost", raised - timedelta(hours=1)), up("later"))
-    _drive(facts, down("a", "allow", "iphone"), down("early", "deny", "web"), down("later", "timeout", "web"))
-    _drive(facts, down("a", "cancelled"), up("early"), auto("nobody"))
-    _drive(facts, up("nobody"), down("nobody", "allow"), down("robot", "unattended"), down("junk", "whatever"))
+    _drive_facts(
+        facts,
+        *(step for rid in ("a", "open", "later", "sent") for step in (opening(rid), up(rid))),
+        up("lost", raised - timedelta(hours=1)),
+        down("a", "allow", "iphone"),
+        down("a", "ended"),
+        down("later", "timeout", "web"),
+        down("sent", "ended", "web"),
+        opening("early"),
+        down("early", "deny", "web"),
+        up("early"),
+        opening("nobody"),
+        auto("nobody"),
+        up("nobody"),
+        down("nobody", "allow"),
+        down("remembered", "allow_session"),
+        down("robot", "unattended"),
+        down("junk", "whatever"),
+    )
 
     rows = _facts("c1")
-    assert set(rows) == {"a", "open", "lost", "later", "early"}
+    assert set(rows) == {"a", "open", "lost", "later", "early", "sent"}
     assert (rows["a"]["outcome"], rows["a"]["resolved_surface"]) == ("approved", "iphone")
     assert rows["early"]["outcome"] == "denied" and rows["early"]["raised_at"] == raised
     assert (rows["later"]["outcome"], rows["later"]["resolved_surface"]) == ("timed_out", None)
+    assert rows["sent"]["outcome"] is None
     assert rows["open"]["outcome"] is None and rows["open"]["deadline"] == raised + timedelta(seconds=600)
+
+    from src.repositories import chat_card_facts_repo
+
+    ended = {"session_id": "c1", "request_id": "open", "kind": "approval", "resolved_at": datetime.now(UTC)}
+    chat_card_facts_repo().record_outcome(**ended, outcome="ended", resolved_surface=None)
+    chat_card_facts_repo().record_outcome(**ended, outcome="approved", resolved_surface="web")
+    chat_card_facts_repo().record_outcome(**ended, outcome="ended", resolved_surface=None)
+    assert _facts("c1")["open"]["outcome"] == "approved"
 
     url = "/api/admin/cards/report"
     assert env["c"].get(url, headers=env["analyst_h"]).status_code == 403
     report = env["c"].get(url, headers=env["admin_h"]).json()
     [kind] = report["kinds"]
-    assert (kind["raised"], kind["answered_by_people"], kind["pending"], kind["unknown"]) == (5, 2, 1, 1)
+    assert (kind["raised"], kind["answered_by_people"], kind["pending"], kind["unknown"]) == (6, 3, 1, 1)
     assert 39 <= kind["median_seconds"] <= 120
     counted = {(o["outcome"], o["surface"]): o["cards"] for o in report["outcomes"]}
     assert counted == {
         ("approved", "iphone"): 1,
+        ("approved", "web"): 1,
         ("denied", "web"): 1,
         ("timed_out", None): 1,
         ("pending", None): 1,
@@ -323,20 +361,105 @@ def test_card_facts_keep_the_first_outcome_in_either_order_and_the_report_counts
     }
 
 
-def test_card_facts_never_fail_the_card_and_are_pruned_with_the_audit_log(env, monkeypatch):
-    import src.repositories as repositories
-    from app.chat.card_facts import ChatCardFacts
-    from src.audit_retention import prune_card_facts
+def test_the_card_report_reads_one_snapshot(env):
+    from sqlalchemy import event
 
-    facts = ChatCardFacts()
-    old = datetime.now(UTC) - timedelta(days=20)
-    _drive(facts, lambda: facts.card_raised("c2", _frame("question_request", "q"), old))
-    assert prune_card_facts(0) == 0 and prune_card_facts(30) == 0
-    assert prune_card_facts(10) == 1 and _facts("c2") == {}
+    from src.db_pg import get_engine
+    from src.repositories import chat_card_facts_repo
+
+    since = datetime.now(UTC) - timedelta(days=1)
+    card = {"session_id": "c3", "kind": "approval", "raised_at": datetime.now(UTC), "deadline": None}
+    repo = chat_card_facts_repo()
+    raced: list[int] = []
+
+    def between(conn, cursor, statement, *args):
+        if "FROM chat_card_facts" in statement and not raced:
+            raced.append(1)
+            threading.Thread(target=lambda: repo.record_raised(**card, request_id="late")).start()
+            for _ in range(100):
+                if _facts("c3"):
+                    break
+                threading.Event().wait(0.05)
+
+    engine = get_engine()
+    event.listen(engine, "after_cursor_execute", between)
+    try:
+        report = repo.report(since, since)
+    finally:
+        event.remove(engine, "after_cursor_execute", between)
+    assert set(_facts("c3")) == {"late"}
+    assert report["kinds"] == [] and report["outcomes"] == []
+
+
+def test_card_report_push_counts_stop_at_the_ledger_retention(env):
+    _sql(
+        "INSERT INTO push_devices (id, user_id, token_jti, topic, environment, device_token) "
+        "VALUES ('d1', :u, 'j', 't', 'sandbox', 'ab')",
+        u=env["analyst"]["id"],
+    )
+    for delivery_id, days in (("recent", 3), ("stale", 40)):
+        _sql(
+            "INSERT INTO push_deliveries (id, event_key, kind, user_id, device_id, binding_generation, session_id, "
+            "created_at, sent_at) VALUES (:id, :id, 'approval', :u, 'd1', 1, 's', now() - :d * interval '1 day', now())",
+            id=delivery_id,
+            u=env["analyst"]["id"],
+            d=days,
+        )
+    report = env["c"].get("/api/admin/cards/report?days=90", headers=env["admin_h"]).json()
+    assert report["pushes"] == [{"kind": "approval", "sent": 1, "opened": 0}]
+
+
+def test_card_facts_never_fail_the_card_and_are_pruned_even_when_the_audit_prune_fails(env, monkeypatch):
+    import app.chat.card_facts as card_facts
+    import src.audit_retention as audit_retention
+    import src.repositories as repositories
+
+    old = datetime.now(UTC) - timedelta(days=400)
+
+    def raise_old() -> None:
+        facts = card_facts.ChatCardFacts()
+        _drive_facts(facts, lambda: facts.card_raised("c2", _frame("question_request", "q"), old))
+
+    raise_old()
+    assert audit_retention.prune_card_facts(0) == 0 and set(_facts("c2")) == {"q"}
+
+    def failing(**kwargs):
+        raise RuntimeError("audit prune failed")
+
+    with monkeypatch.context() as broken_audit:
+        broken_audit.setattr(audit_retention, "prune_audit_log", failing)
+        with contextlib.suppress(RuntimeError):
+            env["c"].post("/api/admin/run-audit-prune", headers=env["admin_h"])
+    assert _facts("c2") == {}
 
     def broken():
         raise RuntimeError("database is gone")
 
     monkeypatch.setattr(repositories, "chat_card_facts_repo", broken)
-    _drive(facts, lambda: facts.card_raised("c2", _frame("question_request", "q"), old))
-    assert prune_card_facts(10) == 0
+    raise_old()
+    assert audit_retention.prune_card_facts(10) == 0
+
+
+def test_stuck_card_fact_writes_are_bounded_and_skipped_without_postgres(monkeypatch):
+    import app.chat.card_facts as card_facts
+
+    release = threading.Event()
+    threads: set[str] = set()
+
+    def stuck(method, fields):
+        threads.add(threading.current_thread().name)
+        release.wait(10)
+
+    monkeypatch.setattr(card_facts, "_write", stuck)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    facts = card_facts.ChatCardFacts()
+    for i in range(card_facts.MAX_WRITES + 10):
+        facts.card_raised("c", _frame("approval_request", str(i)), datetime.now(UTC))
+    assert len(facts._writes) == card_facts.MAX_WRITES
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    other = card_facts.ChatCardFacts()
+    other.card_raised("c", _frame("approval_request", "x"), datetime.now(UTC))
+    assert not other._writes
+    release.set()
+    asyncio.run(facts.close(10))
+    assert len(threads) == 1

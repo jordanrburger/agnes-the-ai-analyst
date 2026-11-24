@@ -65,35 +65,36 @@ class ChatCardFactsPgRepository:
         outcome: str,
         resolved_at: datetime,
         resolved_surface: str | None,
-        insert: bool = True,
+        raised_at: datetime | None = None,
+        deadline: datetime | None = None,
     ) -> None:
         params = {"s": session_id, "r": request_id, "o": outcome, "at": resolved_at, "surface": resolved_surface}
         with self._engine.begin() as conn:
-            if not insert:
+            if raised_at is not None:
                 conn.execute(
                     sa.text(
-                        "UPDATE chat_card_facts SET outcome = :o, resolved_at = :at, resolved_surface = :surface "
-                        "WHERE session_id = :s AND request_id = :r AND outcome IS NULL"
+                        "INSERT INTO chat_card_facts (session_id, request_id, kind, raised_at, deadline) "
+                        "VALUES (:s, :r, :k, :raised, :dl) ON CONFLICT (session_id, request_id) DO NOTHING"
                     ),
-                    params,
+                    {"s": session_id, "r": request_id, "k": kind, "raised": raised_at, "dl": deadline},
                 )
-                return
             conn.execute(
                 sa.text(
-                    "INSERT INTO chat_card_facts "
-                    "(session_id, request_id, kind, outcome, resolved_at, resolved_surface) "
-                    "VALUES (:s, :r, :k, :o, :at, :surface) ON CONFLICT (session_id, request_id) DO UPDATE SET "
-                    "outcome = EXCLUDED.outcome, resolved_at = EXCLUDED.resolved_at, "
-                    "resolved_surface = EXCLUDED.resolved_surface WHERE chat_card_facts.outcome IS NULL"
+                    "UPDATE chat_card_facts SET outcome = CAST(:o AS varchar), resolved_at = :at, resolved_surface = :surface "
+                    "WHERE session_id = :s AND request_id = :r "
+                    f"AND (outcome IS NULL OR (outcome = 'ended' AND CAST(:o AS varchar) IN {_HUMAN}))"
                 ),
-                {**params, "k": kind},
+                params,
             )
 
-    def report(self, since: datetime) -> dict[str, list[dict[str, Any]]]:
-        with self._engine.connect() as conn:
+    def report(self, since: datetime, pushes_since: datetime) -> dict[str, list[dict[str, Any]]]:
+        queries = (("kinds", _KINDS, since), ("outcomes", _OUTCOMES, since), ("pushes", _PUSHES, pushes_since))
+        with self._engine.connect().execution_options(
+            isolation_level="REPEATABLE READ", postgresql_readonly=True
+        ) as conn:
             return {
-                name: [dict(row) for row in conn.execute(sa.text(query), {"since": since}).mappings()]
-                for name, query in (("kinds", _KINDS), ("outcomes", _OUTCOMES), ("pushes", _PUSHES))
+                name: [dict(row) for row in conn.execute(sa.text(query), {"since": start}).mappings()]
+                for name, query, start in queries
             }
 
     def prune_older_than(self, days: int) -> int:

@@ -68,10 +68,11 @@ def cards_report(
 
     now = datetime.now(UTC)
     since = now - timedelta(days=days)
+    pushes_since = max(since, now - LEDGER_RETENTION)
     return {
         "days": days,
         "since": since,
         "generated_at": now,
-        "pushes_since": max(since, now - LEDGER_RETENTION),
-        **chat_card_facts_repo().report(since),
+        "pushes_since": pushes_since,
+        **chat_card_facts_repo().report(since, pushes_since),
     }

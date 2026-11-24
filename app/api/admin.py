@@ -26627,8 +26627,9 @@ async def run_audit_prune(
     from src.audit_retention import prune_audit_log, prune_card_facts
 
     retention_days = get_audit_retention_days()
+    card_facts_pruned = await run_in_threadpool(prune_card_facts, retention_days)
     result = await run_in_threadpool(prune_audit_log, retention_days=retention_days)
-    result["card_facts_pruned"] = await run_in_threadpool(prune_card_facts, retention_days)
+    result["card_facts_pruned"] = card_facts_pruned
 
     audit_repo().log(
         user_id=user.get("id"),
