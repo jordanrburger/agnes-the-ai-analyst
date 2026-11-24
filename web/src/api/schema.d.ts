@@ -32415,6 +32415,21 @@ export interface components {
                 [key: string]: number;
             };
         };
+        BrainUseKindRow: {
+            kind: "metric" | "glossary" | "memory";
+            used: number;
+            used_and_accepted: number;
+            with_definition: number;
+            with_problem: number;
+        };
+        BrainUseSummary: {
+            analysed: number;
+            by_kind: components["schemas"]["BrainUseKindRow"][];
+            used: number;
+            used_and_accepted: number;
+            with_definition: number;
+            with_problem: number;
+        };
         BridgeReason: {
             href: string;
             kind: "bridge";
@@ -36210,7 +36225,9 @@ export interface components {
         };
         DataRequest: {
             added_table_ids?: string[];
+            asked: number;
             created_at: string;
+            found: number;
             id: string;
             in_progress_at?: string | null;
             in_progress_by?: string | null;
@@ -36226,8 +36243,10 @@ export interface components {
         };
         DataRequestDetail: {
             added_table_ids?: string[];
+            asked: number;
             can_mark_in_progress: boolean;
             created_at: string;
+            found: number;
             id: string;
             in_progress_at?: string | null;
             in_progress_by?: string | null;
@@ -36250,15 +36269,17 @@ export interface components {
         DataRequestReport: {
             agent_id?: string | null;
             connector?: string | null;
+            conversation_url?: string | null;
             created_at: string;
             detail: string;
+            found_by_session_analysis: boolean;
             id: string;
             question: string;
             reporter?: string | null;
             source_hint?: components["schemas"]["SourceHint"] | null;
             surface: string;
             table_ids: string[];
-            user_id: string;
+            user_id?: string | null;
             what: string;
         };
         DataRequestResolutionBody: {
@@ -45724,6 +45745,7 @@ export interface components {
             } | null;
         };
         PromptDisclosure: {
+            brain_use_section?: string | null;
             failure_types: string[];
             outcome_types: string[];
             prompt_version: number;
@@ -49212,6 +49234,7 @@ export interface components {
         };
         SessionAnalysisSummary: {
             behavioral_failures: number;
+            brain_use?: components["schemas"]["BrainUseSummary"] | null;
             by_agent: components["schemas"]["AgentRow"][];
             by_category: components["schemas"]["CategoryRow"][];
             by_day: components["schemas"]["DailyTrendRow"][];

@@ -594,8 +594,17 @@ way, so read its log for the warning.
 The comparison has limits. Check constraints, views, triggers, functions and
 sequences are not in the models, so a guarded revision that stops early can still
 leave one of them missing. A name a revision builds at run time is not seen. A
-revision that deliberately skips an index on a large table leaves a gap the
-comparison counts, so that repair refuses until the index exists.
+revision that deliberately skips an index on a large table declares it: a
+module-level `deferred_indexes(bind) -> set[str]` that applies the revision's own
+skip rule to the database, returns the index names it leaves for an operator, and is
+what its `upgrade()` uses (`migrations/versions/0642_inbox_push.py`). While the repair
+replays the revision it records what `deferred_indexes` returned when that `upgrade()`
+called it, so the record is the decision the replay made, with no second count, and writes the names into the
+pending-check comment on `alembic_version`, beside the repaired ids. The comparison reads that
+recorded set and never re-evaluates the rule, so a table pruned below the threshold
+after the replay does not turn a deferred index into a gap. It does not count a
+missing index in that set, and still counts every other gap. A revision that skips
+an index without declaring it makes that repair refuse until the index exists.
 
 **When the boot refuses after a repair.** Only a database whose `alembic_version`
 holds a key of `RENUMBERED_REVISION_REPAIRS`, or whose comment records one, can
@@ -906,7 +915,10 @@ above what a fresh/lightly-loaded instance has and comfortably below the
 scale that made the migration necessary in the first place, and above it
 SKIP the build with a `logger.warning(...)` naming the EXACT `CREATE INDEX
 CONCURRENTLY IF NOT EXISTS …` statement an operator must run out-of-band,
-once, off-peak. Whatever the index accelerates must still WORK without it —
+once, off-peak. Put the skip rule in a module-level `deferred_indexes(bind)`
+that `upgrade()` calls, so a renumbered-revision repair that replays the revision
+records the skipped index as deferred (see `0642_inbox_push.py`). Whatever the index
+accelerates must still WORK without it —
 just slower (a sequential scan) — so a deployment that hits the skip branch
 degrades, it does not break. Unit-test both branches by faking `alembic.op`
 (`op.get_bind()` returning a stub whose `.scalar()` reports a controlled row
