@@ -25,7 +25,9 @@ WITH f AS (
            source,
            thread_id,
            brain_definitions,
-           task_succeeded AND COALESCE(user_sentiment, 'no_reaction') NOT IN ('negative', 'frustrated') AS accepted
+           task_succeeded
+           AND COALESCE(user_sentiment, 'no_reaction') <> 'negative'
+           AND COALESCE(user_sentiment, 'no_reaction') <> 'frustrated' AS accepted
     FROM session_facets
     WHERE conversation_start >= agnes_ops_window_start(30)
       AND NOT is_probe
