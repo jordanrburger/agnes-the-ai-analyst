@@ -20,6 +20,7 @@ import { endSummary } from './sharing'
 
 export interface AccessEndFieldProps {
   target: string
+  label?: string
   endsAt: string | null | undefined
   disabled?: boolean
   disabledReason?: string
@@ -38,6 +39,7 @@ export function AccessEndNote({ endsAt }: { endsAt: string | null | undefined })
 
 export function AccessEndField({
   target,
+  label = 'Access ends',
   endsAt,
   disabled,
   disabledReason,
@@ -150,11 +152,11 @@ export function AccessEndField({
     <FormGroup>
       <div
         role="group"
-        aria-label={`Access ends for ${target}`}
+        aria-label={`${label} for ${target}`}
         className="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5"
       >
         <span className="tw:mr-1 tw:text-xs tw:font-semibold tw:text-muted-foreground">
-          Access ends
+          {label}
         </span>
         {presets.map((preset, index) => (
           <Button

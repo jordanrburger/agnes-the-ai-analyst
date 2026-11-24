@@ -340,6 +340,64 @@ describe('who will see the live data', () => {
     ).toBeVisible()
   })
 
+  it('lets an admin see the tables and allow the data in the same save', async () => {
+    outcomeResponse = () =>
+      json({
+        share_generation: 1,
+        shared_data: true,
+        refused: null,
+        people: [{ ...person('u1', 'unchanged', 'needs_data_approval', 'read'), user_id: 'u1' }],
+        blockers: [],
+        data_tables: { tables: [{ id: 't1', name: 'sales' }], fingerprint: 'fp1' },
+      })
+    shareResponse = () =>
+      json({ resource_type: 'artifact', resource_id: 'a3', users: savedUsers, share_generation: 2 })
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow data…' }))
+    expect(await screen.findByText(/reads from 1 table: sales/)).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Allow data' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toMatchObject({
+      approve_data: [{ user_id: 'u1', ends_at: null }],
+      expected_tables: 'fp1',
+      expected_share_generation: 1,
+    })
+  })
+
+  it('asks an admin to choose when several people wait, and keeps the dialog open', async () => {
+    const wait = (id: string) => person(id, 'unchanged', 'needs_data_approval', 'read')
+    savedUsers = [
+      { user_id: 'u1', email: 'ann@example.test', name: 'Ann', level: 'read' },
+      { user_id: 'u2', email: 'bo@example.test', name: 'Bo', level: 'read' },
+    ]
+    outcomeResponse = () =>
+      json({
+        share_generation: 1,
+        shared_data: true,
+        refused: null,
+        people: [wait('u1'), wait('u2')],
+        blockers: [],
+        data_tables: { tables: [{ id: 't1', name: 'sales' }], fingerprint: 'fp1' },
+      })
+    shareResponse = () => json({ resource_type: 'artifact', resource_id: 'a3', users: savedUsers })
+    mountArtifact()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow data…' }))
+    expect(screen.queryByText('Discard your changes?')).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Allow data' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Bo' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Allow data' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toMatchObject({
+      approve_data: [{ user_id: 'u2', ends_at: null }],
+      users: [{ email: 'ann@example.test' }, { email: 'bo@example.test' }],
+    })
+  })
+
   it.each(['someone else saved first', 'the answer was lost'])(
     'reloads and keeps the unsaved changes when %s',
     async (why) => {

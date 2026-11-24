@@ -386,7 +386,10 @@ class FakeArtifactsRepo:
     def lock_design_system_version(self, conn, design_system_id: str, number: int) -> bool:
         return True
 
-    def recompute_head(self, conn, artifact_id: str) -> int | None:
+    def has_data_approvals(self, artifact_id: str) -> bool:
+        return False
+
+    def recompute_head(self, conn, artifact_id: str, **_heads) -> int | None:
         pub = self._pubs[artifact_id]
         live = [v["number"] for (pid, _n), v in self._versions.items() if pid == artifact_id and v["state"] == "live"]
         if pub["head_mode"] == "pinned" and pub["head_version"] in live:

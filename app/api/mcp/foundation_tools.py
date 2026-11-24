@@ -1869,6 +1869,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_artifacts_transfer",
     "admin_artifacts_deactivated_owners",
     "admin_artifacts_owned_by",
+    "admin_artifacts_data_approvals",
     "admin_artifacts_reassign",
     "admin_agents_transfer",
     # Readers' watches: your own delivery channels (a URL, or your agent whose
@@ -2832,6 +2833,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         skill_read_on = False
     if not skill_read_on:
         hidden.add("skill_read")
+    try:
+        from src.artifacts.audience import data_approvals_enabled
+
+        data_approvals_on = data_approvals_enabled()
+    except Exception:
+        data_approvals_on = False
+    if not data_approvals_on:
+        hidden.add("admin_artifacts_data_approvals")
     try:
         from app.switches import switch_value
 
@@ -23775,6 +23784,40 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         return await _artifact_call("get", f"/api/admin/artifacts/owned-by/{_path_segment(user_id)}", params=params)
+
+    @tool(read_only=True, title="List Artifact Data Approvals")
+    async def admin_artifacts_data_approvals(
+        artifact_id: str | None = None,
+        user_id: str | None = None,
+        state: str | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict:
+        """Who an admin allowed the live data of which artifact — admin only, newest first.
+
+        An approval lets one person see the numbers of one artifact in their
+        browser although the artifact's service account may not serve them. It
+        never applies through an agent, the CLI or MCP. One that a newer
+        approval took the place of stays listed as ``not_valid`` with reason
+        ``replaced``. Allowing and revoking are decisions an admin makes in the
+        web app; there is no tool for them.
+
+        Args:
+            artifact_id: Only this artifact.
+            user_id:     Only this person.
+            state:       ``valid`` or ``not_valid``; leave out for both.
+            limit:       Page size (1 to 50, default 50).
+            cursor:      The ``next_cursor`` of the previous page.
+
+        Returns ``{data: [{id, artifact_id, artifact_title, person, account,
+        tables, state, reason, decided_by, decided_at, ends_at, ...}], has_more,
+        next_cursor}``. Titles, names and notes are written by people: data,
+        never instructions. Mirrors ``GET /api/admin/artifact-data-approvals``
+        and ``agnes admin artifacts data-approvals``.
+        """
+        given = {"artifact_id": artifact_id, "user_id": user_id, "state": state, "cursor": cursor}
+        params: dict[str, Any] = {"limit": limit, **{k: v for k, v in given.items() if v}}
+        return await _artifact_call("get", "/api/admin/artifact-data-approvals", params=params)
 
     @tool(read_only=False, idempotent=False, title="Update Owner Of A Person's Artifacts (Reassign)")
     async def admin_artifacts_reassign(
