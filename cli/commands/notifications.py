@@ -69,6 +69,35 @@ def notifications_list(
     typer.echo("source: server")
 
 
+@notifications_app.command("show")
+def notifications_show(
+    notification_id: str = typer.Argument(..., help="The notification's id, as `agnes notifications list` prints it"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Show one of your notifications, read from the server."""
+    resp = api_get(f"/api/notifications/{encode_segment(notification_id)}")
+    if resp.status_code == 404:
+        typer.echo(f"No notification '{notification_id}' in your inbox. See `agnes notifications list`.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if json:
+        typer.echo(json_lib.dumps({**item, "source": "server"}, indent=2, default=str))
+        return
+    typer.echo(f"{item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}")
+    typer.echo(f"    {item.get('reason', '')}")
+    if item.get("body"):
+        typer.echo(f"    {item['body']}")
+    if item.get("url"):
+        typer.echo(f"    {item['url']}")
+    if item.get("deadline"):
+        typer.echo(f"    deadline {str(item['deadline'])[:16]}")
+    if item.get("resolved_at"):
+        typer.echo(f"    handled: {item.get('resolution') or 'yes'}")
+    typer.echo("source: server")
+
+
 @notifications_app.command("read")
 def notifications_read(
     notification_id: str = typer.Argument(None, help="The notification's id, as `agnes notifications list` prints it"),

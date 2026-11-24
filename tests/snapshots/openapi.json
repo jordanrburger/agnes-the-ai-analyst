@@ -108098,6 +108098,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
           "frame_url": {
             "anyOf": [
               {
@@ -122016,6 +122028,23 @@
       },
       "PushDeviceItem": {
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -122074,6 +122103,23 @@
       "PushDeviceRegistered": {
         "description": "A push device registered to the caller. Registering the same token again returns the same id.",
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -122092,6 +122138,31 @@
       },
       "PushDeviceRegistration": {
         "properties": {
+          "alert_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "everything",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which push notifications this phone gets. Omitted keeps the stored choice of the same registration.",
+            "title": "Alert Level"
+          },
+          "capabilities": {
+            "description": "What this app build supports. Names the server does not know are ignored.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "device_token": {
             "pattern": "^[0-9a-fA-F]{64,200}$",
             "title": "Device Token",
@@ -284851,6 +284922,69 @@
         "tags": [
           "notifications"
         ]
+      },
+      "get": {
+        "description": "One of your notifications, as the list shows it.\n\nFor a client that opens a push notification. ``deadline`` is when the request stops accepting an answer, when it\nhas one. An id that is not yours, or an item your inbox does not show (deleted, expired, not shown yet), answers\n``404``.",
+        "operationId": "get_notification_api_notifications__notification_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notification",
+        "tags": [
+          "notifications"
+        ]
       }
     },
     "/api/notifications/{notification_id}/read": {
@@ -314864,7 +314998,7 @@
         ]
       },
       "put": {
-        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.",
+        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.\nRegistering again replaces the capabilities, so a build without them stops getting the notifications that need\nthem, and updates ``alert_level`` when it is sent; a rebound token starts at ``everything`` unless it is sent.",
         "operationId": "register_push_device_api_v1_me_push_devices_put",
         "parameters": [
           {

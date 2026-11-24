@@ -18646,7 +18646,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["get_notification_api_notifications__notification_id__get"];
         put?: never;
         post?: never;
         delete: operations["delete_notification_api_notifications__notification_id__delete"];
@@ -43797,6 +43797,7 @@ export interface components {
         NotificationItem: {
             body?: string | null;
             created_at: string;
+            deadline?: string | null;
             frame_url?: string | null;
             id: string;
             kind: string;
@@ -45883,6 +45884,8 @@ export interface components {
             valid_before: string | null;
         };
         PushDeviceItem: {
+            alert_level: "everything" | "needs_you";
+            capabilities: string[];
             created_at: string;
             environment: string;
             id: string;
@@ -45894,10 +45897,14 @@ export interface components {
             devices: components["schemas"]["PushDeviceItem"][];
         };
         PushDeviceRegistered: {
+            alert_level: "everything" | "needs_you";
+            capabilities: string[];
             id: string;
             registration_generation: number;
         };
         PushDeviceRegistration: {
+            alert_level?: ("everything" | "needs_you") | null;
+            capabilities?: string[];
             device_token: string;
             environment: "sandbox" | "production";
         };
@@ -117464,6 +117471,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnreadCount"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_notification_api_notifications__notification_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationItem"];
                 };
             };
             401: {
