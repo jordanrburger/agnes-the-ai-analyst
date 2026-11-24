@@ -781,14 +781,14 @@ def _opening(conversation_id: str) -> list[str]:
 
 
 def test_a_new_agent_opens_ready_and_an_agent_with_open_setup_stops_asking(settings_world):
-    from src.agent_chat_setup.opening import setup_turn_note
+    from src.agent_chat_setup.opening import SETUP_WITHDRAWN_NOTE, setup_turn_note
 
     world = settings_world
     earlier = _conversational_agent(world, "earlier", name="Earlier Agent")
-    assert setup_turn_note(earlier["agent_id"], earlier["conversation_id"]) != ""
+    assert "```setup_choices" in setup_turn_note(earlier["agent_id"], earlier["conversation_id"])
 
     world.flags["agent_opens_ready"] = True
-    assert setup_turn_note(earlier["agent_id"], earlier["conversation_id"]) == ""
+    assert setup_turn_note(earlier["agent_id"], earlier["conversation_id"]) == SETUP_WITHDRAWN_NOTE
 
     plain = _conversational_agent(world, "plain", name="Pipeline Watch")
     assert _opening(plain["conversation_id"]) == ["Hi, I'm **Pipeline Watch**. What can I do for you?"]
