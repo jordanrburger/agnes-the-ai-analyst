@@ -372,20 +372,23 @@ class TestArchiveRestoreDelete:
     @pytest.mark.parametrize("query", ["", "?require_archived=true"])
     def test_a_concurrent_permanent_delete_returns_not_found(self, web_client, admin_cookie, monkeypatch, query):
         _enable_chat(web_client, monkeypatch)
-        sid = _seed(web_client, title="Deleted during teardown")
-        repo = web_client.app.state.chat_repo
-        repo.archive_session(sid)
+        import asyncio
 
-        import app.api.chat as chat_api
-
-        async def _delete_during_teardown(request, chat_id, *, reason, confirm=False):
-            assert repo.hard_delete_session(chat_id, require_archived=True)
-            return True, ""
-
-        monkeypatch.setattr(chat_api, "_kill_quietly", _delete_during_teardown)
-
+        sid = _seed(web_client, title="Deleted during teardown", archived=True)
         url = f"/api/chat/sessions/{sid}/permanent{query}"
+        winner = None
+        first_kill = True
+
+        async def _delete_during_teardown(chat_id, reason=None):
+            nonlocal first_kill, winner
+            if first_kill:
+                first_kill = False
+                winner = await asyncio.to_thread(web_client.delete, url, cookies=admin_cookie)
+
+        monkeypatch.setattr(web_client.app.state.chat_manager, "kill", _delete_during_teardown)
+
         response = web_client.delete(url, cookies=admin_cookie)
+        assert winner is not None and winner.status_code == 204
         assert response.status_code == 404, response.text
         retry = web_client.delete(url, cookies=admin_cookie)
         assert retry.status_code == 404, retry.text
