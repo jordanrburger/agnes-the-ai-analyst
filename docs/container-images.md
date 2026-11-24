@@ -111,15 +111,16 @@ description records the approval, and the copy follows this procedure:
    `crane digest <registry>/<name>:<tag>`.
 4. Reference the copy by tag and digest in code.
 5. Add a row to the register below. Every later bump of that reference repeats
-   steps 1-4 (for a built image such as the pgvector Postgres: build with a
-   private base and the source commit of the target versions passed
-   explicitly, a public base mirrored privately by steps 1-5 first, for the
-   platform the image runs on (`linux/amd64` for the fleet); check that
-   the built image is `linux/amd64` and the versions it reports are the ones
-   its destination tag names; push that image under that tag and verify the tag resolves to the
-   digest the push reported) before its pull request merges and updates the row, or adds a new
+   steps 1-4 before its pull request merges and updates the row, or adds a new
    one while something still runs the earlier digest (a fleet platform keeps
-   naming it); the pull request states the digest of the published copy or build.
+   naming it); the pull request states the digest of the published copy or
+   build. A built image, such as the pgvector Postgres, replaces steps 1-3:
+   build for the platform the image runs on (`linux/amd64` for the fleet) with
+   the base passed by its private reference and digest (a public base is
+   mirrored privately by steps 1-5 first) and the source commit of the target
+   versions; check that the built image is for that platform and reports the
+   versions its destination tag names; push that image under that tag and
+   verify the tag resolves to the digest the push reported.
 
 ### Register of manual copies
 
