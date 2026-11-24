@@ -429,7 +429,7 @@ function AdminTablesRoute() {
         )}${unknownGroups.length > 3 ? `; and ${unknownGroups.length - 3} more` : ''}. ${UNKNOWN_GROUP_FIX}`,
       action: {
         label: 'Edit policy',
-        href: `/admin/tables?policy=${encodeURIComponent(unknownGroups[0]!.id)}`,
+        onClick: () => setSearch({ policy: unknownGroups[0]!.id }),
       },
     })
   if (cache.item) notices.push(cache.item)
