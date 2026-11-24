@@ -1548,7 +1548,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   deliver it with that infrastructure's own procedure for overlay changes,
   one that also survives a reboot; a change carried only by the startup
   script of `infra/modules/customer-instance` reaches a running VM only
-  through a recreate, see [host monitoring](#host-monitoring-with-datadog)).
+  through a recreate, see [host monitoring](#host-monitoring-with-datadog);
+  with `deletion_protection = true` that is off, recreate, on, as in
+  [migrating to a new domain](#migrating-to-a-new-domain)).
   The same holds for clearing it in a rollback. Recreate `caddy` if the delivery
   did not, then run both checks of the rollout above, the `/config/` command
   (both stream handlers dial the aliases) and the per-address `/readyz` loop
