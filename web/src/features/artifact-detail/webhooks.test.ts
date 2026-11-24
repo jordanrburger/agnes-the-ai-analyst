@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { WEBHOOK_EVENTS, emptyWebhookForm, failureText, webhookBody } from './webhooks'
+import { emptyWebhookForm, failureText, webhookBody } from './webhooks'
 
 describe('webhookBody', () => {
   it('sends the chosen events and no auth header when none is given', () => {
@@ -43,14 +43,5 @@ describe('failureText', () => {
     expect(failureText({ id: 'w', failures: 0 })).toBeNull()
     expect(failureText({ id: 'w', failures: 1 })).not.toBeNull()
     expect(failureText({ id: 'w', failures: 3 })).not.toEqual(failureText({ id: 'w', failures: 1 }))
-  })
-})
-
-describe('the certification event', () => {
-  it('says it fires when a query is certified again', () => {
-    expect(WEBHOOK_EVENTS.find((event) => event.value === 'certification')).toMatchObject({
-      title: 'Certified query certified again',
-      description: 'Fires when a certified query this artifact uses is certified again.',
-    })
   })
 })

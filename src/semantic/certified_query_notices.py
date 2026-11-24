@@ -88,7 +88,9 @@ def _send_owner(
         inserted = notifications_inbox_repo().add_on(conn, user_id=owner, **payload)
         by_id = {a["id"]: a for a in artifacts}
         now = datetime.now(UTC)
-        for hook in artifact_webhooks_repo().subscribed_on(conn, list(by_id), WEBHOOK_EVENT):
+        for hook in artifact_webhooks_repo().subscribed_on(
+            conn, list(by_id), WEBHOOK_EVENT, certification["certified_at"]
+        ):
             insert_job_row(
                 conn,
                 kind="artifact-webhook-deliver",
@@ -99,7 +101,7 @@ def _send_owner(
                         "artifact_id": hook["artifact_id"],
                         "url": reader_urls_for(by_id[hook["artifact_id"]], config).get("url"),
                         "kinds": [WEBHOOK_EVENT],
-                        "ts": now.isoformat(),
+                        "ts": certification["certified_at"].astimezone(UTC).isoformat(),
                         "event_id": _event_id(certification["id"], hook["id"]),
                     },
                 },

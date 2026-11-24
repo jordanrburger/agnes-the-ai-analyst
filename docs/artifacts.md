@@ -1539,9 +1539,13 @@ An entry may also carry `"reader_filters": ["country"]` and
   artifact's current owner, so a retry or a transfer neither repeats nor loses a
   webhook delivery, and deleting the notification does not bring it back. A
   trashed or purged artifact is skipped and not notified later. Revoking the
-  certification or deleting the query does not cancel the notice. While
-  `metric_governance` is off nothing is sent; the next recertification of the
-  query sends what waited. `artifact_id` has no foreign key there on purpose:
+  certification or deleting the query does not cancel the notice. A
+  webhook created after the recertification does not receive it, and `ts` is
+  when the query was certified. While `metric_governance` is off nothing is
+  sent: notices wait for the next recertification of the query, and a webhook
+  delivery already queued waits until the switch is on. An owner has one
+  notification per recertification; an artifact transferred to an owner who
+  already has it is not added to it. `artifact_id` has no foreign key there on purpose:
   it would lock the artifact while certify holds the query, the reverse of the
   order every publish and data refresh takes.
 - **Certified entries with MCP inputs.** With `certified_query_mcp_inputs` on,
