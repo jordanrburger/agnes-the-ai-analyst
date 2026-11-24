@@ -1379,6 +1379,11 @@ class _Walk:
             return
         found, schema = resolve(app, job)
         if not found:
+            self.warn(
+                "job_not_found",
+                f"{path}.input.job",
+                f"no deployed app {app!r} declares a job {job!r}; readiness refuses to activate until one does",
+            )
             return
         for name, message, kind in param_schema.literal_problems(schema, input_value.get("params")):
             where = f"{path}.input.params" + (f".{name}" if name else "")
