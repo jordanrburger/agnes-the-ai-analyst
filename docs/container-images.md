@@ -111,7 +111,9 @@ description records the approval, and the copy follows this procedure:
    `crane digest <registry>/<name>:<tag>`.
 4. Reference the copy by tag and digest in code.
 5. Add a row to the register below. Every later bump of that reference repeats
-   steps 1-4 before its pull request merges and updates the row, or adds a new
+   steps 1-4 (for a built image such as the pgvector Postgres: its build, see
+   keboola/agnes-fleet `platforms/README.md`, verified against the pushed
+   digest) before its pull request merges and updates the row, or adds a new
    one while something still runs the earlier digest (a fleet platform keeps
    naming it); the pull request states the digest of the published copy or build.
 
