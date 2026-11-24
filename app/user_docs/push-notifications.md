@@ -44,7 +44,9 @@ and allow notifications when the app asks. See
 after your first sign-in; if you said no, turn notifications on for the app in
 the iPhone's Settings.
 
-- Tapping a push notification opens that chat, or the topic inside it.
+- Tapping a push notification opens that chat, or the topic inside it, at the approval or question it is about; one about something else opens that item.
+- A push notification about something that needs you has **Review** and **Remind me in 5 min** when you press and hold it. Neither answers anything. Opening it asks for Face ID, Touch ID or the passcode, unless you just unlocked the phone with Face ID or Touch ID.
+- In the account menu, **Notifications** sets **Everything** or **Only what needs me** for that server.
 - Each push notification sets the number on the app icon to how many new Needs you items in your [Inbox](/inbox) ask something of you, even while the app is closed. For an admin, a single request in a queue counts; the row that sums up a whole queue does not.
 - While you have that chat open in the app, no banner is shown for it.
 - A push notification that does not belong to your current sign-in on the
