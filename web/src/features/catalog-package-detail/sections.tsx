@@ -71,13 +71,8 @@ function gotchaBadge(t: DataPackageDetailTable) {
 }
 
 function restrictionMark(t: DataPackageDetailTable) {
-  if (!t.access) return null
-  return (
-    <StatusMark
-      tone="unavailable"
-      label={t.access.state === 'no_access' ? 'No access' : 'Partly restricted'}
-    />
-  )
+  if (t.access?.state !== 'no_access') return null
+  return <StatusMark tone="unavailable" label="No access" />
 }
 
 function TableName({ table }: { table: DataPackageDetailTable }) {
