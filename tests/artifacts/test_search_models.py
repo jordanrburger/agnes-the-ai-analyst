@@ -323,6 +323,9 @@ def test_a_busy_worker_pool_does_not_use_up_the_attempt_after_the_pause(flaky_mo
 
 def test_an_answer_that_finished_before_a_later_failure_does_not_end_the_pause(flaky_model):
     config, state = flaky_model
+    for _ in range(2):
+        with pytest.raises(search_models.SearchModelError):
+            _query(config)
     state["status"] = 200
     early = search_models.start_query_embedding(config, "q", time.monotonic() + 5)
     _wait_until(lambda: early.elapsed_ms is not None, 3)
@@ -330,7 +333,8 @@ def test_an_answer_that_finished_before_a_later_failure_does_not_end_the_pause(f
     _trip(config)
 
     assert len(early.result()) == 4
-    assert search_models.breaker_state(config.url)["paused"] is True
+    breaker = search_models.breaker_state(config.url)
+    assert (breaker["paused"], breaker["failures"]) == (True, search_models.BREAKER_FAILURES_DEFAULT)
 
 
 def test_a_completed_answer_ends_only_the_failures_before_it(flaky_model):
