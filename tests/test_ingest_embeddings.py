@@ -363,4 +363,5 @@ def test_notes_are_ranked_with_the_floor_and_mode_of_the_built_in_model(monkeypa
     )
 
     assert (bool(shared), bool(notes)) == (True, False)
-    assert retrieval.retrieval_mode(builtin=True) == "hybrid"
+    monkeypatch.setattr("src.ingest.retrieval.builtin_capability", lambda: False)
+    assert (retrieval.retrieval_mode(), retrieval.retrieval_mode(builtin=True)) == ("hybrid", "lexical_only")

@@ -468,3 +468,15 @@ def test_a_model_change_embeds_unchanged_notes_again(vault, monkeypatch):
     assert _index_now()["status"] == "indexed"
 
     assert lengths() == {384}
+
+
+def test_note_search_never_reaches_a_configured_embedding_endpoint(vault, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("note search reached the embedding endpoint")
+
+    monkeypatch.setattr("src.ingest.embeddings._endpoint_config", lambda: object())
+    monkeypatch.setattr("src.ingest.embeddings._embed_endpoint", refuse)
+
+    answer = _search(vault, _bearer(vault.tokens.owner))
+
+    assert answer.status_code == 200 and answer.json()["results"]

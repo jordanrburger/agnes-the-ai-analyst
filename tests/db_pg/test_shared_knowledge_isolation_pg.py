@@ -556,3 +556,19 @@ def test_a_shadow_replay_never_calls_the_shared_tools():
         with pytest.raises(Exception, match=name):
             asyncio.run(gate.call_tool(name, {}, None, tool))
     assert gate.state.write_attempts == 3
+
+
+def test_shared_note_search_never_reaches_a_configured_embedding_endpoint(shared_world, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("shared note search reached the embedding endpoint")
+
+    monkeypatch.setattr("src.ingest.embeddings._endpoint_config", lambda: object())
+    monkeypatch.setattr("src.ingest.embeddings._embed_endpoint", refuse)
+
+    answer = shared_world.client.get(
+        "/api/v1/me/shared-knowledge/search",
+        params={"q": SHARED_WORD},
+        headers=_bearer(shared_world.readers.max),
+    )
+
+    assert answer.status_code == 200 and answer.json()["results"]
