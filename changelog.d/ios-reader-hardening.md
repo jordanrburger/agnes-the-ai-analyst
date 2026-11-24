@@ -1,4 +1,4 @@
-### Security
+### Fixed
 - **In the iPhone app, an artifact can no longer open links by itself.** A link in the artifact reader opens another
   Page, artifact, site, mail or phone call only after a real touch, one per touch; with VoiceOver, Switch Control, a
   hardware keyboard or a long press the app asks first and names the destination. Plain `http` links no longer open.
