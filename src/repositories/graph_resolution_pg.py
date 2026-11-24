@@ -167,6 +167,50 @@ def write_keys(
     return added
 
 
+def rebuild_keys(conn: Connection, type_: str, natural_key: str, keys: Sequence[MatchKey]) -> list[MatchKey]:
+    conn.execute(
+        sa.text("DELETE FROM node_match_keys WHERE type = :type AND natural_key = :nk AND key_kind <> :merge"),
+        {"type": type_, "nk": natural_key, "merge": MERGE},
+    )
+    return write_keys(conn, type_, natural_key, keys)
+
+
+def stored_key_names(conn: Connection) -> set[tuple[str, str]]:
+    rows = conn.execute(
+        sa.text("SELECT DISTINCT type, natural_key FROM node_match_keys WHERE key_kind <> :merge"), {"merge": MERGE}
+    )
+    return {(type_, natural_key) for type_, natural_key in rows}
+
+
+def count_keys(conn: Connection, kind: str) -> int:
+    return conn.execute(
+        sa.text("SELECT count(*) FROM node_match_keys WHERE key_kind = :kind"), {"kind": kind}
+    ).scalar_one()
+
+
+def source_claim_attrs(conn: Connection, type_: str, natural_key: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT c.attrs FROM claims c "
+            "JOIN node_aliases a ON a.fact_id = c.fact_id "
+            "JOIN node_match_key_sources s ON s.type = a.type AND s.natural_key = a.natural_key "
+            "AND s.corpus_file_id = c.corpus_file_id "
+            "WHERE a.type = :type AND a.natural_key = :nk AND c.attrs IS NOT NULL ORDER BY c.id"
+        ),
+        {"type": type_, "nk": natural_key},
+    )
+    out: list[dict[str, Any]] = []
+    for (attrs,) in rows:
+        if isinstance(attrs, str):
+            try:
+                attrs = json.loads(attrs)
+            except ValueError:
+                continue
+        if isinstance(attrs, dict):
+            out.append(attrs)
+    return out
+
+
 def _has_source(conn: Connection, type_: str, natural_key: str) -> bool:
     return bool(
         conn.execute(

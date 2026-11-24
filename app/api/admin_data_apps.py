@@ -23,7 +23,6 @@ from app.api.data_apps import (
 from app.auth.access import can_access, require_admin
 from app.auth.dependencies import reject_keboola_header_credential
 from app.auth.super_admin import require_super_admin_not_agent_token
-from app.instance_config import get_data_app_trash_enabled
 from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.data_apps import alerts as app_alerts
@@ -377,8 +376,6 @@ async def collect_idle_data_apps(
     window_days = payload.idle_days
     stale: list[tuple[dict, int]] = []
     if payload.trash:
-        if not get_data_app_trash_enabled():
-            raise HTTPException(status_code=404, detail="data_app_trash_disabled")
         if not use_pg():
             raise HTTPException(status_code=501, detail="postgres_backend_required")
         from src.data_apps.trash import retention_days

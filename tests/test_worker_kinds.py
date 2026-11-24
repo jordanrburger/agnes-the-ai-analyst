@@ -132,6 +132,7 @@ class TestRegisterAllKinds:
         "render-sweep",
         "artifacts-access-ends",
         "certified-queries-check",
+        "certified-query-recertified",
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
         "product-events-flush",

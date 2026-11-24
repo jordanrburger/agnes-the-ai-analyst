@@ -46,6 +46,28 @@ enum CommentText {
   static let tooManyMentions = "You can mention at most \(CommentLimits.mentions) people in one comment."
   static let savedText = "Your unsent text"
   static let done = "Done"
+  static let passageRefused = "The quoted passage is not in this version's text. Your text is kept."
+  static let replyInstead = "Reply instead"
+  static let useDocument = "Comment on the whole document with the quote"
+  static let documentBusy = "Your comment on the whole document is still being posted. Try again in a moment."
+  static let mentionsConflict =
+    "The two comments mention people under the same name, so they were not joined. Both are kept; delete those names from the text of one."
+  static let tooManyToJoin =
+    "Together the two comments mention more than 20 people, so they were not joined. Both are kept; remove some mentions."
+  static let comment = "Comment"
+  static let commentOnPassage = "Comment on this passage"
+  static let commentOnPhrase = "Comment on a phrase"
+  static let phrase = "Words from the text"
+  static let phraseMissing = "These words are not in the text on screen."
+  static let phraseAmbiguous = "These words appear more than once. Add the words around them."
+  static let textUnreadable = "The text on screen could not be read. Comment on the whole document instead."
+  static let showInText = "Show in text"
+  static let notInText = "This passage is not in the text on screen."
+  static let severalInText = "This passage appears more than once in the text on screen, so it is not marked there."
+  static let notVisible =
+    "This passage is not visible on screen now. It may be in another language or in a closed section."
+  static let unsentPassages = "Unsent on passages"
+  static let linkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
   static let tooLong = "This comment is too long."
 
   static func action(_ action: CommentAction) -> String {
@@ -65,6 +87,10 @@ enum CommentText {
   }
 
   static func replies(_ count: Int) -> String { count == 1 ? "1 reply" : "\(count) replies" }
+
+  static func onThisPassage(_ count: Int) -> String {
+    count == 1 ? "1 comment on this passage" : "\(count) comments on this passage"
+  }
 
   static func version(_ number: Int) -> String { "version \(number)" }
 

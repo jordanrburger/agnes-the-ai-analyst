@@ -62,6 +62,7 @@ class CertifiedQueryCertification(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by: Mapped[str | None] = mapped_column(String, nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    part_hashes: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         Index("ix_certified_query_certifications_query_certified_at", "certified_query_id", "certified_at"),
@@ -81,6 +82,16 @@ class CertifiedQueryCheck(Base):
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'mismatch', 'error')", name="ck_certified_query_checks_status"),
     )
+
+
+class CertifiedQueryRecertificationNotice(Base):
+    __tablename__ = "certified_query_recertification_notices"
+
+    certification_id: Mapped[str] = mapped_column(
+        String, ForeignKey("certified_query_certifications.id", ondelete="CASCADE"), primary_key=True
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ArtifactCertifiedQueryUsage(Base):

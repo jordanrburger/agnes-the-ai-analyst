@@ -99,7 +99,7 @@ from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encryp
 from src.audit_helpers import log_safe
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
-from src.data_apps import files, query_cost, runtime_settings, secret_blob, sizes, usage
+from src.data_apps import files, runtime_settings, secret_blob, sizes, usage
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import MAX_DESCRIPTION_CHARS, MAX_NAME_CHARS, effective_description
 from src.data_apps.external_url import is_safe_operator_link_url
@@ -1010,10 +1010,6 @@ def _get_row_or_404(
 
 
 def _trash_gate() -> None:
-    from app.instance_config import get_data_app_trash_enabled
-
-    if not get_data_app_trash_enabled():
-        raise HTTPException(status_code=404, detail="data_app_trash_disabled")
     _require_trash_backend()
 
 
@@ -1131,7 +1127,6 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     out["data_package_ids"] = declared_package_ids_of(row)
     out["usage_tracking"] = usage.tracking_enabled(row)
     out["criticality"] = (row.get("criticality") or 3) if kind == "hosted" else None
-    out["query_cost_enabled"] = query_cost.enabled()
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
     out["parent_slug"] = None
     if row.get("is_draft") and row.get("parent_app_id"):
@@ -2476,7 +2471,6 @@ class DataAppSerialized(BaseModel):
     )
     data_package_ids: list[str] = []
     usage_tracking: bool = False
-    query_cost_enabled: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
     kind: Literal["hosted", "linked"]
@@ -2656,17 +2650,6 @@ def _matches_query(app: dict, terms: list[str]) -> bool:
     return all(term in haystack for term in terms)
 
 
-def _labels_enabled() -> bool:
-    from app.instance_config import get_data_app_labels_enabled
-
-    return get_data_app_labels_enabled()
-
-
-def _labels_gate() -> None:
-    if not _labels_enabled():
-        raise HTTPException(status_code=404, detail="data_app_labels_disabled")
-
-
 def _app_ids_with_label(person_id: str, tag: str) -> list[str] | None:
     try:
         return data_app_user_tags_repo().app_ids_for_tag(person_id, tag)
@@ -2703,7 +2686,6 @@ async def list_data_apps(
         _trash_gate()
     wanted_label: str | None = None
     if label:
-        _labels_gate()
         require_person(user)
         try:
             wanted_label = normalize_tag(label)
@@ -2797,7 +2779,7 @@ async def list_data_apps(
         )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
-    person_id = _person_id(user) if _labels_enabled() else None
+    person_id = _person_id(user)
     if person_id:
         app_ids = [a["id"] for a in result]
         mine_labels = await run_in_threadpool(_my_labels_for, person_id, app_ids)
@@ -2818,7 +2800,6 @@ async def list_data_apps(
 @router.get("/labels", response_model=DataAppLabelsOut)
 async def list_my_app_labels(user: dict = Depends(get_current_user)):
     _feature_gate()
-    _labels_gate()
     person_id = require_person(user)
     rows = await run_in_threadpool(lambda: data_app_user_tags_repo().list_tags(person_id))
     return {"data": [{"label": row["tag"], "count": row["count"]} for row in rows]}
@@ -3490,7 +3471,6 @@ def _invalid_label(exc: InvalidTag) -> HTTPException:
 @router.put("/{slug}/labels", response_model=DataAppLabelsUpdateOut)
 async def set_my_app_labels(slug: str, body: DataAppLabelsUpdate, user: dict = Depends(get_current_user)):
     _feature_gate()
-    _labels_gate()
     person_id = require_person(user)
     row = _get_row_or_404(slug, user=user)
     if not _can_view(user, row):
@@ -3520,7 +3500,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
-    person_id = _person_id(user) if _labels_enabled() else None
+    person_id = _person_id(user)
     if person_id:
         mine_labels = await run_in_threadpool(_my_labels_for, person_id, [row["id"]])
         if mine_labels is not None:
@@ -3529,17 +3509,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
     if out["can_edit"] and out["kind"] == "hosted":
-        from app.instance_config import get_data_app_discuss_chat_enabled
-
-        if get_data_app_discuss_chat_enabled():
-            out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
-    if (
-        out["kind"] == "hosted"
-        and not row.get("is_draft")
-        and out["my_role"] in ("owner", "admin")
-        and use_pg()
-        and app_alerts.enabled()
-    ):
+        out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
+    if out["kind"] == "hosted" and not row.get("is_draft") and out["my_role"] in ("owner", "admin") and use_pg():
         out["alerts_available"] = True
     # Drafts are hidden from the list endpoint (`include_drafts=False`);
     # this is where they surface instead — inlined on their PROD parent's
@@ -4520,14 +4491,12 @@ async def delete_data_app(
     draft down correctly.
 
     Without ``delete_tables`` the app-owned tables are kept while the
-    ``data_app_trash`` switch is on (their data and declarations stay in the
+    Postgres-backed instance (their data and declarations stay in the
     catalog as orphans an admin can still read and purge) and deleted with the
-    app while it is off. ``delete_tables=true`` or ``false`` decides either way.
+    app on a DuckDB-backed one. ``delete_tables=true`` or ``false`` decides either way.
     """
     _feature_gate()
-    from app.instance_config import get_data_app_trash_enabled
-
-    purge_tables = delete_tables if delete_tables is not None else not (get_data_app_trash_enabled() and use_pg())
+    purge_tables = delete_tables if delete_tables is not None else not use_pg()
     await _delete_data_app_row(slug, user, conn, purge_tables, require_trashed=False)
 
 
@@ -5024,11 +4993,10 @@ async def purge_trashed_data_apps(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
-    from app.instance_config import get_data_app_trash_enabled
     from src.data_apps.trash import retention_days
 
     days = retention_days()
-    if not get_data_app_trash_enabled() or not use_pg() or days <= 0:
+    if not use_pg() or days <= 0:
         return DataAppTrashCleanupOut(skipped=True, retention_days=days)
     cutoff = datetime.now(UTC) - timedelta(days=days)
     deleted: list[str] = []

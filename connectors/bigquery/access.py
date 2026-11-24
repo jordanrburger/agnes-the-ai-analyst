@@ -177,9 +177,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA roles/serviceusage.serviceUsageConsumer on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )
@@ -221,9 +221,9 @@ def translate_bq_error(
                     "billing_project": projects.billing,
                     "data_project": projects.data,
                     "hint": (
-                        "Set data_source.bigquery.billing_project in instance.yaml to a project "
-                        "where the SA has serviceusage.services.use, or grant the SA that role "
-                        "on the data project."
+                        f"Grant the SA roles/serviceusage.serviceUsageConsumer on the billing "
+                        f"project {projects.billing}, or set billing_project to a project where "
+                        "the SA has serviceusage.services.use."
                     ),
                 },
             )

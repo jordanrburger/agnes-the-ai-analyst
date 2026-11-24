@@ -21,13 +21,13 @@ function OpenElsewhere({ href }: { href: string }) {
 function Frame({ src, title }: { src: string; title: string }) {
   const [loaded, setLoaded] = useState(false)
   return (
-    <div className="app-frame tw:relative tw:w-full">
+    <div className="app-frame tw:relative tw:h-0 tw:min-h-0 tw:w-full tw:flex-1">
       <iframe
         src={src}
         title={title}
         referrerPolicy="no-referrer"
         onLoad={() => setLoaded(true)}
-        className="tw:h-full tw:w-full tw:border-0"
+        className="tw:absolute tw:inset-0 tw:h-full tw:w-full tw:border-0"
       />
       {!loaded && (
         <div className="tw:absolute tw:inset-0 tw:bg-background">

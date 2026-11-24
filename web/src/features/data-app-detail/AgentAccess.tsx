@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, MultiCombobox, Switch, Tabs, TabsContent } from '@keboola/design'
+import { Button, ButtonInline, MultiCombobox, Switch, Tabs, TabsContent } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
@@ -9,8 +9,8 @@ import {
   PanelFilter,
   QUICK_FILTER_THRESHOLD,
   StateView,
-  StatusMark,
   matchesAllTerms,
+  AppLink,
 } from '../../patterns'
 import { applyFacets, type Facet, type FacetSelection } from '../../patterns/facets'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -389,33 +389,101 @@ function KnowledgeDialog({
   )
 }
 
-function StatusLine({ access, problems }: { access: AgentAccess; problems: AgentAccessProblem[] }) {
+const WARN_INK = 'tw:text-warning'
+const READY_INK = 'tw:text-success'
+
+function statusLines(
+  access: AgentAccess,
+  problems: AgentAccessProblem[],
+): { key: string; text: string; ink: string }[] {
   const shown = problems.length > 0 ? problems : access.problems
   if (shown.length > 0) {
-    return (
-      <Note
-        items={shown.map((problem, index) => ({
-          id: `${problem.code}-${index}`,
-          tone: 'warn' as const,
-          title: problemText(problem),
-        }))}
-      />
-    )
+    return shown.map((problem, index) => ({
+      key: `${problem.code}-${index}`,
+      text: problemText(problem),
+      ink: WARN_INK,
+    }))
   }
-  if (access.status === 'needs_description') return <Note tone="neutral">{NEEDS_DESCRIPTION}</Note>
-  if (access.status === 'needs_sync') return <Note tone="neutral">{NEEDS_SYNC}</Note>
-  if (access.status === 'ready') return <StatusMark tone="ready" label={READY} />
-  return null
+  if (access.status === 'needs_description')
+    return [{ key: 'needs_description', text: NEEDS_DESCRIPTION, ink: 'tw:text-muted-foreground' }]
+  if (access.status === 'needs_sync')
+    return [{ key: 'needs_sync', text: NEEDS_SYNC, ink: 'tw:text-muted-foreground' }]
+  if (access.status === 'ready') return [{ key: 'ready', text: READY, ink: READY_INK }]
+  return []
+}
+
+function StatusLine({ access, problems }: { access: AgentAccess; problems: AgentAccessProblem[] }) {
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5 tw:text-xs"
+    >
+      {statusLines(access, problems).map((line) => (
+        <span key={line.key} className={line.ink}>
+          {line.text}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+const DESCRIPTION_PREVIEW = 140
+
+interface ChosenAgent {
+  id: string
+  name: string
+  description: string
+  editable: boolean
+}
+
+function AgentRow({ agent }: { agent: ChosenAgent }) {
+  const [expanded, setExpanded] = useState(false)
+  const long = agent.description.length > DESCRIPTION_PREVIEW
+  const text =
+    long && !expanded
+      ? `${agent.description.slice(0, DESCRIPTION_PREVIEW).trimEnd()}…`
+      : agent.description
+  return (
+    <li className="tw:flex tw:flex-col tw:gap-0.5">
+      <strong className="tw:text-sm">{agent.name}</strong>
+      <span className="tw:text-sm tw:text-muted-foreground">
+        {agent.description ? text : 'No description yet'}
+        {long && (
+          <>
+            {' '}
+            <ButtonInline
+              type="button"
+              color="link"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((open) => !open)}
+            >
+              {expanded ? 'Show less' : 'Show more'}
+            </ButtonInline>
+          </>
+        )}
+      </span>
+      {agent.editable && (
+        <span className="tw:text-xs">
+          <AppLink href={`/agents?open=${encodeURIComponent(agent.id)}`}>
+            {agent.description ? 'Edit agent' : 'Add description'}
+          </AppLink>
+        </span>
+      )}
+    </li>
+  )
 }
 
 function AgentAudience({
   api,
   slug,
   access,
+  isAdmin,
 }: {
   api: ApiClient
   slug: string
   access: AgentAccess
+  isAdmin: boolean
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -456,12 +524,21 @@ function AgentAudience({
     [options.data, allowed],
   )
   const selected = (allowed ?? []).map((a) => a.id)
+  const chosen = (allowed ?? []).map((a) => ({
+    id: a.id,
+    name: a.name,
+    description:
+      (options.data ?? []).find((o) => o.id === a.id)?.description?.trim() ||
+      a.description?.trim() ||
+      '',
+    editable: isAdmin || (options.data ?? []).find((o) => o.id === a.id)?.mine === true,
+  }))
   const limit = save.isPending ? save.variables !== null : allowed !== null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <SettingRow
-        label="Only some agents"
-        description="Off: every agent that can open this app may read it. On: only the agents you pick, and none until you pick one."
+        label="Limit to these agents"
+        description="A question asked in the app goes to the agent from this list whose description fits best. Agents outside the list cannot read the app."
         control={({ controlId, descriptionId }) => (
           <Switch
             id={controlId}
@@ -486,6 +563,13 @@ function AgentAudience({
           {selected.length === 0 && (
             <Note tone="neutral">No agent can read this app until you pick at least one.</Note>
           )}
+          {chosen.length > 0 && (
+            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+              {chosen.map((agent) => (
+                <AgentRow key={agent.id} agent={agent} />
+              ))}
+            </ul>
+          )}
           {options.isError && (
             <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>
           )}
@@ -495,7 +579,15 @@ function AgentAudience({
   )
 }
 
-export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }) {
+export function AgentAccessBlock({
+  api,
+  slug,
+  isAdmin,
+}: {
+  api: ApiClient
+  slug: string
+  isAdmin: boolean
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const key = AGENT_ACCESS_QUERY_KEY(slug)
@@ -580,9 +672,8 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
           />
         )}
       />
-      {access.enabled && <AgentAudience api={api} slug={slug} access={access} />}
-      {access.enabled && <StatusLine access={access} problems={problems} />}
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+      {access.enabled && <AgentAudience api={api} slug={slug} access={access} isAdmin={isAdmin} />}
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
         <Button
           type="button"
           variant="secondary"
@@ -602,6 +693,7 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
         <Button type="button" variant="secondary" onClick={() => setInfoOpen(true)}>
           More info
         </Button>
+        {access.enabled && <StatusLine access={access} problems={problems} />}
       </div>
       <KnowledgeDialog open={infoOpen} access={access} onClose={() => setInfoOpen(false)} />
     </div>

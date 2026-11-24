@@ -5,25 +5,48 @@ import UIKit
 enum CommentRoute: Hashable {
   case thread(String)
   case compose
+  case passage(PassageSelection)
 }
 
 struct ArtifactCommentsSheet: View {
   let model: ArtifactCommentsModel
+  var passages: PassageReader?
+  let notice: String?
+  let onShow: (String) -> Void
   let onLink: (URL) -> Void
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
-  @State private var path: [CommentRoute] = []
+  @State private var path: [CommentRoute]
   @State private var status: CommentStatus = .open
   @State private var link: URL?
 
+  init(
+    model: ArtifactCommentsModel, passages: PassageReader?, start: [CommentRoute], notice: String?,
+    onShow: @escaping (String) -> Void, onLink: @escaping (URL) -> Void
+  ) {
+    self.model = model
+    self.passages = passages
+    self.notice = notice
+    self.onShow = onShow
+    self.onLink = onLink
+    _path = State(initialValue: start)
+  }
+
   var body: some View {
     NavigationStack(path: $path) {
-      CommentListView(model: model, status: $status)
+      CommentListView(model: model, passages: passages, notice: notice, path: $path, status: $status)
         .navigationDestination(for: CommentRoute.self) { route in
           switch route {
           case .thread(let id):
-            CommentThreadView(model: model, threadID: id)
+            CommentThreadView(model: model, passages: passages, threadID: id, onShow: onShow)
+          case .passage(let selection):
+            PassageComposeView(model: model, selection: selection) {
+              path.removeAll()
+              status = .open
+            } onDocument: {
+              path = [.compose]
+            }
           case .compose:
             CommentComposeView(model: model) {
               path.removeAll()
@@ -64,7 +87,11 @@ struct ArtifactCommentsSheet: View {
 
 private struct CommentListView: View {
   let model: ArtifactCommentsModel
+  let passages: PassageReader?
+  let notice: String?
+  @Binding var path: [CommentRoute]
   @Binding var status: CommentStatus
+  @State private var unsent: [PassageAnchor] = []
 
   private func title(of status: CommentStatus) -> String {
     let open = model.listing?.openCount ?? 0
@@ -74,6 +101,9 @@ private struct CommentListView: View {
   var body: some View {
     List {
       Section {
+        if let notice {
+          Text(notice).font(.footnote).foregroundStyle(Paper.warnInk)
+        }
         Picker(CommentText.filter, selection: $status) {
           ForEach(CommentStatus.allCases) { status in
             Text(title(of: status)).tag(status)
@@ -89,6 +119,7 @@ private struct CommentListView: View {
               Label(CommentText.commentOnDocument, systemImage: "square.and.pencil")
                 .foregroundStyle(Paper.action)
             }
+            if let passages { PhraseButton(passages: passages) { path.append(.passage($0)) } }
           } else {
             Text(CommentText.notAllowed).font(.footnote).foregroundStyle(Paper.textSecondary)
           }
@@ -106,6 +137,16 @@ private struct CommentListView: View {
       } else if model.listing == nil {
         ProgressView().frame(maxWidth: .infinity).listRowBackground(Paper.surface)
       }
+      if !unsent.isEmpty {
+        Section(CommentText.unsentPassages) {
+          ForEach(unsent, id: \.self) { anchor in
+            NavigationLink(value: CommentRoute.passage(PassageSelection(anchor: anchor))) {
+              CommentQuote(quote: anchor.exact, stale: false, lines: 2)
+            }
+          }
+        }
+        .listRowBackground(Paper.surface)
+      }
       if let listing = model.listing {
         rows(CommentText.onPassages, listing.passages(status))
         rows(CommentText.onDocument, listing.documents(status))
@@ -119,6 +160,7 @@ private struct CommentListView: View {
     .navigationTitle(CommentText.title)
     .navigationBarTitleDisplayMode(.inline)
     .refreshable { await model.reload() }
+    .onAppear { unsent = model.unsentPassages() }
     .task { await model.reload() }
   }
 
@@ -162,7 +204,7 @@ private struct CommentRow: View {
   }
 }
 
-private struct CommentQuote: View {
+struct CommentQuote: View {
   let quote: String
   let stale: Bool
   var lines: Int?
@@ -186,7 +228,9 @@ private struct CommentQuote: View {
 
 private struct CommentThreadView: View {
   let model: ArtifactCommentsModel
+  let passages: PassageReader?
   let threadID: String
+  let onShow: (String) -> Void
 
   @State private var asking: CommentAction?
   @State private var version: Int?
@@ -197,6 +241,9 @@ private struct CommentThreadView: View {
       if let thread = model.thread(threadID) {
         VStack(alignment: .leading, spacing: 16) {
           if let quote = thread.quote { CommentQuote(quote: quote, stale: thread.stale) }
+          if thread.isPassage, let passages {
+            PassagePlaceView(place: passages.places[thread.id]) { onShow(thread.id) }
+          }
           if let title = thread.title {
             Text(title).font(.headline).foregroundStyle(Paper.text).accessibilityAddTraits(.isHeader)
           }
@@ -345,22 +392,30 @@ private struct CommentComposeView: View {
           Button(CommentText.useVersion(composer.shown.version)) { composer.useShownVersion() }
             .font(.footnote)
         }
-        if model.mayComment {
-          CommentComposerView(composer: composer, placeholder: CommentText.commentPlaceholder, lines: 5...12, focusesOnOpen: true)
-        } else {
-          ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
-        }
       }
       .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .background(Paper.canvas)
     .navigationTitle(CommentText.commentOnDocument)
     .navigationBarTitleDisplayMode(.inline)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      Group {
+        if model.mayComment {
+          CommentComposerView(
+            composer: composer, placeholder: CommentText.commentPlaceholder, focusesOnOpen: true)
+        } else {
+          ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)
+        }
+      }
+      .padding(12)
+      .background(Paper.surface)
+    }
     .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 }
 
-private struct ClosedComposerView: View {
+struct ClosedComposerView: View {
   let composer: CommentComposer
   let explain: Bool
 
@@ -389,7 +444,7 @@ private struct ClosedComposerView: View {
   }
 }
 
-private struct CommentComposerView: View {
+struct CommentComposerView: View {
   let composer: CommentComposer
   let placeholder: String
   var lines: ClosedRange<Int> = 1...6

@@ -203,6 +203,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
+    "certified_query_recertification_notices": ["certification_id", "artifact_id"],
     "metric_reference_links": ["metric_id"],
     "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],

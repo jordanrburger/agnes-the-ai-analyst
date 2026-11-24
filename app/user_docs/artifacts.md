@@ -1713,7 +1713,10 @@ version at its next refresh, and nobody has to publish again. Until the new
 version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
 fit (the error names the parameter). While an admin has metric governance turned
-off, the report does not take over a new certification. Its number is marked
+off, the report does not take over a new certification. You get one Inbox
+notification when a query your reports use is certified again: who certified it,
+what changed and which of your reports use it. You do not have to do anything. Its
+number is marked
 *verified* only while that certification stands and its daily check passes.
 When your admin has turned on MCP inputs for certified queries, a query that
 reads inputs from MCP tools works in a report that uses each reader's own
@@ -2091,7 +2094,8 @@ channel that has one, enter the header again or remove it. After a URL change,
 
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
-artifact is about to expire, or a measured visit ends. Enter the receiver URL, pick the events and select
+artifact is about to expire, a measured visit ends, or a certified query it uses
+is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can
