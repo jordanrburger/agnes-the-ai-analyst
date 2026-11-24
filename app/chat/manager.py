@@ -171,6 +171,7 @@ from src.product_events.schema import client_kind_for_surface
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
+    chat_cap_refusals_repo,
     chat_turns_repo,
     llm_usage_repo,
     ticket_repo,
@@ -16154,6 +16155,15 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
+def record_cap_refusal(harness: str, sender: str, chat_id: str, cap: float, spent: float) -> None:
+    if not use_pg():
+        return
+    try:
+        chat_cap_refusals_repo().record(sender, chat_id, cap, spent, harness)
+    except Exception:
+        logger.warning("daily-cap refusal for chat %s was not recorded", chat_id, exc_info=True)
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -16162,6 +16172,7 @@ async def enforce_sender_limits(
     *,
     text: str | None = None,
     on_limit=None,
+    harness: str | None = None,
 ) -> None:
     """Sender-keyed daily-budget / per-session-token / rate-limit gate —
     the module-level implementation behind
@@ -16182,6 +16193,9 @@ async def enforce_sender_limits(
     if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
+            recorded = asyncio.create_task(
+                asyncio.to_thread(record_cap_refusal, harness or config.harness, sender, chat_id, spend_cap, spent_usd)
+            )
             if on_limit is not None:
                 await on_limit(
                     {
@@ -16190,6 +16204,7 @@ async def enforce_sender_limits(
                         "message": f"Daily spend cap of ${spend_cap:.2f} reached. Try again tomorrow.",
                     }
                 )
+            await recorded
             raise RuntimeError("daily_budget_exhausted")
     # Per-conversation token budget — the CUMULATIVE tokens billed over the
     # whole conversation (chat_messages tokens_in + tokens_out + cache

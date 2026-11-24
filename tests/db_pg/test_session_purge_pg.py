@@ -534,6 +534,15 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         ]
     )
 
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_cap_refusals (id, user_id, cap_usd, spent_usd) "
+                "VALUES ('r-owner', :owner, 5, 5.2), ('r-other', :other, 5, 5.2)"
+            ),
+            {"owner": OWNER, "other": OTHER},
+        )
+
     from src.repositories.client_sessions_pg import Owner
     from src.session_telemetry.events import make_event
 
@@ -636,6 +645,9 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
     assert agent_runs_repo().get("own") is None
     assert _count(pg_engine_with_schema, "llm_usage", "user_id IS NULL AND input_tokens = 100") == 1
     assert _count(pg_engine_with_schema, "llm_calls", "user_id IS NULL AND input_tokens = 7") == 1
+    assert report.cap_refusals == 1
+    assert _count(pg_engine_with_schema, "chat_cap_refusals", "user_id = :u", u=OTHER) == 1
+    assert _count(pg_engine_with_schema, "chat_cap_refusals") == 1
 
 
 def test_a_legacy_directory_another_account_still_resolves_to_is_left_alone(store):
