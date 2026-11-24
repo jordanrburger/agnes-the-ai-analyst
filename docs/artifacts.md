@@ -1960,7 +1960,8 @@ group, `Everyone` or a public link is judged by the artifact part, and people
 in the same request are always judged separately. On a refusal with a
 `reason`, the document helper drops its cached rows and rejects every
 `Agnes.data` and `Agnes.run` that started before it; copies the author's
-script already took stay.
+script already took stay. In a Slack thread the rule counts the person asking
+and the agent's owner, not the other members of the Slack channel.
 
 ### Live data from MCP tools (fetches)
 

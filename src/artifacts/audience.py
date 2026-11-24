@@ -336,11 +336,17 @@ def _withheld(artifact: dict, reader: Any) -> str | None:
     return None if _readers_covered(artifact, readers_of(reader)) else REASON_READER
 
 
-def others_covered(artifact_ids: Iterable[str], principal: Any) -> bool:
-    if isinstance(principal, dict) and principal.get(READER_SESSION_KEY) is None:
-        return True
-    if not data_approvals_enabled():
-        return True
+def conversation_of(principal: Any) -> tuple[str, ...] | None:
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(principal, AgentPrincipal):
+        return (principal.session_id, principal.agent_id, principal.owner_user_id, str(principal.caller_user_id))
+    if isinstance(principal, dict) and principal.get(READER_SESSION_KEY) is not None:
+        return (str(principal[READER_SESSION_KEY]), str(principal.get("id")))
+    return None
+
+
+def all_open_to(artifact_ids: Iterable[str], principal: Any) -> bool:
     from src.repositories import artifacts_repo
 
     for artifact_id in artifact_ids:

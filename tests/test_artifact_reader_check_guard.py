@@ -21,9 +21,10 @@ READS = {
 }
 MENTIONS = re.compile(
     "|".join(
-        [*READS, r"\.snapshot\b", r"runs(?:\([^)]*\))?\.(?:admit|result|_load)\b", "FilteredRuns", "COMPUTE", "ANYONE"]
+        [*READS, r"\bsnapshot\b", r"runs(?:\([^)]*\))?\.(?:admit|result|_load)\b", "FilteredRuns", "COMPUTE", "ANYONE"]
     )
 )
+OFFLOADERS = {"run_in_threadpool", "to_thread", "partial", "run_in_executor", "submit", "run_sync"}
 SNAPSHOT_ARGUMENTS = {"artifact", "name", "viewer", "include_rows"}
 CORE = {"src/artifacts/live_data.py", "src/artifacts/filtered_runs.py"}
 REVIEWED = {
@@ -77,6 +78,19 @@ def _reads_stored_data(node: ast.Call) -> bool:
     return called == "_load" and on.endswith(("runs", "filteredruns"))
 
 
+def _passes_a_read(value: ast.Attribute | ast.Name, call: ast.Call) -> bool:
+    passed = _name(value)
+    if passed in READS:
+        return True
+    if _name(call.func) not in OFFLOADERS or value not in call.args:
+        return False
+    if passed == "snapshot":
+        return value is call.args[1 if _name(call.func) == "run_in_executor" and len(call.args) > 1 else 0]
+    on = _name(value.value).lower() if isinstance(value, ast.Attribute) else ""
+    viewer = any(k.arg == "viewer" for k in call.keywords)
+    return passed in ("admit", "result", "_load") and (viewer or on.endswith(("runs", "filteredruns")))
+
+
 def _functions(node: ast.AST, path: str = "") -> Iterator[tuple[str, ast.AST]]:
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -92,11 +106,9 @@ def _found(source: str) -> tuple[set[str], set[str]]:
         if isinstance(node, ast.Call):
             if _reads_stored_data(node):
                 reads.add(function)
-            if _name(node.func) == "partial" or _name(node.func) == "run_in_threadpool":
-                passed = [a for a in node.args if isinstance(a, ast.Attribute)]
-                keywords = {k.arg for k in node.keywords}
-                if any(_name(a) in READS or (_name(a) in ("admit", "result") and "viewer" in keywords) for a in passed):
-                    reads.add(function)
+            passed = [*node.args, *(k.value for k in node.keywords)]
+            if any(isinstance(a, (ast.Attribute, ast.Name)) and _passes_a_read(a, node) for a in passed):
+                reads.add(function)
         if isinstance(node, (ast.Name, ast.Attribute)):
             words.add(_name(node))
     return reads, words
@@ -127,6 +139,14 @@ def test_the_guard_sees_every_way_to_write_the_call():
         "live.snapshot(artifact=artifact, name=name)",
         "live.snapshot(artifact, name=name, viewer=v)",
         "run_in_threadpool(runs.admit, artifact, viewer=v)",
+        "run_in_threadpool(live.snapshot, artifact, name)",
+        "asyncio.to_thread(live.snapshot, artifact, name)",
+        "partial(live.snapshot, artifact, name)",
+        "to_thread(snapshot, artifact, name)",
+        "loop.run_in_executor(None, live.snapshot, artifact, name)",
+        "run_in_threadpool(read_query, pub, name, viewer=v)",
+        "pool.submit(live.manifest_for, artifact)",
+        "offload(fn=live.verification_detail)",
         "runs.result(artifact, name, key, viewer=v)",
         "FilteredRuns(live)._load(key)",
         "runs.viewer_numbers_item(artifact, rid, v)",

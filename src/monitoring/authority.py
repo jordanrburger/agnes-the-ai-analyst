@@ -107,17 +107,19 @@ def may_read_set(row: dict, user: Any) -> bool:
 
 
 def _sources_open(row: dict, user: Any) -> bool:
-    from src.artifacts.audience import others_covered
+    from src.artifacts.audience import all_open_to, conversation_of, data_approvals_enabled
     from src.repositories import monitoring_repo
+    from src.request_memo import memoized
 
-    if not isinstance(user, AgentPrincipal) and not isinstance(user, dict):
+    conversation = conversation_of(user)
+    if conversation is None or not data_approvals_enabled():
         return True
-    ids = (
-        str(item["source"]["artifact_id"])
-        for item in monitoring_repo().list_indicators(row["id"])
-        if (item.get("source") or {}).get("artifact_id")
-    )
-    return others_covered(ids, user)
+
+    def check() -> bool:
+        sources = [item.get("source") or {} for item in monitoring_repo().list_indicators(row["id"])]
+        return all_open_to({str(s["artifact_id"]) for s in sources if s.get("artifact_id")}, user)
+
+    return memoized(("monitoring_sources_open", row["id"], row.get("config_revision"), conversation), check)
 
 
 def may_manage_set(row: dict, user: Any) -> bool:
