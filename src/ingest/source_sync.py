@@ -170,7 +170,7 @@ class CollectionSink:
         holder = files.get_by_path(collection_id, document.path)
         if holder is None or holder["id"] == current_id:
             return document.path, False
-        if self._adopt_unmapped_paths and self._sources.get(holder["id"]) is None:
+        if self._adopt_unmapped_paths and current_id is None and self._sources.get(holder["id"]) is None:
             return document.path, False
         aside = f"{document.path}~{document.stable_id}"
         aside_holder = files.get_by_path(collection_id, aside)

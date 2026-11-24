@@ -256,7 +256,7 @@ class Sequence:
         self.documents = list(documents)
 
     def changes(self, cursor):
-        for position, document in enumerate(self.documents, 1):
+        for position, document in enumerate(list(self.documents), 1):
             yield SourceChange(document.stable_id, cursor=str(position))
 
     def download(self, stable_id):
@@ -315,3 +315,33 @@ def test_a_hand_uploaded_row_is_adopted_only_when_the_sink_is_told_to(repos, ind
     else:
         assert result.failed["p9"].startswith("PathTaken") and mapped != manual_id
         assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
+
+
+def test_a_mapped_document_that_moves_onto_a_hand_upload_never_loses_its_chunks_even_when_adoption_is_on(
+    repos, indexed
+):
+    from app.api.collections import _upsert_corpus_file
+    from src.ingest.source_sync import CollectionSink
+
+    sync_documents(Sequence([_doc("p1", "# One\n\nText.")]), CORPUS_ID)
+    mapped_id = repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1")
+    manual_id, _, _ = _upsert_corpus_file(
+        CORPUS_ID,
+        path="ENG/moved",
+        stable_id=None,
+        source_doc_id=None,
+        source_sha256_meta=None,
+        filename="moved.md",
+        sha256="manual",
+        file_type="md",
+        size_bytes=5,
+        storage_path="/blobs/manual.md",
+        sources_repo=None,
+    )
+
+    moved = IncomingDocument("p1", "ENG/moved", "p1.md", "# One\n\nEdited and moved.")
+    result = sync_documents(Sequence([moved]), CORPUS_ID, sink=CollectionSink(adopt_unmapped_paths=True))
+
+    assert result.failed["p1"].startswith("PathTaken")
+    assert repos.corpus_file_sources_repo().resolve(CORPUS_ID, "p1") == mapped_id
+    assert repos.corpus_files_repo().get(manual_id)["sha256"] == "manual"
