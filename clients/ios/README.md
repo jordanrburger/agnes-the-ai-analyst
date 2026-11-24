@@ -647,7 +647,7 @@ script reads the rendered text (the nodes `review-helper.js` reads), the selecti
 in it, at most 8,000 characters of the selection; at most 1,000,000 characters, 200,000 nodes and 500 ms. Above that a passage can only be quoted in a document comment.
 `PassageText` decides in Swift where a quote is. Only offsets and a read token go in: no comment text, author or id. A
 mark or **Show in text** is refused when the text is no longer the one that was read, a tap when the marked passage no
-longer reads as its quote (a mark whose text changes is removed within half a second), a selection message only makes the
+longer reads as its quote (a mark whose text changes is removed shortly after, later on a page that keeps changing), a selection message only makes the
 app ask the current document, and
 `PassageReader.generation` drops every answer that belongs to an earlier document. Marks are CSS Custom Highlights
 (iOS 17.2 or later; without them there are no marks and no taps, the rest works), painted from copies of the ranges, so

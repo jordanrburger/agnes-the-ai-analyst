@@ -514,14 +514,14 @@ final class ArtifactCommentsTests: XCTestCase {
     let composer = model.composer(threadID: nil, anchor: PassageAnchor(exact: "line one\nline two"))
     composer.edit("Why @Ja")
     composer.addMention(CommentPerson(id: "u1", name: "Jan", email: nil))
-    XCTAssertFalse(model.moveToDocument(composer))
+    XCTAssertEqual(model.moveToDocument(composer), .busy)
     var posted: [PassageAnchor?] = []
     model.onPosted = { posted.append($0) }
     backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
     composer.send()
     await composer.work?.value
     XCTAssertTrue(composer.passageRefused)
-    XCTAssertTrue(model.moveToDocument(composer))
+    XCTAssertEqual(model.moveToDocument(composer), .merged)
     XCTAssertEqual(draft?.text, "> line one\n> line two\n\nWhy @Jan ")
     XCTAssertEqual(draft?.mentions.map(\.id), ["u1"])
     XCTAssertEqual(composer.text, "")
@@ -534,6 +534,32 @@ final class ArtifactCommentsTests: XCTestCase {
     second.send()
     await second.work?.value
     XCTAssertEqual(posted, [anchor])
+  }
+
+  func testJoiningDraftsThatMentionTooManyPeopleIsRefusedAndKeepsBoth() async {
+    let backend = FakeComments(Make.listing())
+    let model = await passageModel(backend)
+    let document = model.composer(threadID: nil)
+    for index in 0..<CommentLimits.mentions {
+      document.edit(document.text + "@P")
+      document.addMention(CommentPerson(id: "u\(index)", name: "Person\(index)", email: nil))
+    }
+    let passage = model.composer(threadID: nil, anchor: PassageAnchor(exact: "quote"))
+    passage.edit("Why @Ja")
+    passage.addMention(CommentPerson(id: "jan", name: "Jan", email: nil))
+    backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
+    passage.send()
+    await passage.work?.value
+    let before = document.text
+    XCTAssertEqual(document.mentions.count, CommentLimits.mentions)
+    XCTAssertEqual(model.moveToDocument(passage), .tooManyMentions)
+    XCTAssertEqual(document.text, before)
+    XCTAssertEqual(passage.text, "Why @Jan ")
+    XCTAssertEqual(passage.mentions.map(\.id), ["jan"])
+    XCTAssertEqual(model.unsentPassages(), [PassageAnchor(exact: "quote")])
+    document.removeMention(document.mentions[0])
+    XCTAssertEqual(model.moveToDocument(passage), .merged)
+    XCTAssertEqual(document.mentions.map(\.id).last, "jan")
   }
 
   func testCommentsClosedWhileComposingKeepThePassageDraft() async {

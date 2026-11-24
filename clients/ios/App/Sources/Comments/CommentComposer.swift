@@ -36,6 +36,12 @@ enum CommentOutcome: Equatable {
   }
 }
 
+enum CommentMerge: Equatable {
+  case merged
+  case busy
+  case tooManyMentions
+}
+
 @MainActor
 @Observable
 final class CommentComposer {
@@ -267,19 +273,22 @@ final class CommentComposer {
 
   var passageRefused: Bool { phase == .editing && message == CommentText.passageRefused }
 
-  func receive(quote: String, from other: CommentComposer? = nil) -> Bool {
+  func receive(quote: String, from other: CommentComposer? = nil) -> CommentMerge {
     restore()
-    guard phase == .editing else { return false }
+    guard phase == .editing else { return .busy }
     let added = other?.text ?? ""
     let lines = quote.split(whereSeparator: \.isNewline).map { "> " + $0.trimmingCharacters(in: .whitespaces) }
     let block = ([lines.joined(separator: "\n"), added].filter { !$0.isEmpty }).joined(separator: "\n\n")
-    if !text.contains(block) { text = hasText ? text + "\n\n" + block : block + (added.isEmpty ? "\n\n" : "") }
-    for person in other?.mentions ?? [] where !mentions.contains(where: { $0.id == person.id }) {
-      if mentions.count < CommentLimits.mentions { mentions.append(person) }
-    }
-    chosenLabels += other?.chosenLabels ?? []
-    keepNamedMentions()
-    return persist()
+    let separate = text.contains(block) ? "" : hasText ? "\n\n" + block : block + (added.isEmpty ? "\n\n" : "")
+    let merged = (hasText ? text : separate.isEmpty ? text : "") + separate
+    let labels = chosenLabels + (other?.chosenLabels ?? [])
+    let more = (other?.mentions ?? []).filter { person in !mentions.contains { $0.id == person.id } }
+    let people = MentionToken.named(mentions + more, in: merged, chosen: labels)
+    guard people.count <= CommentLimits.mentions else { return .tooManyMentions }
+    text = merged
+    mentions = people
+    chosenLabels = labels
+    return persist() ? .merged : .busy
   }
 
   func discard() {

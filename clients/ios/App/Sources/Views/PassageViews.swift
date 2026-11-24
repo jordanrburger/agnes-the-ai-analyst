@@ -137,7 +137,7 @@ struct PassageComposeView: View {
   let selection: PassageSelection
   let onPosted: () -> Void
   let onDocument: () -> Void
-  @State private var busy = false
+  @State private var refusal: String?
 
   var body: some View {
     let composer = model.composer(threadID: nil, anchor: selection.anchor)
@@ -159,10 +159,14 @@ struct PassageComposeView: View {
             focusesOnOpen: true)
           if composer.passageRefused {
             Button(CommentText.useDocument) {
-              if model.moveToDocument(composer) { onDocument() } else { busy = true }
+              switch model.moveToDocument(composer) {
+              case .merged: onDocument()
+              case .busy: refusal = CommentText.documentBusy
+              case .tooManyMentions: refusal = CommentText.tooManyMentions
+              }
             }
             .buttonStyle(.bordered)
-            if busy { Text(CommentText.documentBusy).font(.footnote).foregroundStyle(Paper.warnInk) }
+            if let refusal { Text(refusal).font(.footnote).foregroundStyle(Paper.warnInk) }
           }
         } else {
           ClosedComposerView(composer: composer, explain: model.listing?.mayComment == false)

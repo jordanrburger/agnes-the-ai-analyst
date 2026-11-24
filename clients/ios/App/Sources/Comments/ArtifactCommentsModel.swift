@@ -58,12 +58,11 @@ final class ArtifactCommentsModel: Identifiable {
     }
   }
 
-  func moveToDocument(_ composer: CommentComposer) -> Bool {
-    guard composer.passageRefused, let anchor = composer.shown.anchor,
-      self.composer(threadID: nil).receive(quote: anchor.exact, from: composer)
-    else { return false }
-    composer.discard()
-    return true
+  func moveToDocument(_ composer: CommentComposer) -> CommentMerge {
+    guard composer.passageRefused, let anchor = composer.shown.anchor else { return .busy }
+    let outcome = self.composer(threadID: nil).receive(quote: anchor.exact, from: composer)
+    if outcome == .merged { composer.discard() }
+    return outcome
   }
 
   func thread(of link: CommentLink) async -> CommentThread? {

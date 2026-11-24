@@ -180,7 +180,7 @@ struct ArtifactScreen: View {
       case .passage(let selection):
         sheet = CommentsEntry(path: [.passage(selection)])
       case .text(let quote):
-        if model.composer(threadID: nil).receive(quote: quote) {
+        if model.composer(threadID: nil).receive(quote: quote) == .merged {
           sheet = CommentsEntry(path: [.compose])
         } else {
           passageNotice = CommentText.documentBusy
@@ -514,9 +514,9 @@ struct ReaderWebView: UIViewRepresentable {
     script.install(in: configuration)
     let view = ReaderPageView(frame: .zero, configuration: configuration)
     script.attach(view)
-    script.onSelection = { [weak passages, weak script] selected in
+    script.onSelection = { [weak passages, weak script] in
       guard let passages, let script else { return }
-      Task { await passages.selectionChanged(selected, from: script) }
+      Task { await passages.selectionChanged(from: script) }
     }
     passages.attach(script)
     view.offersComment = { [weak passages] in passages?.hasSelection == true }

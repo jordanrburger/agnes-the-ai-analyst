@@ -167,7 +167,7 @@ final class PassageTests: XCTestCase {
     XCTAssertNil(beside)
     script.answers[PassageScript.hit] = [NSNumber(value: 0)]
     script.answers[PassageScript.selecting] = NSNumber(value: true)
-    await reader.selectionChanged(true, from: script)
+    await reader.selectionChanged(from: script)
     let selecting = await reader.thread(at: .zero)
     XCTAssertNil(selecting)
   }
@@ -215,17 +215,18 @@ final class PassageTests: XCTestCase {
     XCTAssertFalse(again)
 
     script.during = { _ in }
-    await reader.selectionChanged(true, from: FakePassageScript())
+    await reader.selectionChanged(from: FakePassageScript())
     XCTAssertFalse(reader.hasSelection)
+    XCTAssertEqual(script.calls.filter { $0.body == PassageScript.selecting }.count, 0)
     script.answers[PassageScript.selecting] = NSNumber(value: false)
-    await reader.selectionChanged(true, from: script)
+    await reader.selectionChanged(from: script)
     XCTAssertFalse(reader.hasSelection)
     script.answers[PassageScript.selecting] = NSNumber(value: true)
     script.during = { if $0 == PassageScript.selecting { reader.documentChanged() } }
-    await reader.selectionChanged(true, from: script)
+    await reader.selectionChanged(from: script)
     XCTAssertFalse(reader.hasSelection)
     script.during = { _ in }
-    await reader.selectionChanged(true, from: script)
+    await reader.selectionChanged(from: script)
     XCTAssertTrue(reader.hasSelection)
     reader.documentChanged()
     XCTAssertFalse(reader.hasSelection)
@@ -285,7 +286,7 @@ final class PassageTests: XCTestCase {
     script.read = FakePassageScript.snapshot(text, range.lowerBound, range.upperBound)
     script.answers[PassageScript.selecting] = NSNumber(value: true)
     let reader = await marked(script, [])
-    await reader.selectionChanged(true, from: script)
+    await reader.selectionChanged(from: script)
     await reader.deselect(PassageAnchor(exact: "Intro."))
     XCTAssertTrue(reader.hasSelection)
     guard case .passage(let selection) = await reader.capture() else { return XCTFail("no passage") }
@@ -397,6 +398,29 @@ final class PassageTests: XCTestCase {
     _ = try await view.evaluateJavaScript("document.getElementById('a').firstChild.insertData(5, ' do not'); 1")
     let after = [try await hit("a", view, script), try await hit("b", view, script)]
     XCTAssertEqual(after, [[], [1]])
+    script.remove(from: view)
+  }
+
+  func testAPageThatKeepsChangingNeverLosesAMarkThatWasOnlyNotCheckedInTime() async throws {
+    let (view, script) = await page(
+      """
+      <!doctype html><body><div id=clock>0</div><div id=heavy>Start</div><script>
+      const heavy = document.getElementById('heavy');
+      for (let index = 0; index < 60000; index += 1) heavy.appendChild(document.createElement('i'));
+      heavy.append('Finish');
+      </script></body>
+      """)
+    let read = PassageSnapshot.decode(await script.call(PassageScript.read, ["token": 1, "slot": 1]))
+    let body = try XCTUnwrap(read).text
+    let quote = offsets("StartFinish", in: body)
+    let numbers = (0..<PassageLimits.marks).flatMap { _ in [quote.lowerBound, quote.upperBound] }
+    let marked = await script.call(PassageScript.mark, ["token": 1, "offsets": numbers])
+    XCTAssertEqual(PassageValue.bool(marked), true)
+    _ = try await view.evaluateJavaScript(
+      "setInterval(() => { document.getElementById('clock').firstChild.data = String(Date.now()); }, 100); 1")
+    try await Task.sleep(for: .seconds(3))
+    let kept = try await view.evaluateJavaScript("[...CSS.highlights.values()].reduce((sum, one) => sum + one.size, 0)")
+    XCTAssertEqual(kept as? Int, PassageLimits.marks)
     script.remove(from: view)
   }
 

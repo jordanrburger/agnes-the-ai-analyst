@@ -41,12 +41,12 @@ final class PassageReader {
     marked = nil
   }
 
-  func selectionChanged(_ selected: Bool, from sender: any PassageScripting) async {
+  func selectionChanged(from sender: any PassageScripting) async {
     guard sender === script else { return }
     selectionCheck += 1
     let check = selectionCheck
     let generation = generation
-    let confirmed = selected ? PassageValue.bool(await sender.call(PassageScript.selecting, [:])) == true : false
+    let confirmed = PassageValue.bool(await sender.call(PassageScript.selecting, [:])) == true
     guard check == selectionCheck, generation == self.generation, hasSelection != confirmed else { return }
     hasSelection = confirmed
   }

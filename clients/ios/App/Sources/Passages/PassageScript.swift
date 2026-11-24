@@ -47,6 +47,8 @@ enum PassageScript {
       const MAX_SELECTED = \(PassageLimits.selected);
       const MAX_NODES = 200000;
       const RECHECK = 500;
+      const RECHECK_MAX = 8000;
+      const SLICE = 50;
       const BUDGET = 500;
       const EMPHASIS = 6000;
       const CONTROL = 'a[href],area[href],button,input,select,textarea,summary,label,video,audio,[contenteditable],[role=button],[role=link],[tabindex],[onclick],[onmousedown],[onmouseup],[onpointerdown],[onpointerup],[ontouchstart],[ontouchend]';
@@ -67,22 +69,22 @@ enum PassageScript {
         return name === 'SCRIPT' || name === 'STYLE' || name === 'NOSCRIPT';
       };
 
-      const excerpt = (range, cap) => {
+      const excerpt = (range, cap, budget) => {
         const root = bodyOf.call(document) || rootOf.call(document);
         const opening = range.startContainer;
         const closing = range.endContainer;
-        if (!root) return '';
+        if (!root) return { text: '', whole: false };
         const walker = makeWalker.call(document, root, NodeFilter.SHOW_ALL, null);
         walker.currentNode = opening;
-        const deadline = performance.now() + BUDGET;
+        const deadline = performance.now() + budget;
         let text = '';
         let seen = 0;
         for (let node = opening; node; node = walker.nextNode()) {
           seen += 1;
-          if (seen > MAX_NODES || (seen % 64 === 0 && performance.now() > deadline)) return text;
+          if (seen > MAX_NODES || (seen % 64 === 0 && performance.now() > deadline)) return { text, whole: false };
           if (typeOf.call(node) !== 3) continue;
           if (node !== opening && node !== closing) {
-            if (range.comparePoint(node, 0) > 0) return text;
+            if (range.comparePoint(node, 0) > 0) return { text, whole: true };
             if (!range.intersectsNode(node)) continue;
           }
           if (!skipped(node)) {
@@ -91,10 +93,10 @@ enum PassageScript {
             const take = Math.min(to - from, cap - text.length);
             if (take > 0) text += substring.call(node, from, take);
           }
-          if (text.length >= cap) return /[\\uD800-\\uDBFF]$/.test(text) ? text.slice(0, -1) : text;
-          if (node === closing) return text;
+          if (text.length >= cap) return { text: /[\\uD800-\\uDBFF]$/.test(text) ? text.slice(0, -1) : text, whole: true };
+          if (node === closing) return { text, whole: true };
         }
-        return text;
+        return { text, whole: true };
       };
 
       const flatten = () => {
@@ -211,34 +213,58 @@ enum PassageScript {
         return !!node || getComputedStyle(element).cursor === 'pointer';
       };
 
-      const intact = (place) => {
+      const verdict = (place, budget) => {
         try {
-          return !!place.range && excerpt(place.range, place.text.length + 2) === place.text;
+          const now = excerpt(place.range, place.text.length + 2, budget);
+          return now.whole ? now.text === place.text : null;
         } catch (error) {
           return false;
         }
       };
 
+      const drop = (places) => {
+        if (!places.length) return;
+        for (const place of places) place.range = null;
+        paint(look.name, placed.places.map((place) => place.range), 0);
+      };
+
       let rechecking = 0;
+      let pause = RECHECK;
+      let unchecked = 0;
+      let cursor = 0;
+      let lastCheck = -RECHECK_MAX;
       const recheck = () => {
         rechecking = 0;
         if (!placed || !look) return;
-        const deadline = performance.now() + BUDGET;
-        let dropped = false;
-        for (const place of placed.places) {
-          if (!place.range || (performance.now() < deadline && intact(place))) continue;
-          place.range = null;
-          dropped = true;
+        const deadline = performance.now() + SLICE;
+        const gone = [];
+        while (unchecked > 0) {
+          const place = placed.places[cursor % placed.places.length];
+          cursor += 1;
+          unchecked -= 1;
+          if (place.range && verdict(place, SLICE) === false) gone.push(place);
+          if (performance.now() > deadline) break;
         }
-        if (dropped) paint(look.name, placed.places.map((place) => place.range), 0);
+        drop(gone);
+        lastCheck = performance.now();
+        if (unchecked > 0) rechecking = setTimeout(recheck, pause);
       };
       const changes = new MutationObserver(() => {
-        if (placed && !rechecking) rechecking = setTimeout(recheck, RECHECK);
+        if (!placed) return;
+        unchecked = placed.places.length;
+        if (rechecking) return;
+        pause = performance.now() - lastCheck < pause * 2 ? Math.min(pause * 2, RECHECK_MAX) : RECHECK;
+        rechecking = setTimeout(recheck, pause);
       });
 
       const unmark = () => {
         placed = null;
         changes.disconnect();
+        clearTimeout(rechecking);
+        rechecking = 0;
+        pause = RECHECK;
+        unchecked = 0;
+        cursor = 0;
         if (look) paint(look.name, [], 0);
       };
 
@@ -270,7 +296,7 @@ enum PassageScript {
             text: flat.text,
             start,
             end,
-            selected: placeless ? excerpt(selection.getRangeAt(0), MAX_SELECTED) : '',
+            selected: placeless ? excerpt(selection.getRangeAt(0), MAX_SELECTED, BUDGET).text : '',
             over: flat.over
           };
         },
@@ -340,8 +366,9 @@ enum PassageScript {
           for (let index = 0; index < placed.places.length; index += 1) {
             const place = placed.places[index];
             if (!place.range || !place.range.isPointInRange(node, at) || !place.range.isPointInRange(node, at + 1)) continue;
-            if (intact(place)) found.push(index);
-            else recheck();
+            const state = verdict(place, BUDGET);
+            if (state === true) found.push(index);
+            if (state === false) drop([place]);
           }
           return found;
         }
@@ -371,7 +398,7 @@ enum PassageScript {
 @MainActor
 final class WebPassageScript: NSObject, PassageScripting, WKScriptMessageHandler {
   private weak var view: WKWebView?
-  var onSelection: (Bool) -> Void = { _ in }
+  var onSelection: () -> Void = {}
 
   func install(in configuration: WKWebViewConfiguration) {
     configuration.userContentController.addUserScript(PassageScript.userScript())
@@ -384,15 +411,15 @@ final class WebPassageScript: NSObject, PassageScripting, WKScriptMessageHandler
     view.configuration.userContentController.removeScriptMessageHandler(
       forName: PassageScript.handler, contentWorld: PassageScript.world)
     view.configuration.userContentController.removeAllUserScripts()
-    onSelection = { _ in }
+    onSelection = {}
     self.view = nil
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard message.world == PassageScript.world, message.frameInfo.isMainFrame, let view, message.webView === view,
-      let selected = PassageValue.bool(message.body)
+      PassageValue.bool(message.body) != nil
     else { return }
-    onSelection(selected)
+    onSelection()
   }
 
   func call(_ body: String, _ arguments: [String: Any]) async -> Any? {
