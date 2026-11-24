@@ -12200,10 +12200,15 @@ rollout switch `approval_levels`: while it is off every method answers
 requires_postgres_backend` on DuckDB).
 
 `GET /api/me/preferences/approval-level` → `200 {"level": "ask" |
-"except_critical" | "everything"}`; session token or user PAT, own value only.
+"except_critical" | "everything", "limit": ..., "effective": ...}`; session
+token or user PAT, own value only. `limit` is the highest level the instance
+admin allows (`features.approval_level_limit`, default `except_critical`) and
+`effective` is `level` held to it; a stored level above the limit stays stored
+and applies again when the limit is raised.
 
 `PUT /api/me/preferences/approval-level` with `{"level": ...}` → `200
-{"level": ...}`. Interactive session only (with `agent_surface_parity` on, also
+{"level": ..., "limit": ..., "effective": ...}`; a level above the limit is
+`400 approval_level_above_instance_limit` (with `limit`). Interactive session only (with `agent_surface_parity` on, also
 a person's own full-surface PAT; never a service account's): a stack-surface
 PAT, an agent PAT, a connector or a chat sandbox credential gets `403`, so an
 agent can never raise its own level.
@@ -12222,8 +12227,10 @@ MCP `approval_level_get` (read-only, a person's own connector only).
 
 The caller's own override for one agent they own, administer or were shared
 (`404 agent_not_found` otherwise). `GET` → `200 {"agent_id", "level": ... |
-null, "effective": ...}` (`level` null = the caller's default applies). `PUT`
-with `{"level": ... | null}` sets or clears it, interactive session only, or
+null, "effective": ..., "limit": ...}` (`level` null = the caller's default
+applies; `effective` is held to the instance `limit`). `PUT` with `{"level":
+... | null}` sets or clears it (a level above the limit is `400
+approval_level_above_instance_limit`), interactive session only, or
 with `agent_surface_parity` on also the person's own full-surface personal token
 (as above). It applies to the caller only, never to the agent's owner or other
 users. Audit action `user.approval_level.agent_update`. Same switch and backend
@@ -14926,7 +14933,7 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 `GET /api/v1/agent-settings-changes/current?agent_id=` — the agent's current values for every setting the patch takes (`settings`) and what each accepts (`choices`: grant keys, the tools and arguments `action_policy` can limit, share groups, run-limit bounds); the `agent_settings_get` tool. `GET /api/v1/agent-settings-changes/secret-card?kind=&ref=&agent_id=` — a card for the `agent_secret_offer` tool that opens a secure form in the owner's browser for the agent's own connection token (`connection`), a Git token (`git`), a new agent token (`agent_token`) or a new trigger secret (`trigger_secret`); the secret never passes through the chat. `422 unknown_secret_kind`.
 
-`GET /api/v1/agent-settings-changes/{change_id}` — the change for its owner (`404 change_not_found` for anyone else). `POST .../{change_id}/undo` (owner's browser session) and `POST .../{change_id}/undo-in-chat` (the `agent_settings_undo` tool, owner's live turn, `403 human_turn_required` otherwise) restore the changed fields (`409 changed_since` when one changed again, `409 change_not_applied`, `409 change_not_undoable`; in chat `409 undo_on_card` when going back would widen what the agent may do). `POST .../{change_id}/confirm` and `POST .../{change_id}/decline` decide a proposal from the owner's browser session (`409 change_not_pending`, `409 changed_since`). While `agent_chat_setup` is on, `PATCH /api/v1/own-settings` and `PUT /api/v1/own-schedules/{name}` called outside the owner's live turn answer `202` with such a proposal instead of changing anything. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person changes an agent from the CLI with `agnes agent update`. Audited as `agent.settings_change.*`.
+`GET /api/v1/agent-settings-changes/{change_id}` — the change for its owner (`404 change_not_found` for anyone else). `POST .../{change_id}/undo` (owner's browser session) and `POST .../{change_id}/undo-in-chat` (the `agent_settings_undo` tool, owner's live turn, `403 human_turn_required` otherwise) restore the changed fields (`409 changed_since` when one changed again, `409 change_not_applied`, `409 change_not_undoable`; in chat `409 undo_on_card` when going back would widen what the agent may do). `POST .../{change_id}/confirm` and `POST .../{change_id}/decline` decide a proposal from the owner's browser session (`409 change_not_pending`, `409 changed_since`; confirm answers `400 approval_level_above_instance_limit` with `limit`, and leaves the proposal pending, when it sets a `my_approval_level` above the instance limit). While `agent_chat_setup` is on, `PATCH /api/v1/own-settings` and `PUT /api/v1/own-schedules/{name}` called outside the owner's live turn answer `202` with such a proposal instead of changing anything. Behind the `agent_chat_setup` switch (`404 agent_chat_setup_disabled`). No CLI command: a person changes an agent from the CLI with `agnes agent update`. Audited as `agent.settings_change.*`.
 
 `GET /api/v1/agent-settings-changes?agent_id=&status=&limit=` lists the caller's own changes, newest first (`{data: [change], has_more, next_cursor}`; `status` takes `pending|applied|declined|undone|expired|failed`, page with `cursor`); it exists only while `agent_surface_parity` is on (`404 agent_surface_parity_disabled` otherwise). With `agent_surface_parity` on: the list, `GET /{change_id}` and `/decline` accept the person's own credential of any surface (CLI login token, personal token, Claude connector), and `/confirm` and `/undo` also accept their own full-surface personal token for a change that is not critical (an undo is critical when going back would widen what the agent may do); a critical one with that token is `403 interactive_session_required` and is decided in the web UI. Agent runs never. CLI `agnes agent settings-change list|show|confirm|decline|undo`. No MCP tool confirms a proposal.
 

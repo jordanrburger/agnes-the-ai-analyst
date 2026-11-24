@@ -835,9 +835,10 @@ class TestApprovalLevelSmoke:
         if seeded_app_both["backend"] == "duckdb":
             assert read.status_code == 501
             return
-        assert read.json() == {"level": "ask"}
+        assert read.json() == {"level": "ask", "limit": "except_critical", "effective": "ask"}
         write = c.put("/api/me/preferences/approval-level", json={"level": "except_critical"}, headers=h)
-        assert write.json() == {"level": "except_critical"}
+        assert write.json() == {"level": "except_critical", "limit": "except_critical", "effective": "except_critical"}
+        assert c.put("/api/me/preferences/approval-level", json={"level": "everything"}, headers=h).status_code == 400
         assert c.put("/api/me/preferences/approval-level", json={"level": "yolo"}, headers=h).status_code == 422
         missing = c.put("/api/me/preferences/approval-level/agents/nope", json={"level": "everything"}, headers=h)
         assert missing.status_code == 404

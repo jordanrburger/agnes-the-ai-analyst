@@ -6708,7 +6708,7 @@
         "type": "object"
       },
       "AgentApprovalLevel": {
-        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
+        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
@@ -6738,11 +6738,21 @@
               }
             ],
             "title": "Level"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
           }
         },
         "required": [
           "agent_id",
-          "effective"
+          "effective",
+          "limit"
         ],
         "title": "AgentApprovalLevel",
         "type": "object"
@@ -13171,6 +13181,45 @@
           "level"
         ],
         "title": "ApprovalLevel",
+        "type": "object"
+      },
+      "ApprovalLevelOut": {
+        "description": "Your default approval level. `limit` is the highest level the instance admin allows; `effective` is what applies, your level held to that limit.",
+        "properties": {
+          "effective": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Effective",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "limit",
+          "effective"
+        ],
+        "title": "ApprovalLevelOut",
         "type": "object"
       },
       "ApprovalList": {
@@ -120745,6 +120794,22 @@
             ],
             "title": "Approval Level"
           },
+          "approval_level_limit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Level Limit"
+          },
           "artifact_comment_emails": {
             "anyOf": [
               {
@@ -182745,7 +182810,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -277832,7 +277897,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -277857,7 +277922,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -277886,7 +277951,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -277921,7 +277986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -278015,7 +278080,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -298337,7 +298402,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
