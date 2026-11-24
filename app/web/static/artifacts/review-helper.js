@@ -44,6 +44,9 @@
   var MAX_COPY = 100000;
   var CTX = 32;
   var ATTR = "data-pub-tid";
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var SVG_TEXT = { text: true, tspan: true, textPath: true, a: true };
+  var MARKS = "mark[" + ATTR + "],tspan[" + ATTR + "]";
   var RUN_TAG = "pub-run";
   var runs = [];
   var SCROLL_THROTTLE_MS = 200;
@@ -53,7 +56,12 @@
   style.textContent = ":root{--pub-hl:250,204,21;--pub-ink:18,20,42;--pub-paper:255,255,255;--pub-shade:0,0,0;" +
     "--pub-radius:999px;--pub-hl-edge:212,114,6;--pub-edit:37,99,235}" +
     "[data-pub-chip] button:focus-visible{outline:2px solid rgb(var(--pub-ink))!important;" +
-    "outline-offset:2px!important}" + (VIEWER ?
+    "outline-offset:2px!important}" +
+    "tspan[" + ATTR + "]{font:inherit!important;fill:inherit!important;cursor:pointer;paint-order:stroke;" +
+    "stroke:rgba(var(--pub-hl),.45);stroke-width:.4em;stroke-linejoin:round}" +
+    "tspan[" + ATTR + "]:hover,tspan[" + ATTR + "]:focus-visible{stroke:rgba(var(--pub-hl),.65);outline:none}" +
+    "tspan[" + ATTR + "].pub-active,tspan[" + ATTR + "].pub-revealed{stroke:rgba(var(--pub-hl),.85)}" +
+    ".pub-focus tspan[" + ATTR + "]:not(.pub-active):not(.pub-revealed):not(:hover){stroke:rgba(var(--pub-hl),.2)}" + (VIEWER ?
     "mark[" + ATTR + "]{background:rgba(var(--pub-hl),.28);color:inherit;" +
     "border-radius:2px;cursor:pointer;transition:background .2s}" +
     "mark[" + ATTR + "]:hover,mark[" + ATTR + "]:focus-visible{background:rgba(var(--pub-hl),.5);outline:none}" +
@@ -305,7 +313,7 @@
   }
 
   function clearMarks() {
-    unwrapAll(document.querySelectorAll("mark[" + ATTR + "]"));
+    unwrapAll(document.querySelectorAll(MARKS));
     unwrapAll(runs.splice(0));
   }
 
@@ -335,8 +343,20 @@
     }
   }
 
-  function newMark(tid, first) {
-    var mark = document.createElement("mark");
+  function inSvg(node) {
+    return !!node && node.namespaceURI === SVG_NS && node.localName !== "foreignObject";
+  }
+
+  function svgTextHolder(node) {
+    for (var el = node; inSvg(el); el = el.parentNode) {
+      if (!SVG_TEXT[el.localName]) { return false; }
+      if (el.localName === "text") { return true; }
+    }
+    return false;
+  }
+
+  function newMark(tid, first, svg) {
+    var mark = svg ? document.createElementNS(SVG_NS, "tspan") : document.createElement("mark");
     mark.setAttribute(ATTR, tid);
     if (VIEWER && first) {
       mark.setAttribute("tabindex", "0");
@@ -361,14 +381,16 @@
     for (var j = 0; j < pieces.length; j++) {
       var piece = pieces[j];
       if (!String(piece.node.nodeValue || "").slice(piece.from, piece.to).replace(/\s+/g, "")) { continue; }
+      var svg = inSvg(piece.node.parentNode);
+      if (svg && !svgTextHolder(piece.node.parentNode)) { continue; }
       try {
         var target = piece.node;
         if (piece.from > 0) { target = target.splitText(piece.from); }
         if (piece.to - piece.from < target.nodeValue.length) { target.splitText(piece.to - piece.from); }
-        var mark = newMark(tid, made === 0);
+        var mark = newMark(tid, made === 0, svg);
         target.parentNode.insertBefore(mark, target);
         mark.appendChild(target);
-        keepInFlow(mark);
+        if (!svg) { keepInFlow(mark); }
         made += 1;
       } catch (err) {
         continue;
@@ -424,7 +446,7 @@
   }
 
   function marksOf(tid) {
-    var all = document.querySelectorAll("mark[" + ATTR + "]");
+    var all = document.querySelectorAll(MARKS);
     var hits = [];
     for (var i = 0; i < all.length; i++) {
       if (all[i].getAttribute(ATTR) === tid) { hits.push(all[i]); }
@@ -566,7 +588,7 @@
   function shownOrder() {
     var own = {};
     var twin = {};
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var marks = document.querySelectorAll(MARKS);
     for (var j = 0; j < marks.length; j++) {
       var tid = marks[j].getAttribute(ATTR);
       var bucket = marks[j].hasAttribute(TWIN_ATTR) ? twin : own;
@@ -619,7 +641,7 @@
       var relevant = false;
       for (var i = 0; i < records.length; i++) {
         var target = records[i].target;
-        if (target.nodeName === "MARK" && target.hasAttribute(ATTR)) { continue; }
+        if (target.matches && target.matches(MARKS)) { continue; }
         if (target === document.documentElement || target.hasAttribute("lang") ||
             (target.querySelector && target.querySelector("[lang]"))) { relevant = true; break; }
       }
@@ -1072,7 +1094,7 @@
   var activeTid = "";
   function markActive(tid) {
     activeTid = tid;
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var marks = document.querySelectorAll(MARKS);
     var found = false;
     for (var i = 0; i < marks.length; i++) {
       var on = !!tid && marks[i].getAttribute(ATTR) === tid;
@@ -1242,7 +1264,7 @@
 
   var revealTimer = null;
   function reveal(tid) {
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
+    var marks = document.querySelectorAll(MARKS);
     var hits = [];
     for (var i = 0; i < marks.length; i++) {
       marks[i].classList.remove("pub-revealed");
@@ -2004,7 +2026,7 @@
 
   function changeAt(target) {
     var el = target && target.nodeType === 1 && target.closest ? target.closest(DIFF_MARKS) : null;
-    if (!el || closestEl(el, "mark[" + ATTR + "]") || linkOf(el)) { return null; }
+    if (!el || closestEl(el, MARKS) || linkOf(el)) { return null; }
     return el;
   }
 
@@ -2166,7 +2188,7 @@
 
   function caretFor(event, x, y) {
     var target = event.target;
-    if (!target || target.nodeType !== 1 || closestEl(target, "mark[" + ATTR + "]")) { return null; }
+    if (!target || target.nodeType !== 1 || closestEl(target, MARKS)) { return null; }
     var caret = caretAt(x, y);
     if (!caret || !caret.node || caret.node.nodeType !== 3 || !within(caret.node) || !target.contains(caret.node)) { return null; }
     return caret;

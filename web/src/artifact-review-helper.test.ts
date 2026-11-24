@@ -169,6 +169,26 @@ describe('artifact review helper highlights', () => {
     expect(item.innerHTML).toBe(original)
   })
 
+  it('highlights text of an SVG drawing with SVG elements and restores it when cleared', () => {
+    const drawing =
+      '<svg><title>Slack DM map</title><text id="s" x="1">Chat, Slack DM, <tspan>agents</tspan></text>' +
+      '<foreignObject><div id="f">Boxed label</div></foreignObject></svg>'
+    const send = loadWithAnchors(`<div id="d">${drawing}</div>`, [
+      { tid: 't1', exact: 'Slack DM, agents' },
+      { tid: 't2', exact: 'Boxed' },
+      { tid: 't3', exact: 'DM map' },
+    ])
+    const marks = [...document.querySelectorAll('#s [data-pub-tid="t1"]')]
+    expect(marks.map((m) => m.textContent)).toEqual(['Slack DM, ', 'agents'])
+    for (const mark of marks) expect(mark).toBeInstanceOf(SVGElement)
+    expect(document.querySelector('#f mark[data-pub-tid="t2"]')!.textContent).toBe('Boxed')
+    expect(document.querySelectorAll('[data-pub-tid="t3"]')).toHaveLength(0)
+    expect(document.querySelectorAll('#s mark')).toHaveLength(0)
+
+    send([])
+    expect(document.querySelector('#d')!.innerHTML).toBe(drawing)
+  })
+
   it('places a highlight in ordinary flow directly in its paragraph', () => {
     loadWithAnchors('<p id="p">Every system connected: ERP</p>', [{ tid: 't1', exact: 'system' }])
     expect(document.querySelector('mark[data-pub-tid="t1"]')!.parentElement!.id).toBe('p')
