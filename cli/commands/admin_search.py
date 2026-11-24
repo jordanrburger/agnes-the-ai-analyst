@@ -107,7 +107,7 @@ def check_models(as_json: bool = typer.Option(False, "--json", help="Machine-rea
         index = body.get("index")
         if index:
             waiting = f"more than {index['pending_artifacts']}" if index["more"] else str(index["pending_artifacts"])
-            typer.echo(f"index: {waiting} artifacts waiting to be indexed")
+            typer.echo(f"index: {waiting} artifacts waiting for the search index")
         typer.echo("ready: yes" if body["ready"] else "ready: no")
     if not body["ready"]:
         raise typer.Exit(1)

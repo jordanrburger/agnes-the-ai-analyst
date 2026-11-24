@@ -144,7 +144,10 @@ def index_progress(pending: int) -> dict[str, Any]:
 
 def check_index() -> dict[str, Any] | None:
     from src.artifacts import links
+    from src.repositories import use_pg
 
+    if not use_pg():
+        return None
     config = links.semantic_indexing()
     if config is None:
         return None
