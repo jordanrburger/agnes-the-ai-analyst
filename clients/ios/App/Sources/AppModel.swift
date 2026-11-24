@@ -83,6 +83,7 @@ final class AppModel {
   var addingServer = false
 
   let push: PushRegistrar
+  let commentDrafts: CommentDraftStore
   let reconciler: NotificationReconciler
 
   typealias Teardown = @Sendable (AuthSession, PushBinding?) async -> TeardownResult
@@ -129,10 +130,11 @@ final class AppModel {
     pendingUnregisters: PendingUnregisterStoring? = nil, now: (() -> Date)? = nil,
     deviceCheck: (any DeviceOwnerChecking)? = nil, pushInbox: ((AgnesAPI) -> any PushInboxBackend)? = nil,
     dismissSheets: (@MainActor () -> Void)? = nil, conversationLookup: ((AgnesAPI) -> any ConversationLookup)? = nil,
-    defaults: UserDefaults = .standard
+    commentDrafts: CommentDraftStore? = nil, defaults: UserDefaults = .standard
   ) {
     let push = push ?? PushRegistrar.live()
     self.push = push
+    self.commentDrafts = commentDrafts ?? CommentDraftStore()
     self.reconciler = reconciler ?? NotificationReconciler(tray: SystemPushCenter())
     self.store = accounts ?? AccountStore()
     self.teardown = teardown ?? Self.networkTeardown
@@ -310,6 +312,7 @@ final class AppModel {
     readerOrigins[account.origin] = nil
     accounts = AccountStore.ordered(accounts + [account])
     addingServer = false
+    commentDrafts.purge(origin: account.origin, keeping: account.session)
     push.begin(account)
     countApplied[account.origin] = nil
     refreshShownCounts()
@@ -393,6 +396,7 @@ final class AppModel {
       return
     }
     unregistering.insert(pending.key)
+    commentDrafts.purge(origin: account.origin)
     let binding = removeLocally(account)
     let others = !accounts.isEmpty
     if let next = accounts.first {
@@ -420,13 +424,19 @@ final class AppModel {
   }
 
   func expire(rejecting api: AgnesAPI) {
-    guard let token = api.token,
-      let account = accounts.first(where: { account in
-        account.session.token == token
-          && account.session.originURL.map { RedirectGuard.sameOrigin($0, api.origin) } == true
-      })
-    else { return }
-    expire(account)
+    if let account = account(of: api) { expire(account) }
+  }
+
+  func commentDrafts(for api: AgnesAPI) -> CommentDraftScope? {
+    account(of: api).map { commentDrafts.scope(for: $0.session) }
+  }
+
+  private func account(of api: AgnesAPI) -> Account? {
+    guard let token = api.token else { return nil }
+    return accounts.first { account in
+      account.session.token == token
+        && account.session.originURL.map { RedirectGuard.sameOrigin($0, api.origin) } == true
+    }
   }
 
   private func expire(_ account: Account) {

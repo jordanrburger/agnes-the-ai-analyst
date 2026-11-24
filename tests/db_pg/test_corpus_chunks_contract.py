@@ -374,6 +374,23 @@ def test_search_candidates_matches_lexically_and_is_bounded_by_limit(repo):
     assert len(capped) == 2
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "query"),
+    [
+        ("Příloha ke smlouvě", "Podmínky nájmu č. 12", "smlouvě nájmu"),
+        ("Холодный квас летом", "Лучший чай зимой", "квас чай"),
+    ],
+)
+def test_search_candidates_finds_each_word_of_a_non_ascii_query(repo, first, second, query):
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": first}])
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": second}])
+    repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "no overlap at all"}])
+
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), query, limit=10)
+
+    assert {r["text"] for r in rows} == {first, second}
+
+
 def test_search_candidates_empty_when_no_lexical_match(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo"}])
     assert repo.search_candidates(collection_scope([CORPUS_ID]), "nosuchwordanywhere", limit=10) == []

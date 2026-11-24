@@ -41,6 +41,7 @@ from app.auth.agent_surface_parity import (
     require_session_or_person_credential,
 )
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
+from app.chat import approval_level
 from app.chat.tool_runtime import RUN_REVIEWS, RUNTIMES
 from src.agent_chat_setup.check_before import CHECK_BEFORE, check_before_of, with_check_before
 from src.agent_chat_setup.switch import enabled as chat_setup_enabled
@@ -140,6 +141,7 @@ LABELS = {
 }
 MESSAGES = {
     "agent_not_found": "This agent is not available to you.",
+    "approval_level_above_instance_limit": "Your admin no longer allows this approval level on this instance.",
     "nothing_to_change": "Nothing to change: every value is already set or was not accepted.",
     "too_many_pending_changes": f"{MAX_PENDING_PER_AGENT} proposed changes already wait for the owner.",
     "change_not_found": "Settings change not found.",
@@ -1364,7 +1366,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
             for item in (knowledge_sources_for(users_repo().get_by_id(owner_id) or {"id": owner_id}) if human else [])
         ],
         "execution_profile": {key: value for key, value in policy.items() if key != "egress_warnings"},
-        "my_approval_level": [*APPROVAL_LEVELS, "default"],
+        "my_approval_level": [*(level for level in APPROVAL_LEVELS if approval_level.within_limit(level)), "default"],
         "lifecycle": ["duplicate", "save_as_template", "delete"],
     }
 
@@ -1562,7 +1564,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     _schedules_in_browser(row, request, user)
@@ -1602,6 +1604,9 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
     proposed = row["patch"].get("values", {})
+    proposed_level = proposed.get("my_approval_level")
+    if proposed_level is not None and not approval_level.within_limit(proposed_level):
+        raise _err(400, "approval_level_above_instance_limit", limit=approval_level.instance_limit())
     revalidated = _revalidated_place(agent, proposed, user_id, ctx.admin)
     if any(key not in proposed and not _same(key, current.get(key), revalidated[key]) for key in revalidated):
         raise _err(409, "changed_since")

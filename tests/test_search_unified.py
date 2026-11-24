@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from tests.helpers.read_scope import collection_scope
 
 TABLES = [
@@ -405,6 +407,30 @@ def test_an_installed_plugin_is_findable_by_name():
     # Carries what the UI needs to link to the plugin's own page.
     assert plugins[0]["marketplace_id"] == "acme"
     assert plugins[0]["id"] == "acme/sales_proposal"
+
+
+@pytest.mark.parametrize(
+    ("description", "query"),
+    [
+        ("Где продают лучший квас", "квас"),
+        ("Monthly churn¹ based on cancellations", "churn"),
+        ("Phase Ⅲ trial results", "Ⅲ"),
+    ],
+)
+def test_a_table_is_findable_by_a_word_in_any_script_next_to_a_marker(description, query):
+    from src.search.unified import unified_search
+
+    tables = [
+        {"id": "t_kvas", "name": "kvas", "description": description, "columns_json": None},
+        *TABLES,
+    ]
+    with (
+        patch("src.search.unified._chunk_search", lambda *a, **k: []),
+        patch("src.search.unified._glossary_search", lambda q, limit=10: []),
+    ):
+        hits = unified_search(query, scope=collection_scope([]), tables=tables, k=8)
+
+    assert [h["table_id"] for h in hits if h["type"] == "table"] == ["t_kvas"]
 
 
 def test_the_named_plugin_outranks_a_metric_that_merely_mentions_it():

@@ -25,8 +25,9 @@ export function audienceHintText(proposal: HintFacts): string {
 }
 
 export function teamHintText(proposal: HintFacts): string {
-  if (proposal.team_hint_group)
-    return `Kept to ${proposal.team_hint_group.name}: hinted as one team's knowledge`
+  const group = proposal.team_hint_group
+  if (group?.reason) return `Kept to ${group.name}: hinted as one team's knowledge, ${group.reason}`
+  if (group) return `Kept to ${group.name}: hinted as one team's knowledge`
   const choices = proposal.team_hint_choices ?? []
   if (choices.length > 0)
     return `Needs a choice of group: hinted as one team's knowledge, and the author is in ${choices.map((choice) => choice.name).join(', ')}`

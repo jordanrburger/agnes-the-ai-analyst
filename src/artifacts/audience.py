@@ -42,7 +42,7 @@ from enum import Enum
 from typing import Any
 
 from src.artifacts.errors import ArtifactError
-from src.artifacts.session_readers import AgentOwner, SessionReaders, agent_owners, session_readers
+from src.artifacts.session_readers import AgentOwner, BrowserReader, SessionReaders, agent_owners, session_readers
 
 READER_SESSION_KEY = "reader_session_id"
 
@@ -270,6 +270,8 @@ def readers_of(principal: Any) -> frozenset[str]:
     if isinstance(principal, tuple):
         parts = [readers_of(part) for part in principal]
         return frozenset().union(*parts) if all(parts) else frozenset()
+    if isinstance(principal, BrowserReader):
+        return readers_of(principal.user)
     if isinstance(principal, SessionReaders):
         return session_readers(principal.session_id)
     if isinstance(principal, AgentOwner):
@@ -333,7 +335,25 @@ def _withheld(artifact: dict, reader: Any) -> str | None:
         return REASON_ARTIFACT
     if reader is COMPUTE:
         return None
-    return None if _readers_covered(artifact, readers_of(reader)) else REASON_READER
+    if _readers_covered(artifact, readers_of(reader)):
+        return None
+    from src.artifacts.data_approvals import approved
+
+    return None if approved(artifact, reader) else REASON_READER
+
+
+def needs_approval(artifact: dict, reader: BrowserReader) -> bool:
+    return not _readers_covered(artifact, readers_of(reader))
+
+
+def people_without_data(artifact: dict, user_ids: Iterable[str]) -> list[str]:
+    uncovered = people_not_covered(artifact, user_ids)
+    if not uncovered or not data_approvals_enabled():
+        return uncovered
+    from src.artifacts.data_approvals import approved_people
+
+    held = approved_people(artifact)
+    return [uid for uid in uncovered if uid not in held]
 
 
 def conversation_of(principal: Any) -> tuple[str, ...] | None:

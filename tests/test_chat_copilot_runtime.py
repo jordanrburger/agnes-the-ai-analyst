@@ -246,7 +246,7 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
     )
     assert json.loads(answer.text_result_for_llm)["answer"] == "42"
     assert observed[1][:2] == ("POST", "http://127.0.0.1:8765/agnes-api/api/v1/agents/helper/delegate")
-    assert json.loads(observed[1][2]) == {"message": "What is the answer?"}
+    assert json.loads(observed[1][2]) == {"message": "What is the answer?", "agent": "helper"}
 
 
 @pytest.mark.anyio

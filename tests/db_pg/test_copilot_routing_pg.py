@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -3179,12 +3180,151 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(fi
     asyncio.run(run())
 
 
-def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(fixed_app, monkeypatch):
+@pytest.fixture
+def fixed_app_with_one_pg_connection(fixed_app, monkeypatch):
+    with ExitStack() as stack:
+        config = stack.enter_context(monkeypatch.context())
+        config.setenv("AGNES_PG_POOL_SIZE", "1")
+        config.setenv("AGNES_PG_MAX_OVERFLOW", "0")
+        config.setenv("AGNES_PG_POOL_TIMEOUT_S", "1")
+        db_pg.dispose()
+        stack.callback(db_pg.dispose)
+        yield fixed_app, stack.close
+
+
+def test_active_fixed_copilot_keeps_its_model_authority_past_ticket_expiry(
+    fixed_app_with_one_pg_connection, monkeypatch, tmp_path
+):
+    import time
+    from unittest.mock import Mock
+
+    from app.auth.jwt import create_access_token
+    from app.chat import manager as manager_mod
+    from app.chat import routing, runner
+    from app.chat.config import ChatConfig
+    from app.chat.persistence import ChatRepository
+    from app.chat.relay import Relay
+    from src.repositories import ticket_pg
+    from tests.chat_fakes import FakeProvider
+    from tests.test_chat_manager import _make_workdir_mgr
+
+    (app, session, _, _), restore_pg_pool = fixed_app_with_one_pg_connection
+    elapsed = timedelta()
+
+    wall_clock = SimpleNamespace(now=lambda tz: datetime.now(tz) + elapsed)
+    clock = Mock(wraps=time)
+    clock.monotonic.side_effect = lambda: time.monotonic() + elapsed.total_seconds()
+    monkeypatch.setattr(manager_mod, "time", clock)
+    monkeypatch.setattr(ticket_pg, "datetime", wall_clock)
+    monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
+
+    async def run():
+        nonlocal elapsed
+        _, live = await _ready(session, version=4, expected=4)
+        repo = ChatRepository(None)
+        manager = ChatManager(
+            provider=FakeProvider(),
+            workdir_mgr=_make_workdir_mgr(tmp_path, repo),
+            repo=repo,
+            config=ChatConfig(enabled=True, provider="docker", harness="copilot"),
+        )
+        manager._live[session.id] = live
+        live.turn_in_flight = True
+        live.turn_id = "route-turn"
+        frames = []
+        relay = Relay("http://test")
+        monkeypatch.setattr(runner, "_relay", relay)
+        queue = asyncio.Queue()
+
+        renewal_writing = asyncio.Event()
+        release_write = asyncio.Event()
+
+        async def drain():
+            if len(frames) > 1:
+                renewal_writing.set()
+                await release_write.wait()
+            await runner._dispatch_frame(frames[-1], queue)
+
+        live.handle.stdin.drain = drain
+        live.handle.stdin.write = lambda data: frames.append(json.loads(data))
+        await manager._claim_routing_lease(session.id)
+        await manager._push_ticket_frame(live)
+        original = frames[-1]
+        elapsed = timedelta(minutes=59)
+        await manager._renew_routing_leases()
+        await asyncio.wait_for(renewal_writing.wait(), timeout=3)
+        try:
+            other = repo.create_session(user_email=session.user_email, surface=Surface.WEB)
+            now = datetime.now(UTC)
+            other_live = LiveSession(other.id, other.user_email, SessionState.ACTIVE, None, now, now)
+            other_live.owner_generation = chat_turns_repo().acquire_owner(other.id, "route-gateway", 1)
+            manager._live[other.id] = other_live
+            await manager._claim_routing_lease(other.id)
+            other_expiry = chat_turns_repo().get_owner(other.id)["lease_expires_at"]
+            await manager._renew_routing_leases()
+            assert chat_turns_repo().get_owner(other.id)["lease_expires_at"] > other_expiry
+            token = create_access_token("route-owner", session.user_email)
+            with monkeypatch.context() as pin_state:
+                pin_state.setattr(app.state, "chat_repo", repo, raising=False)
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                    pinned = await client.put(
+                        f"/api/chat/sessions/{session.id}/pin",
+                        json={"pinned": True},
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+            assert pinned.status_code == 200, pinned.text
+            assert pinned.json()["pinned"]
+        finally:
+            release_write.set()
+        await asyncio.gather(*live.tasks)
+        elapsed = timedelta(minutes=61)
+        current = frames[-1]
+        restore_pg_pool()
+        body = _body()
+        body["messages"][0]["content"] = body["messages"][0]["content"][1:]
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"model": "claude-haiku-5-5"}))
+        ) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                relay._client = client
+                expired = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=body,
+                    headers={"authorization": "Bearer " + original["model"]},
+                )
+                assert expired.status_code == 401
+                assert expired.json()["detail"] == "invalid_or_expired_ticket"
+                renewed = await relay._forward(
+                    "/anthropic/v1/messages", json.dumps(body).encode(), {"content-type": "application/json"}
+                )
+                assert renewed.status_code == 200, renewed.text
+                assert renewed.json()["model"] == "claude-haiku-5-5"
+
+        for scope in ("main", "mcp", "data_apps", "foundation_mcp"):
+            assert ticket_repo().resolve(original[scope]) is None
+            assert ticket_repo().resolve(current[scope])["scope"] == scope
+
+        assert chat_turns_repo().begin_quiesce(
+            session.id, "route-gateway", live.owner_generation, live.handle.sandbox_id
+        )
+        elapsed = timedelta(minutes=118)
+        await manager._renew_routing_leases()
+        await asyncio.gather(*live.tasks)
+        assert frames[-1] == current
+
+    asyncio.run(run())
+
+
+def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(
+    fixed_app_with_one_pg_connection, monkeypatch
+):
     from app.chat import manager as manager_mod
     from app.chat import routing
     from app.chat.copilot_policy import FAST_CONVERSATION_SCOPE
 
-    _, session, _, _ = fixed_app
+    (_, session, _, _), _ = fixed_app_with_one_pg_connection
     frames = []
     monkeypatch.setattr(routing, "this_gateway_id", lambda: "route-gateway")
     monkeypatch.setattr(
@@ -3242,6 +3382,20 @@ def test_fixed_ticket_rotation_and_cold_reconstruction_keep_the_confirmed_role(f
             owner_generation=1,
             new_protocol_version=0,
         )
+        stale = LiveSession(
+            session.id, session.user_email, SessionState.ACTIVE, initial_handle, datetime.now(UTC), datetime.now(UTC)
+        )
+        stale.owner_generation = 1
+        async with stale._stdin_lock:
+            stale_push = asyncio.create_task(manager._push_ticket_frame(stale))
+            await asyncio.sleep(0)
+            await manager._install_runner(stale, SimpleNamespace(**vars(initial_handle)))
+            replacement_ticket = ticket_repo().mint(session.id, "main")
+        with pytest.raises(manager_mod.SessionRuntimeUnavailable):
+            await stale_push
+        assert frames == []
+        assert ticket_repo().resolve(replacement_ticket)["scope"] == "main"
+
         await manager._push_ticket_frame(initial)
         assert not initial.fixed_credentials_ready.is_set()
         assert json.loads(frames[0])["main"] == json.loads(frames[0])["mcp"] == ""
