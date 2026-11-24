@@ -747,8 +747,10 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
         }}
         serverCertificateEnvs={serverCertificateEnvs}
-        serverCredentialsFailed={serverCredentials.isError}
-        onRetryServerCredentials={() => void serverCredentials.refetch()}
+        serverCredentialsFailed={
+          serverCredentials.isError && serverCredentials.fetchStatus === 'idle'
+        }
+        onRetryServerCredentials={() => void serverCredentials.refetch({ cancelRefetch: false })}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
