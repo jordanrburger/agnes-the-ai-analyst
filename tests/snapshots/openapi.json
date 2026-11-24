@@ -158437,6 +158437,20 @@
             ],
             "title": "Policy Mapping Status"
           },
+          "policy_unknown_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Unknown Groups"
+          },
           "precision_notice": {
             "anyOf": [
               {
