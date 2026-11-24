@@ -1490,12 +1490,14 @@ to spare. Separate replicas let Caddy choose a process per request.
   '
   ```
 - **Going back to one container** is the reverse: restore the `api` service,
-  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, apply,
+  `AGNES_API_UPSTREAM=api:8000` and `AGNES_API_FAIL_DURATION=0s`, and remove
+  `AGNES_API_STREAM_UPSTREAM` from the `caddy` service, apply,
   wait until the restored container itself is ready (`docker compose exec -T
   api curl -fsS http://127.0.0.1:8000/readyz`; the `api` alias would still
   reach the replicas), recreate the proxy if the run did not
   (`docker compose --profile tls up -d --no-deps caddy`), check that its API
-  handlers dial only `api:8000`, and only then stop and remove the `api<N>`
+  handlers dial only `api:8000` and that no handler dials an
+  `api<N>-stream` address, and only then stop and remove the `api<N>`
   containers by name, which `up -d` leaves running on the `api` alias. That
   path recreates Caddy in one batch with the other changed services, so
   expect the proxy to refuse connections for several seconds.
@@ -1508,7 +1510,9 @@ to spare. Separate replicas let Caddy choose a process per request.
   that long a replica after a transport failure (a refused connection, or a
   connection reset before the response headers; an HTTP error status alone
   does not count), so a restarting replica stops drawing new requests after
-  its first failure. Within `lb_try_duration` the main proxies retry on
+  its first failure. Caddy keeps both the count and the failure per upstream
+  address, so with the MCP list below a failure seen on `api<N>-stream` does
+  not take `api<N>` out of the other list, and the reverse. Within `lb_try_duration` the main proxies retry on
   another replica a request of any method whose connection could not be
   opened, and a GET whose upstream failed after connecting but before the
   response headers; Caddy's load balancer does not fail a POST that was
@@ -1520,17 +1524,18 @@ to spare. Separate replicas let Caddy choose a process per request.
   in flight per upstream address across every proxy, and an MCP client holds
   requests to `/api/mcp/http` open for hours (Claude Code keeps `POST`s open,
   other clients a `GET` stream), each holding a count for as long as it stays
-  connected. With the streams in the same count, a replica that has just
-  restarted has none and draws every short request until its clients
-  reconnect, which can be tens of minutes. Give every replica a second network
+  connected. With them in the same count, a replica that has just restarted
+  has none and draws nearly every other request until its clients reconnect,
+  which can be tens of minutes. Give every replica a second network
   alias, `api<N>-stream`, and set
   `AGNES_API_STREAM_UPSTREAM=api1-stream:8000 api2-stream:8000 … apiN-stream:8000`
   on the `caddy` service. Every request to the MCP transport then goes to the
   replica with the fewest MCP requests open, and every other request to the
-  replica with the fewest other requests in flight. A replica that has just
-  restarted draws the MCP requests, a small share of the traffic, until the
-  stream counts even out. Unset, `AGNES_API_STREAM_UPSTREAM` takes the value of
-  `AGNES_API_UPSTREAM`, and both share one count as before.
+  replica with the fewest requests open on the `AGNES_API_UPSTREAM`
+  addresses. A replica that has just restarted draws the MCP requests, a
+  small share of the traffic, until the MCP counts even out. Unset or empty,
+  `AGNES_API_STREAM_UPSTREAM` turns this off and the MCP transport stays on
+  `AGNES_API_UPSTREAM`, sharing its count as before.
 - **Keep the internal addresses reachable.** Give every replica the network
   alias `api` on the default network, so callers that address `api:8000`
   reach a replica chosen by Docker DNS for each new connection, and `app` on
@@ -1552,10 +1557,12 @@ to spare. Separate replicas let Caddy choose a process per request.
   hostname and process id, as workers were.
 
 Each long-lived request (MCP stream, server-sent events) counts as one request
-in flight on its replica, so `least_conn` sends new requests to the available
-replica with the lowest total. A restarted replica loses its streams, so it
-starts with the lowest count and draws short requests while its total stays
-below its peers'. The MCP
+in flight on its upstream address, so `least_conn` sends new requests to the
+available replica with the lowest total. Without `AGNES_API_STREAM_UPSTREAM`,
+a restarted replica loses its streams, so it starts with the lowest count and
+draws short requests while its total stays below its peers'; with it, the
+MCP transport is counted on its own addresses and the other requests are not
+skewed by it. The MCP
 connector at `/api/mcp/http` is stateless, so any replica serves any request.
 The older SSE transport (`/api/mcp/sse` with its `/api/mcp/messages/` posts)
 keeps each session in the memory of the process that opened the stream, so
@@ -2359,7 +2366,9 @@ from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
 `deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
 single-process deployment is unchanged and a deployment that runs a
 `gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
-and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Agnes's own MCP tools call those paths without Caddy, so on a process
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. An optional third, `AGNES_API_STREAM_UPSTREAM`, moves the MCP transport
+(`/api/mcp/http`) to its own replica addresses (see the multi-replica
+section above); unset, it stays on `AGNES_API_UPSTREAM`. Agnes's own MCP tools call those paths without Caddy, so on a process
 without the gateway role they go to `server.gateway_url`
 (`config/instance.mtier.yaml` sets `http://gateway:8000`); with it empty,
 only `agent_ask` leaves the process, through the public URL, which then
