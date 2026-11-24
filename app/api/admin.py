@@ -23043,8 +23043,7 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
         return node.this if isinstance(node, exp.Literal) and node.is_string else None
 
     def _projects_user_groups(query: exp.Expression | None) -> bool:
-        query = _unparen(query)
-        if isinstance(query, exp.Subquery):
+        while isinstance(query, (exp.Paren, exp.Subquery)):
             query = query.this
         if not isinstance(query, exp.Select):
             return False
@@ -23083,7 +23082,11 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
         # appears somewhere on the right-hand side, either as a sibling
         # literal-list member or (the "unnest" idiom the docs name) nested
         # inside the `query`/`expressions` subtree via UNNEST/EXPLODE.
-        if any(_is_user_groups_placeholder(c) for c in candidates) or _projects_user_groups(in_expr.args.get("query")):
+        if (
+            any(_is_user_groups_placeholder(c) for c in candidates)
+            or _is_user_groups_placeholder(in_expr.args.get("field"))
+            or _projects_user_groups(in_expr.args.get("query"))
+        ):
             names.add(lit)
 
     return sorted(names)
