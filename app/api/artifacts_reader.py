@@ -2257,14 +2257,7 @@ def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
     return verifiable_numbers_capability(ctx.artifact, signed_in=ctx.actor is not None)
 
 
-def _record_read(
-    ctx: ReaderContext,
-    version_number: int,
-    *,
-    source: str = "page",
-    recent: bool = True,
-    artifact: dict | None = None,
-) -> None:
+def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page", recent: bool = True) -> None:
     """Best-effort readership recording (spec §3, off by default).
 
     Reader identity mirrors :attr:`ReaderContext.service_actor`: a signed-in
@@ -2280,7 +2273,6 @@ def _record_read(
                 anonymous=ctx.actor is None and ctx.guest is None,
                 source=source,
                 guest_id=ctx.guest.guest_id if ctx.guest is not None else None,
-                artifact=artifact,
             )
         except Exception:
             log.exception("readership recording failed for artifact=%s", ctx.artifact_id)
@@ -3874,7 +3866,9 @@ def version_embed(
     presence_tag = b""
     if mode == "ask":
         body = _chain(
-            body, (_data_tail(ctx, number, version=version) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
+            body,
+            (_data_tail(ctx, number, version=version) or b"")
+            + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8"),
         )
     elif mode == "view":
         tail = (
@@ -3885,7 +3879,7 @@ def version_embed(
         if _viewer_reads_as_self(ctx):
             presence_tag = _presence_tail(ctx, number, allow_code=True)
             tail += _measured_tail(ctx, request, number) + presence_tag
-            _record_read(ctx, number, source="page", artifact=ctx.artifact)
+            _record_read(ctx, number, source="page")
         body = _chain(body, tail)
     preview_tail = _preview_data_tail(ctx, number) if mode == "preview" else None
     if preview_tail:

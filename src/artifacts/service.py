@@ -4344,10 +4344,8 @@ class ArtifactsService:
         anonymous: bool = False,
         source: str = "page",
         guest_id: str | None = None,
-        artifact: dict | None = None,
     ) -> bool:
-        if artifact is None:
-            artifact = self.repo.get(artifact_id)
+        artifact = self.repo.get(artifact_id)
         if artifact is None:
             return False
         named = bool(artifact.get("readership_enabled"))
