@@ -411,7 +411,11 @@ def test_an_installed_plugin_is_findable_by_name():
 
 @pytest.mark.parametrize(
     ("description", "query"),
-    [("Где продают лучший квас", "квас"), ("Monthly churn¹ based on cancellations", "churn")],
+    [
+        ("Где продают лучший квас", "квас"),
+        ("Monthly churn¹ based on cancellations", "churn"),
+        ("Phase Ⅲ trial results", "Ⅲ"),
+    ],
 )
 def test_a_table_is_findable_by_a_word_in_any_script_next_to_a_marker(description, query):
     from src.search.unified import unified_search
