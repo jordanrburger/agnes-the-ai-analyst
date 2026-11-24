@@ -1,6 +1,6 @@
 ---
 name: artifact-live-data
-description: Attach named live-data queries to an Agnes Artifact so its charts and tables can refresh from the Agnes catalog. Use when the user wants a published artifact to show real numbers that update over time (a dashboard, a report with a live KPI, a per-viewer figure), not a one-off snapshot baked into the HTML.
+description: Attach named live-data queries to an Agnes Artifact so its charts and tables can refresh from the Agnes catalog. Use when the user wants a published artifact to show real numbers that update over time (a dashboard, a report with a live KPI, a per-viewer figure), not a one-off snapshot baked into the HTML, or to fix an existing one whose numbers are stale or wrong, whose dates or periods do not move, or whose query must change.
 ---
 
 # Live data for Agnes Artifacts

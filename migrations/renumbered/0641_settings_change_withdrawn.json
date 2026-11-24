@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0641_chat_card_facts"
+    "0641_chat_card_facts",
+    "0642_inbox_push"
   ],
-  "stamp": "0642_settings_change_withdrawn"
+  "stamp": "0643_settings_change_withdrawn"
 }
