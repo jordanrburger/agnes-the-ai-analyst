@@ -141,6 +141,7 @@ LABELS = {
 }
 MESSAGES = {
     "agent_not_found": "This agent is not available to you.",
+    "approval_level_above_instance_limit": "Your admin no longer allows this approval level on this instance.",
     "nothing_to_change": "Nothing to change: every value is already set or was not accepted.",
     "too_many_pending_changes": f"{MAX_PENDING_PER_AGENT} proposed changes already wait for the owner.",
     "change_not_found": "Settings change not found.",
@@ -1603,6 +1604,9 @@ def _confirm_locked(row: dict[str, Any], user_id: str, ctx: Ctx) -> dict:
     if not _unchanged_since(row, current, row["before"]):
         raise _err(409, "changed_since")
     proposed = row["patch"].get("values", {})
+    proposed_level = proposed.get("my_approval_level")
+    if proposed_level is not None and not approval_level.within_limit(proposed_level):
+        raise _err(400, "approval_level_above_instance_limit", limit=approval_level.instance_limit())
     revalidated = _revalidated_place(agent, proposed, user_id, ctx.admin)
     if any(key not in proposed and not _same(key, current.get(key), revalidated[key]) for key in revalidated):
         raise _err(409, "changed_since")

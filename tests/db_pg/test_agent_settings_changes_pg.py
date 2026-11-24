@@ -571,7 +571,12 @@ def test_some_changes_always_wait_for_the_owner_even_at_everything(settings_worl
         body = _chat(world, _live_turn(world), "post", PATH, json={"patch": patch}).json()
         assert body.get("status") == "pending", (patch, body)
         assert body["reason"], patch
+        if "my_approval_level" in patch:
+            raised = body
     assert _agent(world)["deleted_at"] is None
+    world.flags["approval_level_limit"] = "except_critical"
+    held = world.client.post(f"{PATH}/{raised['id']}/confirm", headers=_auth(world.owner))
+    assert held.status_code == 400 and held.json()["detail"]["code"] == "approval_level_above_instance_limit"
 
 
 def test_the_always_ask_list_covers_sharing_with_everyone_and_removing_every_limit():

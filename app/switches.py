@@ -610,7 +610,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The highest approval level a person may choose for their agents on this instance: ask (every "
-            "action asks), except_critical (what a person asks for in a live chat runs without a card) or "
+            "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
             "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
             "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
         ),

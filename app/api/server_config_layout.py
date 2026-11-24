@@ -5524,11 +5524,12 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "The highest level a person may choose in their settings. A level someone chose above it counts as "
-        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Used "
-        "only while approval levels are on.",
+        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Tools "
+        "an agent's owner pre-approved for it keep skipping the card at every limit. Used only while approval levels "
+        "are on.",
         "control": "radio",
         "option_labels": {
-            "ask": ["Always ask", "Every action waits for the person"],
+            "ask": ["Always ask", "Every action waits, except tools an agent's owner pre-approved"],
             "except_critical": ["Everything except critical", "Live chat requests run without a card"],
             "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
         },

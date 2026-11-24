@@ -38,7 +38,9 @@ export function ApprovalLevelBody({
       values: { level: current },
       submitLabel: 'Save',
       onSubmit: async (values) => {
-        await api.setApprovalLevel(approvalLevelOf(values.level))
+        const level = approvalLevelOf(values.level)
+        if (level === current) return
+        await api.setApprovalLevel(level)
         await queryClient.invalidateQueries({ queryKey: profileKeys.profile })
         toast.success('Agent approvals saved')
       },
