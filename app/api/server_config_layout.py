@@ -627,6 +627,24 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 3,
     },
+    "features.package_access_requests": {
+        "label": "Show restricted tables on packages",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "A table of a data package that an access policy gives the reader no rows of shows as locked with a "
+        "reason, and a query that touches such a table says it is restricted instead of answering no data. Off by default.",
+        "control": "toggle",
+    },
+    "access_requests.decided_by_text": {
+        "label": "Who decides access to a package",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "One sentence, up to 200 characters, shown under a locked table of a data package. Leave empty for "
+        "the generic line. Needs the restricted tables switch above.",
+        "control": "text",
+    },
     "support.intake_url": {
         "label": "Support tracker intake URL",
         "area": "integrations",

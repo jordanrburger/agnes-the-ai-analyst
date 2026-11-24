@@ -728,9 +728,11 @@ def evaluate_identity_condition(condition: exp.Expression, params: dict) -> bool
 
     from src.duckdb_conn import _open_duckdb
 
+    used = {str(node.this) for node in condition.find_all(exp.Placeholder)}
+    bound = {name: value for name, value in params.items() if name in used}
     conn = _open_duckdb(":memory:")
     try:
-        row = conn.execute(f"SELECT CAST(({condition.sql(dialect='duckdb')}) AS BOOLEAN)", params).fetchone()
+        row = conn.execute(f"SELECT CAST(({condition.sql(dialect='duckdb')}) AS BOOLEAN)", bound).fetchone()
     except duckdb.Error:
         return None
     finally:

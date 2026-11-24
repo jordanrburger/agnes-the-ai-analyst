@@ -2669,6 +2669,7 @@ def run_catalog_query(
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
+    _bq_referenced: list = []
     # Databricks counterparts of `_dry_run_set`: the plan (None unless this
     # statement runs on a warehouse) and the result bytes it reported. Bound
     # here so the response/audit tail below sees them on every path, including
@@ -2763,7 +2764,6 @@ def run_catalog_query(
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # ---- #160 BQ remote-row guardrail + RBAC patch -------------------
-        _bq_referenced: list = []
         dry_run_set, name_lookups, blocked_bq_path = (
             ([], [], None)
             if _dbx_plan is not None
@@ -3156,7 +3156,9 @@ def run_catalog_query(
         if refusal.reason == "protected_in_source":
             from app.services.restricted_tables import annotate_source_refusal
 
-            annotate_source_refusal(refusal, user, _dry_run_set, conn)
+            annotate_source_refusal(
+                refusal, user, [str(r['id']) for r in _bigquery_rows_in(_bq_referenced)], conn
+            )
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:

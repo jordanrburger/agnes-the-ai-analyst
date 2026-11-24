@@ -83,29 +83,45 @@ def passthrough_table_ids(rows: Iterable[Mapping[str, Any]]) -> set[str]:
 
 
 def table_access(table_id: str, user: Any, passthrough_ids: set[str]) -> dict | None:
-    if table_id in passthrough_ids:
+    restriction = table_restriction(table_id, user)
+    if restriction is None and table_id in passthrough_ids:
         return {
             "state": PASSTHROUGH,
             "reason": "This table runs on your own source access.",
             "hidden_columns": [],
         }
-    return table_restriction(table_id, user)
+    return restriction
+
+
+def _visible_package_ids(user: Any, conn: Any) -> set[str]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES, StackResolver
+    from src.rbac import get_accessible_ids
+    from src.repositories import data_packages_repo
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        repo = data_packages_repo()
+        granted = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn) or frozenset()
+        hidden = HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
+        return {pid for pid in granted if ((repo.get(pid) or {}).get("status") or "prod") not in hidden}
+    if not isinstance(user, dict) or not user.get("id"):
+        return set()
+    return {
+        e.id
+        for e in StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
+        if e.status not in UNDELIVERABLE_STATUSES
+    }
 
 
 def reader_packages_of_tables(user: Any, table_ids: Iterable[str], conn: Any = None) -> dict[str, list[dict]]:
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
     from src.repositories import data_packages_repo
 
     ids = [str(t) for t in table_ids]
-    if not ids or not isinstance(user, dict) or not user.get("id"):
+    if not ids:
         return {}
     try:
-        visible = {
-            e.id
-            for e in StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
-            if e.status not in UNDELIVERABLE_STATUSES
-        }
+        visible = _visible_package_ids(user, conn)
         repo = data_packages_repo()
         return {
             tid: [
@@ -131,15 +147,9 @@ def _with_urls(packages: list[dict]) -> list[dict]:
 def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = None) -> list[dict]:
     if not access_requests_enabled():
         return []
-    from src.repositories import table_registry_repo
-
     ids = list(dict.fromkeys(str(t) for t in table_ids))
-    repo = table_registry_repo()
-    passthrough = passthrough_table_ids(row for row in (repo.get(t) for t in ids) if row)
     found: list[tuple[str, dict]] = []
     for tid in ids:
-        if tid in passthrough:
-            continue
         restriction = table_restriction(tid, user)
         if restriction is not None:
             found.append((tid, restriction))
@@ -156,21 +166,10 @@ def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = No
     return out
 
 
-def annotate_source_refusal(refusal: Any, user: Any, dry_run_set: Iterable[tuple], conn: Any = None) -> None:
+def annotate_source_refusal(refusal: Any, user: Any, table_ids: Iterable[str], conn: Any = None) -> None:
     if not access_requests_enabled():
         return
-    from connectors.bigquery.access import bq_row_target
-    from src.repositories import table_registry_repo
-
-    wanted = {(str(t[1]).lower(), str(t[2]).lower()) for t in (dry_run_set or []) if len(t) >= 3}
-    ids: list[str] = []
-    try:
-        for row in table_registry_repo().list_by_source("bigquery"):
-            dataset, table, _project = bq_row_target(row)
-            if dataset and table and (dataset.lower(), table.lower()) in wanted:
-                ids.append(str(row["id"]))
-    except Exception:
-        logger.warning("tables of a refused source query could not be resolved", exc_info=True)
+    ids = list(dict.fromkeys(str(t) for t in table_ids))
     packages = reader_packages_of_tables(user, ids, conn)
     seen: dict[str, dict] = {}
     for plist in packages.values():

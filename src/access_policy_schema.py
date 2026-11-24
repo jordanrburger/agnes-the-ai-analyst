@@ -111,6 +111,17 @@ def _is_null_valued(expression: exp.Expression) -> bool:
     return isinstance(expression, exp.Null)
 
 
+def _is_builtin_partial_mask(expression: exp.Expression, column: str) -> bool:
+    from src.access_policy_compile import _email_partial_expr, _last4_expr
+    from src.sql_ident import quote_ident
+
+    quoted = quote_ident(column)
+    for build in (_last4_expr, _email_partial_expr):
+        if expression == sqlglot.parse_one(build(quoted), read="duckdb"):
+            return True
+    return False
+
+
 def _resolve_for_reader(expression: exp.Expression, params: dict) -> exp.Expression | None:
     from src.access_policy import evaluate_identity_condition
 
@@ -134,6 +145,7 @@ def reader_masked_columns(policy_sql: str, params: dict) -> frozenset[str]:
     - A bare column, a rename to itself and ``*`` are never masked.
     - A ``CASE`` whose conditions use only the reader's identity is resolved to the branch this reader gets.
     - A ``CASE`` with a condition that cannot be decided from the identity alone names nothing.
+    - A built-in Last 4 or Partial email mask, bare or as the fallback of a resolved ``CASE``, counts as a mask.
     - A resolved expression counts as a mask when it is ``NULL`` or reads a column of the same name as its alias.
     - Any other computed column is a new value, not a hidden one, and names nothing.
     """
@@ -149,10 +161,16 @@ def reader_masked_columns(policy_sql: str, params: dict) -> frozenset[str]:
         if not is_masked or not name:
             continue
         inner = projection.this if isinstance(projection, exp.Alias) else projection
+        if _is_builtin_partial_mask(inner, name):
+            masked.add(name.lower())
+            continue
         resolved = _resolve_for_reader(inner, params)
         if resolved is None:
             continue
         lowered = name.lower()
+        if _is_builtin_partial_mask(resolved, name):
+            masked.add(lowered)
+            continue
         if isinstance(resolved, exp.Column) and resolved.name.lower() == lowered:
             continue
         if _is_null_valued(resolved) or _same_name_column_referenced(resolved, lowered):

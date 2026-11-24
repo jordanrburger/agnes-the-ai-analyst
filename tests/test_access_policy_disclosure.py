@@ -111,6 +111,27 @@ class TestReaderMaskedColumns:
         assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["sales"]}) == {"email"}
         assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["finance"]}) == frozenset()
 
+    def test_identity_placeholders_unused_by_a_branch_are_not_bound(self):
+        from src.access_policy import identity_only_row_verdict
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = (
+            "SELECT CASE WHEN $user_email = 'a@x.io' THEN email ELSE md5(email) END AS email "
+            "FROM orders WHERE list_contains($user_groups, 'finance')"
+        )
+        params = {"user_groups": ["finance"], "user_email": "b@x.io"}
+        assert identity_only_row_verdict(policy, params) is True
+        assert reader_masked_columns(policy, params) == {"email"}
+
+    def test_built_in_partial_masks_are_reported(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = (
+            "SELECT CASE WHEN \"card\" IS NULL THEN NULL WHEN LENGTH(\"card\") <= 4 THEN '****' "
+            "ELSE CONCAT('****', SUBSTRING(\"card\", -4)) END AS \"card\" FROM orders"
+        )
+        assert reader_masked_columns(policy, {}) == {"card"}
+
     def test_condition_that_reads_data_names_nothing(self):
         from src.access_policy_schema import reader_masked_columns
 

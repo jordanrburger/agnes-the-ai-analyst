@@ -173,11 +173,14 @@ def test_access_denied_maps_to_protected_in_source(passthrough):
         "Access Denied: Table test-data-prj:fin.ue: User does not have permission to query table.",
         errors=[{"reason": "accessDenied", "message": "Access Denied: Table test-data-prj:fin.ue: User does not"}],
     )
+    passthrough.monkeypatch.setattr("app.services.restricted_tables.access_requests_enabled", lambda: True)
     r = passthrough.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(passthrough.token))
 
     assert r.status_code == 403, r.text
     detail = r.json()["detail"]
     assert detail["reason"] == "protected_in_source"
+    assert detail["restricted_by"] == "source"
+    assert detail["tables"] == ["bq.fin.ue"]
     _no_bigquery_on_analytics(passthrough.analytics)
 
 
