@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { readOnlyCopy } from './errorCopy'
+import { chatErrorCopy, readOnlyCopy } from './errorCopy'
 import {
   emptyTranscript,
   type ChatMessage,
   type HistoryMessage,
   type TranscriptState,
 } from './model'
-import { stopProofCandidates, transcriptReducer, type TranscriptAction } from './transcriptReducer'
+import {
+  answerStarted,
+  stopProofCandidates,
+  transcriptReducer,
+  type TranscriptAction,
+} from './transcriptReducer'
 
 const run = (actions: TranscriptAction[], from: TranscriptState = emptyTranscript) =>
   actions.reduce(transcriptReducer, from)
@@ -43,6 +48,49 @@ describe('transcript reducer', () => {
     )
     expect(failed.computerStarting).toBe(false)
     expect(notices(failed)).toEqual([expect.objectContaining({ text: reason })])
+  })
+
+  it('says a saved message hit the conversation limit, offers to ask again and never counts it as started', () => {
+    const starting = run([
+      { type: 'send', clientMsgId: 'c1', text: 'Hi', at: 'now' },
+      frame({ type: 'ready', heartbeat: true, computer_starting: true }),
+    ])
+    expect(answerStarted(starting)).toBe(false)
+    const refused = run(
+      [
+        frame({
+          type: 'error',
+          kind: 'concurrency_cap',
+          persisted: true,
+          client_msg_id: 'c1',
+          message_id: 'm1',
+          message: 'server copy',
+        }),
+      ],
+      starting,
+    )
+    expect(refused.turnInFlight).toBe(false)
+    expect(answerStarted(refused)).toBe(false)
+    expect(messages(refused)).toEqual([
+      expect.objectContaining({ clientMsgId: 'c1', status: undefined }),
+    ])
+    expect(notices(refused)).toEqual([
+      expect.objectContaining({
+        tone: 'warn',
+        retry: true,
+        resendId: undefined,
+        askAgainId: 'c1',
+        text: chatErrorCopy('Agnes', 'server copy', 'concurrency_cap', { persisted: true }),
+      }),
+    ])
+    const answering = run(
+      [
+        frame({ type: 'user_message_ack', client_msg_id: 'c1', message_id: 'm1' }),
+        frame({ type: 'ready', steering_supported: true }),
+      ],
+      starting,
+    )
+    expect(answerStarted(answering)).toBe(true)
   })
 
   it('settles queued admissions when terminal statuses arrive newest first after lost frames', () => {
@@ -481,7 +529,7 @@ describe('transcript reducer', () => {
     expect(state.turnInFlight).toBe(false)
   })
 
-  it.each(['session_plugins_changed', 'session_awaiting_import'])(
+  it.each(['session_plugins_changed', 'session_awaiting_import', 'computers_disabled'])(
     'goes read-only on %s without a second notice from the close',
     (kind) => {
       const state = run([

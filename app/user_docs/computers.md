@@ -56,7 +56,7 @@ When several of your agents work on one computer, each gets a screen and a brows
 
 The sites you sign in to on **Your screen** reach your agents. **Take control** opens a browser on your screen; sign in to what you need, then **Hand back**. {{ brand }} copies the cookies and local storage of the sites you visited into a login store for the computer, and each agent's browser starts with them, so an agent does not sign in again; an agent that is already working has them within about half a minute. If you limited the sites the browser may open, only those sites are copied. The store keeps no password you typed, but it does keep the session of a site, so treat it like your logins. {{ brand }} never shows its values to anyone, you included: `agnes computer login-store <computer>` lists the sites and counts, and `--clear` deletes it.
 
-**Take control** holds only your own screen: agents working on their own screens keep going. `agnes computer screens <computer>` lists the screens that are open.
+**Take control** holds only your own screen: agents working on their own screens keep going. The exception is a hand request: when you take control from an agent's **I need your hand**, you get that agent's screen and browser instead of your own, with the line "You have control of <agent>'s screen"; its browser waits, you work on the page it was on, and after **Hand back** it carries on from there. A sign-in you make on the agent's screen stays with that agent; to save a sign-in for every agent on the computer, take control of your own screen instead. If that agent's browser has been closed meanwhile, you get your own screen as usual. `agnes computer screens <computer>` lists the screens that are open.
 
 ## Files
 
@@ -98,7 +98,7 @@ A conversation whose agent works on a computer always runs on that computer. Whi
 
 ## Teach a task
 
-When your admin has turned it on, you can show a computer a task instead of describing it. Open the computer, press **Take control**, then **Teach a task**, and do the task in the browser on the screen. Agnes records the pages you open, what you click and what you type, never a password and never a screenshot. A recording stops after 15 minutes or 200 steps, or when you hand the computer back.
+When your admin has turned it on, you can show a computer a task instead of describing it. Open the computer, press **Take control**, then **Teach a task**, and do the task in the browser on the screen. Agnes records the pages you open, what you click and what you type, never a password and never a screenshot. Teach a task works on your own screen, not on an agent's. A recording stops after 15 minutes or 200 steps, or when you hand the computer back.
 
 Press **Stop and save**, give the skill a name, and it appears in your Library as a private draft. It lists the sites it uses and the sites that asked you to sign in; save a login for those on the computer (`agnes computer login add`) so the skill can sign in without a password. Test it with `agnes computer teach test`, which does each step in the computer's browser and tells you which passed or failed, then publish it like any skill. The browser must be open in a conversation for recording and testing to work.
 

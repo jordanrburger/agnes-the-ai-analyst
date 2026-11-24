@@ -1,5 +1,12 @@
 import { Button } from '@keboola/design'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { AppLink } from './AppLink'
 import { ArtifactCover } from './ArtifactCover'
 import './ArtifactFrame.css'
@@ -7,6 +14,11 @@ import './ArtifactFrame.css'
 const EMBED_GATE_MESSAGE = 'agnes-artifact-embed-gate'
 
 export type ArtifactFrameState = 'loading' | 'ready' | 'blocked' | 'failed'
+
+export interface PreparedFrame {
+  adopt: (slot: HTMLElement) => HTMLIFrameElement | null
+  src: () => string | null
+}
 
 type GateReason = 'sign_in' | 'password' | 'no_access'
 
@@ -30,6 +42,7 @@ export interface ArtifactFrameProps {
   style?: CSSProperties
   onState?: (state: ArtifactFrameState) => void
   sandbox?: string
+  prepared?: PreparedFrame | null
 }
 
 const REVEAL_DELAY_MS = 150
@@ -48,6 +61,7 @@ export function ArtifactFrame({
   style,
   onState,
   sandbox = 'allow-scripts',
+  prepared = null,
 }: ArtifactFrameProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const [src, setSrc] = useState<string | null>(null)
@@ -57,15 +71,58 @@ export function ArtifactFrame({
   loadRef.current = load
   const onStateRef = useRef(onState)
   onStateRef.current = onState
+  const slot = useRef<HTMLDivElement | null>(null)
+  const preparedRef = useRef(prepared)
+  preparedRef.current = prepared
+  const onFrameRef = useRef(onFrame)
+  onFrameRef.current = onFrame
+  const adoptedKey = useRef<string | null>(null)
+  const fromPrepared = useRef(false)
+  const spare = useRef<{ key: string; src: string } | null>(null)
+  const [adopted, setAdopted] = useState(false)
+  const [retry, setRetry] = useState(0)
+
+  useLayoutEffect(() => {
+    const node = slot.current ? preparedRef.current?.adopt(slot.current) : null
+    if (!node) {
+      slot.current?.replaceChildren()
+      adoptedKey.current = null
+      setAdopted(false)
+      return
+    }
+    adoptedKey.current = loadKey
+    fromPrepared.current = true
+    frame.current = node
+    onFrameRef.current?.(node)
+    setSrc(null)
+    setAdopted(true)
+    setState('ready')
+    return () => {
+      frame.current = null
+      onFrameRef.current?.(null)
+    }
+  }, [loadKey])
+
+  useLayoutEffect(() => {
+    if (adopted && frame.current) frame.current.title = title
+  }, [adopted, title])
 
   useEffect(() => {
     onStateRef.current?.(state)
   }, [state])
 
   useEffect(() => {
+    if (adoptedKey.current === loadKey) return
     let cancelled = false
-    setSrc(null)
     setState('loading')
+    if (retry > 0) spare.current = null
+    else if (spare.current?.key !== loadKey) {
+      const ready = preparedRef.current?.src() ?? null
+      spare.current = ready === null ? null : { key: loadKey, src: ready }
+    }
+    fromPrepared.current = spare.current !== null
+    setSrc(spare.current?.src ?? null)
+    if (spare.current) return
     loadRef
       .current()
       .then((next) => {
@@ -79,14 +136,23 @@ export function ArtifactFrame({
     return () => {
       cancelled = true
     }
-  }, [loadKey])
+  }, [loadKey, retry])
 
-  useEffect(() => {
-    if (!src) return
+  useLayoutEffect(() => {
+    if (!src && !adopted) return
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
       const data = event.data as { type?: string; reason?: string } | null
       if (data?.type !== EMBED_GATE_MESSAGE) return
+      if (fromPrepared.current) {
+        fromPrepared.current = false
+        adoptedKey.current = null
+        frame.current = null
+        slot.current?.replaceChildren()
+        setAdopted(false)
+        setRetry((n) => n + 1)
+        return
+      }
       if (data.reason === 'unavailable') {
         setState('failed')
         return
@@ -96,7 +162,7 @@ export function ArtifactFrame({
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [src])
+  }, [src, adopted])
 
   const shown = state === 'ready'
   const stopped = state === 'blocked' || state === 'failed'
@@ -107,7 +173,8 @@ export function ArtifactFrame({
       data-bare={bare ? '' : undefined}
       style={style}
     >
-      {src && !stopped && (
+      {prepared && !stopped && <div ref={slot} className="artifact-frame__slot" />}
+      {src && !adopted && !stopped && (
         <iframe
           ref={(node) => {
             frame.current = node

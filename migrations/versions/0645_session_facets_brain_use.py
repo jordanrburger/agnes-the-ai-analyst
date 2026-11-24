@@ -1,7 +1,7 @@
 """session_facets.brain_definitions and the ops_brain_use_daily view
 
-Revision ID: 0644_session_facets_brain_use
-Revises: 0643_pkg_quality_reports
+Revision ID: 0645_session_facets_brain_use
+Revises: 0644_computer_held_profile
 Create Date: 2026-11-23
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0644_session_facets_brain_use"
-down_revision: str | Sequence[str] | None = "0643_pkg_quality_reports"
+revision: str = "0645_session_facets_brain_use"
+down_revision: str | Sequence[str] | None = "0644_computer_held_profile"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

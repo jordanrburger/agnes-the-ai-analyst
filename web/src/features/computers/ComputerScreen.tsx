@@ -60,20 +60,25 @@ export function ComputerScreen({
   const followed =
     screens.find((screen) => follow?.sessionId && screen.session_id === follow.sessionId) ??
     screens.find((screen) => follow?.agentId && screen.agent_id === follow.agentId)
-  const picked = choice ?? (computer.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN))
+  const heldDisplay = computer.held ? (computer.held_screen?.display ?? null) : null
+  const ownDefault = computer.held ? OWNER_SCREEN : (followed?.display ?? OWNER_SCREEN)
+  const picked = choice ?? heldDisplay ?? ownDefault
   const shown = screens.find((screen) => screen.display === picked)
   const choiceGone = choice !== null && choice !== OWNER_SCREEN && !shown
   useEffect(() => {
     if (choiceGone) setChoice(null)
   }, [choiceGone])
+  useEffect(() => {
+    setChoice(null)
+  }, [heldDisplay])
   const screenName = (display: string) => {
     const index = screens.findIndex((screen) => screen.display === display)
     const screen = screens[index]
     return screen?.agent_name ?? `Agent screen ${index + 1}`
   }
   const src = shown
-    ? screenSrc({ id: computer.id, view_path: shown.view_path }, false)
-    : screenSrc(computer, Boolean(computer.held))
+    ? screenSrc({ id: computer.id, view_path: shown.view_path }, heldDisplay === shown.display)
+    : screenSrc(computer, Boolean(computer.held) && heldDisplay === null)
   const serving = useScreenServing(computer, src, reachable)
   useEffect(() => {
     if (!reachable) client.removeQueries({ queryKey: screenProbeKey(computer.id) })

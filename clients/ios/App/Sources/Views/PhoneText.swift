@@ -145,7 +145,6 @@ enum PhoneText {
   static let addServerTitle = "Add a server"
   static let addServerLede =
     "Type the address of another \(brand) server. You stay signed in to the servers you already use."
-  static let signedIn = "Signed in"
 
   static func signOutOf(_ host: String) -> String { "Sign out of \(host)" }
 
@@ -159,10 +158,15 @@ enum PhoneText {
     "Your sign-in to \(host) is no longer valid. Add it again from your profile menu."
   }
 
-  static func serverStatus(email: String, newCount: Int?) -> String {
-    guard let newCount, newCount > 0 else { return "\(signedIn) · \(email)" }
-    return "\(signedIn) · \(email) · \(newCount) new"
+  static func serverTitle(_ host: String, newCount: Int?) -> String {
+    guard let newCount, newCount > 0 else { return host }
+    return "\(host) (\(newCount))"
   }
+
+  static func newOnServer(_ count: Int, host: String) -> String { "\(count) new on \(host)" }
+
+  static let newItem = "New"
+  static let switchesServer = "Switches to this server."
 
   static func appUnavailable(_ state: String?) -> String {
     state.map { "This app cannot be opened right now: it is \($0.lowercased())." }

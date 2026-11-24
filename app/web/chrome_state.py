@@ -1,5 +1,7 @@
 import json as _json
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 import duckdb
 import jinja2
@@ -58,6 +60,18 @@ def admin_nav_holder_entries(ctx) -> list[dict]:
 def admin_nav_visible_sections(ctx) -> list[dict]:
     rights = admin_nav_rights(admin_nav_user(ctx))
     return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
+
+
+def with_waiting_decisions(ctx: Mapping[str, Any]) -> Mapping[str, Any]:
+    if ctx.get("needs_you") is not None:
+        return ctx
+    try:
+        from app.services.admin_dashboard import resolve_waiting_decisions
+
+        return {**ctx, "needs_you": resolve_waiting_decisions()}
+    except Exception:
+        logger.warning("rail: waiting decisions unavailable", exc_info=True)
+        return {**ctx, "needs_you": []}
 
 
 @jinja2.pass_context
