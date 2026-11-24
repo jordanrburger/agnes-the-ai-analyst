@@ -54,6 +54,7 @@ import {
   toolErrorFooter,
   ToolsTable,
   TrendTiles,
+  BrainUseTiles,
   type CategoryOrdering,
 } from './overview'
 import { hrefFor, type Resolved, type SaSearch, type View } from './search'
@@ -526,6 +527,17 @@ function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
       meta: `Last ${resolved.days} days · per day`,
       body: <TrendTiles summary={summary} />,
     },
+    ...(summary.brain_use
+      ? [
+          {
+            id: 'brain-use',
+            title: 'Brain definitions',
+            frame: false,
+            meta: `Last ${resolved.days} days · used and accepted`,
+            body: <BrainUseTiles brainUse={summary.brain_use} />,
+          },
+        ]
+      : []),
     {
       id: 'history',
       title: 'Success over time',
