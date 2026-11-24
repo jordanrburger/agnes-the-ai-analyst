@@ -196,7 +196,7 @@ def validate_certificate_material(pem_text: str, valid_at: Optional[datetime] = 
         return "the private key is not an RSA key — Entra's certificate credential is signed with RS256"
     try:
         cert_key = cert.public_key()
-    except Exception:  # noqa: BLE001 — unsupported key algorithm; message names no secret material
+    except Exception:  # noqa: BLE001
         return "the certificate's public key is not supported — an RSA certificate is expected"
     if (
         not isinstance(cert_key, rsa.RSAPublicKey)
@@ -206,7 +206,7 @@ def validate_certificate_material(pem_text: str, valid_at: Optional[datetime] = 
     if valid_at is not None:
         try:
             in_window = cert.not_valid_before_utc <= valid_at <= cert.not_valid_after_utc
-        except Exception:  # noqa: BLE001 — unreadable validity dates; message names no secret material
+        except Exception:  # noqa: BLE001
             return "the certificate's validity dates could not be read"
         if not in_window:
             return "the certificate is outside its validity period"

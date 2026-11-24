@@ -119,6 +119,8 @@ function ConnectBody({
   chosen,
   onChosen,
   serverCertificateEnvs,
+  serverCredentialsFailed,
+  onRetryServerCredentials,
 }: {
   form: SpForm
   onForm: (form: SpForm) => void
@@ -127,6 +129,8 @@ function ConnectBody({
   chosen: string
   onChosen: (id: string) => void
   serverCertificateEnvs: string[]
+  serverCredentialsFailed: boolean
+  onRetryServerCredentials: () => void
 }) {
   const set =
     (key: 'name' | 'tenantId' | 'clientId' | 'pem' | 'envName' | 'secret') => (value: string) =>
@@ -192,6 +196,12 @@ function ConnectBody({
               }
             />
           </FormGroup>
+          {serverCredentialsFailed && (
+            <Note tone="warn" actions={[{ label: 'Try again', onClick: onRetryServerCredentials }]}>
+              Could not check whether the server provides a certificate, so Server certificate is
+              not listed.
+            </Note>
+          )}
           {form.credential === 'upload' && (
             <>
               <FormGroup>
@@ -737,6 +747,8 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           setForm((f) => ({ ...f, tenantId: '', clientId: '' }))
         }}
         serverCertificateEnvs={serverCertificateEnvs}
+        serverCredentialsFailed={serverCredentials.isError}
+        onRetryServerCredentials={() => void serverCredentials.refetch()}
       />
     ),
     submitLabel: chosen === NEW_CONNECTION ? 'Connect' : 'Continue to scope',
