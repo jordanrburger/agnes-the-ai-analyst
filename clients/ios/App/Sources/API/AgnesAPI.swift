@@ -441,7 +441,7 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   func reportPushOpened(deliveryID: String) async throws {
-    _ = try await send("POST", "/api/push/opened", body: .object(["delivery_id": .string(deliveryID)]))
+    _ = try await send("POST", "/api/v1/me/push-deliveries/opened", body: .object(["delivery_id": .string(deliveryID)]))
   }
 
   func deletePushDevice(id: String) async throws {

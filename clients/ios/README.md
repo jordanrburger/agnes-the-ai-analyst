@@ -400,7 +400,7 @@ that call, opens Needs you with a message. `inbox_summary` (no ids) opens Needs 
 without a check. The exact request is searched in the loaded and replayed items,
 then in up to ten older pages; when it is in none the app says so, and a search cut
 short by a slow or lost connection or a failed page starts again on recovery. Once something
-opened, the payload's `delivery_id` is reported once with `POST /api/push/opened`,
+opened, the payload's `delivery_id` is reported once with `POST /api/v1/me/push-deliveries/opened`,
 and an update is marked read with `POST /api/notifications/{id}/read`, both best
 effort. A tap closes any sheet first.
 
@@ -515,7 +515,7 @@ REST (bearer personal access token, JSON):
 | every REST call and cover | a redirect to another scheme, host or port loses the `Authorization` header; a redirect off `https` is refused (`RedirectGuard`, a per-task delegate, so an injected `URLSession` keeps working) |
 | `POST /cli/auth/exchange`, `DELETE /auth/tokens/{id}` | sign-in and sign-out |
 | `X-Agnes-Client: iphone` on every REST call | which client answered, for measurement only |
-| `GET /api/notifications/{id}`, `POST /api/push/opened {delivery_id}` | the row behind a notification; the tap report. A server without them: Needs you with a message; no report |
+| `GET /api/notifications/{id}`, `POST /api/v1/me/push-deliveries/opened {delivery_id}` | the row behind a notification; the tap report. A server without them: Needs you with a message; no report |
 | `PUT /api/v1/me/push-devices {device_token, environment, capabilities, alert_level}`, `DELETE /api/v1/me/push-devices/{id}` | push registration (`{id, registration_generation}`); `503 push_not_enabled` when the instance has push off or not set up for that environment |
 | `GET /api/chat/sessions/{id}/status` | `state` (`idle` clears the conversation's delivered card notifications) |
 | `GET /api/notifications?section=needs_you&limit=100` | the Needs you tab (`items[]`: `id`, `kind`, `title`, `body`, `url`, `reason`, `created_at`, `resolved_at`, `needs_you`) |
