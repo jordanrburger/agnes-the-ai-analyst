@@ -842,6 +842,13 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 
+While "Agent access to data apps" is on, the default agent's instructions (the workspace
+prompt, and the MCP server instructions) tell it that apps with agent access are a data
+source: it can read their views and compare them with the tables it can already query,
+saying which identity the view ran as and when rows were cut off. An instance that
+replaced the workspace prompt at **Admin → Workspace prompt** does not get this section
+until the replacement includes it.
+
 ### Describing your app for agents
 
 An agent reads your app better when it knows what the app is for and how to
