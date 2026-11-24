@@ -81,4 +81,4 @@ async def hibernate_agent_computer(slug: str, user: dict = Depends(_caller)) -> 
     await release_idle_conversations(computer["id"])
     with _mapped():
         stopped = await asyncio.to_thread(service.hibernate, computer)
-    return _answer(stopped, source, False)
+    return await asyncio.to_thread(_answer, stopped, source, False)
