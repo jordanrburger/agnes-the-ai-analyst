@@ -934,6 +934,12 @@ def test_rebuild_keys_replaces_stale_fragment_keys_and_keeps_a_reviewed_merge_ke
                 ),
                 {"kind": kind, "value": value, "nk": natural_key, "rule": rule, "collections": collections},
             )
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_match_keys (type, key_kind, key_value, natural_key, rule, automatic) "
+                "VALUES ('supplier', 'name', 'g-st', 'supplier:gäst-ltd', 'strict_name', true)"
+            )
+        )
     dsn = str(pg_env.url.render_as_string(hide_password=False))
     out = str(tmp_path / "plan.json")
 
@@ -948,3 +954,19 @@ def test_rebuild_keys_replaces_stale_fragment_keys_and_keeps_a_reviewed_merge_ke
     assert ("name", "z-rich") in stored()
     assert plan_main(["--dsn", dsn, "--out", out, "--rebuild-keys"]) == 0
     assert stored() == {("name", "zurich"), ("merge", "m1")}
+    with pg_env.connect() as conn:
+        assert not conn.execute(
+            sa.text("SELECT 1 FROM node_match_keys WHERE natural_key = 'supplier:gäst-ltd'")
+        ).first()
+
+
+def test_names_that_differ_only_in_accents_join_on_a_resolving_ingest(pg_env, graph, resolving):
+    one = _doc("d1", "Dvořák Alloys Ltd ships aluminium.")
+    two = _doc("d2", "Dvorak Alloys Limited raised prices.")
+    graph.ingest_batch(nodes=[_node("supplier:dvořák-alloys-ltd", one, "Dvořák Alloys Ltd ships aluminium.")])
+    report = graph.ingest_batch(
+        nodes=[_node("supplier:dvorak-alloys-limited", two, "Dvorak Alloys Limited raised prices.")]
+    )
+    owners = _owners(pg_env)
+    assert owners["supplier:dvořák-alloys-ltd"] == owners["supplier:dvorak-alloys-limited"]
+    assert report["resolution"]["attached"] == {"strict_name": 1}

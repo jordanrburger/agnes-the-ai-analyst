@@ -39,6 +39,7 @@ RULE_MERGE = "reviewed_merge"
 _FOLDED_LETTERS = str.maketrans(
     {"ł": "l", "ø": "o", "đ": "d", "ð": "d", "ı": "i", "æ": "ae", "œ": "oe", "þ": "th", "ŧ": "t", "ħ": "h"}
 )
+_DROPPED_SYMBOLS = str.maketrans("", "", "™℠")
 _MARK_STRIPPED_SCRIPTS = ("LATIN", "GREEK")
 _DENSE_SCRIPTS = ("CJK", "HIRAGANA", "KATAKANA", "HANGUL")
 _DENSE_WEIGHT = 2
@@ -71,10 +72,12 @@ def _script_of(char: str) -> str:
     return unicodedata.name(char, "").split(" ", 1)[0]
 
 
-def _fold(text: str) -> str:
+def _fold(text: str, *, fold: bool = True) -> str:
+    if not fold:
+        return unicodedata.normalize("NFC", unicodedata.normalize("NFKD", text.translate(_DROPPED_SYMBOLS)).casefold())
     out: list[str] = []
     base_script = ""
-    for char in unicodedata.normalize("NFKD", text).casefold().translate(_FOLDED_LETTERS):
+    for char in unicodedata.normalize("NFKD", text.translate(_DROPPED_SYMBOLS)).casefold().translate(_FOLDED_LETTERS):
         if unicodedata.combining(char):
             if base_script in _MARK_STRIPPED_SCRIPTS:
                 continue
@@ -88,8 +91,9 @@ def _is_word_char(char: str) -> bool:
     return char.isalnum() or unicodedata.category(char).startswith("M")
 
 
-def tokens(text: Any) -> list[str]:
-    return ["".join(group) for is_word, group in groupby(_fold(str(text or "")), _is_word_char) if is_word]
+def tokens(text: Any, *, fold: bool = True) -> list[str]:
+    folded = _fold(str(text or ""), fold=fold)
+    return ["".join(group) for is_word, group in groupby(folded, _is_word_char) if is_word]
 
 
 def _weight(word: str) -> int:
@@ -151,6 +155,8 @@ def _person_keys(raw: Any) -> list[MatchKey]:
     words = _person_tokens(raw)
     if len(words) < 2:
         return []
+    if any(_weight(t) > len(t) for t in words):
+        return [MatchKey(PERSON, "-".join(words), RULE_PERSON_ORDER)]
     given, last = words[:-1], words[-1]
     initials = "-".join([*(t[0] for t in given), last])
     if len(given[0]) == 1:
@@ -177,7 +183,7 @@ def identifier_value(attr: str, words: Sequence[str]) -> str:
 
 
 def identifier_values(attrs: Mapping[str, Any], attr: str) -> frozenset[str]:
-    return frozenset("-".join(w) for w in (tokens(v) for v in _values(attrs, [attr])) if w)
+    return frozenset("-".join(w) for w in (tokens(v, fold=False) for v in _values(attrs, [attr])) if w)
 
 
 def held_identifier_values(attrs: Mapping[str, Any], names: Iterable[str]) -> dict[str, frozenset[str]]:
@@ -209,6 +215,7 @@ def match_keys(
     words = tokens(raw_slug)
     if not words:
         return []
+    exact_words = tokens(raw_slug, fold=False)
     keys: list[MatchKey] = []
 
     def add(key: MatchKey | None) -> None:
@@ -221,13 +228,13 @@ def match_keys(
 
     if identity.identifiers:
         only = next(iter(identity.identifiers)) if len(identity.identifiers) == 1 else ""
-        add(MatchKey(IDENT, identifier_value(only, words), RULE_IDENTIFIER))
+        add(MatchKey(IDENT, identifier_value(only, exact_words), RULE_IDENTIFIER))
         for attr in sorted(identity.identifiers):
             for value in _values(attrs, [attr]):
                 value_words = tokens(value)
                 if not value_words:
                     continue
-                add(MatchKey(IDENT, identifier_value(attr, value_words), RULE_IDENTIFIER))
+                add(MatchKey(IDENT, identifier_value(attr, tokens(value, fold=False)), RULE_IDENTIFIER))
                 stem = words[: -len(value_words)]
                 if stem and words[-len(value_words) :] == value_words and _names_something(stem, attr, type_):
                     add(_name_key(stem, type_, RULE_IDENTIFIER_SUFFIX))

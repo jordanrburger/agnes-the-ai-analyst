@@ -29,9 +29,12 @@ already holds several names as one group, so names merged before the upgrade sta
 when their documents are extracted again. A key lasts only while one of those documents does.
 It merges nothing.
 
-`--rebuild-keys` does the same after dropping each name's stored automatic keys, in one transaction
-per name. Use it after a change to how keys are built (names with accents or in other scripts were
-stored as fragments before): `--write-keys` only adds, so the stale keys would keep matching.
+`--rebuild-keys` stores the same keys after dropping each name's stored automatic keys, in one transaction
+per name, and drops those of names no longer in the graph; a document that is extracted again writes
+its names' keys then. It builds a name's keys from every claim of its Node and does not group Nodes
+that were only joined by a rule. Use it after a change to how keys are built (names with accents or in other scripts were
+stored as fragments before): `--write-keys` only adds, so the stale keys would keep matching. Pass `--word-order` where `graph_word_order_key` is on, or the
+run stops: it would drop the word-order keys.
 Reviewed merges and their collection scopes are kept. It is needed only where keys were stored,
 that is where a resolution switch was on or `--write-keys` ran: check with
 `SELECT count(*) FROM node_match_keys WHERE key_kind <> 'merge'`.
@@ -65,9 +68,12 @@ from scripts.facts_fragmentation_report import _redactor, read_only_engine
 from src.facts.match_keys import (
     ALIAS,
     IDENTIFIER,
+    MERGE,
     PERSON_NAME,
+    WORDS,
     TypeIdentity,
     identity_from_models,
+    match_keys,
     identity_role,
 )
 from src.facts.merge_plan import build_resolution_plan, plan_to_csv, redact_plan
@@ -129,24 +135,68 @@ def merge_overrides(found: dict[str, TypeIdentity], overrides: list[str]) -> dic
     }
 
 
-def _write_keys(dsn: str, keys: dict, rebuild: bool = False) -> tuple[int, int]:
-    from src.repositories.graph_resolution_pg import (
-        backfill_merge_groups,
-        copy_alias_sources,
-        rebuild_keys,
-        write_keys,
-    )
+def _write_keys(dsn: str, keys: dict) -> tuple[int, int]:
+    from src.repositories.graph_resolution_pg import backfill_merge_groups, copy_alias_sources, write_keys
 
-    store = rebuild_keys if rebuild else write_keys
     written = 0
     engine = sa.create_engine(dsn)
-    for (type_, natural_key), alias_keys in keys.items():
-        with engine.begin() as conn:
-            copy_alias_sources(conn, type_, [natural_key])
-            written += len(store(conn, type_, natural_key, alias_keys))
     with engine.begin() as conn:
+        for (type_, natural_key), alias_keys in keys.items():
+            copy_alias_sources(conn, type_, [natural_key])
+            written += len(write_keys(conn, type_, natural_key, alias_keys))
         groups = backfill_merge_groups(conn)
     return written, groups
+
+
+def _claim_keys(conn, type_: str, natural_key: str, identity: dict[str, TypeIdentity], word_order: bool) -> list:
+    rows = conn.execute(
+        sa.text(
+            "SELECT c.attrs FROM claims c JOIN node_aliases a ON a.fact_id = c.fact_id "
+            "WHERE a.type = :type AND a.natural_key = :nk AND c.attrs IS NOT NULL ORDER BY c.id"
+        ),
+        {"type": type_, "nk": natural_key},
+    )
+    out: list = []
+    for (attrs,) in rows:
+        if isinstance(attrs, str):
+            try:
+                attrs = json.loads(attrs)
+            except ValueError:
+                continue
+        if isinstance(attrs, dict):
+            out.extend(match_keys(natural_key, type_, attrs, identity.get(type_), word_order=word_order))
+    return out
+
+
+def _rebuild_keys(dsn: str, keys: dict, identity: dict[str, TypeIdentity], word_order: bool) -> int:
+    from src.repositories.graph_resolution_pg import copy_alias_sources, rebuild_keys
+
+    engine = sa.create_engine(dsn)
+    with engine.connect() as conn:
+        if (
+            not word_order
+            and conn.execute(
+                sa.text("SELECT 1 FROM node_match_keys WHERE key_kind = :kind LIMIT 1"), {"kind": WORDS}
+            ).first()
+        ):
+            raise ValueError("word-order keys are stored; pass --word-order so they are rebuilt")
+        stored = {
+            (type_, natural_key)
+            for type_, natural_key in conn.execute(
+                sa.text("SELECT DISTINCT type, natural_key FROM node_match_keys WHERE key_kind <> :merge"),
+                {"merge": MERGE},
+            )
+        }
+    for type_, natural_key in sorted(stored - keys.keys()):
+        with engine.begin() as conn:
+            rebuild_keys(conn, type_, natural_key, [])
+    written = 0
+    for (type_, natural_key), plan_keys in keys.items():
+        with engine.begin() as conn:
+            copy_alias_sources(conn, type_, [natural_key])
+            found = _claim_keys(conn, type_, natural_key, identity, word_order)
+            written += len(rebuild_keys(conn, type_, natural_key, list(dict.fromkeys([*plan_keys, *found]))))
+    return written
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -218,8 +268,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  e.g. {left} + {right}")
     if store_keys:
         try:
-            written, groups = _write_keys(args.dsn, keys, rebuild=args.rebuild_keys)
-            print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
+            if args.rebuild_keys:
+                written = _rebuild_keys(args.dsn, keys, identity, args.word_order)
+                print(f"{written} key(s) rebuilt")
+            else:
+                written, groups = _write_keys(args.dsn, keys)
+                print(f"{written} key(s) written, {groups} existing merged Node(s) kept together")
         except Exception as exc:  # noqa: BLE001
             print(f"error: could not write keys: {exc}", file=sys.stderr)
             return 2

@@ -281,3 +281,26 @@ def test_a_dense_script_name_needs_two_characters_for_a_key_where_latin_needs_th
     assert not _values("supplier:王")
     assert not _values("supplier:ab")
     assert _values("supplier:abc")
+
+
+def test_identifiers_stay_letter_for_letter_while_names_fold_and_symbols_do_not_spell_tm():
+    ident = identity_from_mapping({"product": {"sku": True}})["product"]
+
+    def idents(sku: str) -> set[str]:
+        return {
+            k.value
+            for k in match_keys("product:widget", "product", {"sku": sku}, ident)
+            if k.kind == IDENT and "123" in k.value
+        }
+
+    assert idents("MØ-123").isdisjoint(idents("MO-123"))
+    assert idents("MO-123") == idents("mo-123")
+    assert _values("supplier:orchard-pack™") == _values("supplier:orchard-pack")
+
+
+def test_full_names_in_a_dense_script_are_never_read_as_initials():
+    keys = match_keys("person:欧-小明", "person", {}, IDENTITY["person"])
+    assert {k.kind for k in keys} == {NAME, PERSON}
+    assert _values("person:欧-小明", kind=INITIAL_INDEX) == set()
+    assert _values("person:欧-小明", kind=INITIAL_FORM) == set()
+    assert _values("person:欧阳-小明", kind=INITIAL_INDEX) == set()
