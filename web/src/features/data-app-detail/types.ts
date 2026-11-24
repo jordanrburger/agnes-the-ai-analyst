@@ -181,6 +181,7 @@ export interface AgentRef {
   slug: string | null
   name: string
   description?: string | null
+  mine?: boolean
 }
 
 export interface AgentAccess {

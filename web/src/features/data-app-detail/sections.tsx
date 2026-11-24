@@ -1429,7 +1429,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       title: 'Agents',
       meta: 'Which agents can read this app',
       collapsible: 'closed',
-      body: <AgentAccessBlock api={ctx.api} slug={app.slug} />,
+      body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
     })
   }
   if (app.kind === 'hosted') {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, MultiCombobox, Switch, Tabs, TabsContent } from '@keboola/design'
+import { Button, ButtonInline, MultiCombobox, Switch, Tabs, TabsContent } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { humanError } from '../../api/errorMessages'
@@ -10,6 +10,7 @@ import {
   QUICK_FILTER_THRESHOLD,
   StateView,
   matchesAllTerms,
+  AppLink,
 } from '../../patterns'
 import { applyFacets, type Facet, type FacetSelection } from '../../patterns/facets'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -427,14 +428,62 @@ function StatusLine({ access, problems }: { access: AgentAccess; problems: Agent
   )
 }
 
+const DESCRIPTION_PREVIEW = 140
+
+interface ChosenAgent {
+  id: string
+  name: string
+  description: string
+  editable: boolean
+}
+
+function AgentRow({ agent }: { agent: ChosenAgent }) {
+  const [expanded, setExpanded] = useState(false)
+  const long = agent.description.length > DESCRIPTION_PREVIEW
+  const text =
+    long && !expanded
+      ? `${agent.description.slice(0, DESCRIPTION_PREVIEW).trimEnd()}…`
+      : agent.description
+  return (
+    <li className="tw:flex tw:flex-col tw:gap-0.5">
+      <strong className="tw:text-sm">{agent.name}</strong>
+      <span className="tw:text-sm tw:text-muted-foreground">
+        {agent.description ? text : 'No description yet'}
+        {long && (
+          <>
+            {' '}
+            <ButtonInline
+              type="button"
+              color="link"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((open) => !open)}
+            >
+              {expanded ? 'Show less' : 'Show more'}
+            </ButtonInline>
+          </>
+        )}
+      </span>
+      {agent.editable && (
+        <span className="tw:text-xs">
+          <AppLink href={`/agents?open=${encodeURIComponent(agent.id)}`}>
+            {agent.description ? 'Edit agent' : 'Add description'}
+          </AppLink>
+        </span>
+      )}
+    </li>
+  )
+}
+
 function AgentAudience({
   api,
   slug,
   access,
+  isAdmin,
 }: {
   api: ApiClient
   slug: string
   access: AgentAccess
+  isAdmin: boolean
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -482,8 +531,8 @@ function AgentAudience({
       (options.data ?? []).find((o) => o.id === a.id)?.description?.trim() ||
       a.description?.trim() ||
       '',
+    editable: isAdmin || (options.data ?? []).find((o) => o.id === a.id)?.mine === true,
   }))
-  const undescribed = !options.isPending && !options.isError && chosen.some((a) => !a.description)
   const limit = save.isPending ? save.variables !== null : allowed !== null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -517,26 +566,9 @@ function AgentAudience({
           {chosen.length > 0 && (
             <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
               {chosen.map((agent) => (
-                <li key={agent.id} className="tw:flex tw:flex-col tw:gap-0.5">
-                  <strong className="tw:text-sm">{agent.name}</strong>
-                  {agent.description ? (
-                    <span
-                      title={agent.description}
-                      className="tw:line-clamp-2 tw:text-sm tw:text-muted-foreground"
-                    >
-                      {agent.description}
-                    </span>
-                  ) : (
-                    <span className="tw:text-sm tw:text-muted-foreground">No description yet</span>
-                  )}
-                </li>
+                <AgentRow key={agent.id} agent={agent} />
               ))}
             </ul>
-          )}
-          {undescribed && (
-            <span className="tw:text-xs tw:text-muted-foreground">
-              Give each agent a description of what it is good at
-            </span>
           )}
           {options.isError && (
             <Note tone="warn">{`Couldn't load your agents. ${humanError(options.error)}`}</Note>
@@ -547,7 +579,15 @@ function AgentAudience({
   )
 }
 
-export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }) {
+export function AgentAccessBlock({
+  api,
+  slug,
+  isAdmin,
+}: {
+  api: ApiClient
+  slug: string
+  isAdmin: boolean
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const key = AGENT_ACCESS_QUERY_KEY(slug)
@@ -632,7 +672,7 @@ export function AgentAccessBlock({ api, slug }: { api: ApiClient; slug: string }
           />
         )}
       />
-      {access.enabled && <AgentAudience api={api} slug={slug} access={access} />}
+      {access.enabled && <AgentAudience api={api} slug={slug} access={access} isAdmin={isAdmin} />}
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-2">
         <Button
           type="button"
