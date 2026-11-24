@@ -37,12 +37,30 @@ enum OfflineFailure: Error, Equatable {
     case let failure as OfflineFailure: failure
     case let refusal as OfflineRefusal: .refused(refusal)
     case APIError.unauthorized: .unauthorized
-    case APIError.server(let status, _, _) where status == 403 || status == 404: .denied
     case APIError.rateLimited(let seconds): .rateLimited(seconds)
+    case APIError.server(let status, _, _): status >= 500 || status == 408 ? .unavailable : .unreadable
     case APIError.invalidResponse: .unreadable
     case is CancellationError, URLError.cancelled: .closed
     case is APIError, is URLError: .unavailable
     default: .unavailable
+    }
+  }
+
+  static func of(status: Int, body: Data, retryAfter: String?, sameOrigin: Bool) -> OfflineFailure {
+    switch status {
+    case 429:
+      return .rateLimited(retryAfter.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+    case 408, 500...:
+      return .unavailable
+    case 401, 403, 404:
+      guard sameOrigin, let detail = (try? JSONDecoder().decode(JSONValue.self, from: body))?["detail"] else {
+        return .unreadable
+      }
+      if status == 401 { return detail.isNull ? .unreadable : .unauthorized }
+      let code = detail["error"]?.stringValue ?? detail["code"]?.stringValue ?? ""
+      return code.isEmpty ? .unreadable : .denied
+    default:
+      return .unreadable
     }
   }
 
@@ -128,18 +146,20 @@ struct OfflinePageRef: Equatable, Sendable {
   let version: Int
   let savable: Bool
 
+  private static let savableSources: Set<String> = ["markdown", "html"]
+
   static func decodeList(_ value: JSONValue) throws -> [OfflinePageRef] {
     guard let rows = value["data"]?.arrayValue else { throw OfflineFailure.unreadable }
     return try rows.compactMap { row in
       guard let id = row["id"]?.stringValue, let kind = row["kind"]?.stringValue, let trashed = row["trashed_at"],
         let head = row["head_version"], let source = row["source_type"]?.stringValue,
-        kind == "home" || kind == "page"
+        kind == "home" || kind == "page", source == "sheet" || savableSources.contains(source)
       else { throw OfflineFailure.unreadable }
       guard kind == "page", trashed.isNull, !head.isNull else { return nil }
       guard ArtifactLink.isToken(id), let version = head.intValue, version > 0 else { throw OfflineFailure.unreadable }
       return OfflinePageRef(
         id: id, title: row["title"]?.stringValue ?? PhoneText.untitled, version: version,
-        savable: source == "markdown" || source == "html")
+        savable: savableSources.contains(source))
     }
   }
 }

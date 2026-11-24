@@ -140,6 +140,7 @@ struct ArtifactListView: View {
         if reachable, let before = scopeBeforeOffline { choose(before) }
         if !reachable, !model.isLoaded { showSavedWhileOffline() }
       }
+      .task(id: RecoveryKey(waiting: scopeBeforeOffline != nil, active: app.sceneActive)) { await waitForServer() }
       .toolbar {
         AccountToolbar(session: session, confirmingSignOut: $confirmingSignOut, signingOut: signingOut)
       }
@@ -158,6 +159,23 @@ struct ArtifactListView: View {
     return app.offline.copies(origin: session.origin)
       .filter { term.isEmpty || $0.manifest.facts.title.localizedCaseInsensitiveContains(term) }
       .map(SavedRow.init)
+  }
+
+  private func waitForServer() async {
+    guard app.sceneActive else { return }
+    while !Task.isCancelled, let before = scopeBeforeOffline, let api = app.api {
+      do {
+        _ = try await api.artifacts(scope: .all, query: "", offset: 0, limit: 1)
+        guard !Task.isCancelled, scopeBeforeOffline == before else { return }
+        choose(before)
+        return
+      } catch APIError.unauthorized {
+        app.expire(rejecting: api)
+        return
+      } catch {
+        try? await Task.sleep(for: .seconds(30))
+      }
+    }
   }
 
   private func choose(_ next: ArtifactScope) {
@@ -337,6 +355,11 @@ private struct ArtifactScopeSegments: UIViewRepresentable {
       choose(ArtifactScope.all[control.selectedSegmentIndex])
     }
   }
+}
+
+private struct RecoveryKey: Equatable {
+  let waiting: Bool
+  let active: Bool
 }
 
 private struct ReloadKey: Equatable {

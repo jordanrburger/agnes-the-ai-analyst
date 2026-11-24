@@ -1,0 +1,190 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class OfflineFallback {
+  enum Answer: Equatable {
+    case show
+    case keepSaved
+    case stale
+  }
+
+  let opening = OfflineOpening()
+  private(set) var content: OfflineContent?
+  private(set) var reader: OfflineReader?
+  @ObservationIgnored private var library: OfflineLibrary?
+  @ObservationIgnored private var artifactID = ""
+  @ObservationIgnored private var origin = ""
+  @ObservationIgnored private var pageID: String?
+  @ObservationIgnored private var pinned: Int?
+  @ObservationIgnored private var timer: Task<Void, Never>?
+  @ObservationIgnored private(set) var check: Task<Void, Never>?
+  @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
+  @ObservationIgnored private let makeReader: @MainActor () -> OfflineReader
+  @ObservationIgnored var onSaved: () -> Void = {}
+
+  init(
+    sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+    makeReader: (@MainActor () -> OfflineReader)? = nil
+  ) {
+    self.sleep = sleep
+    self.makeReader = makeReader ?? { OfflineReader() }
+  }
+
+  var showsSaved: Bool { content != nil }
+
+  func begin(
+    _ library: OfflineLibrary?, artifactID: String, origin: String?, pageID: String?, pinned: Int?, patient: Bool
+  ) async -> Int {
+    timer?.cancel()
+    drop()
+    let attempt = opening.start()
+    self.library = origin == nil ? nil : library
+    self.artifactID = artifactID
+    self.origin = origin ?? ""
+    self.pageID = pageID
+    self.pinned = pinned
+    await self.library?.ready(self.origin)
+    guard opening.isWaiting(attempt), let library = self.library, copy != nil else { return attempt }
+    if !library.isRecent(artifactID, origin: self.origin) { verify(attempt) }
+    guard !patient else { return attempt }
+    let sleep = sleep
+    timer = Task { [weak self] in
+      await sleep(OfflineOpening.patience)
+      guard !Task.isCancelled, let self else { return }
+      self.opening.timedOut(attempt, copy: self.copy)
+      self.present()
+    }
+    return attempt
+  }
+
+  private var copy: OfflineCopy? {
+    guard let library, let copy = library.copy(artifactID, origin: origin),
+      let document = copy.manifest.document(pageID: pageID), pinned == nil || pinned == document.version
+    else { return nil }
+    return copy
+  }
+
+  private func verify(_ attempt: Int) {
+    guard let library else { return }
+    let artifactID = artifactID
+    let origin = origin
+    check = Task { [weak self] in
+      let outcome = await library.verify(artifactID, origin: origin)
+      guard let self else { return }
+      self.opening.checked(attempt, outcome)
+      self.settle()
+    }
+  }
+
+  func answered(_ attempt: Int) -> Answer {
+    guard attempt == opening.attempt else { return .stale }
+    let waiting = opening.isWaiting(attempt)
+    opening.loaded(attempt)
+    if waiting || opening.phase == .online { return .show }
+    return .keepSaved
+  }
+
+  func failed(_ attempt: Int, _ error: Error) -> Bool {
+    guard attempt == opening.attempt else { return showsSaved }
+    if case APIError.server(let status, let code, _) = error, status == 403 || status == 404 {
+      refused(attempt, definitive: code != nil)
+      return false
+    }
+    switch OfflineFailure.of(error) {
+    case .unavailable, .rateLimited, .unreadable: fallBack(attempt)
+    default: opening.loaded(attempt)
+    }
+    return showsSaved
+  }
+
+  func readerAnswered(_ attempt: Int, status: Int, signIn: Bool) -> Bool {
+    guard attempt == opening.attempt else { return showsSaved }
+    if status >= 500 || status == 429 || status == 408 {
+      fallBack(attempt)
+      return showsSaved
+    }
+    refused(attempt, definitive: !signIn)
+    return false
+  }
+
+  private func refused(_ attempt: Int, definitive: Bool) {
+    guard let library, library.copy(artifactID, origin: origin) != nil else {
+      opening.loaded(attempt)
+      return
+    }
+    if definitive {
+      opening.denied(attempt)
+      settle()
+    } else {
+      opening.loaded(attempt)
+    }
+    let artifactID = artifactID
+    let origin = origin
+    check = Task { [weak self] in
+      if definitive { await library.suspend(artifactID, origin: origin) }
+      let outcome = await library.verify(artifactID, origin: origin)
+      self?.opening.checked(attempt, outcome)
+      self?.settle()
+    }
+  }
+
+  func fallBack(_ attempt: Int) {
+    opening.unavailable(attempt, copy: copy)
+    present()
+  }
+
+  func showPage(_ pageID: String?) -> Bool {
+    guard let content, opening.savedCopyID != nil, content.manifest.document(pageID: pageID) != nil else { return false }
+    self.pageID = pageID
+    if content.document.pageID == pageID { return true }
+    guard let library, let next = library.content(artifactID, pageID: pageID, origin: origin) else { return false }
+    replace(next)
+    return true
+  }
+
+  func reassess() {
+    guard let library else { return }
+    library.tick(origin)
+    opening.copyChanged(to: library.copy(artifactID, origin: origin), showing: pageID)
+    settle()
+  }
+
+  func retryReader() {
+    guard let content else { return }
+    replace(content)
+  }
+
+  func close() {
+    timer?.cancel()
+    check?.cancel()
+    drop()
+  }
+
+  private func present() {
+    guard opening.savedCopyID != nil, content == nil, let library else { return }
+    guard let next = library.content(artifactID, pageID: pageID, origin: origin) else {
+      opening.denied(opening.attempt)
+      return
+    }
+    replace(next)
+    onSaved()
+  }
+
+  private func replace(_ next: OfflineContent) {
+    reader?.close()
+    reader = makeReader()
+    content = next
+  }
+
+  private func settle() {
+    if opening.savedCopyID == nil { drop() }
+  }
+
+  private func drop() {
+    reader?.close()
+    reader = nil
+    content = nil
+  }
+}

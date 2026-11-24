@@ -20,9 +20,15 @@ enum OfflineScheme {
     return
       "sandbox allow-scripts; default-src 'none'; script-src \(origin) 'unsafe-inline'; "
       + "style-src \(origin) 'unsafe-inline'; img-src data: blob: \(assets); font-src data: \(origin); "
-      + "media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; "
+      + "media-src 'none'; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; "
       + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   }
+
+  static func preflight(_ content: OfflineContent) -> URL? {
+    URL(string: origin(content.manifest.copyID) + preflightPath)
+  }
+
+  static let preflightPath = "/agnes-preflight"
 
   static func withoutFragment(_ url: URL) -> String {
     url.absoluteString.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
@@ -30,6 +36,7 @@ enum OfflineScheme {
 }
 
 enum OfflineAnswer: Equatable {
+  case preflight
   case document(OfflineEntry)
   case resource(OfflineEntry)
   case missing
@@ -42,28 +49,63 @@ enum OfflineAnswer: Equatable {
       (request.httpMethod ?? "GET") == "GET"
     else { return .refused }
     let path = components.percentEncodedPath
+    if path == OfflineScheme.preflightPath {
+      return components.percentEncodedQuery == nil && request.mainDocumentURL == url ? .preflight : .refused
+    }
     if path == content.document.html.path {
       let main = request.mainDocumentURL.map(OfflineScheme.withoutFragment)
       return components.percentEncodedQuery == nil && main == OfflineScheme.withoutFragment(url)
         ? .document(content.document.html) : .refused
     }
     guard let entry = content.document.resources.first(where: { $0.path == path }) else { return .missing }
-    if path.hasPrefix("/ds/"), components.percentEncodedQuery != nil { return .missing }
+    if !path.hasPrefix("/_static/"), components.percentEncodedQuery != nil { return .missing }
     return .resource(entry)
   }
 }
 
 @MainActor
 final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
+  static let reads = 2
+  static let waiting = 300
+  static let budget = 600 * 1024 * 1024
+
+  private struct Job {
+    let id: ObjectIdentifier
+    let task: any WKURLSchemeTask
+    let entry: OfflineEntry
+    let answer: OfflineAnswer
+  }
+
   private let content: OfflineContent
-  private var active: Set<ObjectIdentifier> = []
+  private let read: @Sendable (OfflineContent, OfflineEntry) -> Data?
+  private var queue: [Job] = []
+  private var running: [String: [Job]] = [:]
+  private var delivered = 0
+  private var closed = false
   private(set) var misses: Set<String> = []
   private(set) var requests = 0
 
-  init(content: OfflineContent) { self.content = content }
+  init(
+    content: OfflineContent, read: @escaping @Sendable (OfflineContent, OfflineEntry) -> Data? = { $0.data($1) }
+  ) {
+    self.content = content
+    self.read = read
+  }
+
+  func close() {
+    closed = true
+    let jobs = queue + running.values.joined()
+    queue = []
+    running = [:]
+    for job in jobs { job.task.didFailWithError(URLError(.cancelled)) }
+  }
 
   func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
     requests += 1
+    guard !closed, content.isOpen else {
+      task.didFailWithError(URLError(.cancelled))
+      return
+    }
     let answer = OfflineAnswer.of(task.request, content: content)
     switch answer {
     case .refused:
@@ -71,45 +113,88 @@ final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
     case .missing:
       misses.insert(task.request.url?.path ?? "")
       task.didFailWithError(URLError(.resourceUnavailable))
+    case .preflight:
+      deliver(Data("<!doctype html><title></title>".utf8), type: "text/html", answer: answer, to: task)
     case .document(let entry), .resource(let entry):
-      let id = ObjectIdentifier(task)
-      active.insert(id)
-      let content = content
-      Task { [weak self] in
-        let data = await Task.detached { content.data(entry) }.value
-        guard let self, self.active.remove(id) != nil else { return }
-        guard let data, let response = self.response(task.request, entry: entry, answer: answer, size: data.count) else {
-          self.misses.insert(entry.path)
-          task.didFailWithError(URLError(.resourceUnavailable))
-          return
-        }
-        task.didReceive(response)
-        task.didReceive(data)
-        task.didFinish()
+      guard queue.count < Self.waiting else {
+        misses.insert(entry.path)
+        task.didFailWithError(URLError(.resourceUnavailable))
+        return
       }
+      queue.append(Job(id: ObjectIdentifier(task), task: task, entry: entry, answer: answer))
+      pump()
     }
   }
 
   func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
-    active.remove(ObjectIdentifier(task))
+    let id = ObjectIdentifier(task)
+    queue.removeAll { $0.id == id }
+    for key in running.keys { running[key]?.removeAll { $0.id == id } }
   }
 
-  private func response(
-    _ request: URLRequest, entry: OfflineEntry, answer: OfflineAnswer, size: Int
-  ) -> HTTPURLResponse? {
+  private func pump() {
+    var held: [Job] = []
+    while !queue.isEmpty {
+      let job = queue.removeFirst()
+      if running[job.entry.sha256] != nil {
+        running[job.entry.sha256]?.append(job)
+      } else if running.count < Self.reads {
+        begin(job)
+      } else {
+        held.append(job)
+      }
+    }
+    queue = held
+  }
+
+  private func begin(_ job: Job) {
+    let sha256 = job.entry.sha256
+    running[sha256] = [job]
+    let content = content
+    let read = read
+    Task { [weak self] in
+      let data = await Task.detached { read(content, job.entry) }.value
+      self?.finish(sha256, data: data)
+    }
+  }
+
+  private func finish(_ sha256: String, data: Data?) {
+    let jobs = running.removeValue(forKey: sha256) ?? []
+    for job in jobs where !closed {
+      guard let data, content.isOpen, delivered + data.count <= Self.budget else {
+        misses.insert(job.entry.path)
+        job.task.didFailWithError(URLError(.resourceUnavailable))
+        continue
+      }
+      delivered += data.count
+      deliver(data, type: job.entry.type, answer: job.answer, to: job.task)
+    }
+    if !closed { pump() }
+  }
+
+  private func deliver(_ data: Data, type: String, answer: OfflineAnswer, to task: any WKURLSchemeTask) {
+    guard let response = response(task.request, type: type, answer: answer, size: data.count) else {
+      task.didFailWithError(URLError(.resourceUnavailable))
+      return
+    }
+    task.didReceive(response)
+    task.didReceive(data)
+    task.didFinish()
+  }
+
+  private func response(_ request: URLRequest, type: String, answer: OfflineAnswer, size: Int) -> HTTPURLResponse? {
     guard let url = request.url else { return nil }
     var headers = [
       "Content-Length": "\(size)", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
       "Cache-Control": "no-store", "X-DNS-Prefetch-Control": "off",
     ]
-    if case .document = answer {
+    if case .resource = answer {
+      headers["Content-Type"] = type.hasPrefix("text/") || type.hasSuffix("javascript") ? "\(type); charset=utf-8" : type
+      headers["Access-Control-Allow-Origin"] = "*"
+    } else {
       headers["Content-Type"] = "text/html; charset=utf-8"
       headers["Content-Security-Policy"] = OfflineScheme.policy(content)
       headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), display-capture=()"
-    } else {
-      headers["Content-Type"] = entry.type.hasPrefix("text/") || entry.type.hasSuffix("javascript")
-        ? "\(entry.type); charset=utf-8" : entry.type
-      headers["Access-Control-Allow-Origin"] = "*"
     }
     return HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
   }
@@ -151,36 +236,64 @@ struct OfflineLockdown {
   static let mediaWorld = WKContentWorld.world(name: "agnes-offline-media")
 
   static func mediaNote(_ text: String) -> String {
-    let drawn =
-      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 180'><rect width='320' height='180' fill='#8a8f98'/>"
-      + "<text x='160' y='96' font-family='-apple-system' font-size='14' fill='#fff' text-anchor='middle'>\(text)</text></svg>"
-    let poster = "data:image/svg+xml;base64," + Data(drawn.utf8).base64EncodedString()
-    return """
-      for (const media of document.querySelectorAll('video, audio')) {
-        if (media.matches('video')) media.poster = '\(poster)';
-        media.controls = false;
-        media.style.opacity = '0.6';
-      }
-      """
+    """
+    const note = '\(text)';
+    const noted = new WeakSet();
+    const replace = (media) => {
+      if (noted.has(media)) return;
+      noted.add(media);
+      const box = document.createElement('div');
+      box.setAttribute('role', 'img');
+      box.setAttribute('aria-label', note);
+      box.textContent = note;
+      box.style.cssText = 'display:inline-block;padding:12px;border:1px solid currentColor;border-radius:8px;opacity:.7';
+      media.style.setProperty('display', 'none', 'important');
+      media.after(box);
+    };
+    const sweep = (node) => {
+      if (!(node instanceof Element)) return;
+      if (node.matches('video, audio')) return replace(node);
+      for (const media of node.querySelectorAll('video, audio')) replace(media);
+    };
+    new MutationObserver((changes) => {
+      for (const change of changes) for (const node of change.addedNodes) sweep(node);
+    }).observe(document, { childList: true, subtree: true });
+    sweep(document.documentElement);
+    """
   }
 
-  func configuration(handler: OfflineSchemeHandler, mediaText: String) async throws -> WKWebViewConfiguration {
-    let configuration = WKWebViewConfiguration()
-    let store = WKWebsiteDataStore.nonPersistent()
+  static let preflight = """
+    return [self.origin, typeof RTCPeerConnection, typeof webkitRTCPeerConnection, typeof RTCDataChannel,
+      typeof WebTransport, typeof (window.webkit && window.webkit.messageHandlers)];
+    """
+
+  static let preflightAnswer = ["null", "undefined", "undefined", "undefined", "undefined", "undefined"]
+
+  func useProxy(_ store: WKWebsiteDataStore) throws {
     var dead = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: 9))
     dead.allowFailover = false
     proxies(store, [dead])
     guard store.proxyConfigurations.count == 1, store.proxyConfigurations.allSatisfy({ !$0.allowFailover }) else {
       throw OfflineLockdownError.proxy
     }
-    configuration.websiteDataStore = store
+  }
+
+  func useRules(_ controller: WKUserContentController) async throws {
     guard let rules = try? await compile() else { throw OfflineLockdownError.rules }
-    configuration.userContentController.add(rules)
+    controller.add(rules)
+  }
+
+  func configuration(handler: OfflineSchemeHandler, mediaText: String) async throws -> WKWebViewConfiguration {
+    let configuration = WKWebViewConfiguration()
+    let store = WKWebsiteDataStore.nonPersistent()
+    try useProxy(store)
+    configuration.websiteDataStore = store
+    try await useRules(configuration.userContentController)
     configuration.userContentController.addUserScript(
       WKUserScript(source: Self.removals, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
     configuration.userContentController.addUserScript(
       WKUserScript(
-        source: Self.mediaNote(mediaText), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.mediaWorld))
+        source: Self.mediaNote(mediaText), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.mediaWorld))
     configuration.setURLSchemeHandler(handler, forURLScheme: OfflineScheme.name)
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.preferences.isFraudulentWebsiteWarningEnabled = false
@@ -198,9 +311,10 @@ enum OfflineNavigation: Equatable {
   case consider(URL)
 
   static func decide(
-    _ url: URL, mainFrame: Bool?, linkActivated: Bool, download: Bool, document: URL
+    _ url: URL, mainFrame: Bool?, linkActivated: Bool, download: Bool, document: URL, preflight: URL? = nil
   ) -> OfflineNavigation {
     guard !download else { return .cancel }
+    if let preflight { return mainFrame == true && url == preflight ? .allow : .cancel }
     if mainFrame == true, OfflineScheme.withoutFragment(url) == OfflineScheme.withoutFragment(document) { return .allow }
     if mainFrame == false, url.scheme?.lowercased() == "about" { return .allow }
     return linkActivated ? .consider(url) : .cancel
@@ -263,11 +377,8 @@ struct OfflineLinkGate {
 
   mutating func confirmationEnded(declined: Bool) { gate.confirmationEnded(declined: declined) }
 
-  mutating func decide(
-    url: URL, mainFrame: Bool, assistive: Bool, policy: ReaderPolicy
-  ) -> ReaderVerdict {
-    let verdict = gate.decide(
-      url: url, mainFrame: mainFrame, linkActivated: true, assistive: assistive, policy: policy)
+  mutating func decide(url: URL, mainFrame: Bool, policy: ReaderPolicy) -> ReaderVerdict {
+    let verdict = gate.decide(url: url, mainFrame: mainFrame, linkActivated: true, assistive: false, policy: policy)
     guard case .check(let navigation, _) = verdict else { return verdict }
     return gate.resolve(navigation, matchesTouchedLink: false)
   }
@@ -280,37 +391,101 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     case preparing
     case loading
     case shown
+    case unsafe
     case failed
+    case closed
   }
+
+  static let preflightLimit: Duration = .seconds(10)
 
   private(set) var phase: Phase = .preparing
   private(set) var webView: WKWebView?
   @ObservationIgnored private(set) var handler: OfflineSchemeHandler?
   @ObservationIgnored private var content: OfflineContent?
   @ObservationIgnored private var document: URL?
+  @ObservationIgnored private var preflight: URL?
+  @ObservationIgnored private var preflightDone: CheckedContinuation<Bool, Never>?
+  @ObservationIgnored private var committed = false
   @ObservationIgnored private var gate = OfflineLinkGate()
   @ObservationIgnored private let lockdown: OfflineLockdown
+  @ObservationIgnored private let loadLimit: Duration
   @ObservationIgnored private var started = false
   @ObservationIgnored var instance: URL?
   @ObservationIgnored var onLink: (OfflineLink) -> Void = { _ in }
 
-  init(lockdown: OfflineLockdown? = nil) {
+  init(lockdown: OfflineLockdown? = nil, loadLimit: Duration = .seconds(15)) {
     self.lockdown = lockdown ?? .system
+    self.loadLimit = loadLimit
   }
 
+  private var isLive: Bool { phase != .closed && phase != .unsafe && content?.isOpen == true }
+
   func open(_ content: OfflineContent, fragment: String?) async {
-    guard !started else { return }
+    guard !started, phase == .preparing else { return }
     started = true
+    self.content = content
     let handler = OfflineSchemeHandler(content: content)
-    guard let url = OfflineScheme.url(content, fragment: fragment),
-      let configuration = try? await lockdown.configuration(handler: handler, mediaText: OfflineText.mediaNotSaved)
-    else {
-      phase = .failed
+    self.handler = handler
+    guard let url = OfflineScheme.url(content, fragment: fragment), let blank = OfflineScheme.preflight(content) else {
+      end(.failed)
       return
     }
-    self.handler = handler
-    self.content = content
+    let configuration: WKWebViewConfiguration
+    do {
+      configuration = try await lockdown.configuration(handler: handler, mediaText: OfflineText.mediaNotSaved)
+    } catch {
+      if isLive { end(.unsafe) }
+      return
+    }
+    guard isLive else {
+      close()
+      return
+    }
     document = url
+    preflight = blank
+    let view = makeView(configuration)
+    webView = view
+    view.load(URLRequest(url: blank))
+    guard await finishesPreflight() else {
+      if isLive { end(.failed) }
+      return
+    }
+    let answer = try? await view.callAsyncJavaScript(
+      OfflineLockdown.preflight, arguments: [:], in: nil, contentWorld: .page)
+    guard isLive, webView === view else {
+      close()
+      return
+    }
+    guard answer as? [String] == OfflineLockdown.preflightAnswer else {
+      end(.unsafe)
+      return
+    }
+    preflight = nil
+    phase = .loading
+    view.load(URLRequest(url: url))
+    Task { [weak self, loadLimit] in
+      try? await Task.sleep(for: loadLimit)
+      guard let self, self.isLive, self.webView === view, self.phase == .loading else { return }
+      if self.committed { self.phase = .shown } else { self.end(.failed) }
+    }
+  }
+
+  private func finishesPreflight() async -> Bool {
+    await withCheckedContinuation { continuation in
+      preflightDone = continuation
+      Task { [weak self] in
+        try? await Task.sleep(for: Self.preflightLimit)
+        self?.settlePreflight(false)
+      }
+    }
+  }
+
+  private func settlePreflight(_ finished: Bool) {
+    preflightDone?.resume(returning: finished)
+    preflightDone = nil
+  }
+
+  private func makeView(_ configuration: WKWebViewConfiguration) -> WKWebView {
     let view = WKWebView(frame: UIScreen.main.bounds, configuration: configuration)
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -328,28 +503,30 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
       }
     }
     view.addGestureRecognizer(touches)
-    webView = view
-    phase = .loading
-    view.load(URLRequest(url: url))
+    return view
   }
 
   func show(fragment: String?) {
-    guard let content, let webView, let url = OfflineScheme.url(content, fragment: fragment), url != webView.url else {
-      return
-    }
+    guard isLive, phase == .shown, let content, let webView,
+      let url = OfflineScheme.url(content, fragment: fragment), url != webView.url
+    else { return }
     webView.load(URLRequest(url: url))
   }
 
-  func close() {
+  func close() { end(.closed) }
+
+  private func end(_ last: Phase) {
+    guard phase != .closed, phase != .unsafe else { return }
+    phase = last
+    settlePreflight(false)
+    handler?.close()
     webView?.stopLoading()
     webView?.navigationDelegate = nil
     webView?.uiDelegate = nil
     webView?.configuration.userContentController.removeAllUserScripts()
     webView?.removeFromSuperview()
     webView = nil
-    handler = nil
     content = nil
-    phase = .failed
   }
 
   func webView(
@@ -358,7 +535,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard let url = action.request.url, let document, let content else { return .cancel }
     let decision = OfflineNavigation.decide(
       url, mainFrame: action.targetFrame?.isMainFrame, linkActivated: action.navigationType == .linkActivated,
-      download: action.shouldPerformDownload, document: document)
+      download: action.shouldPerformDownload, document: document, preflight: preflight)
     switch decision {
     case .allow: return .allow
     case .cancel: return .cancel
@@ -373,7 +550,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   ) async -> WKNavigationResponsePolicy {
     guard let document,
       OfflineNavigation.allowsResponse(
-        navigationResponse.response, mainFrame: navigationResponse.isForMainFrame, document: document)
+        navigationResponse.response, mainFrame: navigationResponse.isForMainFrame, document: preflight ?? document)
     else { return .cancel }
     return .allow
   }
@@ -381,7 +558,7 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   private func consider(_ raw: URL, mainFrame: Bool, content: OfflineContent, in webView: WKWebView) {
     guard let url = OfflineLink.readerURL(raw, manifest: content.manifest) else { return }
     let policy = ReaderPolicy(readerURL: content.manifest.facts.readerURL, initial: nil, origin: instance)
-    switch gate.decide(url: url, mainFrame: mainFrame, assistive: ReaderAssistance.active, policy: policy) {
+    switch gate.decide(url: url, mainFrame: mainFrame, policy: policy) {
     case .proceed(let navigation), .check(let navigation, _):
       if let link = OfflineLink.of(navigation, manifest: content.manifest) { follow(link, in: webView) }
     case .confirm(let navigation):
@@ -404,44 +581,51 @@ final class OfflineReader: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func confirm(_ url: URL, in webView: WKWebView, then proceed: @escaping @MainActor (OfflineReader) -> Void) {
-    let alert = UIAlertController(
-      title: PhoneText.openDestination(ArtifactReading.destination(url)),
-      message: String(url.absoluteString.prefix(400)), preferredStyle: .alert)
-    alert.addAction(
-      UIAlertAction(title: PhoneText.cancel, style: .cancel) { [weak self] _ in
-        self?.gate.confirmationEnded(declined: true)
-      })
-    alert.addAction(
-      UIAlertAction(title: PhoneText.open, style: .default) { [weak self] _ in
-        guard let self else { return }
-        self.gate.confirmationEnded(declined: false)
-        proceed(self)
-      })
     var presenter = webView.window?.rootViewController
     while let presented = presenter?.presentedViewController, !presented.isBeingDismissed { presenter = presented }
-    presenter?.present(alert, animated: true)
-    if alert.presentingViewController == nil { gate.confirmationEnded(declined: false) }
+    guard let presenter else {
+      gate.confirmationEnded(declined: false)
+      return
+    }
+    let question = OfflineLinkQuestion.controller(url) { [weak self] opens in
+      guard let self else { return }
+      self.gate.confirmationEnded(declined: !opens)
+      if opens, self.isLive { proceed(self) }
+    }
+    presenter.present(question, animated: true)
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    if preflight == nil { committed = true }
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard preflight == nil else {
+      settlePreflight(true)
+      return
+    }
     Task { [weak self] in
       let origin = try? await webView.callAsyncJavaScript(
         "return self.origin", arguments: [:], in: nil, contentWorld: OfflineLockdown.mediaWorld)
-      guard let self, self.webView === webView else { return }
-      if origin as? String == "null" { self.phase = .shown } else { self.close() }
+      guard let self, self.isLive, self.webView === webView else { return }
+      if origin as? String == "null" { self.phase = .shown } else { self.end(.unsafe) }
     }
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    if (error as NSError).code != NSURLErrorCancelled, phase != .shown { phase = .failed }
+    failed(error)
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    if (error as NSError).code != NSURLErrorCancelled, phase != .shown { phase = .failed }
+    failed(error)
+  }
+
+  private func failed(_ error: Error) {
+    if (error as NSError).code != NSURLErrorCancelled, phase != .shown { end(.failed) }
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    phase = .failed
+    end(.failed)
   }
 
   func webView(
@@ -480,15 +664,20 @@ enum OfflineReplayer {
     _ content: OfflineContent, lockdown: OfflineLockdown, limit: Duration, quiet: Duration
   ) async -> OfflineReplayOutcome {
     let reader = OfflineReader(lockdown: lockdown)
-    await reader.open(content, fragment: nil)
-    guard let handler = reader.handler else { return .unsafe }
-    defer { reader.close() }
+    let opening = Task { await reader.open(content, fragment: nil) }
+    defer {
+      opening.cancel()
+      reader.close()
+    }
     let clock = ContinuousClock()
     let end = clock.now.advanced(by: limit)
-    var count = handler.requests
+    var count = 0
     var settled = clock.now
-    while clock.now < end, !Task.isCancelled, reader.phase != .failed {
+    while clock.now < end, !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(100))
+      if reader.phase == .unsafe { return .unsafe }
+      if reader.phase == .failed { break }
+      guard let handler = reader.handler else { continue }
       if handler.requests != count || reader.phase != .shown {
         count = handler.requests
         settled = clock.now
@@ -496,6 +685,8 @@ enum OfflineReplayer {
         return handler.misses.isEmpty ? .complete : .missing(handler.misses.count)
       }
     }
-    return handler.misses.isEmpty ? .unfinished : .missing(handler.misses.count)
+    if reader.phase == .unsafe { return .unsafe }
+    let misses = reader.handler?.misses.count ?? 0
+    return misses == 0 ? .unfinished : .missing(misses)
   }
 }

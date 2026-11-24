@@ -68,7 +68,16 @@ final class OfflineOpening {
   func checked(_ attempt: Int, _ check: OfflineCheck) {
     guard attempt == self.attempt else { return }
     switch check {
-    case .removed, .unauthorized, .closed: if case .saved = phase { phase = .closed }
+    case .removed, .unauthorized, .closed:
+      switch phase {
+      case .waiting, .saved, .locked: phase = .closed
+      default: break
+      }
+    case .suspended:
+      switch phase {
+      case .waiting, .saved: phase = .locked(.suspended)
+      default: break
+      }
     case .current, .outdated: if case .saved = phase { updateOffered = true }
     default: break
     }

@@ -4,21 +4,18 @@ import WebKit
 
 struct OfflineReaderPane: View {
   let content: OfflineContent
+  let reader: OfflineReader
   let fragment: String?
   let instance: URL
   let onLink: (OfflineLink) -> Void
-  @State private var reader = OfflineReader()
+  let onRetry: () -> Void
 
   var body: some View {
     ZStack {
-      if reader.phase == .failed {
+      if reader.phase == .failed || reader.phase == .unsafe {
         ListMessage(
-          title: nil, message: OfflineText.cannotShow, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain
-        ) {
-          reader.close()
-          reader = OfflineReader()
-          Task { await start() }
-        }
+          title: nil, message: reader.phase == .unsafe ? OfflineText.cannotShow : OfflineText.didNotOpen,
+          tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain, action: onRetry)
       } else if let webView = reader.webView {
         OfflineWebView(webView: webView)
           .opacity(reader.phase == .shown ? 1 : 0)
@@ -63,7 +60,17 @@ struct OfflineBanner: View {
   let onUpdate: () -> Void
 
   var body: some View {
-    HStack(alignment: .center, spacing: 12) {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .center, spacing: 12) { content }
+      VStack(alignment: .leading, spacing: 6) { content }
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 6)
+    .background(Paper.infoBackground)
+  }
+
+  @ViewBuilder
+  private var content: some View {
       VStack(alignment: .leading, spacing: 2) {
         Text(
           OfflineText.banner(
@@ -83,10 +90,6 @@ struct OfflineBanner: View {
           .tint(Paper.action)
           .frame(minHeight: 44)
       }
-    }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 6)
-    .background(Paper.infoBackground)
   }
 }
 
@@ -98,7 +101,7 @@ struct OfflineControl: View {
   var body: some View {
     let copy = app.offline.copy(artifactID, origin: origin)
     let saving = app.offline.activity(artifactID, origin: origin) == .saving
-    Menu {
+    Group {
       if let copy {
         Section(status(copy)) {
           if saving {
@@ -115,12 +118,6 @@ struct OfflineControl: View {
           Button(OfflineText.save) { app.offline.save(artifactID, origin: origin) }
         }
       }
-    } label: {
-      if saving {
-        ProgressView().accessibilityLabel(OfflineText.saving)
-      } else {
-        Image(systemName: symbol(copy)).accessibilityLabel(label(copy))
-      }
     }
   }
 
@@ -129,23 +126,35 @@ struct OfflineControl: View {
     return OfflineText.refused(refusal)
   }
 
-  private func symbol(_ copy: OfflineCopy?) -> String {
-    guard let copy else { return "arrow.down.circle" }
-    if copy.access != .open { return "lock.circle" }
-    return copy.manifest.isPartial ? "exclamationmark.arrow.circlepath" : "arrow.down.circle.fill"
-  }
-
-  private func label(_ copy: OfflineCopy?) -> String {
-    guard let copy else { return OfflineText.save }
-    if copy.access != .open { return OfflineText.locked(copy.access) }
-    return copy.manifest.isPartial ? OfflineText.partlySaved : OfflineText.saved
-  }
-
   private func status(_ copy: OfflineCopy) -> String {
     metaLine([
-      label(copy), OfflineText.size(copy.manifest.size),
+      OfflineText.state(copy), OfflineText.size(copy.manifest.size),
       copy.manifest.isPartial ? OfflineText.gaps(copy.manifest.allGaps) : nil, refusal,
     ])
+  }
+}
+
+struct OfflineMenuLabel: View {
+  @Environment(AppModel.self) private var app
+  let artifactID: String
+  let origin: String?
+
+  var body: some View {
+    let copy = origin.flatMap { app.offline.copy(artifactID, origin: $0) }
+    let saving = origin.map { app.offline.activity(artifactID, origin: $0) == .saving } ?? false
+    if saving {
+      ProgressView().accessibilityLabel("\(OfflineText.more), \(OfflineText.saving)")
+    } else if let copy {
+      Image(systemName: symbol(copy))
+        .accessibilityLabel("\(OfflineText.more), \(OfflineText.state(copy))")
+    } else {
+      Image(systemName: "ellipsis").accessibilityLabel(OfflineText.more)
+    }
+  }
+
+  private func symbol(_ copy: OfflineCopy) -> String {
+    if copy.access != .open { return "lock.circle" }
+    return copy.manifest.isPartial || copy.outdated ? "arrow.down.circle.dotted" : "arrow.down.circle.fill"
   }
 }
 
@@ -157,18 +166,16 @@ struct OfflineRow: View {
       KindTile(kind: .page)
       VStack(alignment: .leading, spacing: 3) {
         Text(copy.manifest.facts.title)
-          .font(.system(size: 15, weight: .semibold))
+          .font(.subheadline.weight(.semibold))
           .foregroundStyle(Paper.text)
-          .lineLimit(2)
         Text(
           metaLine([
-            copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.manifest.size),
+            copy.outdated ? OfflineText.updateAvailable : copy.manifest.isPartial ? OfflineText.partlySaved : nil, OfflineText.size(copy.manifest.size),
             OfflineText.checked(copy.manifest.checkedAt),
           ])
         )
-        .font(.system(size: 13))
+        .font(.footnote)
         .foregroundStyle(Paper.textMuted)
-        .lineLimit(2)
         if copy.access != .open {
           Label(OfflineText.locked(copy.access), systemImage: "lock")
             .font(.footnote)
@@ -179,5 +186,54 @@ struct OfflineRow: View {
     }
     .padding(.vertical, 4)
     .accessibilityElement(children: .combine)
+  }
+}
+
+enum OfflineLinkQuestion {
+  @MainActor
+  static func controller(_ url: URL, answer: @escaping @MainActor (Bool) -> Void) -> UIViewController {
+    let host = UIHostingController(rootView: OfflineLinkSheet(url: url, answer: answer))
+    host.modalPresentationStyle = .pageSheet
+    host.sheetPresentationController?.detents = [.medium(), .large()]
+    host.sheetPresentationController?.prefersGrabberVisible = true
+    host.view.backgroundColor = UIColor(Paper.canvas)
+    return host
+  }
+}
+
+struct OfflineLinkSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  let url: URL
+  let answer: @MainActor (Bool) -> Void
+  @State private var opens = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      Text(PhoneText.openDestination(ArtifactReading.destination(url)))
+        .font(.headline)
+        .foregroundStyle(Paper.text)
+        .accessibilityAddTraits(.isHeader)
+      ScrollView {
+        Text(verbatim: url.absoluteString)
+          .font(.footnote.monospaced())
+          .foregroundStyle(Paper.textSecondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      HStack(spacing: 12) {
+        Button(PhoneText.cancel, role: .cancel) { dismiss() }
+          .frame(maxWidth: .infinity, minHeight: 44)
+        Button(PhoneText.open) {
+          opens = true
+          dismiss()
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(Paper.actionFill)
+        .foregroundStyle(Paper.actionInk)
+        .frame(maxWidth: .infinity, minHeight: 44)
+      }
+    }
+    .padding(24)
+    .background(Paper.canvas)
+    .onDisappear { answer(opens) }
   }
 }

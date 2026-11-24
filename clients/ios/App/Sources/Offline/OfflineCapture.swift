@@ -6,6 +6,8 @@ enum OfflineLimits {
   static let images = 50 * 1024 * 1024
   static let pages = 200
   static let resources = 500
+  static let total = 200 * 1024 * 1024
+  static let libraryAge: TimeInterval = 24 * 60 * 60
   static let freeSpace: Int64 = 500 * 1024 * 1024
 }
 
@@ -45,7 +47,7 @@ struct OfflineCapture {
   func run() async throws -> OfflineManifest {
     defer { scope.dropStage(id) }
     guard device.hasPasscode() else { throw OfflineRefusal.noPasscode }
-    if let free = device.freeBytes(), free < OfflineLimits.freeSpace { throw OfflineRefusal.noSpace }
+    guard let free = device.freeBytes(), free >= OfflineLimits.freeSpace else { throw OfflineRefusal.noSpace }
     do {
       for _ in 0..<2 {
         if let manifest = try await attempt() { return manifest }
@@ -54,6 +56,8 @@ struct OfflineCapture {
       throw OfflineFailure.closed
     } catch OfflineStoreError.changed {
       throw OfflineFailure.closed
+    } catch OfflineStoreError.unavailable {
+      throw OfflineRefusal.storage
     } catch is OfflineStoreError {
       throw OfflineRefusal.storage
     } catch let error as CocoaError {
@@ -81,7 +85,8 @@ struct OfflineCapture {
     var wanted = [(page: String?.none, title: policy.facts.title, version: head)]
     wanted += policy.pages.filter(\.savable).map { (page: Optional($0.id), title: $0.title, version: $0.version) }
     var shelf = OfflineResources(
-      share: policy.facts.shareID, origin: readerOrigin, scope: scope, capture: id, fetcher: fetcher)
+      owner: OfflineOwner(artifactID: artifactID, share: policy.facts.shareID), origin: readerOrigin, scope: scope,
+      capture: id, fetcher: fetcher, now: device.now(), library: scope.library(readerOrigin.absoluteString))
     var documents: [OfflineDocument] = []
     var reused: Set<String?> = []
     let sharing = base.map { $0.facts.sameSharing(as: policy.facts) } ?? false
@@ -91,6 +96,7 @@ struct OfflineCapture {
         known.entries.allSatisfy({ scope.read($0.sha256) != nil })
       {
         reused.insert(want.page)
+        try shelf.count(known.entries)
         documents.append(
           OfflineDocument(
             pageID: known.pageID, title: want.title, version: known.version, html: known.html,
@@ -124,6 +130,7 @@ struct OfflineCapture {
     guard confirmed == policy else { return nil }
     try Task.checkCancellation()
     let final = manifest(diagnosed, checkedAt: device.now(), facts: confirmed.facts)
+    guard final.size <= OfflineLimits.total else { throw OfflineRefusal.tooLarge }
     try scope.commit(final, capture: id, replacing: base?.copyID)
     return final
   }
@@ -152,14 +159,15 @@ struct OfflineCapture {
     }
     try OfflineResources.requireAnswer(response.status)
     guard response.status == 200, Self.isSandboxed(response.policy) else { throw OfflineRefusal.reader }
-    let cleaned = try OfflineBytes.cleaned(response.data, code: code)
+    let cleaned = try OfflineBytes.cleaned(response.data, code: code, owner: shelf.owner)
     let sha256 = try scope.stage(cleaned.data, capture: id)
     let path = OfflinePath.document(share: facts.shareID, pageID: pageID, version: version)
     let scan = OfflineBytes.scan(cleaned.data, share: facts.shareID, readerHost: shelf.host)
+    let html = OfflineEntry(path: path, sha256: sha256, type: "text/html", size: cleaned.data.count)
+    try shelf.count([html])
     let collected = try await shelf.collect(scan, tokens: cleaned.tokens)
     return OfflineDocument(
-      pageID: pageID, title: title, version: version,
-      html: OfflineEntry(path: path, sha256: sha256, type: "text/html", size: cleaned.data.count),
+      pageID: pageID, title: title, version: version, html: html,
       resources: collected.entries, gaps: collected.gaps)
   }
 
@@ -194,12 +202,16 @@ extension OfflineDocument {
 }
 
 struct OfflineResources {
-  let share: String
+  let owner: OfflineOwner
   let origin: URL
   let scope: OfflineScope
   let capture: String
   let fetcher: any OfflineFetching
+  let now: Date
+  let library: [String: OfflineEntry]
   private var known: [OfflineResource: Outcome] = [:]
+  private var credentials: [OfflineResource: String] = [:]
+  private var counted: [String: Int] = [:]
   private var imageBytes = 0
 
   private enum Outcome {
@@ -207,12 +219,17 @@ struct OfflineResources {
     case gap(OfflineGap)
   }
 
-  init(share: String, origin: URL, scope: OfflineScope, capture: String, fetcher: any OfflineFetching) {
-    self.share = share
+  init(
+    owner: OfflineOwner, origin: URL, scope: OfflineScope, capture: String, fetcher: any OfflineFetching, now: Date,
+    library: [String: OfflineEntry]
+  ) {
+    self.owner = owner
     self.origin = origin
     self.scope = scope
     self.capture = capture
     self.fetcher = fetcher
+    self.now = now
+    self.library = library
   }
 
   var host: String {
@@ -226,9 +243,15 @@ struct OfflineResources {
     if status >= 500 || status == 408 { throw OfflineFailure.unavailable }
   }
 
+  mutating func count(_ entries: [OfflineEntry]) throws {
+    for entry in entries { counted[entry.sha256] = entry.size }
+    guard counted.values.reduce(0, +) <= OfflineLimits.total else { throw OfflineRefusal.tooLarge }
+  }
+
   mutating func collect(
-    _ scan: OfflineScan, tokens: [String: String]
+    _ scan: OfflineScan, tokens: [OfflineResource: String]
   ) async throws -> (entries: [OfflineEntry], gaps: [OfflineGap: Int]) {
+    credentials.merge(tokens, uniquingKeysWith: { _, new in new })
     var entries: [OfflineEntry] = []
     var gaps: [OfflineGap: Int] = [:]
     if scan.unsupported > 0 { gaps[.resource] = scan.unsupported }
@@ -238,9 +261,10 @@ struct OfflineResources {
       let resource = queue.removeFirst()
       guard queued.count <= OfflineLimits.resources else { throw OfflineRefusal.tooLarge }
       try Task.checkCancellation()
-      switch try await fetch(resource, tokens: tokens) {
+      switch try await fetch(resource) {
       case .saved(let entry, let nested):
         entries.append(entry)
+        try count([entry])
         if nested.unsupported > 0 { gaps[.resource, default: 0] += nested.unsupported }
         for next in nested.resources where queued.insert(next).inserted { queue.append(next) }
       case .gap(let gap):
@@ -250,18 +274,44 @@ struct OfflineResources {
     return (entries, gaps)
   }
 
-  private mutating func fetch(_ resource: OfflineResource, tokens: [String: String]) async throws -> Outcome {
+  private mutating func fetch(_ resource: OfflineResource) async throws -> Outcome {
     if let outcome = known[resource] { return outcome }
-    let outcome = try await download(resource, tokens: tokens)
-    if case .gap = outcome, case .asset(_, let sha256) = resource, tokens[sha256] == nil { return outcome }
+    let stored = try reused(resource)
+    let outcome: Outcome
+    if let stored { outcome = stored } else { outcome = try await download(resource) }
+    if case .gap = outcome, case .asset = resource, credentials[resource] == nil { return outcome }
     known[resource] = outcome
     return outcome
   }
 
-  private mutating func download(_ resource: OfflineResource, tokens: [String: String]) async throws -> Outcome {
+  private mutating func reused(_ resource: OfflineResource) throws -> Outcome? {
+    guard let entry = library[resource.path], let fetchedAt = entry.fetchedAt else { return nil }
+    switch resource {
+    case .asset(_, let sha256):
+      guard entry.sha256 == sha256 else { return nil }
+    case .library, .font:
+      guard (0..<OfflineLimits.libraryAge).contains(now.timeIntervalSince(fetchedAt)) else { return nil }
+    case .designSheet:
+      return nil
+    }
+    guard let data = scope.read(entry.sha256) else { return nil }
+    if case .asset = resource {
+      guard imageBytes + data.count <= OfflineLimits.images else { return .gap(.size) }
+      imageBytes += data.count
+    }
+    return .saved(entry, try nested(resource, data: data, type: entry.type))
+  }
+
+  private func nested(_ resource: OfflineResource, data: Data, type: String) throws -> OfflineScan {
+    guard resource.isText else { return OfflineScan() }
+    return OfflineBytes.scan(
+      data, share: owner.share, readerHost: host, sheetAt: type == "text/css" ? resource.path : "")
+  }
+
+  private mutating func download(_ resource: OfflineResource) async throws -> Outcome {
     guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { throw OfflineRefusal.reader }
     components.percentEncodedPath = resource.path
-    if case .asset(_, let sha256) = resource, let token = tokens[sha256] {
+    if case .asset = resource, let token = credentials[resource] {
       components.percentEncodedQueryItems = [URLQueryItem(name: "t", value: token)]
     }
     guard let url = components.url else { throw OfflineRefusal.reader }
@@ -278,19 +328,22 @@ struct OfflineResources {
     try Self.requireAnswer(response.status)
     guard response.status == 200 else { return .gap(.resource) }
     var data = response.data
-    var nested = OfflineScan()
     if case .asset(_, let sha256) = resource {
       guard OfflineStore.sha256(data) == sha256 else { return .gap(.resource) }
       guard imageBytes + data.count <= OfflineLimits.images else { return .gap(.size) }
       imageBytes += data.count
-    } else if resource.isText {
-      data = try OfflineBytes.cleaned(data, code: nil).data
-      nested = OfflineBytes.scan(
-        data, share: share, readerHost: host, sheetAt: response.type == "text/css" ? resource.path : nil)
     }
+    if resource.isText {
+      let cleaned = try OfflineBytes.cleaned(data, code: nil, owner: owner)
+      data = cleaned.data
+      credentials.merge(cleaned.tokens, uniquingKeysWith: { _, new in new })
+    } else {
+      try OfflineBytes.screen(data)
+    }
+    let scan = try nested(resource, data: data, type: response.type)
     let sha256 = try scope.stage(data, capture: capture)
     return .saved(
-      OfflineEntry(path: resource.path, sha256: sha256, type: response.type, size: data.count), nested)
+      OfflineEntry(path: resource.path, sha256: sha256, type: response.type, size: data.count, fetchedAt: now), scan)
   }
 
   private static func types(_ resource: OfflineResource) -> Set<String> {

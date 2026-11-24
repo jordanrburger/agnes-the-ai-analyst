@@ -67,40 +67,79 @@ struct OfflineScan: Equatable, Sendable {
   var unsupported = 0
 }
 
+struct OfflineOwner: Equatable, Sendable {
+  let artifactID: String
+  let share: String
+}
+
 enum OfflineBytes {
   struct Cleaned: Sendable {
     let data: Data
-    let tokens: [String: String]
+    let tokens: [OfflineResource: String]
   }
 
   private static let assetToken = try! NSRegularExpression(
-    pattern: #"(/p/[A-Za-z0-9_-]{1,128}/assets/([0-9a-f]{64}))\?t=([A-Za-z0-9_.~%=-]+)"#)
+    pattern: #"(/p/([A-Za-z0-9_-]{1,128})/assets/([0-9a-f]{64}))\?t=([A-Za-z0-9_.~%=-]+)"#)
   private static let signedToken = try! NSRegularExpression(
     pattern: #"eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}"#)
   private static let reference = try! NSRegularExpression(
     pattern: #"(?<![A-Za-z0-9_.~%/:&?>-])(/(?:_static|ds|p)/[A-Za-z0-9_.~/-]+)(\?[^"'`)\s,<>\\]*)?"#)
   private static let sheetLink = try! NSRegularExpression(
     pattern: #"url\(\s*["']?([^"')\s]+)|@import\s+["']([^"']+)"#, options: .caseInsensitive)
+  private static let escapedSlash = try! NSRegularExpression(
+    pattern: #"\\/|\\u002f|\\u\{0*2f\}|\\x2f|\\0{0,4}2f ?|\\57|&#0*47;|&#x0*2f;|&sol;"#, options: .caseInsensitive)
 
-  static func cleaned(_ data: Data, code: String?) throws -> Cleaned {
+  static func cleaned(_ data: Data, code: String?, owner: OfflineOwner) throws -> Cleaned {
     guard let text = String(data: data, encoding: .isoLatin1) else { throw OfflineRefusal.credential }
     let source = text as NSString
     let whole = NSRange(location: 0, length: source.length)
-    var tokens: [String: String] = [:]
-    for match in assetToken.matches(in: text, range: whole) {
-      tokens[source.substring(with: match.range(at: 2))] = source.substring(with: match.range(at: 3))
+    var tokens: [OfflineResource: String] = [:]
+    let matches = assetToken.matches(in: text, range: whole)
+    for match in matches {
+      let share = source.substring(with: match.range(at: 2))
+      let sha256 = source.substring(with: match.range(at: 3))
+      let token = source.substring(with: match.range(at: 4))
+      guard let claims = claims(token), claims["typ"] as? String == "artasset", claims["h"] as? String == sha256 else {
+        throw OfflineRefusal.credential
+      }
+      guard share == owner.share else { continue }
+      guard claims["art"] as? String == owner.artifactID else { throw OfflineRefusal.credential }
+      tokens[.asset(share: share, sha256: sha256)] = token
     }
-    let stripped = tokens.isEmpty ? text : assetToken.stringByReplacingMatches(in: text, range: whole, withTemplate: "$1")
-    let rest = NSRange(location: 0, length: (stripped as NSString).length)
-    guard signedToken.firstMatch(in: stripped, range: rest) == nil else { throw OfflineRefusal.credential }
-    if let code, !code.isEmpty, stripped.contains(code) { throw OfflineRefusal.credential }
-    guard let bytes = tokens.isEmpty ? data : stripped.data(using: .isoLatin1) else { throw OfflineRefusal.credential }
+    guard !matches.isEmpty else {
+      try screen(text, code: code)
+      return Cleaned(data: data, tokens: [:])
+    }
+    let stripped = assetToken.stringByReplacingMatches(in: text, range: whole, withTemplate: "$1")
+    try screen(stripped, code: code)
+    guard let bytes = stripped.data(using: .isoLatin1) else { throw OfflineRefusal.credential }
     return Cleaned(data: bytes, tokens: tokens)
+  }
+
+  static func screen(_ data: Data) throws {
+    guard let text = String(data: data, encoding: .isoLatin1) else { throw OfflineRefusal.credential }
+    try screen(text, code: nil)
+  }
+
+  private static func screen(_ text: String, code: String?) throws {
+    let whole = NSRange(location: 0, length: (text as NSString).length)
+    guard signedToken.firstMatch(in: text, range: whole) == nil else { throw OfflineRefusal.credential }
+    if let code, !code.isEmpty, text.contains(code) { throw OfflineRefusal.credential }
+  }
+
+  private static func claims(_ token: String) -> [String: Any]? {
+    let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3 else { return nil }
+    var body = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    while body.count % 4 != 0 { body += "=" }
+    return Data(base64Encoded: body).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
   }
 
   static func scan(_ data: Data, share: String, readerHost: String, sheetAt path: String? = nil) -> OfflineScan {
     guard let text = String(data: data, encoding: .isoLatin1) else { return OfflineScan(unsupported: 1) }
-    let source = text as NSString
+    let plain = escapedSlash.stringByReplacingMatches(
+      in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "/")
+    let source = plain as NSString
     let whole = NSRange(location: 0, length: source.length)
     var scan = OfflineScan()
     var seen: Set<OfflineResource> = []
@@ -112,7 +151,7 @@ enum OfflineBytes {
       }
       if seen.insert(resource).inserted { scan.resources.append(resource) }
     }
-    for match in reference.matches(in: text, range: whole) {
+    for match in reference.matches(in: plain, range: whole) {
       var candidate = source.substring(with: match.range(at: 1))
       let query = match.range(at: 2)
       if query.location == NSNotFound { while let last = candidate.last, last == "." { candidate.removeLast() } }
@@ -129,8 +168,13 @@ enum OfflineBytes {
         start = found.location + found.length
       }
     }
-    guard let path, let base = URL(string: "https://reader.invalid\(path)") else { return scan }
-    for match in sheetLink.matches(in: text, range: whole) {
+    if path == nil {
+      for prefix in ["/_static/", "/p/\(share)/assets/"] {
+        for quote in ["\"", "'", "`", "${"] where plain.contains(prefix + quote) { scan.unsupported += 1 }
+      }
+    }
+    guard let path, !path.isEmpty, let base = URL(string: "https://reader.invalid\(path)") else { return scan }
+    for match in sheetLink.matches(in: plain, range: whole) {
       let group = match.range(at: 1).location == NSNotFound ? 2 : 1
       let raw = source.substring(with: match.range(at: group))
       guard !raw.hasPrefix("/"), !raw.contains(":"),

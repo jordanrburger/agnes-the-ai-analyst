@@ -10,11 +10,22 @@ enum OfflineText {
   static let partlySaved = "Partly saved on this phone"
   static let remove = "Remove from this phone"
   static let update = "Update"
+  static let updateAvailable = "Update available"
+  static let more = "More"
+  static let didNotOpen = "This saved copy did not open. Try again."
+
+  static func state(_ copy: OfflineCopy) -> String {
+    if copy.access != .open { return locked(copy.access) }
+    if copy.outdated { return updateAvailable }
+    return copy.manifest.isPartial ? partlySaved : saved
+  }
+
   static let mediaNotSaved = "Not saved on this phone"
   static let notSaved = "Not saved on this phone. Open it when you have a connection."
   static let pageNotSaved = "This Page is not saved on this phone. Open it when you have a connection."
   static let cannotShow = "This saved copy cannot be shown safely on this phone, so it stays closed."
-  static let closed = "This saved copy was removed from this phone. Open the artifact when you have a connection."
+  static let closed =
+    "The server may no longer let you read this artifact, so its saved copy is closed. Try again when you have a connection."
   static let emptyTitle = "Nothing saved yet"
   static let emptyBody =
     "Open an artifact and choose \(save) to read it without a connection."
@@ -60,6 +71,8 @@ enum OfflineText {
     case .open: saved
     case .unchecked, .overdue:
       "The app could not check this saved copy for 7 days, so it is locked. Connect to the server to open it."
+    case .suspended:
+      "This artifact or who can read it has changed, so its saved copy is locked. Connect to the server to save it again."
     case .expired: "This artifact has expired, so its saved copy is locked."
     case .clock:
       "The phone's clock went back, so this saved copy is locked. Connect to the server to open it."

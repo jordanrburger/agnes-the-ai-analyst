@@ -21,6 +21,7 @@ struct OfflineEntry: Codable, Equatable, Sendable {
   let sha256: String
   let type: String
   let size: Int
+  var fetchedAt: Date?
 }
 
 struct OfflineDocument: Codable, Equatable, Sendable {
@@ -46,6 +47,7 @@ struct OfflineManifest: Codable, Equatable, Sendable {
   var checkedAt: Date
   let documents: [OfflineDocument]
   let gaps: [OfflineGap: Int]
+  var suspended = false
 
   var artifactID: String { facts.artifactID }
 
@@ -70,6 +72,7 @@ enum OfflineAccess: Equatable, Sendable {
   case unchecked
   case expired
   case clock
+  case suspended
   case overdue
 
   static let lockAfter: TimeInterval = 7 * 24 * 60 * 60
@@ -80,10 +83,16 @@ enum OfflineAccess: Equatable, Sendable {
     let mark = max(seen ?? manifest.checkedAt, manifest.checkedAt)
     let latest = max(mark, now)
     if latest >= manifest.checkedAt.addingTimeInterval(deleteAfter) { return .overdue }
+    if manifest.suspended { return .suspended }
     if mark.timeIntervalSince(now) > clockTolerance { return .clock }
     if let expires = manifest.facts.expiresAt, expires <= latest { return .expired }
     if latest >= manifest.checkedAt.addingTimeInterval(lockAfter) { return .unchecked }
     return .open
+  }
+
+  static func deadline(_ manifest: OfflineManifest) -> Date {
+    let lock = manifest.checkedAt.addingTimeInterval(lockAfter)
+    return min(manifest.facts.expiresAt ?? lock, lock)
   }
 }
 
@@ -92,17 +101,27 @@ enum OfflineStoreError: Error, Equatable {
   case changed
   case missingBlob
   case invalid
+  case unavailable
+}
+
+struct OfflineShelfFiles: Sendable {
+  var manifests: [OfflineManifest] = []
+  var marks: [String: Date] = [:]
+  var complete = true
 }
 
 final class OfflineStore: @unchecked Sendable {
   private let root: URL
-  private let lock = NSRecursiveLock()
+  private let state = NSLock()
+  private let io = DispatchQueue(label: "agnes-offline-store", qos: .userInitiated)
   private let files = FileManager.default
+  private let readData: @Sendable (URL) -> Data?
   private var closings: [String: Int] = [:]
   private var scopes: [String: Set<String>] = [:]
   private var pins: [String: [String: Int]] = [:]
 
-  init(root: URL? = nil) {
+  init(root: URL? = nil, readData: @escaping @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) }) {
+    self.readData = readData
     self.root =
       root
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -110,7 +129,7 @@ final class OfflineStore: @unchecked Sendable {
   }
 
   func scope(for session: AuthSession) -> OfflineScope {
-    locked {
+    state.withLock {
       let owner = CommentDraftStore.owner(of: session)
       scopes[session.origin, default: []].insert(owner)
       let path = CommentDraftStore.path(session.origin, owner)
@@ -119,47 +138,56 @@ final class OfflineStore: @unchecked Sendable {
   }
 
   func purge(origin: String, keeping session: AuthSession? = nil) {
-    locked {
-      let kept = session.map(CommentDraftStore.owner)
+    let kept = session.map(CommentDraftStore.owner)
+    state.withLock {
       for owner in scopes[origin] ?? [] where owner != kept {
         closings[CommentDraftStore.path(origin, owner), default: 0] += 1
       }
+    }
+    io.async { [self] in
       let folder = root.appendingPathComponent(CommentDraftStore.digest(origin), isDirectory: true)
       for entry in listing(folder) where entry.lastPathComponent != kept { discard(entry) }
       if listing(folder).isEmpty { try? files.removeItem(at: folder) }
+      emptyTrash()
     }
-    emptyTrash()
   }
 
   func sweep(keeping sessions: [AuthSession]) {
-    locked {
-      let kept = Set(sessions.map { CommentDraftStore.path($0.origin, CommentDraftStore.owner(of: $0)) })
+    let kept = Set(sessions.map { CommentDraftStore.path($0.origin, CommentDraftStore.owner(of: $0)) })
+    io.async { [self] in
       for origin in listing(root) where origin.lastPathComponent != Self.trash {
         for owner in listing(origin) {
           let path = "\(origin.lastPathComponent)/\(owner.lastPathComponent)"
           if kept.contains(path) {
             tidy(path)
-          } else {
-            closings[path, default: 0] += 1
+          } else if !isInUse(path) {
             discard(owner)
           }
         }
         if listing(origin).isEmpty { try? files.removeItem(at: origin) }
       }
+      emptyTrash()
     }
-    emptyTrash()
   }
+
+  func flush() { io.sync {} }
 
   private static let trash = "trash"
 
+  private func isInUse(_ path: String) -> Bool {
+    state.withLock {
+      scopes.contains { origin, owners in
+        owners.contains { CommentDraftStore.path(origin, $0) == path && closings[path, default: 0] == 0 }
+      }
+    }
+  }
+
   private func tidy(_ path: String) {
     try? files.removeItem(at: folder(path, "tmp"))
-    let kept = loadAll(path)
-    let newest = Dictionary(grouping: kept, by: \.artifactID).compactMapValues { $0.max { $0.savedAt < $1.savedAt } }
-    let current = Set(newest.values.map(\.copyID))
+    let shelf = loadAll(path)
+    guard shelf.complete else { return }
+    let current = Set(newest(shelf.manifests).map(\.copyID))
     for copy in listing(folder(path, "copies")) where !current.contains(copy.lastPathComponent) {
-      let manifest = copy.appendingPathComponent("manifest.json")
-      if files.fileExists(atPath: manifest.path), (try? Data(contentsOf: manifest)) == nil { continue }
       try? files.removeItem(at: copy)
     }
     collect(path)
@@ -175,24 +203,25 @@ final class OfflineStore: @unchecked Sendable {
     }
   }
 
-  func emptyTrash() {
+  private func emptyTrash() {
     let trash = root.appendingPathComponent(Self.trash, isDirectory: true)
-    guard !listing(trash).isEmpty else { return }
-    DispatchQueue.global(qos: .utility).async { [files] in
-      for entry in (try? files.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil)) ?? [] {
-        try? files.removeItem(at: entry)
-      }
-    }
+    for entry in listing(trash) { try? files.removeItem(at: entry) }
   }
 
   fileprivate func isOpen(_ scope: OfflineScope) -> Bool {
-    locked { closings[scope.path, default: 0] == scope.closing }
+    state.withLock { closings[scope.path, default: 0] == scope.closing }
   }
 
   fileprivate func write<T>(_ scope: OfflineScope, _ body: () throws -> T) throws -> T {
-    try locked {
-      guard closings[scope.path, default: 0] == scope.closing else { throw OfflineStoreError.closed }
+    try io.sync {
+      guard isOpen(scope) else { throw OfflineStoreError.closed }
       return try body()
+    }
+  }
+
+  fileprivate func later(_ scope: OfflineScope, _ body: @escaping @Sendable () -> Void) {
+    io.async { [self] in
+      if isOpen(scope) { body() }
     }
   }
 
@@ -209,14 +238,16 @@ final class OfflineStore: @unchecked Sendable {
     var places = [folder(path, "blobs").appendingPathComponent(sha256)]
     if let capture { places.insert(folder(path, "tmp").appendingPathComponent(capture).appendingPathComponent(sha256), at: 0) }
     for place in places {
-      if let data = try? Data(contentsOf: place), Self.sha256(data) == sha256 { return data }
+      if let data = readData(place), Self.sha256(data) == sha256 { return data }
     }
     return nil
   }
 
   fileprivate func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?, _ path: String) throws {
     guard Self.isCopyID(manifest.copyID) else { throw OfflineStoreError.invalid }
-    let existing = loadAll(path).filter { $0.artifactID == manifest.artifactID }
+    let shelf = loadAll(path)
+    guard shelf.complete else { throw OfflineStoreError.unavailable }
+    let existing = shelf.manifests.filter { $0.artifactID == manifest.artifactID }
     if let base, !existing.contains(where: { $0.copyID == base }) { throw OfflineStoreError.changed }
     let staged = folder(path, "tmp").appendingPathComponent(capture, isDirectory: true)
     let blobs = folder(path, "blobs")
@@ -224,11 +255,13 @@ final class OfflineStore: @unchecked Sendable {
     for sha256 in manifest.blobs {
       guard OfflineResource.isSHA256(sha256) else { throw OfflineStoreError.invalid }
       let blob = blobs.appendingPathComponent(sha256)
-      if files.fileExists(atPath: blob.path), read(sha256, capture: nil, path) != nil { continue }
       let source = staged.appendingPathComponent(sha256)
-      guard files.fileExists(atPath: source.path) else { throw OfflineStoreError.missingBlob }
-      try? files.removeItem(at: blob)
-      try files.moveItem(at: source, to: blob)
+      if files.fileExists(atPath: source.path) {
+        try? files.removeItem(at: blob)
+        try files.moveItem(at: source, to: blob)
+      } else if read(sha256, capture: nil, path) == nil {
+        throw OfflineStoreError.missingBlob
+      }
     }
     try saveManifest(manifest, path)
     for old in existing where old.copyID != manifest.copyID { try? files.removeItem(at: copy(old.copyID, path)) }
@@ -242,22 +275,40 @@ final class OfflineStore: @unchecked Sendable {
     try save(try JSONEncoder().encode(manifest), to: folder.appendingPathComponent("manifest.json"))
   }
 
-  fileprivate func loadAll(_ path: String) -> [OfflineManifest] {
-    listing(folder(path, "copies")).compactMap { copy in
-      guard let data = try? Data(contentsOf: copy.appendingPathComponent("manifest.json")),
-        let manifest = try? JSONDecoder().decode(OfflineManifest.self, from: data),
+  fileprivate func loadAll(_ path: String) -> OfflineShelfFiles {
+    var shelf = OfflineShelfFiles()
+    for copy in listing(folder(path, "copies")) {
+      let file = copy.appendingPathComponent("manifest.json")
+      guard let data = readData(file) else {
+        if files.fileExists(atPath: file.path) { shelf.complete = false }
+        continue
+      }
+      guard let manifest = try? JSONDecoder().decode(OfflineManifest.self, from: data),
         manifest.schema == OfflineManifest.currentSchema, manifest.copyID == copy.lastPathComponent
-      else { return nil }
-      return manifest
+      else { continue }
+      shelf.manifests.append(manifest)
     }
+    return shelf
   }
 
-  fileprivate func load(_ path: String) -> [OfflineManifest] {
-    Dictionary(grouping: loadAll(path), by: \.artifactID).values.compactMap { $0.max { $0.savedAt < $1.savedAt } }
+  fileprivate func load(_ path: String) -> OfflineShelfFiles {
+    var shelf = loadAll(path)
+    shelf.manifests = newest(shelf.manifests)
+    let clock = folder(path, "clock.json")
+    if let data = readData(clock) {
+      shelf.marks = (try? JSONDecoder().decode([String: Date].self, from: data)) ?? [:]
+    } else if files.fileExists(atPath: clock.path) {
+      shelf.complete = false
+    }
+    return shelf
+  }
+
+  private func newest(_ manifests: [OfflineManifest]) -> [OfflineManifest] {
+    Dictionary(grouping: manifests, by: \.artifactID).values.compactMap { $0.max { $0.savedAt < $1.savedAt } }
   }
 
   fileprivate func remove(artifactID: String, _ path: String) {
-    for manifest in loadAll(path) where manifest.artifactID == artifactID {
+    for manifest in loadAll(path).manifests where manifest.artifactID == artifactID {
       try? files.removeItem(at: copy(manifest.copyID, path))
     }
     collect(path)
@@ -267,35 +318,33 @@ final class OfflineStore: @unchecked Sendable {
     try? files.removeItem(at: folder(path, "tmp").appendingPathComponent(capture, isDirectory: true))
   }
 
-  fileprivate func marks(_ path: String) -> [String: Date] {
-    (try? Data(contentsOf: folder(path, "clock.json")))
-      .flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) } ?? [:]
-  }
-
-  fileprivate func saveMarks(_ marks: [String: Date], _ path: String) throws {
-    try makeFolder(folder(path, nil))
-    try save(try JSONEncoder().encode(marks), to: folder(path, "clock.json"))
+  fileprivate func saveMarks(_ marks: [String: Date], _ path: String) {
+    let clock = folder(path, "clock.json")
+    if files.fileExists(atPath: clock.path), readData(clock) == nil { return }
+    guard let data = try? JSONEncoder().encode(marks), (try? makeFolder(folder(path, nil))) != nil else { return }
+    try? save(data, to: clock)
   }
 
   fileprivate func pin(_ blobs: Set<String>, _ path: String) {
-    for blob in blobs { pins[path, default: [:]][blob, default: 0] += 1 }
+    state.withLock { for blob in blobs { pins[path, default: [:]][blob, default: 0] += 1 } }
   }
 
   fileprivate func unpin(_ blobs: Set<String>, _ path: String) {
-    locked {
+    state.withLock {
       for blob in blobs {
         let left = (pins[path]?[blob] ?? 0) - 1
         pins[path]?[blob] = left > 0 ? left : nil
       }
-      collect(path)
     }
+    io.async { [self] in collect(path) }
   }
 
   fileprivate func collect(_ path: String) {
     let copies = listing(folder(path, "copies"))
-    let manifests = loadAll(path)
+    let manifests = loadAll(path).manifests
     guard manifests.count == copies.count else { return }
-    let used = manifests.reduce(into: Set(pins[path]?.keys.map { $0 } ?? [])) { $0.formUnion($1.blobs) }
+    let pinned = state.withLock { Set(pins[path]?.keys.map { $0 } ?? []) }
+    let used = manifests.reduce(into: pinned) { $0.formUnion($1.blobs) }
     for blob in listing(folder(path, "blobs")) where !used.contains(blob.lastPathComponent) {
       try? files.removeItem(at: blob)
     }
@@ -327,12 +376,6 @@ final class OfflineStore: @unchecked Sendable {
     try data.write(to: url, options: [.atomic, .completeFileProtection])
   }
 
-  private func locked<T>(_ body: () throws -> T) rethrows -> T {
-    lock.lock()
-    defer { lock.unlock() }
-    return try body()
-  }
-
   static func sha256(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
@@ -353,15 +396,26 @@ struct OfflineScope: Sendable {
 
   var isOpen: Bool { store.isOpen(self) }
 
-  func load() -> [OfflineManifest] { (try? store.write(self) { store.load(path) }) ?? [] }
+  func load() throws -> OfflineShelfFiles { try store.write(self) { store.load(path) } }
+
+  func library(_ readerOrigin: String) -> [String: OfflineEntry] {
+    var entries: [String: OfflineEntry] = [:]
+    for manifest in (try? load())?.manifests ?? [] where manifest.readerOrigin == readerOrigin {
+      for entry in manifest.documents.flatMap(\.resources) where entry.fetchedAt != nil {
+        if let known = entries[entry.path]?.fetchedAt, known >= entry.fetchedAt ?? known { continue }
+        entries[entry.path] = entry
+      }
+    }
+    return entries
+  }
 
   func stage(_ data: Data, capture: String) throws -> String {
     try store.write(self) { try store.stage(data, capture: capture, path) }
   }
 
   func read(_ sha256: String, capture: String? = nil) -> Data? {
-    guard isOpen else { return nil }
-    return store.read(sha256, capture: capture, path)
+    guard isOpen, let data = store.read(sha256, capture: capture, path), isOpen else { return nil }
+    return data
   }
 
   func commit(_ manifest: OfflineManifest, capture: String, replacing base: String?) throws {
@@ -370,27 +424,25 @@ struct OfflineScope: Sendable {
 
   func update(_ manifest: OfflineManifest) throws {
     try store.write(self) {
-      guard store.loadAll(path).contains(where: { $0.copyID == manifest.copyID }) else { throw OfflineStoreError.changed }
+      let shelf = store.loadAll(path)
+      guard shelf.manifests.contains(where: { $0.copyID == manifest.copyID }) else {
+        throw shelf.complete ? OfflineStoreError.changed : OfflineStoreError.unavailable
+      }
       try store.saveManifest(manifest, path)
       store.collect(path)
     }
   }
 
-  func remove(artifactID: String) { try? store.write(self) { store.remove(artifactID: artifactID, path) } }
+  func remove(artifactID: String) { store.later(self) { store.remove(artifactID: artifactID, path) } }
 
-  func dropStage(_ capture: String) { try? store.write(self) { store.dropStage(capture, path) } }
+  func dropStage(_ capture: String) { store.later(self) { store.dropStage(capture, path) } }
 
-  func marks() -> [String: Date] { (try? store.write(self) { store.marks(path) }) ?? [:] }
-
-  func saveMarks(_ marks: [String: Date]) { try? store.write(self) { try store.saveMarks(marks, path) } }
+  func saveMarks(_ marks: [String: Date]) { store.later(self) { store.saveMarks(marks, path) } }
 
   func content(_ manifest: OfflineManifest, pageID: String?, capture: String? = nil) -> OfflineContent? {
-    try? store.write(self) {
-      guard let document = manifest.document(pageID: pageID) else { throw OfflineStoreError.invalid }
-      let blobs = Set(document.entries.map(\.sha256))
-      store.pin(blobs, path)
-      return OfflineContent(manifest: manifest, document: document, scope: self, capture: capture)
-    }
+    guard isOpen, let document = manifest.document(pageID: pageID) else { return nil }
+    store.pin(Set(document.entries.map(\.sha256)), path)
+    return OfflineContent(manifest: manifest, document: document, scope: self, capture: capture)
   }
 
   fileprivate func unpin(_ blobs: Set<String>) { store.unpin(blobs, path) }
@@ -410,6 +462,8 @@ final class OfflineContent: Sendable {
   }
 
   deinit { scope.unpin(Set(document.entries.map(\.sha256))) }
+
+  var isOpen: Bool { scope.isOpen }
 
   func data(_ entry: OfflineEntry) -> Data? { scope.read(entry.sha256, capture: capture) }
 }

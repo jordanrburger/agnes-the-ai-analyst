@@ -145,6 +145,17 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
+final class StayingGuard: NSObject, URLSessionTaskDelegate, Sendable {
+  static let shared = StayingGuard()
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    nil
+  }
+}
+
 struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBackend, PushInboxBackend, CommentsBackend, OfflineBackend {
   static let clientHeader = "X-Agnes-Client"
   static let clientName = "iphone"
@@ -361,15 +372,36 @@ struct AgnesAPI: AgentListBackend, ConversationBackend, PushBackend, NeedsYouBac
   }
 
   func offlineFacts(id: String) async throws -> OfflineFacts {
-    try OfflineFacts.decode(try await send("GET", "/api/artifacts/\(Self.segment(id))"), requested: id)
+    try OfflineFacts.decode(try await offlineRead("/api/artifacts/\(Self.segment(id))"), requested: id)
   }
 
   func offlinePages(id: String) async throws -> [OfflinePageRef] {
-    do {
-      return try OfflinePageRef.decodeList(try await send("GET", "/api/artifacts/\(Self.segment(id))/pages"))
-    } catch APIError.server(404, "artifact_knowledge_spaces_disabled", _) {
-      return []
+    let value = try await offlineRead(
+      "/api/artifacts/\(Self.segment(id))/pages", empty: "artifact_knowledge_spaces_disabled")
+    return value.isNull ? [] : try OfflinePageRef.decodeList(value)
+  }
+
+  private func offlineRead(_ path: String, empty: String? = nil) async throws -> JSONValue {
+    guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
+      throw OfflineFailure.unreadable
     }
+    components.percentEncodedPath = path
+    guard let url = components.url else { throw OfflineFailure.unreadable }
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    request.setValue(AgnesAPI.clientName, forHTTPHeaderField: AgnesAPI.clientHeader)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let (data, response) = try await session.data(for: request, delegate: StayingGuard.shared)
+    guard let http = response as? HTTPURLResponse else { throw OfflineFailure.unreadable }
+    let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+    if let empty, http.statusCode == 404, value?["detail"]?["error"]?.stringValue == empty { return .null }
+    guard http.statusCode == 200 else {
+      throw OfflineFailure.of(
+        status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"),
+        sameOrigin: http.url.map { RedirectGuard.sameOrigin($0, origin) } ?? false)
+    }
+    guard let value, !value.isNull else { throw OfflineFailure.unreadable }
+    return value
   }
 
   private func mintEmbedCode(

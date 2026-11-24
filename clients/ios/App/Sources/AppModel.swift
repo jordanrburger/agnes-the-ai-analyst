@@ -209,9 +209,12 @@ final class AppModel {
   }
 
   private func beginOffline(_ account: Account) {
+    offline.onLoaded = { [weak self] account in
+      guard let self, self.isCurrent(account) else { return }
+      let hosts = self.offline.readerHosts(origin: account.origin)
+      if !hosts.isEmpty { self.readerHosts[account.origin, default: []].formUnion(hosts) }
+    }
     offline.begin(account)
-    let hosts = offline.readerHosts(origin: account.origin)
-    if !hosts.isEmpty { readerHosts[account.origin, default: []].formUnion(hosts) }
   }
 
   @discardableResult
@@ -645,6 +648,7 @@ final class AppModel {
     if phase == .locked {
       guard resumeIfLocked() else { return }
     }
+    offline.reassess()
     Task { await offline.verifyDue() }
     await resumePendingTap()
     push.retainCurrentBadges()
