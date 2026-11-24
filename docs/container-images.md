@@ -116,8 +116,9 @@ description records the approval, and the copy follows this procedure:
    naming it); the pull request states the digest of the published copy or
    build. A built image, such as the pgvector Postgres, replaces steps 1-3:
    build for the platform the image runs on (`linux/amd64` for the fleet) with
-   the base passed by its private reference and digest (a public base is
-   mirrored privately by steps 1-5 first) and the source commit of the target
+   the base passed by its private reference and digest, one a fleet manifest
+   or a row of this register names (a public base is mirrored privately by
+   steps 1-5 first) and the source commit of the target
    versions; check that the built image is for that platform and reports the
    versions its destination tag names; push that image under that tag and
    verify the tag resolves to the digest the push reported.
