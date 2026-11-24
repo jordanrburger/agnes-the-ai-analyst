@@ -208,10 +208,11 @@ struct ArtifactScreen: View {
   private func commentOnSelection() {
     guard !capturing, panel.mayOpen, let model = comments, model.mayComment else { return }
     capturing = true
+    let turn = panel.turn
     Task { @MainActor in
       let captured = await passages.capture()
       capturing = false
-      guard comments === model, model.mayComment, panel.mayOpen else { return }
+      guard comments === model, model.mayComment, panel.mayOpen, panel.turn == turn else { return }
       switch captured {
       case .passage(let selection):
         openComments([.passage(selection)])
@@ -392,6 +393,11 @@ struct ArtifactScreen: View {
     model.onPosted = { [weak model, weak panel, passages] anchor in
       guard let model, panel?.model === model else { return }
       Task { await passages.deselect(anchor) }
+    }
+    model.onSent = { [weak model, weak panel] anchor in
+      guard let model, panel?.model === model else { return }
+      panel?.sent(anchor)
+      UIAccessibility.post(notification: .announcement, argument: CommentText.posted)
     }
     comments = model
   }

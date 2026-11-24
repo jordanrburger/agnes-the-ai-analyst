@@ -37,6 +37,90 @@ final class ListDetailTests: XCTestCase {
   }
 
   @MainActor
+  func testTheColumnWaitsForASheetThatWasAskedForAndForOneThatIsStillLeaving() async {
+    let panel = CommentsPanel(sheetGrace: .milliseconds(20))
+    panel.open([.thread("t1")])
+    panel.move(to: .column)
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetAppeared()
+    XCTAssertFalse(panel.showsColumn)
+    panel.move(to: .sheet)
+    panel.sheetDismissed()
+    panel.move(to: .column)
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetAppeared()
+    try? await Task.sleep(for: .milliseconds(60))
+    XCTAssertFalse(panel.showsColumn)
+    panel.sheetDismissed()
+    XCTAssertTrue(panel.showsColumn)
+
+    let never = CommentsPanel(sheetGrace: .milliseconds(20))
+    never.open()
+    never.move(to: .column)
+    let shown = await eventually { never.showsColumn }
+    XCTAssertTrue(shown)
+    never.sheetAppeared()
+    XCTAssertFalse(never.showsColumn)
+  }
+
+  @MainActor
+  func testALatePhraseAnswerNeverReplacesWhatWasOpenedMeanwhileButSurvivesAFold() {
+    let selection = PassageSelection(anchor: PassageAnchor(exact: "one"))
+    let panel = openPanel([])
+    let old = panel.turn
+    panel.close()
+    panel.open()
+    panel.setPath([.compose], from: .column)
+    panel.found(selection, turn: old)
+    XCTAssertEqual(panel.path, [.compose])
+    let current = panel.turn
+    panel.move(to: .sheet)
+    panel.found(selection, turn: current)
+    XCTAssertEqual(panel.path, [.passage(selection)])
+  }
+
+  @MainActor
+  func testASentCommentLeavesItsOwnComposerInAnyContainerAndNoOther() {
+    let one = PassageAnchor(exact: "one")
+    let panel = openPanel([.compose], in: .sheet)
+    panel.status = .addressed
+    panel.sheetAppeared()
+    panel.move(to: .column)
+    panel.sent(one)
+    XCTAssertEqual(panel.path, [.compose])
+    panel.sent(nil)
+    XCTAssertEqual(panel.path, [])
+    XCTAssertEqual(panel.status, .open)
+    panel.open([.passage(PassageSelection(anchor: one, threadIDs: ["t1"]))])
+    panel.sent(nil)
+    XCTAssertEqual(panel.path.count, 1)
+    panel.sent(one)
+    XCTAssertEqual(panel.path, [])
+    panel.open([.thread("t1")])
+    panel.sent(nil)
+    XCTAssertEqual(panel.path, [.thread("t1")])
+  }
+
+  @MainActor
+  func testAnUnfinishedStatusNoteSurvivesAFoldAndIsDroppedWithItsThread() {
+    let model = ArtifactCommentsModel(
+      target: Make.target(), backend: FakeComments(Make.listing()), drafts: nil, onUnauthorized: {})
+    let panel = openPanel([.thread("t1")])
+    panel.model = model
+    model.asking = CommentAsk(threadID: "t1", action: .dismiss)
+    model.askNote = "Superseded"
+    panel.move(to: .sheet)
+    panel.move(to: .column)
+    XCTAssertEqual(model.asking?.action, .dismiss)
+    XCTAssertEqual(model.askNote, "Superseded")
+    panel.open([.thread("t2")])
+    XCTAssertNil(model.asking)
+    model.asking = CommentAsk(threadID: "t2", action: .dismiss)
+    panel.close()
+    XCTAssertNil(model.asking)
+  }
+
+  @MainActor
   func testBesideTheDocumentAnotherPassageOrMarkTakesThePanelButNotTheSheet() {
     let column = openPanel([.passage(PassageSelection(anchor: PassageAnchor(exact: "one")))])
     let next = CommentRoute.passage(PassageSelection(anchor: PassageAnchor(exact: "two")))
@@ -60,7 +144,7 @@ final class ListDetailTests: XCTestCase {
     column.documentReplaced()
     XCTAssertTrue(column.showsColumn)
     XCTAssertEqual(column.path, [])
-    XCTAssertEqual(column.status, .addressed)
+    XCTAssertEqual(column.status, .open)
     let sheet = openPanel([.thread("t1")], in: .sheet)
     sheet.documentReplaced()
     XCTAssertFalse(sheet.isOpen)

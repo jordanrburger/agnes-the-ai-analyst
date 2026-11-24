@@ -16,6 +16,7 @@ struct ArtifactCommentsSheet: View {
       .presentationDetents([.medium, .large])
       .presentationDragIndicator(.visible)
       .onAppear { panel.sheetAppeared() }
+      .onDisappear { panel.sheetDismissed() }
   }
 }
 
@@ -34,8 +35,7 @@ struct CommentsContent: View {
       Group {
         if let model = panel.model {
           CommentListView(
-            model: model, passages: panel.passages, notice: panel.notice, onFound: { show([.passage($0)]) },
-            status: $panel.status
+            model: model, panel: panel, status: $panel.status
           )
           .id(model.id)
         } else {
@@ -93,31 +93,19 @@ struct CommentsContent: View {
   private func destination(_ route: CommentRoute, _ model: ArtifactCommentsModel) -> some View {
     switch route {
     case .thread(let id):
-      CommentThreadView(model: model, passages: panel.passages, threadID: id) { panel.request = .show($0) }
+      CommentThreadView(model: model, panel: panel, container: container, threadID: id)
     case .passage(let selection):
-      PassageComposeView(model: model, selection: selection) {
-        posted()
-      } onDocument: {
-        show([.compose])
-      }
+      PassageComposeView(model: model, selection: selection) { panel.setPath([.compose], from: container) }
     case .compose:
-      CommentComposeView(model: model) { posted() }
+      CommentComposeView(model: model)
     }
   }
 
-  private func posted() {
-    panel.status = .open
-    show([])
-  }
-
-  private func show(_ path: [CommentRoute]) { panel.setPath(path, from: container) }
 }
 
 private struct CommentListView: View {
   let model: ArtifactCommentsModel
-  let passages: PassageReader?
-  let notice: String?
-  let onFound: (PassageSelection) -> Void
+  let panel: CommentsPanel
   @Binding var status: CommentStatus
   @State private var unsent: [PassageAnchor] = []
 
@@ -129,7 +117,7 @@ private struct CommentListView: View {
   var body: some View {
     List {
       Section {
-        if let notice {
+        if let notice = panel.notice {
           Text(notice).font(.footnote).foregroundStyle(Paper.warnInk)
         }
         Picker(CommentText.filter, selection: $status) {
@@ -147,7 +135,7 @@ private struct CommentListView: View {
               Label(CommentText.commentOnDocument, systemImage: "square.and.pencil")
                 .foregroundStyle(Paper.action)
             }
-            if let passages { PhraseButton(passages: passages, onFound: onFound) }
+            if let passages = panel.passages { PhraseButton(passages: passages, panel: panel) }
           } else {
             Text(CommentText.notAllowed).font(.footnote).foregroundStyle(Paper.textSecondary)
           }
@@ -256,21 +244,19 @@ struct CommentQuote: View {
 
 private struct CommentThreadView: View {
   let model: ArtifactCommentsModel
-  let passages: PassageReader?
+  let panel: CommentsPanel
+  let container: CommentsContainer
   let threadID: String
-  let onShow: (String) -> Void
 
-  @State private var asking: CommentAction?
-  @State private var version: Int?
-  @State private var note = ""
+  @State private var settled = false
 
   var body: some View {
     ScrollView {
       if let thread = model.thread(threadID) {
         VStack(alignment: .leading, spacing: 16) {
           if let quote = thread.quote { CommentQuote(quote: quote, stale: thread.stale) }
-          if thread.isPassage, let passages {
-            PassagePlaceView(place: passages.places[thread.id]) { onShow(thread.id) }
+          if thread.isPassage, let passages = panel.passages {
+            PassagePlaceView(place: passages.places[thread.id]) { panel.request = .show(thread.id) }
           }
           if let title = thread.title {
             Text(title).font(.headline).foregroundStyle(Paper.text).accessibilityAddTraits(.isHeader)
@@ -306,26 +292,37 @@ private struct CommentThreadView: View {
       .background(Paper.surface)
     }
     .task { await model.refresh(threadID: threadID) }
+    .task {
+      try? await Task.sleep(for: .milliseconds(500))
+      settled = true
+    }
     .refreshable { await model.refresh(threadID: threadID) }
-    .alert(
-      title(asking), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking
-    ) { action in
-      if action == .markAddressed || action == .dismiss {
-        TextField(CommentText.note, text: $note)
+    .alert(title(asking), isPresented: askShown, presenting: asking) { ask in
+      if ask.action == .markAddressed || ask.action == .dismiss {
+        TextField(CommentText.note, text: Binding(get: { model.askNote }, set: { model.askNote = $0 }))
       }
       Button(PhoneText.cancel, role: .cancel) {}
-      Button(CommentText.action(action)) {
-        let version = version
-        let note = note
-        Task { await model.change(action, threadID: threadID, version: version, note: note) }
+      Button(CommentText.action(ask.action)) {
+        let note = model.askNote
+        Task { await model.change(ask.action, threadID: threadID, version: ask.version, note: note) }
       }
     }
   }
 
-  private func title(_ action: CommentAction?) -> String {
-    guard let action else { return "" }
-    if action == .markAddressed, let version { return CommentText.markAddressedIn(version) }
-    return CommentText.action(action)
+  private var asking: CommentAsk? {
+    model.asking.flatMap { $0.threadID == threadID ? $0 : nil }
+  }
+
+  private var askShown: Binding<Bool> {
+    Binding(
+      get: { settled && panel.container == container && asking != nil },
+      set: { if !$0, panel.container == container { model.asking = nil } })
+  }
+
+  private func title(_ ask: CommentAsk?) -> String {
+    guard let ask else { return "" }
+    if ask.action == .markAddressed, let version = ask.version { return CommentText.markAddressedIn(version) }
+    return CommentText.action(ask.action)
   }
 
   @ViewBuilder
@@ -370,17 +367,17 @@ private struct CommentThreadView: View {
   }
 
   private func ask(_ action: CommentAction) async {
-    note = ""
-    version = nil
+    model.askNote = ""
+    let turn = panel.turn
     switch action {
     case .reopen:
       await model.change(.reopen, threadID: threadID)
     case .markAddressed:
       guard let head = await model.headVersion(for: threadID) else { return }
-      version = head
-      asking = action
+      guard panel.turn == turn else { return }
+      model.asking = CommentAsk(threadID: threadID, action: action, version: head)
     case .dismiss, .withdraw:
-      asking = action
+      model.asking = CommentAsk(threadID: threadID, action: action)
     }
   }
 }
@@ -404,7 +401,6 @@ private struct CommentMessage: View {
 
 private struct CommentComposeView: View {
   let model: ArtifactCommentsModel
-  let onPosted: () -> Void
 
   var body: some View {
     let composer = model.composer(threadID: nil)
@@ -439,7 +435,6 @@ private struct CommentComposeView: View {
       .padding(12)
       .background(Paper.surface)
     }
-    .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 }
 
@@ -506,7 +501,7 @@ struct CommentComposerView: View {
       if focusesOnOpen { focused = true }
     }
     .onDisappear { composer.flush() }
-    .onChange(of: composer.postedCount) { _, _ in announce(CommentText.posted) }
+    .onChange(of: composer.postedCount) { _, _ in if composer.threadID != nil { announce(CommentText.posted) } }
     .onChange(of: composer.phase) { _, _ in if let text = phaseText { announce(text) } }
   }
 

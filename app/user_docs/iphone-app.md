@@ -283,12 +283,11 @@ note with **Open in Safari**, where they unlock it with the password.
 While you read an artifact, the speech bubble at the top opens the comments of
 the Page you are reading; it is filled when some of them are open, and **Open**
 in the panel says how many. On the open iPhone Duo, and on a large iPhone held
-sideways, the comments take the place of the list on the left, so the artifact
+sideways, the comments take the place of the list in its column, so the artifact
 stays in full view: you can scroll it, select another passage to comment on, or
 tap a marked one while they are open. **Done** brings the list back as it was.
 Elsewhere they open in a panel over the artifact. Opening or closing the iPhone
 Duo keeps the comment you are on and what you have written.
-
 Comments on a passage and comments on the whole document are listed separately,
 newest first, and you can switch between **Open**, **Addressed** and
 **Dismissed**. When the app says **You see only your comments**, the author

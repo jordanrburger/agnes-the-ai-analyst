@@ -15,57 +15,117 @@ enum CommentsRequest: Equatable {
 @MainActor
 @Observable
 final class CommentsPanel {
+  private enum Sheet {
+    case gone
+    case requested
+    case up
+  }
+
   private(set) var isOpen = false
   private(set) var path: [CommentRoute] = []
   private(set) var notice: String?
   private(set) var container: CommentsContainer = .sheet
-  private(set) var sheetUp = false
+  private(set) var turn = 0
   var status: CommentStatus = .open
   var model: ArtifactCommentsModel?
   var passages: PassageReader?
   var request: CommentsRequest?
+  private var sheet: Sheet = .gone
+  @ObservationIgnored private var settling: Task<Void, Never>?
+  @ObservationIgnored private let sheetGrace: Duration
+
+  init(sheetGrace: Duration = .seconds(1)) {
+    self.sheetGrace = sheetGrace
+  }
 
   var showsSheet: Bool { isOpen && container == .sheet }
-  var showsColumn: Bool { isOpen && container == .column && !sheetUp }
+  var showsColumn: Bool { isOpen && container == .column && sheet == .gone }
   var mayOpen: Bool { !isOpen || container == .column }
 
   func open(_ path: [CommentRoute] = [], notice: String? = nil) {
     guard mayOpen else { return }
     model?.flushDrafts()
     if !isOpen { status = .open }
-    self.path = path
     self.notice = notice
     isOpen = true
+    go(to: path)
+    sheetChanged()
   }
 
   func close() {
     guard isOpen else { return }
     model?.flushDrafts()
+    model?.asking = nil
     isOpen = false
+    turn += 1
+    sheetChanged()
   }
 
   func move(to container: CommentsContainer) {
     guard self.container != container else { return }
     model?.flushDrafts()
     self.container = container
+    sheetChanged()
   }
 
   func documentReplaced() {
     model?.flushDrafts()
     if container == .sheet { close() }
-    path = []
+    go(to: [])
     notice = nil
+    status = .open
     model = nil
   }
 
   func setPath(_ path: [CommentRoute], from container: CommentsContainer) {
-    guard isOpen, self.container == container else { return }
-    self.path = path
+    guard isOpen, self.container == container, self.path != path else { return }
+    go(to: path)
   }
 
-  func sheetAppeared() { sheetUp = true }
+  func found(_ selection: PassageSelection, turn: Int) {
+    guard isOpen, self.turn == turn else { return }
+    go(to: [.passage(selection)])
+  }
 
-  func sheetDismissed() { sheetUp = false }
+  func sent(_ anchor: PassageAnchor?) {
+    guard isOpen else { return }
+    switch path.last {
+    case .compose where anchor == nil: break
+    case .passage(let selection) where selection.anchor == anchor: break
+    default: return
+    }
+    status = .open
+    go(to: [])
+  }
+
+  func sheetAppeared() {
+    settling?.cancel()
+    sheet = .up
+  }
+
+  func sheetDismissed() {
+    sheet = showsSheet ? .requested : .gone
+  }
+
+  private func go(to path: [CommentRoute]) {
+    if path.last != self.path.last { model?.asking = nil }
+    self.path = path
+    turn += 1
+  }
+
+  private func sheetChanged() {
+    settling?.cancel()
+    if showsSheet {
+      if sheet == .gone { sheet = .requested }
+      return
+    }
+    guard sheet == .requested else { return }
+    settling = Task { [weak self, sheetGrace] in
+      try? await Task.sleep(for: sheetGrace)
+      guard let self, !Task.isCancelled, self.sheet == .requested, !self.showsSheet else { return }
+      self.sheet = .gone
+    }
+  }
 }
 
 @MainActor

@@ -517,6 +517,8 @@ final class ArtifactCommentsTests: XCTestCase {
     XCTAssertEqual(model.moveToDocument(composer), .busy)
     var posted: [PassageAnchor?] = []
     model.onPosted = { posted.append($0) }
+    var sent: [PassageAnchor?] = []
+    model.onSent = { sent.append($0) }
     backend.postError = APIError.server(status: 422, code: "anchor_not_found", message: "x")
     composer.send()
     await composer.work?.value
@@ -534,6 +536,7 @@ final class ArtifactCommentsTests: XCTestCase {
     second.send()
     await second.work?.value
     XCTAssertEqual(posted, [anchor])
+    XCTAssertEqual(sent, [anchor])
   }
 
   func testJoiningDraftsThatMentionTooManyPeopleIsRefusedAndKeepsBoth() async {

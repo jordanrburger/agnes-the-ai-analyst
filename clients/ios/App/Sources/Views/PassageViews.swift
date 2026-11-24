@@ -86,7 +86,7 @@ struct PassagePlaceView: View {
 
 struct PhraseButton: View {
   let passages: PassageReader
-  let onFound: (PassageSelection) -> Void
+  let panel: CommentsPanel
   @State private var asking = false
   @State private var phrase = ""
   @State private var message: String?
@@ -110,10 +110,11 @@ struct PhraseButton: View {
 
   private func find() async {
     message = nil
+    let turn = panel.turn
     switch await passages.find(phrase) {
     case .success(let selection):
       phrase = ""
-      onFound(selection)
+      panel.found(selection, turn: turn)
     case .failure(let failure):
       let text =
         switch failure {
@@ -130,7 +131,6 @@ struct PhraseButton: View {
 struct PassageComposeView: View {
   let model: ArtifactCommentsModel
   let selection: PassageSelection
-  let onPosted: () -> Void
   let onDocument: () -> Void
   @State private var refusal: String?
 
@@ -180,7 +180,6 @@ struct PassageComposeView: View {
       .padding(12)
       .background(Paper.surface)
     }
-    .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 
   @ViewBuilder
