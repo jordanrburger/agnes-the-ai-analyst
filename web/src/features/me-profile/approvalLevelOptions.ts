@@ -32,6 +32,11 @@ export const approvalLevelOptionsWithin = (limit: ApprovalLevel | null | undefin
     ? APPROVAL_LEVEL_OPTIONS.filter((option) => rank(option.value) <= rank(limit))
     : APPROVAL_LEVEL_OPTIONS
 
+export const isWithinLimit = (
+  level: ApprovalLevel | null | undefined,
+  limit: ApprovalLevel | null | undefined,
+): boolean => !level || !limit || rank(level) <= rank(limit)
+
 export const heldToLimit = (
   level: ApprovalLevel,
   limit: ApprovalLevel | null | undefined,

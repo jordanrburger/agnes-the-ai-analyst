@@ -3,7 +3,6 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
-import { heldToLimit } from '../me-profile/approvalLevelOptions'
 
 export type AgentBudget = components['schemas']['MandateView']
 
@@ -46,7 +45,7 @@ const asksBeforeOf = ({
   effective,
   limit,
 }: components['schemas']['AgentApprovalLevel']): AsksBefore => ({
-  level: level ? heldToLimit(level, limit) : null,
+  level: level ?? null,
   effective,
   limit,
 })

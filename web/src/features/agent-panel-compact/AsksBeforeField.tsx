@@ -40,7 +40,7 @@ export function AsksBeforeField({
           disabled={saving}
           onValueChange={(next) => {
             const level = !next || next === USE_DEFAULT ? null : approvalLevelOf(next)
-            if (level === value.level) return
+            if ((level ?? USE_DEFAULT) === selected) return
             setSaving(true)
             void onSave({ ...value, level })
               .catch(() => undefined)
