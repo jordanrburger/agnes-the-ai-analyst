@@ -100,6 +100,7 @@ final class FakeFetcher: OfflineFetching, @unchecked Sendable {
         return OfflineResponse(status: 404, type: "application/json", policy: "", data: Data())
       }
       if answer.status == 200, !request.types.contains(answer.type) { throw OfflineFetchError.type(answer.type) }
+      if request.meter?.take(answer.data.count) == false { throw OfflineRefusal.tooLarge }
       return answer
     }
   }

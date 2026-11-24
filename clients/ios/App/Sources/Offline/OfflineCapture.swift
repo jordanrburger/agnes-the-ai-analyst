@@ -17,6 +17,7 @@ struct OfflineDevice: Sendable {
   var now: @Sendable () -> Date
   var hasPasscode: @Sendable () -> Bool
   var freeBytes: @Sendable () -> Int64?
+  var uptime: @Sendable () -> TimeInterval = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
 }
 
 typealias OfflineReplay = @MainActor (OfflineContent) async -> OfflineReplayOutcome
@@ -26,6 +27,17 @@ enum OfflineReplayOutcome: Equatable, Sendable {
   case missing(Int)
   case unfinished
   case unsafe
+}
+
+final class OfflineFence: @unchecked Sendable {
+  private let lock = NSLock()
+  private var closed = false
+
+  func close() { lock.withLock { closed = true } }
+
+  func check() throws {
+    if lock.withLock({ closed }) { throw CancellationError() }
+  }
 }
 
 struct OfflineRead: Hashable, Sendable {
@@ -47,6 +59,7 @@ struct OfflineCapture {
   let replay: OfflineReplay
   var total = OfflineLimits.total
   var read: OfflineRead?
+  var fence = OfflineFence()
   let policy: Int
   let id = UUID().uuidString
 
@@ -161,7 +174,7 @@ struct OfflineCapture {
     if let base, sharing, !base.suspended, final.isLessComplete(than: base) {
       throw OfflineRefusal.lessComplete
     }
-    try scope.commit(final, capture: id, replacing: base?.copyID, policy: self.policy)
+    try scope.commit(final, capture: id, replacing: base?.copyID, policy: self.policy, fence: fence)
     return final
   }
 

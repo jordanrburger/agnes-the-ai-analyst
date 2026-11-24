@@ -29,6 +29,15 @@ enum OfflineCheck: Equatable, Sendable {
   case closed
 }
 
+enum OfflineObstacle: Equatable {
+  case turnedOff
+  case unknown
+  case passcode
+  case space
+  case lowData
+  case lowPower
+}
+
 struct OfflineAsk: Equatable, Sendable {
   let origin: String
   let opening: UUID
@@ -64,6 +73,9 @@ final class OfflineLibrary {
   static let unreadableInterval: TimeInterval = 60 * 60
   static let readInterval: TimeInterval = 5
   static let checksPerPass = 25
+  static let waitingReads = 20
+  static let firstBackoff: TimeInterval = 60
+  static let missesBeforeRest = 3
 
   private struct Shelf {
     let account: Account
@@ -83,9 +95,16 @@ final class OfflineLibrary {
     var turnedOff = 0
     var readRest: [OfflineRead: Date] = [:]
     var automaticRest: Date?
-    var tried: [String: Date] = [:]
+    var waiting: [Waiting] = []
+    var strikes: [OfflineRead: Int] = [:]
+    var misses = 0
 
     var ask: OfflineAsk { OfflineAsk(origin: account.origin, opening: opening, turnedOff: turnedOff) }
+  }
+
+  private struct Waiting: Equatable {
+    let read: OfflineRead
+    let opened: TimeInterval?
   }
 
   private struct Job {
@@ -94,6 +113,7 @@ final class OfflineLibrary {
     var reuse = false
     var asked = false
     var read: OfflineRead?
+    var opened: TimeInterval?
 
     var isAutomatic: Bool { kind == .automatic }
   }
@@ -101,8 +121,14 @@ final class OfflineLibrary {
   private struct Running {
     let id: UUID
     let job: Job
+    let fence: OfflineFence
     let task: Task<Void, Never>
     var metered: Bool?
+
+    func stop() {
+      fence.close()
+      task.cancel()
+    }
   }
 
   private var shelves: [String: Shelf] = [:]
@@ -202,7 +228,7 @@ final class OfflineLibrary {
   }
 
   private func cancelCaptures(_ origin: String) {
-    for running in captures.removeValue(forKey: origin)?.values.map({ $0 }) ?? [] { running.task.cancel() }
+    for running in captures.removeValue(forKey: origin)?.values.map({ $0 }) ?? [] { running.stop() }
   }
 
   func startMonitoring() {
@@ -219,7 +245,7 @@ final class OfflineLibrary {
     for name in [UIApplication.significantTimeChangeNotification, .NSSystemClockDidChange] {
       observe(name) { $0.reassess() }
     }
-    observe(.NSProcessInfoPowerStateDidChange) { $0.stopAutomatic() }
+    observe(.NSProcessInfoPowerStateDidChange) { $0.powerChanged() }
   }
 
   private func observe(_ name: Notification.Name, _ act: @escaping @MainActor (OfflineLibrary) -> Void) {
@@ -232,9 +258,20 @@ final class OfflineLibrary {
   func reassess() {
     for origin in shelves.keys { tick(origin) }
     revision += 1
+    let loaded = shelves.values.filter(\.loaded)
+    Task { for shelf in loaded { await trim(shelf) } }
   }
 
-  func enterForeground() { foreground = true }
+  func enterForeground() {
+    foreground = true
+    resumeWaiting()
+  }
+
+  func powerChanged() {
+    revision += 1
+    stopAutomatic()
+    resumeWaiting()
+  }
 
   func enterBackground() {
     foreground = false
@@ -246,7 +283,7 @@ final class OfflineLibrary {
     deadline?.cancel()
     let now = device.now()
     let next = shelves.values
-      .flatMap { $0.manifests.values.map(OfflineAccess.deadline) + [$0.signInEnds].compactMap { $0 } }
+      .flatMap { $0.manifests.values.map(OfflineAccess.deadline) + [$0.signInEnds].compactMap { $0 } + expiries($0, now: now) }
       .filter { $0 > now }.min()
     guard let next else { return }
     let sleep = sleep
@@ -257,12 +294,31 @@ final class OfflineLibrary {
     }
   }
 
+  private func expiries(_ shelf: Shelf, now: Date) -> [Date] {
+    guard let dates = shelf.scope.dates else { return [] }
+    return shelf.manifests.values.filter { $0.kind == .automatic }.map { keptUntil($0, dates: dates, now: now) }
+  }
+
+  private func keptUntil(_ manifest: OfflineManifest, dates: OfflineDates, now: Date) -> Date {
+    let opened = dates.opened[manifest.artifactID] ?? dates.age
+    return now.addingTimeInterval(max(0, opened + limits.keep - dates.age))
+  }
+
+  func keptUntil(_ artifactID: String, origin: String) -> Date? {
+    _ = revision
+    guard let shelf = shelves[origin], let manifest = shelf.manifests[artifactID], manifest.kind == .automatic,
+      let dates = shelf.scope.dates
+    else { return nil }
+    return keptUntil(manifest, dates: dates, now: device.now())
+  }
+
   func apply(_ network: OfflineNetwork) {
     let reconnected = network.reachable && !self.network.reachable
     let cheaper = self.network.expensive && !network.expensive
     self.network = network
     if cheaper { for origin in shelves.keys { shelves[origin]?.readRest = [:] } }
     stopAutomatic()
+    resumeWaiting()
     if reconnected { onReconnect() }
   }
 
@@ -289,10 +345,9 @@ final class OfflineLibrary {
   func saved(_ origin: String) -> [OfflineCopy] { copies(origin: origin).filter { $0.manifest.kind == .manual } }
 
   func recent(_ origin: String) -> [OfflineCopy] {
-    guard let scope = shelves[origin]?.scope else { return [] }
-    let copies = copies(origin: origin).filter { $0.manifest.kind == .automatic }
-      .map { (copy: $0, opened: scope.opened($0.manifest.artifactID) ?? $0.manifest.savedAt) }
-    return copies.sorted { $0.opened > $1.opened }.map(\.copy)
+    guard let dates = shelves[origin]?.scope.dates else { return [] }
+    func opened(_ copy: OfflineCopy) -> TimeInterval { dates.opened[copy.manifest.artifactID] ?? dates.age }
+    return copies(origin: origin).filter { $0.manifest.kind == .automatic }.sorted { opened($0) > opened($1) }
   }
 
   func offered(_ origin: String) -> Bool? { shelves[origin]?.offered }
@@ -328,7 +383,9 @@ final class OfflineLibrary {
   private func clear(_ shelf: Shelf) {
     let origin = shelf.account.origin
     shelf.scope.advancePolicies()
+    shelf.scope.markCleared()
     cancelCaptures(origin)
+    forgetWaiting(origin: origin)
     shelves[origin]?.manifests = [:]
     shelves[origin]?.marks = [:]
     shelves[origin]?.outdated = []
@@ -345,6 +402,7 @@ final class OfflineLibrary {
 
   func removeRecent(_ origin: String) {
     cancelAutomatic { candidate, _ in candidate == origin }
+    forgetWaiting(origin: origin)
     guard let shelf = shelves[origin], shelf.loaded else { return }
     let removed = shelf.manifests.values.filter { $0.kind == .automatic && captures[origin]?[$0.artifactID] == nil }
       .map(\.artifactID)
@@ -366,7 +424,10 @@ final class OfflineLibrary {
   func setSavesAutomatically(_ on: Bool, origin: String) {
     guard let shelf = shelves[origin] else { return }
     defaults.set(on, forKey: Self.settingKey(shelf.account.session))
-    if !on { cancelAutomatic { candidate, _ in candidate == origin } }
+    if !on {
+      cancelAutomatic { candidate, _ in candidate == origin }
+      forgetWaiting(origin: origin)
+    }
     revision += 1
   }
 
@@ -376,6 +437,20 @@ final class OfflineLibrary {
 
   func offersSettings(_ origin: String) -> Bool {
     offered(origin) != false && (listsSaved(origin) || !savesAutomatically(origin))
+  }
+
+  func obstacle(_ origin: String) -> OfflineObstacle? {
+    _ = revision
+    guard savesAutomatically(origin) else { return nil }
+    switch offered(origin) {
+    case false: return .turnedOff
+    case nil: return .unknown
+    default: break
+    }
+    if !device.hasPasscode() { return .passcode }
+    if (device.freeBytes() ?? 0) < OfflineLimits.freeSpace { return .space }
+    if network.constrained { return .lowData }
+    return lowPower() ? .lowPower : nil
   }
 
   private func allowsAutomatic(_ origin: String) -> Bool {
@@ -394,21 +469,56 @@ final class OfflineLibrary {
 
   func opened(_ artifactID: String, origin: String) {
     guard let shelf = shelves[origin], shelf.manifests[artifactID]?.kind == .automatic else { return }
-    shelf.scope.touch(artifactID, at: device.now())
+    let device = device
+    shelf.scope.change(saving: true) { dates in
+      dates.advance(now: device.now(), uptime: device.uptime())
+      dates.opened[artifactID] = dates.age
+    }
     revision += 1
+    arm()
   }
 
   func saveRead(_ read: OfflineRead, origin: String) {
-    guard let shelf = shelves[origin], allowsAutomatic(origin), needs(read, origin: origin) else { return }
-    startCapture(Job(artifactID: read.artifactID, kind: .automatic, read: read), shelf: shelf)
+    tick(origin)
+    saveRead(Waiting(read: read, opened: shelves[origin]?.scope.dates?.age), origin: origin)
+  }
+
+  private func saveRead(_ wanted: Waiting, origin: String) {
+    let read = wanted.read
+    guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true, savesAutomatically(origin) else { return }
+    guard allowsAutomatic(origin), !resting(read, shelf: shelf) else { return wait(wanted, origin: origin) }
+    guard needs(read, origin: origin) else { return }
+    if let running = captures[origin]?[read.artifactID] {
+      if running.job.read != read { wait(wanted, origin: origin) }
+      return
+    }
+    startCapture(Job(artifactID: read.artifactID, kind: .automatic, read: read, opened: wanted.opened), shelf: shelf)
+  }
+
+  private func wait(_ wanted: Waiting, origin: String) {
+    guard var waiting = shelves[origin]?.waiting else { return }
+    waiting.removeAll { $0.read.artifactID == wanted.read.artifactID && $0.read.pageID == wanted.read.pageID }
+    waiting.append(wanted)
+    shelves[origin]?.waiting = waiting.suffix(Self.waitingReads)
+  }
+
+  private func resumeWaiting() {
+    for origin in shelves.keys.sorted() where allowsAutomatic(origin) { resumeWaiting(origin) { _ in true } }
+  }
+
+  private func resumeWaiting(_ origin: String, _ matches: (OfflineRead) -> Bool) {
+    let waiting = (shelves[origin]?.waiting ?? []).filter { matches($0.read) }
+    shelves[origin]?.waiting.removeAll { matches($0.read) }
+    for wanted in waiting { saveRead(wanted, origin: origin) }
+  }
+
+  private func resting(_ read: OfflineRead, shelf: Shelf) -> Bool {
+    let now = device.now()
+    return [shelf.readRest[read], shelf.automaticRest].contains { $0.map { now < $0 } ?? false }
   }
 
   private func needs(_ read: OfflineRead, origin: String) -> Bool {
-    guard let shelf = shelves[origin] else { return false }
-    let now = device.now()
-    for rest in [shelf.readRest[read], shelf.automaticRest] {
-      if let rest, now < rest { return false }
-    }
+    guard let shelf = shelves[origin], !resting(read, shelf: shelf) else { return false }
     guard let manifest = shelf.manifests[read.artifactID] else { return true }
     guard manifest.kind == .automatic else { return false }
     guard access(manifest, shelf: shelf) == .open, let known = manifest.document(pageID: read.pageID) else { return true }
@@ -424,17 +534,28 @@ final class OfflineLibrary {
     var cancelled: [(origin: String, job: Job)] = []
     for (origin, running) in captures.flatMap({ entry in entry.value.values.map { (entry.key, $0) } })
     where running.job.isAutomatic && matches(origin, running) {
-      running.task.cancel()
+      running.stop()
       captures[origin]?[running.job.artifactID] = nil
       cancelled.append((origin, running.job))
     }
     return cancelled
   }
 
+  private func forgetWaiting(_ artifactID: String? = nil, origin: String) {
+    shelves[origin]?.waiting.removeAll { artifactID == nil || $0.read.artifactID == artifactID }
+  }
+
   func stopAutomatic() {
-    cancelAutomatic { origin, running in
+    let stopped = cancelAutomatic { origin, running in
       !allowsAutomatic(origin) || (running.metered == false && network.expensive)
     }
+    for (origin, job) in stopped {
+      if let read = job.read { wait(Waiting(read: read, opened: job.opened), origin: origin) }
+    }
+  }
+
+  func clearRefusals(_ origin: String) {
+    for (id, activity) in shelves[origin]?.activity ?? [:] where activity != .saving { shelves[origin]?.activity[id] = nil }
   }
 
   func activity(_ artifactID: String, origin: String) -> OfflineActivity? {
@@ -468,17 +589,24 @@ final class OfflineLibrary {
       version: link.version, comment: link.comment)
   }
 
-  func save(_ artifactID: String, origin: String) {
-    guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true, shelf.activity[artifactID] != .saving else { return }
+  func save(_ artifactID: String, origin: String, asking: Bool = false) {
+    guard let shelf = shelves[origin], shelf.loaded, shelf.offered == true || (asking && shelf.offered == nil),
+      shelf.activity[artifactID] != .saving
+    else { return }
     let paused = cancelAutomatic { _, _ in true }
     startCapture(Job(artifactID: artifactID, kind: .manual, asked: true), shelf: shelf)
-    for (origin, job) in paused {
-      if let shelf = shelves[origin] { startCapture(job, shelf: shelf) }
+    for (other, job) in paused {
+      if other == origin, job.artifactID == artifactID {
+        if let read = job.read { wait(Waiting(read: read, opened: job.opened), origin: origin) }
+      } else if let shelf = shelves[other] {
+        startCapture(job, shelf: shelf)
+      }
     }
   }
 
   func stopSaving(_ artifactID: String, origin: String) {
-    captures[origin]?.removeValue(forKey: artifactID)?.task.cancel()
+    captures[origin]?.removeValue(forKey: artifactID)?.stop()
+    forgetWaiting(artifactID, origin: origin)
     if shelves[origin]?.activity[artifactID] == .saving { shelves[origin]?.activity[artifactID] = nil }
   }
 
@@ -487,6 +615,7 @@ final class OfflineLibrary {
     guard let shelf = shelves[origin] else { return }
     shelf.scope.advancePolicy(artifactID)
     shelf.scope.remove(artifactID: artifactID)
+    shelves[origin]?.activity[artifactID] = nil
     drop(artifactID, origin: origin)
   }
 
@@ -522,17 +651,20 @@ final class OfflineLibrary {
     }
     let previous = tail
     let id = UUID()
+    let fence = OfflineFence()
     let task = Task { [weak self] in
       await previous?.value
       guard !Task.isCancelled else { return }
-      await self?.runCapture(job, id: id, shelf: shelf)
+      await self?.runCapture(job, id: id, fence: fence, shelf: shelf)
     }
-    captures[origin, default: [:]][job.artifactID] = Running(id: id, job: job, task: task)
+    captures[origin, default: [:]][job.artifactID] = Running(id: id, job: job, fence: fence, task: task)
     tail = task
   }
 
   private func finished(_ job: Job, id: UUID, origin: String) {
-    if captures[origin]?[job.artifactID]?.id == id { captures[origin]?[job.artifactID] = nil }
+    guard captures[origin]?[job.artifactID]?.id == id else { return }
+    captures[origin]?[job.artifactID] = nil
+    resumeWaiting(origin) { $0.artifactID == job.artifactID }
   }
 
   private func mayRun(_ job: Job, origin: String, base: OfflineManifest?) -> Bool {
@@ -541,7 +673,7 @@ final class OfflineLibrary {
     return base?.kind == .automatic && mayRefresh
   }
 
-  private func runCapture(_ job: Job, id: UUID, shelf: Shelf) async {
+  private func runCapture(_ job: Job, id: UUID, fence: OfflineFence, shelf: Shelf) async {
     guard current(shelf) else { return }
     let origin = shelf.account.origin
     let artifactID = job.artifactID
@@ -551,7 +683,11 @@ final class OfflineLibrary {
     let base = latest.manifests[artifactID].flatMap { shelf.scope.isEvicted($0.copyID) ? nil : $0 }
     guard job.isAutomatic ? mayRun(job, origin: origin, base: base) : !backedOff(latest) else {
       finished(job, id: id, origin: origin)
-      if !job.isAutomatic { shelves[origin]?.activity[artifactID] = .refused(.busy) }
+      if !job.isAutomatic {
+        shelves[origin]?.activity[artifactID] = .refused(.busy)
+      } else if let read = job.read {
+        saveRead(Waiting(read: read, opened: job.opened), origin: origin)
+      }
       return
     }
     let ask = latest.ask
@@ -565,7 +701,7 @@ final class OfflineLibrary {
     let capture = OfflineCapture(
       artifactID: artifactID, origin: origin, kind: job.kind, base: base, reuse: job.reuse || promotes,
       scope: shelf.scope, backend: backend(shelf.api), fetcher: fetcher, device: device,
-      replay: metered ? { _ in .unfinished } : replay, total: total, read: job.read,
+      replay: metered ? { _ in .unfinished } : replay, total: total, read: job.read, fence: fence,
       policy: shelf.scope.policy(artifactID))
     let outcome: Result<OfflineManifest, Error>
     do {
@@ -589,20 +725,38 @@ final class OfflineLibrary {
         if !metered { shelves[origin]?.restUntil[artifactID] = device.now().addingTimeInterval(Self.checkInterval) }
       }
       if job.isAutomatic {
-        rest(job, after: failure, origin: origin)
+        rest(job, after: failure, metered: metered, origin: origin)
       } else {
         let quiet = failure == .refused(.lessComplete) && !job.asked
         shelves[origin]?.activity[artifactID] = quiet ? nil : failure.refusal.map(OfflineActivity.refused)
       }
       handle(failure, artifactID: artifactID, shelf: shelf)
       if failure == .refused(.notOffered) { await heard(nil, ask) }
+      resumeWaiting()
     }
   }
 
-  private func rest(_ job: Job, after failure: OfflineFailure, origin: String) {
+  private func rest(_ job: Job, after failure: OfflineFailure, metered: Bool, origin: String) {
+    let wanted = job.read.map { Waiting(read: $0, opened: job.opened) }
     switch failure {
     case .closed: break
-    case .unavailable: shelves[origin]?.automaticRest = device.now().addingTimeInterval(Self.defaultBackoff)
+    case .unavailable:
+      let misses = (shelves[origin]?.misses ?? 0) + 1
+      shelves[origin]?.misses = misses
+      let pause = device.now().addingTimeInterval(Self.defaultBackoff)
+      if misses >= Self.missesBeforeRest { shelves[origin]?.automaticRest = pause }
+      guard let wanted else {
+        shelves[origin]?.restUntil[job.artifactID] = pause
+        return
+      }
+      let strikes = (shelves[origin]?.strikes[wanted.read] ?? 0) + 1
+      shelves[origin]?.strikes[wanted.read] = strikes
+      shelves[origin]?.readRest[wanted.read] =
+        strikes == 1 ? device.now().addingTimeInterval(Self.firstBackoff) : pause
+      wait(wanted, origin: origin)
+    case .refused(.tooLarge) where metered && !network.expensive:
+      if let wanted { wait(wanted, origin: origin) }
+    case .rateLimited: break
     default: rest(job, origin: origin)
     }
   }
@@ -638,8 +792,14 @@ final class OfflineLibrary {
       return
     }
     adopt(manifest, origin: origin)
+    if shelves[origin]?.offered == nil { await heard(true, ask) }
     if job.isAutomatic {
-      scope.touch(id, at: device.now())
+      shelves[origin]?.misses = 0
+      if let read = job.read { shelves[origin]?.strikes[read] = nil }
+      if let opened = job.opened {
+        scope.change(saving: true) { $0.opened[id] = max(opened, $0.opened[id] ?? opened) }
+        revision += 1
+      }
       if let read = job.read, manifest.document(pageID: read.pageID)?.gaps.isEmpty == false { rest(job, origin: origin) }
     }
     if generation != policy { await suspend(id, origin: origin) }
@@ -690,9 +850,13 @@ final class OfflineLibrary {
   func tick(_ origin: String, always: Bool = false) {
     guard let shelf = shelves[origin], shelf.loaded, shelf.scope.isOpen else { return }
     let now = device.now()
+    let uptime = device.uptime()
+    let before = shelf.scope.dates?.age ?? 0
+    shelf.scope.change(saving: false) { $0.advance(now: now, uptime: uptime) }
+    if always || (shelf.scope.dates?.age ?? 0) - before >= Self.markInterval { shelf.scope.change(saving: true) { _ in } }
     var changed = false
     for manifest in shelf.manifests.values {
-      if OfflineAccess.of(manifest, seen: shelf.marks[manifest.copyID], now: now) == .overdue {
+      if manifest.kind == .manual, OfflineAccess.of(manifest, seen: shelf.marks[manifest.copyID], now: now) == .overdue {
         shelf.scope.remove(artifactID: manifest.artifactID)
         drop(manifest.artifactID, origin: origin)
         continue
@@ -736,7 +900,8 @@ final class OfflineLibrary {
       let origin = item.shelf.account.origin
       guard current(item.shelf) else { continue }
       checks += 1
-      shelves[origin]?.tried[item.artifactID] = device.now()
+      let now = device.now()
+      item.shelf.scope.change(saving: true) { $0.tried[item.artifactID] = now }
       switch await verify(item.artifactID, origin: origin) {
       case .unavailable, .rateLimited, .unauthorized, .closed: blocked.insert(origin)
       default: continue
@@ -747,13 +912,15 @@ final class OfflineLibrary {
   private func listDue(_ origin: String) -> [Due] {
     guard let shelf = shelves[origin], !backedOff(shelf) else { return [] }
     let now = device.now()
+    let tried = shelf.scope.dates?.tried ?? [:]
     return copies(origin: origin).compactMap { copy in
       let id = copy.manifest.artifactID
       let age = now.timeIntervalSince(copy.manifest.checkedAt)
-      let refresh = copy.outdated && mayRefresh && !rests(id, origin: origin)
+      let refreshes = mayRefresh && (copy.manifest.kind == .manual || allowsAutomatic(origin))
+      let refresh = copy.outdated && refreshes && !rests(id, origin: origin)
       guard copy.access != .open || age >= Self.checkInterval || age < 0 || refresh else { return nil }
       if let until = shelf.unreadableUntil[id], now < until { return nil }
-      return Due(artifactID: id, shelf: shelf, since: max(copy.manifest.checkedAt, shelf.tried[id] ?? .distantPast))
+      return Due(artifactID: id, shelf: shelf, since: min(now, max(copy.manifest.checkedAt, tried[id] ?? .distantPast)))
     }
   }
 

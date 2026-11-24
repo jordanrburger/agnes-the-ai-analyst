@@ -11,6 +11,7 @@ final class OfflineAutomaticTests: XCTestCase {
   private var defaults: UserDefaults!
   private var suite = ""
   private var clock = OfflineArtifactTests.TestDate()
+  private var boot = OfflineArtifactTests.TestDate()
   private var backend = FakeOfflineBackend()
   private var fetcher = FakeFetcher()
   private var stores: [OfflineStore] = []
@@ -24,6 +25,7 @@ final class OfflineAutomaticTests: XCTestCase {
     suite = "OfflineAutomaticTests-\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suite)
     clock = OfflineArtifactTests.TestDate()
+    boot = OfflineArtifactTests.TestDate()
     backend = FakeOfflineBackend()
     fetcher = FakeFetcher()
     serve(nil, version: 3)
@@ -67,6 +69,14 @@ final class OfflineAutomaticTests: XCTestCase {
     fetcher.answer(path, Data("<p>\(page ?? "home") \(version)</p>\(body)".utf8), type: "text/html")
   }
 
+  private func pass(_ seconds: TimeInterval) {
+    clock.advance(seconds)
+    boot.advance(seconds)
+  }
+
+  private let day: TimeInterval = 24 * 60 * 60
+  private let size = Data("<p>home 3</p>aaaa".utf8).count
+
   private func account(_ origin: String? = nil, email: String = "a@example.com", tokenID: String = "tok-1") -> Account {
     Account(
       session: AuthSession(
@@ -75,18 +85,19 @@ final class OfflineAutomaticTests: XCTestCase {
   }
 
   private func makeLibrary(
-    hasPasscode: Bool = true, replay: OfflineReplay? = nil, limits: OfflineShelfLimits = OfflineShelfLimits(),
+    hasPasscode: Bool = true, freeBytes: Int64 = 1 << 40, replay: OfflineReplay? = nil, limits: OfflineShelfLimits = OfflineShelfLimits(),
     sleep: (@Sendable (TimeInterval) async -> Void)? = nil
   ) -> OfflineLibrary {
     for store in stores { store.flush() }
     let store = OfflineStore(root: root)
     stores.append(store)
     let clock = clock
+    let boot = boot
     let backend = backend
     let fetcher = fetcher
     let lowPower = lowPower
     return OfflineLibrary(
-      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { hasPasscode }, freeBytes: { 1 << 40 }),
+      store: store, device: OfflineDevice(now: { clock.now }, hasPasscode: { hasPasscode }, freeBytes: { freeBytes }, uptime: { boot.now.timeIntervalSince1970 }),
       backend: { _ in backend }, fetcher: { fetcher }, replay: replay ?? { _ in .complete },
       lowPower: { lowPower.value }, limits: limits, defaults: defaults,
       sleep: sleep ?? { try? await Task.sleep(for: .seconds($0)) })
@@ -205,14 +216,27 @@ final class OfflineAutomaticTests: XCTestCase {
     fetcher.fail("/p/share1/v/3/embed", URLError(.networkConnectionLost))
     await read(library)
     XCTAssertNil(library.activity("art_1", origin: origin))
-    let requests = fetcher.requests.count
-    fetcher.fail("/p/share1/v/3/embed", nil)
+    var requests = fetcher.requests.count
     await read(library)
-    await read(library, "art_2")
     XCTAssertEqual(fetcher.requests.count, requests)
-    clock.advance(OfflineLibrary.defaultBackoff + 1)
-    await read(library)
+    fetcher.fail("/p/share1/v/3/embed", nil)
+    await read(library, "art_2")
+    XCTAssertNotNil(library.copy("art_2", origin: origin))
+    XCTAssertNil(library.copy("art_1", origin: origin))
+    pass(OfflineLibrary.firstBackoff + 1)
+    library.enterForeground()
+    await library.waitForCaptures()
     XCTAssertNotNil(library.copy("art_1", origin: origin))
+    fetcher.fail("/p/share1/v/3/embed", URLError(.networkConnectionLost))
+    for id in ["art_3", "art_4", "art_5"] { await read(library, id) }
+    fetcher.fail("/p/share1/v/3/embed", nil)
+    requests = fetcher.requests.count
+    await read(library, "art_6")
+    XCTAssertEqual(fetcher.requests.count, requests)
+    pass(OfflineLibrary.defaultBackoff + 1)
+    library.enterForeground()
+    await library.waitForCaptures()
+    XCTAssertEqual(library.recent(origin).count, 6)
   }
 
   private enum JSONValueBox {
@@ -287,7 +311,7 @@ final class OfflineAutomaticTests: XCTestCase {
       copyID: OfflineStore.newCopyID(), kind: .automatic, facts: kept.facts, readerOrigin: kept.readerOrigin,
       savedAt: kept.savedAt, checkedAt: kept.checkedAt, documents: kept.documents, gaps: [:])
     XCTAssertThrowsError(
-      try scope.commit(intruder, capture: "c", replacing: nil, policy: scope.policy("art_1")))
+      try scope.commit(intruder, capture: "c", replacing: nil, policy: scope.policy("art_1"), fence: OfflineFence()))
     library.removeRecent(origin)
     let again = await relaunched()
     XCTAssertEqual(manifest(again)?.kind, .manual)
@@ -318,7 +342,7 @@ final class OfflineAutomaticTests: XCTestCase {
       ("low data", { [lowData] in $0.apply(lowData) }), ("cellular", { [cellular] in $0.apply(cellular) }),
       ("low power", { [lowPower] library in
         lowPower.value = true
-        library.stopAutomatic()
+        library.powerChanged()
       }),
       ("background", { $0.enterBackground() }),
       ("setting", { [origin] in $0.setSavesAutomatically(false, origin: origin) }),
@@ -337,7 +361,11 @@ final class OfflineAutomaticTests: XCTestCase {
         await stop(library)
         latch.open()
         await library.waitForCaptures()
-        XCTAssertNil(library.copy("art_1", origin: origin), name)
+        if name == "cellular" {
+          XCTAssertEqual(manifest(library)?.allGaps, [.unchecked: 1])
+        } else {
+          XCTAssertNil(library.copy("art_1", origin: origin), name)
+        }
         XCTAssertNil(library.activity("art_1", origin: origin), name)
         backend.onRead(nil)
         lowPower.value = false
@@ -371,6 +399,16 @@ final class OfflineAutomaticTests: XCTestCase {
     library.apply(wifi)
     await read(library, "art_2")
     XCTAssertEqual(manifest(library, "art_2")?.isPartial, false)
+    library.apply(cellular)
+    let latch = Latch()
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    library.saveRead(OfflineRead(artifactID: "art_3", pageID: nil, version: 3), origin: origin)
+    try await until { latch.arrivals == 1 }
+    library.apply(wifi)
+    latch.open()
+    await library.waitForCaptures()
+    XCTAssertEqual(manifest(library, "art_3")?.isPartial, false)
     serve(nil, version: 3)
     await read(library)
     XCTAssertEqual(manifest(library)?.allGaps, [:])
@@ -408,7 +446,7 @@ final class OfflineAutomaticTests: XCTestCase {
   func testTheByteLimitCoversTheWholeSaveWhileItDownloadsAndNeverALowDataPath() async throws {
     for expensive in [true, false] {
       Stream.seen = []
-      let budget = OfflineBudget(ReaderFetcher(protocols: [Stream.self]), limit: 5 * 1024, expensive: expensive)
+      let budget = OfflineBudget(ReaderFetcher(protocols: [Stream.self]), limit: 8 * 1024, expensive: expensive)
       func ask(_ chunks: Int, limit: Int = 1 << 20) async throws -> Int {
         try await budget.fetch(
           OfflineRequest(
@@ -417,7 +455,7 @@ final class OfflineAutomaticTests: XCTestCase {
       }
       let first = try await ask(3)
       XCTAssertEqual(first, 3 * 1024)
-      for (chunks, limit, expected) in [(2, 1024, OfflineFetchError.tooLarge as Error), (3, 1 << 20, OfflineRefusal.tooLarge)] {
+      for (chunks, limit, expected) in [(4, 1024, OfflineFetchError.tooLarge as Error), (4, 1 << 20, OfflineRefusal.tooLarge)] {
         do {
           _ = try await ask(chunks, limit: limit)
           XCTFail("\(chunks)")
@@ -435,38 +473,313 @@ final class OfflineAutomaticTests: XCTestCase {
     }
   }
 
-  func testTheLeastRecentlyOpenedGoesFirstNeverAReadOrManualOne() async throws {
-    let library = await begun(makeLibrary(limits: OfflineShelfLimits(copies: 2, bytes: 1 << 30)))
+  private func readDistinct(_ library: OfflineLibrary, _ number: Int) async {
+    pass(1)
+    serve(nil, version: 3, body: "aaa\(number)")
+    await read(library, "art_\(number)")
+  }
+
+  private func recentIDs(_ library: OfflineLibrary) -> [String] { library.recent(origin).map(\.manifest.artifactID) }
+
+  func testOverTheSafetyLimitTheLeastRecentlyOpenedGoesFirstNeverAReadOrManualOne() async throws {
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: 2 * size)))
+    serve(nil, version: 3, body: "aaa0")
     await save(library, "art_0")
-    for id in ["art_1", "art_2"] {
-      clock.advance(1)
-      await read(library, id)
-    }
-    clock.advance(1)
+    for number in 1...2 { await readDistinct(library, number) }
+    pass(1)
     let fallback = OfflineFallback(sleep: { _ in })
     let attempt = await fallback.begin(
       library, artifactID: "art_1", origin: origin, pageID: nil, pinned: nil, patient: true)
     fallback.fallBack(attempt)
     XCTAssertTrue(fallback.showsSaved)
     fallback.close()
-    clock.advance(1)
-    await read(library, "art_3")
-    XCTAssertEqual(Set(library.recent(origin).map(\.manifest.artifactID)), ["art_1", "art_3"])
-    XCTAssertEqual(library.recent(origin).first?.manifest.artifactID, "art_3")
+    await readDistinct(library, 3)
+    XCTAssertEqual(recentIDs(library), ["art_3", "art_1"])
     XCTAssertEqual(library.saved(origin).map(\.manifest.artifactID), ["art_0"])
-    var open = library.content("art_1", pageID: nil, origin: origin)
-    clock.advance(1)
-    await read(library, "art_4")
-    XCTAssertEqual(Set(library.recent(origin).map(\.manifest.artifactID)), ["art_1", "art_4"])
-    let reading = try XCTUnwrap(open)
-    XCTAssertNotNil(reading.data(reading.document.html))
+    let open = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    await readDistinct(library, 4)
+    XCTAssertEqual(recentIDs(library), ["art_4", "art_1"])
+    XCTAssertNotNil(open.data(open.document.html))
     XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
-    open = nil
-    stores.forEach { $0.flush() }
-    let again = await begun(makeLibrary(limits: OfflineShelfLimits(copies: 1, bytes: 1 << 30)))
+    let again = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: size)))
     await again.verifyDue()
-    XCTAssertEqual(again.recent(origin).map(\.manifest.artifactID), ["art_4"])
+    XCTAssertEqual(recentIDs(again), ["art_4"])
     XCTAssertNotNil(again.copy("art_0", origin: origin))
+  }
+
+  func testARecentCopyIsKeptFourteenDaysFromItsLastOpeningWhateverTheClockSays() async throws {
+    let library = await begun()
+    await read(library)
+    await read(library, "art_2")
+    let until14 = try XCTUnwrap(library.keptUntil("art_1", origin: origin))
+    XCTAssertEqual(until14.timeIntervalSince(clock.now), 14 * day, accuracy: 1)
+    backend.fail(OfflineFailure.unavailable)
+    pass(8 * day)
+    await library.verifyDue()
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .unchecked)
+    backend.fail(nil)
+    await library.verifyDue()
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.access, .open)
+    library.opened("art_1", origin: origin)
+    for jump in [60 * day, -120 * day, 60 * day] {
+      clock.advance(jump)
+      library.reassess()
+      await library.verifyDue()
+      XCTAssertEqual(Set(recentIDs(library)), ["art_1", "art_2"])
+    }
+    pass(6 * day + 1)
+    await library.verifyDue()
+    XCTAssertEqual(recentIDs(library), ["art_1"])
+    let open = try XCTUnwrap(library.content("art_1", pageID: nil, origin: origin))
+    pass(8 * day)
+    await library.verifyDue()
+    XCTAssertEqual(recentIDs(library), ["art_1"])
+    withExtendedLifetime(open) {}
+    let again = await relaunched()
+    await again.verifyDue()
+    XCTAssertTrue(again.copies(origin: origin).isEmpty)
+  }
+
+  func testAgeFollowsElapsedTimeAndARestartCountsAtMostAWeek() {
+    var dates = OfflineDates()
+    let start = clock.now
+    dates.advance(now: start, uptime: 1000)
+    dates.advance(now: start.addingTimeInterval(100 * day), uptime: 1060)
+    XCTAssertEqual(dates.age, 60)
+    dates.advance(now: start.addingTimeInterval(-100 * day), uptime: 1120)
+    XCTAssertEqual(dates.age, 120)
+    dates.advance(now: start.addingTimeInterval(300 * day), uptime: 10)
+    XCTAssertEqual(dates.age, 120 + OfflineDates.restartGap)
+    dates.advance(now: start, uptime: 5)
+    XCTAssertEqual(dates.age, 125 + OfflineDates.restartGap)
+  }
+
+  func testAnAutomaticRefreshNeverCountsAsAnOpening() async throws {
+    let library = await begun()
+    for id in ["art_1", "art_2"] {
+      pass(60)
+      await read(library, id)
+    }
+    let before = try XCTUnwrap(library.keptUntil("art_1", origin: origin))
+    backend.set("head_version", .number(4))
+    serve(nil, version: 4)
+    pass(3601)
+    let check = await library.verify("art_1", origin: origin)
+    XCTAssertEqual(check, .outdated)
+    await library.waitForCaptures()
+    XCTAssertEqual(manifest(library)?.document(pageID: nil)?.version, 4)
+    XCTAssertEqual(recentIDs(library), ["art_2", "art_1"])
+    let after = try XCTUnwrap(library.keptUntil("art_1", origin: origin))
+    XCTAssertEqual(after.timeIntervalSince(before), 0, accuracy: 1)
+  }
+
+  func testAPageReadDuringTheSaveOfAnotherIsSavedAfterIt() async throws {
+    backend.setPages([("pg_1", 1)])
+    serve("pg_1", version: 1)
+    let library = await begun()
+    let latch = Latch()
+    backend.onRead { if $0 == 1 { await latch.wait() } }
+    library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
+    try await until { latch.arrivals == 1 }
+    library.saveRead(OfflineRead(artifactID: "art_1", pageID: "pg_1", version: 1), origin: origin)
+    latch.open()
+    await library.waitForCaptures()
+    XCTAssertEqual(manifest(library)?.documents.map(\.pageID), [nil, "pg_1"])
+  }
+
+  func testAStoppedReadIsRetriedWhenItCanBeAndNeverAfterItWasDeclined() async throws {
+    let interruptions: [((OfflineLibrary) -> Void, (OfflineLibrary) -> Void)] = [
+      ({ $0.apply(OfflineNetwork(reachable: false)) }, { [wifi] in $0.apply(wifi) }),
+      ({ $0.enterBackground() }, { $0.enterForeground() }),
+      ({ [lowPower] in
+        lowPower.value = true
+        $0.powerChanged()
+      }, { [lowPower] in
+        lowPower.value = false
+        $0.powerChanged()
+      }),
+    ]
+    let declines: [(OfflineLibrary) -> Void] = [
+      { _ in }, { [origin] in $0.remove("art_1", origin: origin) }, { [origin] in $0.removeRecent(origin) },
+      { [origin] in
+        $0.setSavesAutomatically(false, origin: origin)
+        $0.setSavesAutomatically(true, origin: origin)
+      },
+    ]
+    for (stop, resume) in interruptions {
+      for (index, decline) in declines.enumerated() {
+        let library = await begun()
+        let latch = Latch()
+        let reads = backend.reads
+        backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+        library.saveRead(OfflineRead(artifactID: "art_1", pageID: nil, version: 3), origin: origin)
+        try await until { latch.arrivals == 1 }
+        stop(library)
+        decline(library)
+        latch.open()
+        await library.waitForCaptures()
+        XCTAssertNil(library.copy("art_1", origin: origin))
+        resume(library)
+        await library.waitForCaptures()
+        XCTAssertEqual(library.copy("art_1", origin: origin) != nil, index == 0)
+        library.end(origin: origin)
+      }
+    }
+  }
+
+  func testACancelledCommitLeavesThePreviousCopy() async throws {
+    let library = await begun()
+    await read(library)
+    let base = try XCTUnwrap(manifest(library))
+    let scope = try XCTUnwrap(stores.last).scope(for: account().session)
+    let next = OfflineManifest(
+      copyID: OfflineStore.newCopyID(), kind: .automatic, facts: base.facts, readerOrigin: base.readerOrigin,
+      savedAt: base.savedAt.addingTimeInterval(1), checkedAt: base.checkedAt, documents: base.documents, gaps: [:])
+    let fence = OfflineFence()
+    fence.close()
+    XCTAssertThrowsError(
+      try scope.commit(next, capture: "c", replacing: base.copyID, policy: scope.policy("art_1"), fence: fence)
+    ) { XCTAssertTrue($0 is CancellationError) }
+    XCTAssertEqual(try scope.load().manifests.map(\.copyID), [base.copyID])
+  }
+
+  func testDamagedOrUnreadableDatesEvictNothing() async throws {
+    let library = await begun()
+    for number in 1...3 { await readDistinct(library, number) }
+    stores.forEach { $0.flush() }
+    let file = root.appendingPathComponent(
+      "\(CommentDraftStore.path(origin, CommentDraftStore.owner(of: account().session)))/dates.json")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    let locked = OfflineStore(root: root, readData: { $0.lastPathComponent == "dates.json" ? nil : try? Data(contentsOf: $0) })
+    let lockedScope = locked.scope(for: account().session)
+    XCTAssertEqual(try lockedScope.load().complete, false)
+    XCTAssertTrue(lockedScope.evict(OfflineShelfLimits(bytes: 0, keep: 0)).isEmpty)
+    try Data("{".utf8).write(to: file)
+    let damaged = OfflineStore(root: root).scope(for: account().session)
+    XCTAssertEqual(try damaged.load().complete, true)
+    XCTAssertTrue(damaged.evict(OfflineShelfLimits(bytes: 0, keep: 0)).isEmpty)
+    XCTAssertEqual(try damaged.load().manifests.count, 3)
+  }
+
+  func testAKillRightAfterRemoveAllBringsNothingBack() async throws {
+    let library = await begun()
+    await save(library, "art_0")
+    await read(library)
+    OfflineStore(root: root).scope(for: account().session).markCleared()
+    let again = await relaunched()
+    XCTAssertTrue(again.copies(origin: origin).isEmpty)
+    await save(again, "art_0")
+    let later = await relaunched()
+    XCTAssertEqual(later.copies(origin: origin).map(\.manifest.artifactID), ["art_0"])
+  }
+
+  func testAnOutdatedCopyThatCannotBeRefreshedIsCheckedAtMostHourly() async throws {
+    let library = await begun()
+    await read(library)
+    library.setSavesAutomatically(false, origin: origin)
+    backend.set("head_version", .number(4))
+    pass(3601)
+    await library.verifyDue()
+    XCTAssertEqual(library.copy("art_1", origin: origin)?.outdated, true)
+    let reads = backend.reads
+    await library.verifyDue()
+    XCTAssertEqual(backend.reads, reads)
+  }
+
+  func testSettingsSayWhyNothingIsSavedNow() async {
+    let library = makeLibrary()
+    library.begin(account())
+    await library.ready(origin)
+    XCTAssertEqual(library.obstacle(origin), .unknown)
+    XCTAssertFalse(library.offersSettings(origin))
+    await library.heard(true, library.ask(origin))
+    XCTAssertTrue(library.offersSettings(origin))
+    XCTAssertNil(library.obstacle(origin))
+    library.apply(lowData)
+    XCTAssertEqual(library.obstacle(origin), .lowData)
+    library.apply(wifi)
+    lowPower.value = true
+    XCTAssertEqual(library.obstacle(origin), .lowPower)
+    lowPower.value = false
+    library.setSavesAutomatically(false, origin: origin)
+    XCTAssertNil(library.obstacle(origin))
+    library.setSavesAutomatically(true, origin: origin)
+    await library.heard(false, library.ask(origin))
+    XCTAssertEqual(library.obstacle(origin), .turnedOff)
+    let unprotected = await begun(makeLibrary(hasPasscode: false))
+    XCTAssertEqual(unprotected.obstacle(origin), .passcode)
+    let full = await begun(makeLibrary(freeBytes: 1 << 20))
+    XCTAssertEqual(full.obstacle(origin), .space)
+  }
+
+  func testASwipeSavesKeepsStopsOrRemovesAndReportsTheReason() async throws {
+    let library = makeLibrary()
+    library.begin(account())
+    await library.ready(origin)
+    func actions(_ id: String) -> [OfflineRowAction] {
+      OfflineRowAction.available(
+        library.copy(id, origin: origin), saving: library.activity(id, origin: origin) == .saving,
+        offered: library.offered(origin))
+    }
+    func swipe(_ id: String = "art_1") async {
+      library.save(id, origin: origin, asking: true)
+      await library.waitForCaptures()
+    }
+    XCTAssertEqual(actions("art_1"), [.save])
+    backend.set("offline_copies", nil)
+    await swipe()
+    XCTAssertEqual(library.activity("art_1", origin: origin), .refused(.notOffered))
+    library.clearRefusals(origin)
+    XCTAssertNil(library.activity("art_1", origin: origin))
+    backend.set("offline_copies", .bool(true))
+    for (key, value, fine, refusal) in [
+      ("password_active", JSONValue.bool(true), JSONValue.bool(false), OfflineRefusal.password),
+      ("data_mode", .string("viewer"), .string("none"), .liveData),
+      ("content_kind", .string("sheet"), .string("document"), .sheet),
+    ] {
+      backend.set(key, value)
+      await swipe()
+      XCTAssertEqual(library.activity("art_1", origin: origin), .refused(refusal))
+      backend.set(key, fine)
+    }
+    let latch = Latch()
+    let reads = backend.reads
+    backend.onRead { if $0 == reads + 1 { await latch.wait() } }
+    library.save("art_1", origin: origin, asking: true)
+    try await until { latch.arrivals == 1 }
+    XCTAssertEqual(actions("art_1"), [.stop])
+    latch.open()
+    await library.waitForCaptures()
+    XCTAssertEqual(library.offered(origin), true)
+    XCTAssertEqual(actions("art_1"), [.remove])
+    await read(library, "art_2")
+    XCTAssertEqual(actions("art_2"), [.keep, .remove])
+    backend.set("offline_copies", .bool(false))
+    await swipe("art_3")
+    XCTAssertEqual(library.activity("art_3", origin: origin), .refused(.turnedOff))
+    XCTAssertEqual(actions("art_3"), [])
+    let settled = backend.reads
+    await swipe("art_3")
+    XCTAssertEqual(backend.reads, settled)
+    let unprotected = await begun(makeLibrary(hasPasscode: false))
+    unprotected.save("art_1", origin: origin, asking: true)
+    await unprotected.waitForCaptures()
+    XCTAssertEqual(unprotected.activity("art_1", origin: origin), .refused(.noPasscode))
+  }
+
+  func testAnAttemptedCheckKeepsItsPlaceInTheOrderAfterARelaunch() async {
+    let library = await begun()
+    for number in 1...30 {
+      pass(1)
+      await read(library, "art_\(number)")
+    }
+    pass(3601)
+    backend.fail(OfflineFailure.unreadable)
+    let reads = backend.reads
+    await library.verifyDue()
+    let again = await relaunched()
+    await again.verifyDue()
+    XCTAssertEqual(Set(backend.ids.dropFirst(reads)).count, 30)
   }
 
   func testSharedBytesCountOnceAndStayWhileAnyCopyUsesThem() async throws {
@@ -477,13 +790,13 @@ final class OfflineAutomaticTests: XCTestCase {
     }
     let size = try XCTUnwrap(manifest(first)?.size)
     XCTAssertEqual(first.usage(origin).automatic, size)
-    let fits = await begun(makeLibrary(limits: OfflineShelfLimits(copies: 20, bytes: size)))
+    let fits = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: size)))
     await fits.verifyDue()
     XCTAssertEqual(fits.recent(origin).count, 3)
     await save(fits, "art_3")
     XCTAssertEqual(fits.usage(origin).manual, size)
     XCTAssertEqual(fits.usage(origin).automatic, 0)
-    let none = await begun(makeLibrary(limits: OfflineShelfLimits(copies: 0, bytes: 0)))
+    let none = await begun(makeLibrary(limits: OfflineShelfLimits(keep: 0)))
     await none.verifyDue()
     XCTAssertTrue(none.recent(origin).isEmpty)
     let content = try XCTUnwrap(none.content("art_3", pageID: nil, origin: origin))
@@ -495,7 +808,7 @@ final class OfflineAutomaticTests: XCTestCase {
     await read(library)
     let saved = try XCTUnwrap(manifest(library))
     let scope = try XCTUnwrap(stores.last).scope(for: account().session)
-    let none = OfflineShelfLimits(copies: 0, bytes: 0)
+    let none = OfflineShelfLimits(bytes: 0, keep: 0)
     var open = scope.content(saved, pageID: nil)
     XCTAssertNotNil(open)
     XCTAssertTrue(scope.evict(none).isEmpty)
@@ -508,7 +821,8 @@ final class OfflineAutomaticTests: XCTestCase {
   }
 
   func testEachServerKeepsItsOwnSettingCopiesAndLimits() async throws {
-    let library = await begun(makeLibrary(limits: OfflineShelfLimits(copies: 1, bytes: 1 << 30)))
+    let library = await begun(makeLibrary(limits: OfflineShelfLimits(bytes: size)))
+    serve(nil, version: 3, body: "aaaa")
     _ = await begun(library, account(other, tokenID: "tok-2"))
     for server in [origin, other] { await read(library, origin: server) }
     XCTAssertNotNil(manifest(library))
@@ -516,7 +830,8 @@ final class OfflineAutomaticTests: XCTestCase {
     library.setSavesAutomatically(false, origin: origin)
     XCTAssertFalse(library.savesAutomatically(origin))
     XCTAssertTrue(library.savesAutomatically(other))
-    clock.advance(1)
+    pass(1)
+    serve(nil, version: 3, body: "bbbb")
     for server in [origin, other] { await read(library, "art_2", origin: server) }
     XCTAssertEqual(library.recent(origin).map(\.manifest.artifactID), ["art_1"])
     XCTAssertEqual(library.recent(other).map(\.manifest.artifactID), ["art_2"])
@@ -546,7 +861,7 @@ final class OfflineAutomaticTests: XCTestCase {
   }
 
   func testAPassChecksAtMostTwentyFiveCopiesOldestCheckFirst() async {
-    let library = await begun(makeLibrary(limits: OfflineShelfLimits(copies: 40, bytes: 1 << 30)))
+    let library = await begun(makeLibrary())
     for number in 1...30 {
       clock.advance(1)
       await read(library, "art_\(number)")

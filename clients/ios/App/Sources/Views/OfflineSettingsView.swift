@@ -26,7 +26,12 @@ struct OfflineSettingsView: View {
             Text(OfflineText.turnOffMessage)
           }
       } footer: {
-        Text(OfflineText.savesAutomaticallyHint).foregroundStyle(Paper.textMuted)
+        VStack(alignment: .leading, spacing: 8) {
+          Text(OfflineText.savesAutomaticallyHint).foregroundStyle(Paper.textMuted)
+          if let obstacle = app.offline.obstacle(origin) {
+            Text(OfflineText.obstacle(obstacle)).foregroundStyle(Paper.warnInk)
+          }
+        }
       }
       Section {
         LabeledContent(OfflineText.savedByYou, value: OfflineText.size(usage.manual)).listRowBackground(Paper.surface)

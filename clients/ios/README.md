@@ -666,7 +666,7 @@ real web view, no handler or name in the page world and a link winning over a ma
 
 A saved copy is a manifest and content-addressed files under `Application
 Support/offline-artifacts/<origin digest>/<owner digest>/` (`blobs/`, `copies/<id>/manifest.json`,
-`tmp/`, `clock.json`, `opened.json`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
+`tmp/`, `clock.json`, `dates.json`, `cleared`; the digests are those of `CommentDraftStore`), Data Protection *complete*, excluded
 from backups. Every write goes through `OfflineScope` on one serial queue, off the main actor, and is refused once the account was
 closed; whether it is closed is a separate lock that is never held while writing.
 `AppModel.removeLocally` and a replaced sign-in purge first: the closing generation is raised, the folder
@@ -718,10 +718,17 @@ setting (`UserDefaults`, per server and person, default on), a passcode, the for
 when run, and in the store's commit). `OfflineBudget` counts the bytes of the whole save while they arrive: 5 MB on an expensive path, where the
 replay is skipped and the Page is `unchecked`, 200 MB otherwise; its requests never use a constrained path, and an unmetered save never an expensive one.
 The manifest grows by the Page read and keeps the others untouched while sharing is the same and their version is not above the
-server's. A Page with no gaps is replaced only by one with no gaps. A failure sets no activity; that read rests an hour, an unreachable server 5 minutes.
-Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit.
-After each commit and at each pass the store evicts in its queue down to 20 artifacts and 300 MB of files no manual copy uses, by
-`opened.json`. An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a
+server's. A Page with no gaps is replaced only by one with no gaps. A failure sets no activity. A lost connection rests that read 1 minute, then 5, and after three in a row
+the whole account 5 minutes; another refusal rests that read an hour, except a 5 MB refusal once the path is unmetered, which is tried again at once. A read that was
+stopped, or came during another Page's save, waits in memory (20 at most) and is checked and tried again; turning the setting off, removing it or signing out drops it.
+Kept means a manual save that reuses the complete Pages it has; the automatic copy stays until that commit. A job carries a fence the store checks inside
+the commit, so a cancelled one replaces nothing.
+After each commit, at each pass and at each deadline the store removes in its queue what was last opened 14 days ago, then the least recently opened above
+1 GB of files no manual copy uses, per server and person. `dates.json` holds the openings as an age: elapsed monotonic time while the phone runs, at most 7 days for a restart, so a
+changed clock neither removes early nor keeps forever; it also holds the last attempted check of each copy. Automatic copies do not use the 30-day rule. A `dates.json` that cannot be read removes nothing and is read
+again; a damaged one restarts the 14 days and removes nothing at that pass. **Remove all** and turning the switch off first write `cleared`, which empties the
+account at the next read whatever happens to the app. The setting is a preference in `UserDefaults` and stays after sign-out.
+An artifact that is held (an open `OfflineContent`, a running save) is never evicted; taking it and marking the copy evicted share one lock, so a
 reader gets either the whole copy or none. Eviction and removal raise the policy generation before any file goes, and a finished save is
 adopted only from a shelf read after the last raise.
 
