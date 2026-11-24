@@ -118,6 +118,21 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertNil(classify("https://agnes.example.com/agents"))
   }
 
+  func testACommentLinkToAVersionThatIsGoneOpensTheLatestButAnotherFailureIsKept() async throws {
+    let live = try await ArtifactLinkResolver.liveVersion(3) {}
+    XCTAssertEqual(live, 3)
+    for error in [APIError.invalidResponse, .server(status: 404, code: "not_found", message: nil)] {
+      let gone = try await ArtifactLinkResolver.liveVersion(3) { throw error }
+      XCTAssertNil(gone)
+    }
+    do {
+      _ = try await ArtifactLinkResolver.liveVersion(3) { throw APIError.unauthorized }
+      XCTFail("swallowed")
+    } catch APIError.unauthorized {
+      return
+    }
+  }
+
   func testACommentLinkNamesItsThreadAndNeverReachesThePageAsAFragment() {
     let origin = URL(string: "https://agnes.example.com")!
     func classify(_ raw: String) -> ArtifactLink? { ArtifactLink.classify(URL(string: raw)!, origin: origin) }
@@ -134,7 +149,27 @@ final class ArtifactReadingTests: XCTestCase {
     XCTAssertEqual(classify(own + "?comments=1#rv-thread-t1"), ArtifactLink(ref: .id("a1"), comment: .thread("t1")))
     XCTAssertEqual(classify(own + "?comments=1"), ArtifactLink(ref: .id("a1"), comment: .list))
     XCTAssertEqual(classify(own + "#intro"), ArtifactLink(ref: .id("a1"), fragment: "intro"))
-    XCTAssertEqual(classify(reader + "#rv-thread-t1"), ArtifactLink(ref: .share("s1"), fragment: "rv-thread-t1"))
+    XCTAssertEqual(classify(reader + "#rv-thread-t1"), thread)
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/v/3/review#rv-thread-t1"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 3, comment: .thread("t1")))
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/v/3/review"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 3, comment: .list))
+    XCTAssertEqual(
+      classify(reader + "/pages/pg_2/review?v=9"), ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .list))
+    XCTAssertEqual(
+      classify(reader + "/review?v=4#rv-reply-r1"), ArtifactLink(ref: .share("s1"), version: 4, comment: .reply("r1")))
+    XCTAssertEqual(
+      classify(reader + "/v/4/review"), ArtifactLink(ref: .share("s1"), version: 4, comment: .list))
+    XCTAssertNil(classify(reader + "/pages/pg_2/v/0/review"))
+    XCTAssertNil(classify(reader + "/v/4/review/frame"))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/artifacts/open?share=s1&page=pg_2&page_version=3&comments=1#rv-thread-t1"),
+      ArtifactLink(ref: .share("s1"), pageID: "pg_2", version: 3, comment: .thread("t1")))
+    XCTAssertEqual(
+      classify("https://agnes.example.com/a/red-fox#rv-thread-t1"),
+      ArtifactLink(ref: .words("red-fox"), comment: .thread("t1")))
     let moved = ArtifactLink(ref: .share("s1"), pageID: "pg_2", comment: .reply("r1"))
     XCTAssertEqual(moved.landing(on: ["pg_2"]), moved)
     XCTAssertEqual(moved.landing(on: ["pg_3"]), ArtifactLink(ref: .share("s1"), comment: .reply("r1")))

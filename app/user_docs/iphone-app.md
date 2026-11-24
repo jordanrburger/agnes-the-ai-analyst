@@ -293,7 +293,7 @@ To comment on a passage, select its text and press **Comment** at the bottom of
 the screen. The quote you chose is shown above the box, with the comments
 already on that passage, so you can reply instead. Without selecting, open the
 comments, choose **Comment on a phrase** and type words that appear once in the
-text. If the server does not find the quote in that version, the app offers to
+text you see. If the server does not find the quote in that version, the app offers to
 comment on the whole document with the quote in the text. Passages with an open
 comment are marked in the text; tap one to open its comment (a link or a button
 in the text still does its own thing). **Show in text** in a comment scrolls to

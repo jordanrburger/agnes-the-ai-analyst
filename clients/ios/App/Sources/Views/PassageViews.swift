@@ -105,6 +105,7 @@ struct PhraseButton: View {
     }
     .alert(CommentText.commentOnPhrase, isPresented: $asking) {
       TextField(CommentText.phrase, text: $phrase)
+        .textInputAutocapitalization(.never)
       Button(PhoneText.cancel, role: .cancel) {}
       Button(CommentText.comment) { Task { await find() } }
     }

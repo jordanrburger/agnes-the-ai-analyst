@@ -40,6 +40,7 @@ enum PassageLimits {
   static let selected = 8_000
   static let marks = 200
   static let occurrences = 1_000
+  static let phraseMatches = 64
 }
 
 final class PassageText: Sendable {
@@ -96,10 +97,25 @@ final class PassageText: Sendable {
     return .found(flat.starts[range.lowerBound]..<flat.ends[range.upperBound - 1])
   }
 
-  func find(_ phrase: String) -> PassagePlace {
-    let found = loose(Array(phrase.utf16), limit: 2)
-    if found.count > 1 { return .ambiguous }
-    return found.first.map(PassagePlace.found) ?? .missing
+  func matches(_ phrase: String) -> [[Range<Int>]] {
+    let wanted = Array(phrase.trimmingCharacters(in: .whitespacesAndNewlines).utf16)
+    let limit = PassageLimits.phraseMatches + 1
+    let collapsed = Self.collapse(wanted).units
+    let raw = Self.occurrences(of: wanted, in: units, limit: limit).map { $0..<($0 + wanted.count) }
+    let spaced = Self.occurrences(of: collapsed, in: flat.units, limit: limit).map {
+      flat.starts[$0]..<flat.ends[$0 + collapsed.count - 1]
+    }
+    return [raw, spaced, uncased(collapsed, limit: limit), loose(wanted, limit: limit)]
+  }
+
+  static func choose(_ tiers: [[Range<Int>]], visible: Set<Range<Int>>) -> PassagePlace {
+    for shown in [tiers.map { $0.filter(visible.contains) }, tiers] {
+      for (matches, all) in zip(shown, tiers) {
+        if all.count > PassageLimits.phraseMatches || matches.count > 1 { return .ambiguous }
+        if let only = matches.first { return .found(only) }
+      }
+    }
+    return .missing
   }
 
   static func quote(_ text: String) -> String? {
@@ -135,6 +151,23 @@ final class PassageText: Sendable {
     switch unit {
     case 9...13, 32, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: true
     default: false
+    }
+  }
+
+  private func uncased(_ needle: [UInt16], limit: Int) -> [Range<Int>] {
+    let target = needle.flatMap(Self.lowered)
+    var lowered: [UInt16] = []
+    var map: [Int] = []
+    lowered.reserveCapacity(flat.units.count)
+    map.reserveCapacity(flat.units.count)
+    for (index, unit) in flat.units.enumerated() {
+      for lower in Self.lowered(unit) {
+        lowered.append(lower)
+        map.append(index)
+      }
+    }
+    return Self.occurrences(of: target, in: lowered, limit: limit).map {
+      flat.starts[map[$0]]..<flat.ends[map[$0 + target.count - 1]]
     }
   }
 

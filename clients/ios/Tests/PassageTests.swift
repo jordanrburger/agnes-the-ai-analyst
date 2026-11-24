@@ -84,9 +84,58 @@ final class PassageTests: XCTestCase {
       document.locate(PassageAnchor(exact: "Costs rise", suffix: " again.")), .found(last..<(last + 10)))
     XCTAssertEqual(document.locate(PassageAnchor(exact: "gone")), .missing)
     XCTAssertEqual(document.locate(PassageAnchor(exact: " ")), .missing)
-    XCTAssertEqual(document.find("costs  FALL"), .found(offsets("Costs fall", in: text)))
-    XCTAssertEqual(document.find("costs"), .ambiguous)
-    XCTAssertEqual(document.find(""), .missing)
+  }
+
+  private func find(_ phrase: String, in text: String, hidden: Set<Int> = []) -> PassagePlace {
+    let tiers = PassageText(text).matches(phrase)
+    let visible = Set(tiers.joined().filter { !hidden.contains($0.lowerBound) })
+    return PassageText.choose(tiers, visible: visible)
+  }
+
+  func testAPhraseIsFoundByTheClosestKindOfMatchAndOnlyThenLoosely() {
+    let apart = "Keep a part for later. Store the rest apart. A  Part two"
+    XCTAssertEqual(find("a part", in: apart), .found(5..<11))
+    XCTAssertEqual(find("A Part", in: apart), .found(45..<52))
+    XCTAssertEqual(find("KEEP A PART", in: apart), .found(0..<11))
+    XCTAssertEqual(find("A PART", in: "Keep a part. Rest apart."), .found(5..<11))
+    XCTAssertEqual(find("ap art", in: "Store the rest apart."), .found(15..<20))
+    XCTAssertEqual(find("costs  FALL", in: text), .found(offsets("Costs fall", in: text)))
+    XCTAssertEqual(find("Costs", in: text), .ambiguous)
+    XCTAssertEqual(find("", in: text), .missing)
+    XCTAssertEqual(find("x", in: String(repeating: "x ", count: PassageLimits.phraseMatches + 1)), .ambiguous)
+  }
+
+  func testAPhrasePrefersItsOnlyVisibleCopyAndAHiddenOneIsUsedOnlyWhenNothingVisibleMatches() {
+    let both = "Use BigQuery now. Pouzij BigQuery ted."
+    XCTAssertEqual(find("BigQuery", in: both), .ambiguous)
+    XCTAssertEqual(find("BigQuery", in: both, hidden: [25]), .found(4..<12))
+    XCTAssertEqual(find("BigQuery", in: both, hidden: [4]), .found(25..<33))
+    XCTAssertEqual(find("BigQuery", in: both, hidden: [4, 25]), .ambiguous)
+    XCTAssertEqual(find("BigQuery now", in: both, hidden: [4]), .found(4..<16))
+    XCTAssertEqual(find("bigquery", in: "BigQuery bigquery", hidden: [9]), .found(0..<8))
+  }
+
+  func testAPhraseVisibleOnceInABilingualPageIsQuotedFromTheVisibleCopy() async throws {
+    let (view, script) = await page(
+      """
+      <!doctype html><body><div lang=cs style="display:none">Pouzij BigQuery ted</div>
+      <div lang=en>Use BigQuery now</div><p style="visibility:hidden">Not BigQuery</p></body>
+      """)
+    let reader = PassageReader(markDelays: [.zero])
+    reader.attach(script)
+    guard case .success(let selection) = await reader.find("BigQuery") else { return XCTFail("not found") }
+    XCTAssertTrue(selection.anchor.prefix.hasSuffix("Use "))
+    XCTAssertTrue(selection.anchor.suffix.hasPrefix(" now"))
+    script.remove(from: view)
+  }
+
+  func testAPhraseIsRefusedWhenThePageChangedBeforeItsVisibilityWasRead() async {
+    let script = FakePassageScript()
+    script.read = FakePassageScript.snapshot(text)
+    script.answers[PassageScript.visible] = NSNull()
+    let reader = await marked(script, [])
+    let found = await reader.find("Costs fall")
+    XCTAssertEqual(found, .failure(.unreadable))
   }
 
   func testOneLanguageOfABilingualDocumentIsToldFromTheOther() {

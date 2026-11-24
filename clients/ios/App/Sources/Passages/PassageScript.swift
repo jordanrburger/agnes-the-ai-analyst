@@ -17,6 +17,7 @@ enum PassageScript {
   static let reveal = "return passages.reveal(token, start, end);"
   static let hit = "return passages.hit(token, pageX, pageY);"
 
+  static let visible = "return passages.visible(token, offsets);"
   static let clear = "passages.clear();"
   static let selecting = "return passages.selecting();"
   static let deselect = "passages.deselect();"
@@ -38,6 +39,7 @@ enum PassageScript {
       const contains = Node.prototype.contains;
       const caretAt = Document.prototype.caretRangeFromPoint;
       const matches = Element.prototype.matches;
+      const visibility = Element.prototype.checkVisibility;
       const makeWalker = Document.prototype.createTreeWalker;
       const makeRange = Document.prototype.createRange;
       const selectionOf = Document.prototype.getSelection;
@@ -164,6 +166,18 @@ enum PassageScript {
         if (!snapshot || snapshot.token !== token) return null;
         const flat = flatten();
         return !flat.over && flat.text === snapshot.text ? flat : null;
+      };
+
+      const shown = (flat, at) => {
+        const code = flat.text.charCodeAt(at);
+        const from = code >= 0xdc00 && code <= 0xdfff ? at - 1 : at;
+        const letter = rangeFor(flat, from, code >= 0xd800 && code <= 0xdbff ? from + 2 : at + 1);
+        if (!letter) return false;
+        const box = letter.getBoundingClientRect();
+        if (!box.width || !box.height) return false;
+        const holder = parentOf.call(letter.startContainer);
+        if (getComputedStyle(holder).visibility !== 'visible') return false;
+        return !visibility || visibility.call(holder, { visibilityProperty: true, opacityProperty: true });
       };
 
       const prepare = () => {
@@ -316,6 +330,21 @@ enum PassageScript {
           placed = { token, places };
           changes.observe(document, { subtree: true, childList: true, characterData: true });
           return true;
+        },
+        visible(token, offsets) {
+          const flat = current(token, 3);
+          if (!flat) return null;
+          const found = [];
+          const deadline = performance.now() + BUDGET;
+          for (let index = 0; index + 1 < offsets.length; index += 2) {
+            if (performance.now() > deadline) return null;
+            let start = offsets[index];
+            let end = offsets[index + 1];
+            while (start < end && /\\s/.test(flat.text.charAt(start))) start += 1;
+            while (end > start && /\\s/.test(flat.text.charAt(end - 1))) end -= 1;
+            if (start < end && shown(flat, start) && shown(flat, end - 1)) found.push(index / 2);
+          }
+          return found;
         },
         clear() {
           unmark();

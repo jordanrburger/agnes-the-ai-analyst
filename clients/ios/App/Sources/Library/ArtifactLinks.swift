@@ -47,20 +47,22 @@ struct ArtifactLink: Equatable, Sendable {
     else { return nil }
     let parts = url.path.split(separator: "/").map(String.init)
     let fragment = components.percentEncodedFragment.flatMap { $0.isEmpty ? nil : $0 }
+    let linked = CommentLink.inFragment(fragment)
+    let section = linked == nil ? fragment : nil
     if parts.count >= 2, parts[0] == "p", isToken(parts[1]) {
-      return readerLink(share: parts[1], rest: Array(parts.dropFirst(2)), fragment: fragment, version: queryVersion(components))
+      return readerLink(
+        share: parts[1], rest: Array(parts.dropFirst(2)), section: section, comment: linked,
+        reviewed: queryVersion(components))
     }
     guard let origin, RedirectGuard.sameOrigin(url, origin) else { return nil }
     if parts.count == 2, parts[0] == "a", isWords(parts[1]) {
-      return ArtifactLink(ref: .words(parts[1].lowercased()), fragment: fragment)
+      return ArtifactLink(ref: .words(parts[1].lowercased()), fragment: section, comment: linked)
     }
     let query = components.queryItems ?? []
     func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
     let page = value("page").flatMap { isToken($0) ? $0 : nil }
     let version = versionNumber(value(page == nil ? "version" : "page_version"))
-    let linked = CommentLink.inFragment(fragment)
     let comment = linked ?? (value("comments") == "1" ? .list : nil)
-    let section = linked == nil ? fragment : nil
     if parts.count == 2, parts[0] == "artifacts", parts[1] == "open", let share = value("share"), isToken(share) {
       return ArtifactLink(
         ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
@@ -76,7 +78,7 @@ struct ArtifactLink: Equatable, Sendable {
   }
 
   private static func readerLink(
-    share: String, rest: [String], fragment: String?, version reviewed: Int?
+    share: String, rest: [String], section: String?, comment: CommentLink?, reviewed: Int?
   ) -> ArtifactLink? {
     var rest = rest
     var page: String?
@@ -84,18 +86,18 @@ struct ArtifactLink: Equatable, Sendable {
       page = rest[1]
       rest.removeFirst(2)
     }
-    if rest == ["review"] {
-      return ArtifactLink(
-        ref: .share(share), pageID: page, version: reviewed, comment: CommentLink.inFragment(fragment) ?? .list)
-    }
     var version: Int?
-    if rest.count == 2, rest[0] == "v" {
+    if rest.count >= 2, rest[0] == "v" {
       guard let number = versionNumber(rest[1]) else { return nil }
       version = number
-      rest.removeAll()
+      rest.removeFirst(2)
+    }
+    if rest == ["review"] {
+      return ArtifactLink(
+        ref: .share(share), pageID: page, version: version ?? (page == nil ? reviewed : nil), comment: comment ?? .list)
     }
     guard rest.isEmpty else { return nil }
-    return ArtifactLink(ref: .share(share), pageID: page, fragment: fragment, version: version)
+    return ArtifactLink(ref: .share(share), pageID: page, fragment: section, version: version, comment: comment)
   }
 
   private static func versionNumber(_ raw: String?) -> Int? {
@@ -127,6 +129,16 @@ enum ArtifactLinkResolver {
     if link.comment != nil, link.pageID != nil {
       link = link.landing(on: try await api.artifactPages(id: info.id).map(\.id))
     }
+    if link.comment != nil, let version = link.version {
+      link.version = try await liveVersion(version) {
+        if let pageID = link.pageID {
+          let versions = try await api.artifactPageVersions(id: info.id, pageID: pageID)
+          guard versions.contains(version) else { throw APIError.invalidResponse }
+        } else {
+          try await api.requireArtifactVersion(id: info.id, number: version)
+        }
+      }
+    }
     if let pageID = link.pageID {
       let pages = try await api.artifactPages(id: info.id)
       guard pages.contains(where: { $0.id == pageID }) else { throw APIError.invalidResponse }
@@ -142,6 +154,17 @@ enum ArtifactLinkResolver {
       homeIsIndex = try await api.spaceHomeIsIndex(id: info.id)
     }
     return route(for: link, info: info, homeIsIndex: homeIsIndex)
+  }
+
+  static func liveVersion(_ version: Int, check: () async throws -> Void) async throws -> Int? {
+    do {
+      try await check()
+      return version
+    } catch APIError.invalidResponse {
+      return nil
+    } catch APIError.server(404, _, _) {
+      return nil
+    }
   }
 
   static func route(for link: ArtifactLink, info: ArtifactInfo, homeIsIndex: Bool) -> ArtifactRoute {

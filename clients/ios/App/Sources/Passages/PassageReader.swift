@@ -78,12 +78,24 @@ final class PassageReader {
   }
 
   func find(_ phrase: String) async -> Result<PassageSelection, PassageSearchFailure> {
-    guard let (snapshot, _) = await read(), !snapshot.over else { return .failure(.unreadable) }
+    guard let script, let (snapshot, token) = await read(.find), !snapshot.over else { return .failure(.unreadable) }
     let generation = generation
     let marks = marks.filter(\.open)
-    let outcome = await Task.detached { () -> Result<PassageSelection, PassageSearchFailure> in
+    let (text, tiers) = await Task.detached {
       let text = PassageText(snapshot.text)
-      switch text.find(String(phrase.prefix(PassageLimits.exact))) {
+      return (text, text.matches(String(phrase.prefix(PassageLimits.exact))))
+    }.value
+    let bounded = Array(Set(tiers.filter { $0.count <= PassageLimits.phraseMatches }.joined()))
+    var visible: Set<Range<Int>> = []
+    if !bounded.isEmpty {
+      guard generation == self.generation else { return .failure(.unreadable) }
+      let answer = await script.call(
+        PassageScript.visible, ["token": token, "offsets": bounded.flatMap { [$0.lowerBound, $0.upperBound] }])
+      guard answer is [Any] else { return .failure(.unreadable) }
+      visible = Set(PassageValue.indexes(answer, below: bounded.count).map { bounded[$0] })
+    }
+    let outcome = await Task.detached { () -> Result<PassageSelection, PassageSearchFailure> in
+      switch PassageText.choose(tiers, visible: visible) {
       case .missing: return .failure(.missing)
       case .ambiguous: return .failure(.ambiguous)
       case .found(let range):
@@ -169,6 +181,7 @@ final class PassageReader {
     case capture
     case mark
     case reveal
+    case find
   }
 
   private func read(_ purpose: Purpose = .capture) async -> (PassageSnapshot, Int)? {
