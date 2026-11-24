@@ -4,6 +4,7 @@ import Foundation
 struct CommentAttempt: Codable, Equatable, Sendable {
   let body: String
   let version: Int
+  let mentions: [String]
   let known: [String]
 }
 
@@ -46,11 +47,11 @@ final class CommentDraftStore {
   }
 
   private static func owner(of session: AuthSession) -> String {
-    session.email.isEmpty ? "token:\(session.tokenID)" : session.email.lowercased()
+    digest(session.email.isEmpty ? "token:\(session.tokenID)" : "email:\(session.email)")
   }
 
   private static func path(_ origin: String, _ owner: String) -> String {
-    "\(digest(origin))/\(digest(owner))"
+    "\(digest(origin))/\(owner)"
   }
 
   func scope(for session: AuthSession) -> CommentDraftScope {
@@ -67,20 +68,24 @@ final class CommentDraftStore {
     }
     let folder = root.appendingPathComponent(Self.digest(origin), isDirectory: true)
     let entries = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-    for entry in entries where entry.lastPathComponent != kept.map(Self.digest) {
+    for entry in entries where entry.lastPathComponent != kept {
       try? FileManager.default.removeItem(at: entry)
     }
   }
 
   func prune(now: Date = Date()) {
-    let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
-    guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return }
-    for case let file as URL in files {
-      guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
-        let changed = values.contentModificationDate, now.timeIntervalSince(changed) > Self.maxAge
-      else { continue }
-      try? FileManager.default.removeItem(at: file)
-    }
+    guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { return }
+    for case let file as URL in files { dropIfExpired(file, now: now) }
+  }
+
+  @discardableResult
+  fileprivate func dropIfExpired(_ file: URL, now: Date) -> Bool {
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+      attributes[.type] as? FileAttributeType == .typeRegular, let changed = attributes[.modificationDate] as? Date,
+      now.timeIntervalSince(changed) > Self.maxAge
+    else { return false }
+    try? FileManager.default.removeItem(at: file)
+    return true
   }
 
   fileprivate func isOpen(_ path: String, _ closing: Int) -> Bool {
@@ -120,8 +125,9 @@ struct CommentDraftScope {
 
   var isOpen: Bool { store.isOpen(path, closing) }
 
-  func load(_ key: CommentDraftKey) -> CommentDraft? {
-    guard isOpen, let data = try? Data(contentsOf: store.file(path, key)) else { return nil }
+  func load(_ key: CommentDraftKey, now: Date = Date()) -> CommentDraft? {
+    let file = store.file(path, key)
+    guard isOpen, !store.dropIfExpired(file, now: now), let data = try? Data(contentsOf: file) else { return nil }
     return try? JSONDecoder().decode(CommentDraft.self, from: data)
   }
 

@@ -91,6 +91,8 @@ final class CommentComposer {
 
   private var body: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+  var recipients: [CommentPerson] { MentionToken.named(mentions, in: text) }
+
   var hasText: Bool { !body.isEmpty }
 
   var tooLong: Bool {
@@ -178,9 +180,10 @@ final class CommentComposer {
   private func submit() async {
     phase = .sending
     let body = body
+    let people = recipients.map(\.id)
     do {
       let known = try await matches(body, version: target.version, author: nil)
-      let fresh = CommentAttempt(body: body, version: target.version, known: known)
+      let fresh = CommentAttempt(body: body, version: target.version, mentions: people, known: known)
       let previous = attempt
       attempt = fresh
       guard persist() else {
@@ -221,7 +224,8 @@ final class CommentComposer {
   }
 
   private func isSame(_ earlier: CommentAttempt) -> Bool {
-    Self.identical(body, earlier.body) && (threadID != nil || earlier.version == target.version)
+    Self.identical(body, earlier.body) && Set(recipients.map(\.id)) == Set(earlier.mentions)
+      && (threadID != nil || earlier.version == target.version)
   }
 
   private func landed(_ earlier: CommentAttempt) async {
@@ -235,7 +239,7 @@ final class CommentComposer {
     if let chosen = mentions.first(where: { $0.id == person.id }) {
       text = MentionToken.completing(text, with: chosen.name)
     } else {
-      guard mentions.count < CommentLimits.mentions else { return }
+      guard recipients.count < CommentLimits.mentions else { return }
       let taken = mentions.contains { $0.name == person.name }
       let label = taken ? person.email.map { "\(person.name) (\($0))" } ?? person.name : person.name
       text = MentionToken.completing(text, with: label)
@@ -267,12 +271,11 @@ final class CommentComposer {
 
   private func post(_ attempt: CommentAttempt, refusedKeeps kept: CommentAttempt?) async {
     do {
-      let people = mentions.map(\.id)
       if let threadID {
         try await backend.postReply(
-          artifactID: target.artifactID, threadID: threadID, body: attempt.body, mentions: people)
+          artifactID: target.artifactID, threadID: threadID, body: attempt.body, mentions: attempt.mentions)
       } else {
-        try await backend.postComment(target, body: attempt.body, mentions: people)
+        try await backend.postComment(target, body: attempt.body, mentions: attempt.mentions)
       }
       await finish()
     } catch {
@@ -367,7 +370,7 @@ final class CommentComposer {
     saving?.cancel()
     saving = nil
     guard let drafts, drafts.isOpen else { return false }
-    if text.isEmpty, mentions.isEmpty, attempt == nil {
+    if text.isEmpty, attempt == nil {
       drafts.remove(key)
       draftFailed = false
       return true

@@ -204,6 +204,41 @@ enum MentionToken {
     guard let query = query(text) else { return text }
     return String(text.dropLast(query.count + 1)) + "@" + label + " "
   }
+
+  static func named(_ people: [CommentPerson], in text: String) -> [CommentPerson] {
+    var rest = text
+    var left: [String: Int] = [:]
+    for label in Set(people.map(\.name)).sorted(by: { $0.count > $1.count }) {
+      left[label] = takeAll("@" + label, from: &rest)
+    }
+    return people.filter { person in
+      guard let count = left[person.name], count > 0 else { return false }
+      left[person.name] = count - 1
+      return true
+    }
+  }
+
+  private static func takeAll(_ token: String, from text: inout String) -> Int {
+    var count = 0
+    var start = text.startIndex
+    while let range = text.range(of: token, options: .literal, range: start..<text.endIndex) {
+      let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : " "
+      let after = range.upperBound < text.endIndex ? text[range.upperBound] : " "
+      if isWord(before) || isWord(after) {
+        start = range.upperBound
+        continue
+      }
+      let offset = text.distance(from: text.startIndex, to: range.lowerBound)
+      text.replaceSubrange(range, with: " ")
+      start = text.index(text.startIndex, offsetBy: offset)
+      count += 1
+    }
+    return count
+  }
+
+  private static func isWord(_ character: Character) -> Bool {
+    character.isLetter || character.isNumber || character == "_"
+  }
 }
 
 private func commentText(_ value: JSONValue?) -> String? {

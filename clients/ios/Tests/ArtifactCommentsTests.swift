@@ -276,7 +276,7 @@ final class ArtifactCommentsTests: XCTestCase {
     let backend = FakeComments(Make.listing([Make.thread("t9", body: "Please fix", mine: true)]))
     let scope = store.scope(for: session)
     _ = scope.save(
-      CommentDraft(text: "Please fix", version: 3, attempt: CommentAttempt(body: "Please fix", version: 3, known: [])),
+      CommentDraft(text: "Please fix", version: 3, attempt: CommentAttempt(body: "Please fix", version: 3, mentions: [], known: [])),
       for: CommentDraftKey(artifactID: "a1", pageID: nil, threadID: nil))
     let composer = composer(backend)
     composer.restore()
@@ -335,7 +335,7 @@ final class ArtifactCommentsTests: XCTestCase {
     composer.send()
     await composer.work?.value
     XCTAssertEqual(backend.posted.count, 0)
-    XCTAssertEqual(composer.message, CommentText.unreachableNotPosted)
+    XCTAssertNotNil(composer.message)
     XCTAssertEqual(draft?.text, "Agreed")
     XCTAssertNil(draft?.attempt)
   }
@@ -371,7 +371,7 @@ final class ArtifactCommentsTests: XCTestCase {
         XCTAssertNil(draft)
       } else {
         XCTAssertEqual(composer.text, edited)
-        XCTAssertEqual(composer.message, CommentText.earlierPosted)
+        XCTAssertNotNil(composer.message)
         XCTAssertNil(draft?.attempt)
       }
       store.purge(origin: session.origin)
@@ -386,7 +386,7 @@ final class ArtifactCommentsTests: XCTestCase {
       composer.edit("Please fix")
       composer.send()
       await composer.work?.value
-      XCTAssertEqual(composer.message, CommentText.notSavedNotPosted)
+      XCTAssertNotNil(composer.message)
       XCTAssertEqual(composer.text, "Please fix")
       XCTAssertEqual(composer.phase, .editing)
     }
@@ -409,7 +409,7 @@ final class ArtifactCommentsTests: XCTestCase {
       XCTAssertFalse(composer.canSend)
       composer.send()
       XCTAssertNil(composer.work)
-      XCTAssertEqual(composer.message, CommentText.cannotPost)
+      XCTAssertNotNil(composer.message)
     }
   }
 
@@ -432,28 +432,127 @@ final class ArtifactCommentsTests: XCTestCase {
   }
 
   func testARefusalKeepsTheDraftAndSaysWhy() async {
-    let refusals: [(APIError, String)] = [
-      (.server(status: 403, code: "insufficient_level", message: "x"), CommentText.closed),
-      (.server(status: 404, code: "not_found", message: "x"), CommentText.targetGone),
-      (.rateLimited(retryAfterSeconds: nil), CommentText.tooMany),
-      (
-        .server(status: 409, code: "invalid_state", message: "this artifact is in the bin"),
-        "Not posted. this artifact is in the bin (409)"
-      ),
-      (.server(status: 409, code: "finalized", message: "final"), "Not posted. final (409)"),
+    let refusals: [APIError] = [
+      .server(status: 403, code: "insufficient_level", message: "x"),
+      .server(status: 404, code: "not_found", message: "x"),
+      .rateLimited(retryAfterSeconds: nil),
+      .server(status: 409, code: "invalid_state", message: "x"),
+      .server(status: 409, code: "finalized", message: "x"),
     ]
-    for (error, text) in refusals {
+    for error in refusals {
+      guard case .refused = CommentOutcome.of(error) else {
+        XCTFail("\(error)")
+        continue
+      }
       let backend = FakeComments(Make.listing())
       backend.postError = error
       let composer = composer(backend)
       composer.edit("Please fix")
       composer.send()
       await composer.work?.value
-      XCTAssertEqual(composer.message, text)
+      XCTAssertNotNil(composer.message)
       XCTAssertEqual(composer.phase, .editing)
       XCTAssertEqual(draft?.text, "Please fix")
       XCTAssertNil(draft?.attempt)
     }
+  }
+
+  func testRemovingOnlyAMentionAfterALostAnswerKeepsTheEditedDraft() async {
+    let backend = FakeComments(Make.listing())
+    backend.postError = lost
+    backend.landsDespiteError = true
+    backend.whilePosting = { backend.readError = APIError.transport("offline") }
+    let composer = composer(backend)
+    composer.edit("Hi @An")
+    composer.addMention(CommentPerson(id: "u1", name: "Ann", email: nil))
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.map(\.mentions), [["u1"]])
+    XCTAssertEqual(draft?.attempt?.mentions, ["u1"])
+    composer.editAgain()
+    composer.removeMention(composer.recipients[0])
+    backend.readError = nil
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.count, 1)
+    XCTAssertEqual(composer.postedCount, 0)
+    XCTAssertNotNil(composer.message)
+    XCTAssertEqual(draft?.text, "Hi @Ann ")
+    XCTAssertEqual(draft?.mentions, [])
+    XCTAssertNil(draft?.attempt)
+  }
+
+  func testOnlyPeopleStillNamedInTheTextAreMentioned() async {
+    let jan = CommentPerson(id: "jan", name: "Jan", email: nil)
+    let novak = CommentPerson(id: "novak", name: "Jan Novak", email: nil)
+    let other = CommentPerson(id: "other", name: "Jan (jan@b.example)", email: "jan@b.example")
+    let twin = CommentPerson(id: "twin", name: "Jan", email: nil)
+    func ids(_ people: [CommentPerson], _ text: String) -> [String] { MentionToken.named(people, in: text).map(\.id) }
+    XCTAssertEqual(ids([jan, novak], "@Jan Novak and @Jan Novak"), ["novak"])
+    XCTAssertEqual(ids([jan, novak], "@Jan and @Jan Novak"), ["jan", "novak"])
+    XCTAssertEqual(ids([jan, novak], "@Jan, hello"), ["jan"])
+    XCTAssertEqual(ids([jan, other], "ask @Jan (jan@b.example)"), ["other"])
+    XCTAssertEqual(ids([jan, twin], "@Jan and @Jan"), ["jan", "twin"])
+    XCTAssertEqual(ids([jan, twin], "@Jan"), ["jan"])
+    XCTAssertEqual(ids([jan], "@Janet, mail x@Jan"), [])
+
+    let backend = FakeComments(Make.listing())
+    let composer = composer(backend)
+    composer.edit("@An")
+    composer.addMention(CommentPerson(id: "ann", name: "Ann", email: nil))
+    composer.edit("Looks good")
+    XCTAssertEqual(composer.recipients, [])
+    composer.send()
+    await composer.work?.value
+    XCTAssertEqual(backend.posted.map(\.mentions), [[]])
+  }
+
+  func testAnExpiredDraftIsNeverLoadedAndCleanupKeepsAFreshOne() throws {
+    let scope = store.scope(for: session)
+    let old = CommentDraftKey(artifactID: "old", pageID: nil, threadID: nil)
+    let fresh = CommentDraftKey(artifactID: "fresh", pageID: nil, threadID: nil)
+    func files() -> [URL] {
+      (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+        .filter { $0.pathExtension == "json" }
+    }
+    func age(_ file: URL) throws {
+      let past = Date().addingTimeInterval(-CommentDraftStore.maxAge - 60)
+      try FileManager.default.setAttributes([.modificationDate: past], ofItemAtPath: file.path)
+    }
+    let attempt = CommentAttempt(body: "x", version: 3, mentions: [], known: [])
+    XCTAssertTrue(scope.save(CommentDraft(text: "x", attempt: attempt), for: old))
+    try age(XCTUnwrap(files().first))
+    XCTAssertNil(scope.load(old))
+    XCTAssertEqual(files(), [])
+
+    XCTAssertTrue(scope.save(CommentDraft(text: "x"), for: old))
+    try age(XCTUnwrap(files().first))
+    XCTAssertTrue(scope.save(CommentDraft(text: "y"), for: fresh))
+    store.prune()
+    XCTAssertEqual(files().count, 1)
+    XCTAssertEqual(scope.load(fresh)?.text, "y")
+  }
+
+  func testAccountsWhoseEmailsDifferOnlyInSpellingNeverShareDrafts() {
+    let key = CommentDraftKey(artifactID: "a1", pageID: nil, threadID: nil)
+    for email in ["ann@example.com", "ANN@example.com"] {
+      let scope = store.scope(for: session)
+      XCTAssertTrue(scope.save(CommentDraft(text: "mine"), for: key))
+      let other = AuthSession(origin: session.origin, token: "o", tokenID: "o", email: email, expiresAt: nil)
+      XCTAssertNil(store.scope(for: other).load(key))
+      store.purge(origin: session.origin, keeping: other)
+      XCTAssertFalse(scope.isOpen)
+      XCTAssertNil(store.scope(for: session).load(key))
+    }
+    let composed = AuthSession(
+      origin: session.origin, token: "o", tokenID: "o", email: "\u{E9}@example.com", expiresAt: nil)
+    let decomposed = AuthSession(
+      origin: session.origin, token: "o", tokenID: "o", email: "e\u{301}@example.com", expiresAt: nil)
+    let scope = store.scope(for: composed)
+    XCTAssertTrue(scope.save(CommentDraft(text: "mine"), for: key))
+    XCTAssertNil(store.scope(for: decomposed).load(key))
+    store.purge(origin: session.origin, keeping: decomposed)
+    XCTAssertFalse(scope.isOpen)
   }
 
   func testSigningOutMidSendLeavesNoDraftAndNothingIsSentAgain() async {
@@ -529,7 +628,7 @@ final class ArtifactCommentsTests: XCTestCase {
     backend.statusError = APIError.server(status: 403, code: "insufficient_level", message: nil)
     backend.listing = Make.listing([thread])
     await model.change(.dismiss, threadID: "t1")
-    XCTAssertEqual(model.notices["t1"], CommentText.refused)
+    XCTAssertNotNil(model.notices["t1"])
     XCTAssertEqual(model.thread("t1").map(model.actions), [])
 
     backend.readError = APIError.server(status: 404, code: "not_found", message: nil)

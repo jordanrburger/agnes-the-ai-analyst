@@ -390,22 +390,26 @@ private struct CommentComposerView: View {
   var lines: ClosedRange<Int> = 1...6
   var focusesOnOpen = false
   @FocusState private var focused: Bool
+  @Environment(\.verticalSizeClass) private var heightClass
+  @State private var suggestionsHeight: CGFloat = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !composer.suggestions.isEmpty { suggestions }
-      if !composer.mentions.isEmpty { chips }
+      if !composer.recipients.isEmpty, !tight { chips }
       TextField(
         placeholder, text: Binding(get: { composer.text }, set: { composer.edit($0) }), axis: .vertical
       )
-      .lineLimit(lines)
+      .lineLimit(tight ? 1...1 : lines)
       .focused($focused)
       .padding(10)
       .background(RoundedRectangle(cornerRadius: 10).fill(Paper.surfaceSunken))
       .overlay(RoundedRectangle(cornerRadius: 10).stroke(Paper.border))
       .disabled(composer.phase != .editing)
-      notes
-      controls
+      if !tight {
+        notes
+        controls
+      }
     }
     .task {
       composer.restore()
@@ -416,7 +420,17 @@ private struct CommentComposerView: View {
     .onChange(of: composer.phase) { _, _ in if let text = phaseText { announce(text) } }
   }
 
+  private var tight: Bool { heightClass == .compact && !composer.suggestions.isEmpty }
+
   private var suggestions: some View {
+    ScrollView {
+      suggestionRows
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { suggestionsHeight = $0 }
+    }
+    .frame(height: min(max(suggestionsHeight, 44), tight ? 64 : 176))
+  }
+
+  private var suggestionRows: some View {
     VStack(alignment: .leading, spacing: 0) {
       ForEach(composer.suggestions) { person in
         Button {
@@ -439,7 +453,7 @@ private struct CommentComposerView: View {
   private var chips: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
-        ForEach(composer.mentions) { person in
+        ForEach(composer.recipients) { person in
           Button {
             composer.removeMention(person)
           } label: {
