@@ -319,3 +319,15 @@ def test_a_busy_worker_pool_does_not_use_up_the_attempt_after_the_pause(flaky_mo
     state["status"] = 200
     assert len(_query(config)) == 4
     assert state["hits"] == hits + 1
+
+
+def test_an_answer_that_finished_before_a_later_failure_does_not_end_the_pause(flaky_model):
+    config, state = flaky_model
+    state["status"] = 200
+    early = search_models.start_query_embedding(config, "q", time.monotonic() + 5)
+    _wait_until(lambda: early.elapsed_ms is not None, 3)
+    state["status"] = 500
+    _trip(config)
+
+    assert len(early.result()) == 4
+    assert search_models.breaker_state(config.url)["paused"] is True

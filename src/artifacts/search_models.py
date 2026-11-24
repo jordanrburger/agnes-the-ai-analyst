@@ -75,6 +75,7 @@ class _Breaker:
         self._lock = threading.Lock()
         self._host = host
         self._failures = 0
+        self._failed_at = 0.0
         self._retry_at: float | None = None
         self._last_error = ""
 
@@ -93,8 +94,10 @@ class _Breaker:
             if self._retry_at is not None:
                 self._retry_at = claimed
 
-    def ok(self) -> None:
+    def ok(self, completed_at: float | None = None) -> None:
         with self._lock:
+            if completed_at is not None and completed_at < self._failed_at:
+                return
             reopened = self._retry_at is not None
             self._failures = 0
             self._retry_at = None
@@ -104,6 +107,7 @@ class _Breaker:
     def failed(self, error: str, threshold: int, pause: float) -> None:
         with self._lock:
             self._failures += 1
+            self._failed_at = time.monotonic()
             self._last_error = error
             opening = self._retry_at is None
             if opening and self._failures < threshold:
@@ -293,7 +297,7 @@ class _Call:
 
     def succeeded(self) -> None:
         if self._guard is not None and self._guard.closes:
-            self._guard.breaker.ok()
+            self._guard.breaker.ok(self.finished_at)
 
     def release_claim(self) -> None:
         guard = self._guard
