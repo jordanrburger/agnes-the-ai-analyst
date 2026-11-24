@@ -23029,8 +23029,16 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
     if statement is None:
         return []
 
+    def _is_text_cast(node: exp.Expression) -> bool:
+        if not isinstance(node, exp.Cast):
+            return False
+        target = node.to
+        while target.is_type(exp.DataType.Type.ARRAY, exp.DataType.Type.LIST) and target.expressions:
+            target = target.expressions[0]
+        return target.is_type(*exp.DataType.TEXT_TYPES)
+
     def _unparen(node: exp.Expression | None) -> exp.Expression | None:
-        while isinstance(node, (exp.Paren, exp.Cast)):
+        while isinstance(node, exp.Paren) or (node is not None and _is_text_cast(node)):
             node = node.this
         return node
 
