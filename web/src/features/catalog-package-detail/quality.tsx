@@ -61,7 +61,12 @@ function ExternalLink({
 }
 
 function componentValue(c: components['schemas']['QualityComponent']): string {
-  const score = c.value != null && c.max != null ? scoreText({ value: c.value, max: c.max }) : null
+  const score =
+    c.value == null
+      ? null
+      : c.max != null
+        ? scoreText({ value: c.value, max: c.max })
+        : formatNumber(c.value, { digits: 1 })
   return [score, c.note].filter(Boolean).join(' · ') || '—'
 }
 

@@ -23,7 +23,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 import duckdb
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -542,7 +542,7 @@ async def get_data_package(
     out = _serialize(pkg, conn)
     out["tables"] = named_package_tables(pkg_id)
     out["related_tools"] = repo.list_tools(pkg_id)
-    out["quality_report"] = stored_report(pkg_id)
+    out["quality_report"] = await run_in_threadpool(stored_report, pkg_id)
     return out
 
 
@@ -797,10 +797,19 @@ class QualityReportStored(BaseModel):
     quality_report: QualityReport
 
 
-@router.put("/{pkg_id}/quality-report", response_model=QualityReportStored)
-def put_quality_report(
+@router.put(
+    "/{pkg_id}/quality-report",
+    response_model=QualityReportStored,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/QualityReport"}}},
+        }
+    },
+)
+async def put_quality_report(
     pkg_id: str,
-    payload: Dict[str, Any] = Body(...),
+    request: Request,
     user: dict = Depends(require_admin),
 ):
     """Store an externally computed `quality-report/v1` document for the package.
@@ -808,13 +817,25 @@ def put_quality_report(
     The product never computes or interprets the score: it validates the
     document, drops table entries that are not in the package and links that
     are not https, and keeps the newest one. A document measured before the
-    stored one answers 409.
+    stored one answers 409; a body over the size cap answers 413.
     """
-    repo = data_packages_repo()
-    if not repo.get(pkg_id):
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > MAX_DOCUMENT_BYTES:
+            raise HTTPException(status_code=413, detail=f"quality report is larger than {MAX_DOCUMENT_BYTES} bytes")
+    return await run_in_threadpool(_store_quality_report, pkg_id, bytes(body), user)
+
+
+def _store_quality_report(pkg_id: str, body: bytes, user: dict) -> Dict[str, Any]:
+    if not data_packages_repo().get(pkg_id):
         raise HTTPException(status_code=404, detail="data_package_not_found")
-    if len(json.dumps(payload, default=str)) > MAX_DOCUMENT_BYTES:
-        raise HTTPException(status_code=413, detail=f"quality report is larger than {MAX_DOCUMENT_BYTES} bytes")
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise RequestValidationError(
+            [{"type": "json_invalid", "loc": ("body",), "msg": "the body is not valid JSON", "input": None}]
+        ) from exc
     try:
         report = QualityReport.model_validate(payload)
     except ValidationError as exc:

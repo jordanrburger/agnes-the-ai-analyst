@@ -122788,6 +122788,7 @@
             ]
           },
           "table_id": {
+            "maxLength": 1000,
             "title": "Table Id",
             "type": "string"
           }
@@ -190823,7 +190824,7 @@
         ]
       },
       "put": {
-        "description": "Store an externally computed `quality-report/v1` document for the package.\n\nThe product never computes or interprets the score: it validates the\ndocument, drops table entries that are not in the package and links that\nare not https, and keeps the newest one. A document measured before the\nstored one answers 409.",
+        "description": "Store an externally computed `quality-report/v1` document for the package.\n\nThe product never computes or interprets the score: it validates the\ndocument, drops table entries that are not in the package and links that\nare not https, and keeps the newest one. A document measured before the\nstored one answers 409; a body over the size cap answers 413.",
         "operationId": "put_quality_report_api_admin_data_packages__pkg_id__quality_report_put",
         "parameters": [
           {
@@ -190856,9 +190857,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Payload",
-                "type": "object"
+                "$ref": "#/components/schemas/QualityReport"
               }
             }
           },

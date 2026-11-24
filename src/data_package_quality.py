@@ -49,7 +49,7 @@ Tone = Literal["good", "ok", "warn", "bad", "neutral"]
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
 
 
 class QualitySource(_Model):
@@ -101,7 +101,7 @@ class QualityRecommendation(_Model):
 
 
 class QualityTable(_Model):
-    table_id: Short
+    table_id: str = Field(max_length=1000)
     score: QualityScore | None = None
     grade: QualityGrade | None = None
     provisional: bool = False
@@ -140,7 +140,7 @@ class QualityReport(_Model):
     published_at: datetime | None = None
     version: Short | None = None
 
-    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+    model_config = ConfigDict(extra="ignore", populate_by_name=True, allow_inf_nan=False)
 
     @field_validator("measured_at", "published_at")
     @classmethod

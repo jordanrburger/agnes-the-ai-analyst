@@ -241,6 +241,9 @@ class TestDataPackageQualityReportSmoke:
         bad = c.put(url, json={k: v for k, v in doc.items() if k != "schema"}, headers=h)
         assert bad.status_code == 422 and "schema" in bad.text
         assert c.put(url, json=doc, headers=_analyst_headers(seeded_app_both)).status_code == 403
+        nan = c.put(url, json={**doc, "score": {"value": "NaN", "max": 100}}, headers=h)
+        assert nan.status_code == 422 and "score" in nan.text
+        assert c.put(url, json={**doc, "summary": "x" * 300_000}, headers=h).status_code == 413
         detail = c.get("/api/data-packages/quality-smoke/detail", headers=h)
         assert detail.status_code == 200, detail.text
         assert detail.json()["quality_report"]["score"] == {"value": 87.6, "max": 100}

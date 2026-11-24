@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import duckdb
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -177,7 +178,7 @@ async def view_data_package(
         raise HTTPException(status_code=404, detail="data_package_not_found")
     require_readable_package(user, pkg, conn)
     _emit_view(event_type="data_package.view", user=user, slug=slug, source=source)
-    payload = package_detail_payload(pkg["id"])
+    payload = await run_in_threadpool(package_detail_payload, pkg["id"])
     if payload is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     return payload

@@ -36,8 +36,10 @@ def _fail(resp) -> None:
     except Exception:
         body = {}
     detail = body.get("detail") if isinstance(body, dict) else None
-    msg = detail if isinstance(detail, str) else (
-        json.dumps(detail) if detail is not None else (resp.text or f"HTTP {resp.status_code}")
+    msg = (
+        detail
+        if isinstance(detail, str)
+        else (json.dumps(detail) if detail is not None else (resp.text or f"HTTP {resp.status_code}"))
     )
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
     raise typer.Exit(1)
@@ -54,15 +56,11 @@ def _resolve_pkg_id(pkg_ref: str) -> str:
     # human-readable. Whatever shape it is, try the GET-by-id first and
     # fall back to slug if 404.
     resp = api_get(f"/api/admin/data-packages/{pkg_ref}")
-    if resp.status_code == 200:
+    if resp.status_code == 200 and isinstance(resp.json(), dict) and resp.json().get("id") == pkg_ref:
         return pkg_ref
-    # 404 → try resolving as slug
-    resp = api_get("/api/admin/data-packages")
-    if resp.status_code != 200:
-        _fail(resp)
-    for row in resp.json():
-        if row.get("slug") == pkg_ref or row.get("id") == pkg_ref:
-            return row["id"]
+    resp = api_get(f"/api/data-packages/{pkg_ref}")
+    if resp.status_code == 200 and isinstance(resp.json(), dict) and resp.json().get("slug") == pkg_ref:
+        return resp.json()["id"]
     typer.echo(f"Data package not found: {pkg_ref}", err=True)
     raise typer.Exit(1)
 
@@ -93,10 +91,7 @@ def list_packages(
         desc = (r.get("description") or "").replace("\n", " ").strip()
         if len(desc) > 50:
             desc = desc[:47] + "..."
-        typer.echo(
-            f"{r['id']:<14}  {r.get('name',''):<{name_w}}  "
-            f"{r.get('slug',''):<{slug_w}}  {desc}"
-        )
+        typer.echo(f"{r['id']:<14}  {r.get('name', ''):<{name_w}}  {r.get('slug', ''):<{slug_w}}  {desc}")
 
 
 @admin_data_package_app.command("create")
@@ -199,9 +194,7 @@ def remove_table(
     """Remove a table from the package."""
     pkg_id = _resolve_pkg_id(pkg_ref)
     if not yes:
-        confirm = typer.confirm(
-            f"Remove table {table_id} from data_package {pkg_id}?"
-        )
+        confirm = typer.confirm(f"Remove table {table_id} from data_package {pkg_id}?")
         if not confirm:
             raise typer.Abort()
     resp = api_delete(f"/api/admin/data-packages/{pkg_id}/tables/{table_id}")
