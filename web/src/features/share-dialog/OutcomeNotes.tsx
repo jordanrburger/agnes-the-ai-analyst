@@ -89,7 +89,8 @@ export function AfterSaving({ text }: { text: string }) {
 export function OutcomeText({ line }: { line: OutcomeLine }) {
   return (
     <span
-      className={`tw:block tw:text-xs tw:wrap-anywhere tw:whitespace-normal ${line.attention ? 'tw:font-semibold tw:text-warning' : 'tw:text-muted-foreground'}`}
+      className={`tw:block tw:text-xs tw:wrap-anywhere tw:whitespace-normal ${line.attention ? 'tw:font-semibold' : 'tw:text-muted-foreground'}`}
+      style={line.attention ? { color: 'var(--ds-status-warn-ink)' } : undefined}
     >
       {line.text}
     </span>

@@ -58,7 +58,7 @@ export function PeopleRows({
             return (
               <div
                 key={person.id}
-                className="share-row tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1.5 tw:py-2.5"
+                className="share-row tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:py-2.5"
               >
                 <PersonAvatar
                   user={{ name: person.name, email: person.email }}
@@ -147,7 +147,7 @@ export function PeopleRows({
                   </span>
                 </span>
                 {showEnd && (
-                  <div className="tw:shrink-0 tw:grow tw:basis-full tw:pl-11">
+                  <div className="tw:shrink-0 tw:grow tw:basis-full" style={{ paddingLeft: 44 }}>
                     <AccessEndField
                       target={person.name}
                       endsAt={person.endsAt ?? null}

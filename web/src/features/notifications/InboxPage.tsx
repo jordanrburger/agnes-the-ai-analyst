@@ -844,7 +844,7 @@ export function InboxPage({
           ) : (inboxNext || decidedOnlyHere(item)) &&
             tab === 'needs_you' &&
             inlineKind(item) === 'access' ? (
-            <div className="tw:pr-4.5 tw:pb-1.5 tw:pl-14.5">
+            <div className="tw:ml-14 tw:pr-3 tw:pb-1">
               <RequestNotice api={api} item={item} />
             </div>
           ) : null
