@@ -194,16 +194,10 @@ def _maybe_decode_base64_pem(value: str) -> str:
 
 
 def _usable_certificate(value: str) -> bool:
-    from cryptography import x509
-
     from connectors.sharepoint.graph_client import validate_certificate_material
 
     pem = _maybe_decode_base64_pem(value) if value else ""
-    if not pem or validate_certificate_material(pem) is not None:
-        return False
-    cert = x509.load_pem_x509_certificate(pem.encode())
-    now = datetime.now(timezone.utc)
-    return cert.not_valid_before_utc <= now <= cert.not_valid_after_utc
+    return bool(pem) and validate_certificate_material(pem, valid_at=datetime.now(timezone.utc)) is None
 
 
 def server_certificate_envs() -> list[str]:

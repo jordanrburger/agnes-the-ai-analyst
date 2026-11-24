@@ -157,7 +157,7 @@ def build_client_assertion(tenant_id: str, client_id: str, private_key_pem: str)
     return pyjwt.encode(claims, private_key, algorithm="RS256", headers={"x5t": thumbprint})
 
 
-def validate_certificate_material(pem_text: str) -> Optional[str]:
+def validate_certificate_material(pem_text: str, valid_at: Optional[datetime] = None) -> Optional[str]:
     """Why ``pem_text`` cannot serve as SharePoint certificate material, or
     ``None`` when it can — a parseable ``CERTIFICATE`` block plus a parseable
     ``PRIVATE KEY`` block, :func:`build_client_assertion`'s exact needs,
@@ -194,8 +194,14 @@ def validate_certificate_material(pem_text: str) -> Optional[str]:
         return "PRIVATE KEY block could not be parsed — an unencrypted PKCS#8 or PKCS#1 key is expected"
     if not isinstance(private_key, rsa.RSAPrivateKey):
         return "the private key is not an RSA key — Entra's certificate credential is signed with RS256"
-    if cert.public_key().public_numbers() != private_key.public_key().public_numbers():
+    cert_key = cert.public_key()
+    if (
+        not isinstance(cert_key, rsa.RSAPublicKey)
+        or cert_key.public_numbers() != private_key.public_key().public_numbers()
+    ):
         return "the private key does not belong to the certificate — pair the certificate with its own key"
+    if valid_at is not None and not cert.not_valid_before_utc <= valid_at <= cert.not_valid_after_utc:
+        return "the certificate is outside its validity period"
     return None
 
 

@@ -382,6 +382,7 @@ def bundles():
         "ec": ec_bundle,
         "mismatched": mismatched,
         "expired": expired,
+        "trailing_garbage": combined + "-----BEGIN JUNK-----\n!!!\n-----END JUNK-----\n",
     }
 
 
@@ -404,6 +405,7 @@ def clean_secret_envs(monkeypatch):
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "ec", []),
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "mismatched", []),
         (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "expired", []),
+        (SHAREPOINT_CERT_PRIVATE_KEY_ENV, "trailing_garbage", [SHAREPOINT_CERT_PRIVATE_KEY_ENV]),
         ("SNOWFLAKE_PRIVATE_KEY", "key_only", []),
         ("UNLISTED_SHAREPOINT_CERT", "combined", []),
     ],
