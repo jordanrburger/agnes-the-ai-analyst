@@ -1253,6 +1253,7 @@ flowchart LR
   e_gwFileIntake["File intake and previews<br/>[Component in role: gateway: Python]"]
   e_gwGrounding["Answer grounding and suggestions<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
+  e_wkDeliveries["Outbound deliveries<br/>[Component in role: worker: Python, HTTPS]"]
   e_wkKeboola["Keboola connector<br/>[Component in role: worker: Python, DuckDB Keboola extension]"]
   e_wkBigQuery["BigQuery connector<br/>[Component in role: worker: Python, DuckDB BigQuery extension]"]
   e_wkDatabricks["Databricks connector<br/>[Component in role: worker: Python, Statement Execution API]"]
@@ -1334,6 +1335,7 @@ flowchart LR
   e_apiCatalog -->|"Policy-substituted sample, scan, profile and effective schema [in-process]"| e_apiPolicies
   e_apiCatalog -->|"BigQuery enforcement mode, passthrough refusals and statement admission…"| e_apiSourceAccess
   e_apiCatalog -->|"Re-profiles a table on demand [in-process]"| e_wkProfiler
+  e_apiCatalog -->|"Certifying a query again queues the owner notices in the certify transaction…"| e_wkDeliveries
   e_apiCatalog -->|"Certify and the daily certified query check fetch a query's MCP inputs as its…"| e_apiMcpSources
   e_apiManifest -->|"Queues data-refresh [job queue]"| e_wkRuntime
   e_apiManifest -->|"Which packages are in the caller's stack [in-process]"| e_apiLibraryModels
@@ -1406,7 +1408,7 @@ flowchart LR
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiDataAppViews,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkMonitoring,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_apiConfig,e_apiMiddleware,e_apiAudit,e_apiAccess,e_apiGrants,e_apiIdentityApi,e_apiDuckdbSessions,e_apiQuery,e_apiSqlGate,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiJiraConnector,e_apiSharepointAccess,e_apiBuilders,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiWorkflows,e_apiArtifactsLiveData,e_apiLibraryModels,e_apiWorkspaceTemplates,e_apiDataAppViews,e_apiInstanceAdmin,e_apiSessionPipeline,e_gwFileIntake,e_gwGrounding,e_wkRuntime,e_wkDeliveries,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkOrchestrator,e_wkProfiler,e_wkMirror,e_wkAnonymize,e_wkMonitoring,e_wkKnowledgePackaging,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliPush,e_cliMcp,e_cliAdminData component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_dataApp ephemeral
   class e_keboola,e_bigquery,e_databricks,e_snowflake,e_jira,e_googleWorkspace,e_objectStore external
@@ -2487,7 +2489,7 @@ flowchart LR
   e_wkPersonalAgent -->|"In-app notification of a message the agent decided to send, or the standard…"| e_apiNotify
   e_wkWorkflowWatcher -->|"One trace per explanation call [in-process]"| e_apiLlmObservability
   e_wkWorkflowWatcher -->|"One in-app notification per person and batch [in-process]"| e_apiNotify
-  e_wkDeliveries -->|"In-app notifications for mentions, expiry and agent results [in-process]"| e_apiNotify
+  e_wkDeliveries -->|"In-app notifications for mentions, expiry, agent results and certified queries…"| e_apiNotify
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
   e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
@@ -3072,6 +3074,7 @@ flowchart LR
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiAuthProviders["Sign-in providers<br/>[Component in role: api: Python, OIDC]"]
   e_apiPeople["People API<br/>[Component in role: api: FastAPI]"]
+  e_apiCatalog["Catalog and table metadata API<br/>[Component in role: api: FastAPI, Arrow]"]
   e_apiManifest["Distribution and sync API<br/>[Component in role: api: FastAPI]"]
   e_apiJiraConnector["Jira connector<br/>[Component in role: api: Python]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
@@ -3134,6 +3137,7 @@ flowchart LR
   end
   e_apiAppFactory -->|"Starts the worker loop when the worker role is enabled [in-process]"| e_wkRuntime
   e_apiAuthProviders -->|"An Entra sign-in with a missing or stale Membership Snapshot marks it due now…"| e_wkRuntime
+  e_apiCatalog -->|"Certifying a query again queues the owner notices in the certify transaction…"| e_wkDeliveries
   e_apiManifest -->|"Queues data-refresh [job queue]"| e_wkRuntime
   e_apiJiraConnector -->|"Queues a deduplicated jira-refresh [job queue]"| e_wkRuntime
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
@@ -3232,7 +3236,7 @@ flowchart LR
   e_wkDeliveries -->|"Artifact watch digests [HTTPS]"| e_telegram
   e_wkDeliveries -->|"Artifact watch answers, and expiry reminders and notices as direct messages…"| e_googleChat
   e_wkDeliveries -->|"Mention and expiry emails [SMTP]"| e_smtpRelay
-  e_wkDeliveries -->|"In-app notifications for mentions, expiry and agent results [in-process]"| e_apiNotify
+  e_wkDeliveries -->|"In-app notifications for mentions, expiry, agent results and certified queries…"| e_apiNotify
   e_wkDeliveries -->|"Delivery outbox, watch channels and agent webhooks [SQL]"| e_appState
   e_wkDeliveries -->|"Content-free background-result notice on the current owner's chat status…"| e_coordination
   e_wkDeliveries -->|"Starts an agent run for an agent watch channel [in-process]"| e_gwAgentRuns
@@ -3252,7 +3256,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentExchanges,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
+  class e_apiAppFactory,e_apiConfig,e_apiTelemetry,e_apiEgressSafety,e_apiAuthProviders,e_apiPeople,e_apiCatalog,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiStandingInstructions,e_apiWorkflows,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiDataAppTables,e_apiInstanceAdmin,e_apiOnboarding,e_apiLlmObservability,e_apiOpsExport,e_apiIssues,e_apiPushDevices,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentExchanges,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkPush,e_wkProductEventsJobs,e_wkOpsExport,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMonitoring,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkGraphRecords,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState datastore
   class e_keboola,e_anthropic,e_vertex,e_llmGateway,e_slack,e_googleChat,e_telegram,e_apns,e_smtpRelay,e_webhookReceivers,e_supportTracker,e_usageReceiver,e_evmChain,e_x402Network external
   class e_appsRunner,e_coordination infra

@@ -3879,14 +3879,6 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
-    "features.data_app_discuss_chat_enabled": {
-        "label": "Show Discuss in Agnes on data apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Shows the Discuss in Agnes menu item on a data app's detail page, "
-        "opening a chat seeded with that app. Off by default.",
-    },
     "features.semantic_source_vault_token_enabled": {
         "label": "Store semantic source git tokens in the vault",
         "area": "knowledge",
@@ -3947,15 +3939,6 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Most resizes the agent makes to one app per day, 1 to 10. Applies without a restart.",
     },
-    "features.data_app_labels_enabled": {
-        "label": "My labels on apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets people keep private labels on apps, shown in the Artifacts list and shared with their "
-        "page labels. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
     "features.agent_data_app_access": {
         "label": "Agents read hosted apps",
         "area": "integrations",
@@ -3964,26 +3947,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets an app owner allow agents to read the app through its description, over REST, the CLI and "
         "MCP, under the app's data identity. Also opens apps inside Agnes with an Ask Agnes bar and lets "
         "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_trash_enabled": {
-        "label": "Move apps to trash",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Lets an owner or admin move an app to trash instead of deleting it, restore it, or delete it "
-        "permanently. A trashed app is stopped, keeps its code and keeps its slug reserved. Needs a "
-        "Postgres-backed instance. Off by default.",
-        "control": "toggle",
-    },
-    "features.data_app_owner_alerts_enabled": {
-        "label": "Owner alerts for apps",
-        "area": "integrations",
-        "group": "Hosted apps",
-        "tier": "advanced",
-        "help": "Tells the owner of an app when a deploy succeeds or fails and when the app errors, on the "
-        "Agnes bell, their own Telegram chat, Slack channels and signed webhooks. Needs a Postgres-backed "
-        "instance. Off by default.",
         "control": "toggle",
     },
     "features.review_status_column": {
@@ -7170,14 +7133,6 @@ FIELDS: dict[str, _Field] = {
         "that Editor sees; readers keep seeing the published version until the Editor publishes the working copy "
         "or discards it. Needs the artifact viewer and the edit operations switches. Off: working copies cannot "
         "be read, changed or published.",
-        "control": "toggle",
-    },
-    "features.data_app_query_cost": {
-        "label": "Track query cost per data app",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "basic",
-        "help": "Shows each hosted app how many queries it ran, how long they ran and how much data they scanned, and labels its BigQuery jobs with the app.",
         "control": "toggle",
     },
     "artifacts.editor_assistant.model": {

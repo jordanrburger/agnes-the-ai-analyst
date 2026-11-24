@@ -85,6 +85,11 @@ FEATURES: dict[str, OffFeature] = {
         "Whether session telemetry is being refused, kept up with and complete.",
         "telemetry_health",
     ),
+    "artifact_data_approvals": OffFeature(
+        "Data approvals",
+        "Who an admin allowed the live data of which artifact.",
+        "artifact_data_approvals",
+    ),
     "open_counts": OffFeature(
         "App usage",
         "How often each app is opened and by how many people.",

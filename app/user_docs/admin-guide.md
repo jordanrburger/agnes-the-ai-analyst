@@ -1670,6 +1670,16 @@ is off nothing is measured. It needs a Postgres-backed instance.
   only where Artifact handover would show it, everything else is "Hidden
   artifact". The same numbers: `agnes admin artifacts overview --section usage`
   and the `admin_artifacts_overview` tool.
+- [Data approvals](/admin/artifact-data-approvals): shown where **Live data
+  decided per person** is on. Everyone an admin allowed to see the live data of
+  one artifact although its service account may not serve them: the person, the
+  artifact, the service account and its tables, who allowed it and until when.
+  An approval that no longer holds says why, also one that a newer approval
+  replaced. A title shows only where you can open the artifact. Search by person or
+  filter by state. **Revoke…** takes one away; the
+  person keeps the document. Allow data in the artifact's Share dialog. The same
+  list: `agnes admin artifacts data-approvals` and the
+  `admin_artifacts_data_approvals` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the

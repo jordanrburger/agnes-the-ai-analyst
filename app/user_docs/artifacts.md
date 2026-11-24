@@ -741,6 +741,17 @@ and the inline **Sharing** section also say who will get the numbers:
   changes nobody sees the data, also the people you add now. Where your admin
   has turned on **Live data decided per person**, a person is not in this list:
   only that person does not see the data, and everyone else keeps it.
+- An admin can then choose **Allow data…** for the people who need data approval,
+  and who of them when there are several. The dialog lists every table and view the service account reads for this
+  artifact; they see everything it reads from them, also when a view behind the
+  same name changes later. **Share and allow data** saves it, with an end date if
+  you set one. Beside the person it then says who allowed the data and until
+  when, and an admin can **Revoke data…** it.
+- An approved person sees the numbers only in their own browser. Their agents,
+  the CLI and other tools do not get them. The approval lasts as long as the
+  share. It stops when the artifact reads another table, its service account or
+  its owner changes, or it goes to the bin; undoing that does not bring it back,
+  an admin allows the data again.
 - **Save** adds everyone it can. People who need data approval are left out,
   keep the access they had and stay listed with what to do: ask an admin to add
   them to a group the account may serve. A group or Everyone the account may
@@ -1702,7 +1713,10 @@ version at its next refresh, and nobody has to publish again. Until the new
 version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
 fit (the error names the parameter). While an admin has metric governance turned
-off, the report does not take over a new certification. Its number is marked
+off, the report does not take over a new certification. You get one Inbox
+notification when a query your reports use is certified again: who certified it,
+what changed and which of your reports use it. You do not have to do anything. Its
+number is marked
 *verified* only while that certification stands and its daily check passes.
 When your admin has turned on MCP inputs for certified queries, a query that
 reads inputs from MCP tools works in a report that uses each reader's own
@@ -2080,7 +2094,8 @@ channel that has one, enter the header again or remove it. After a URL change,
 
 On your own artifact's page, the **Webhooks** section sends a signed notice to a
 URL of yours when a version is published, someone comments or reads, the
-artifact is about to expire, or a measured visit ends. Enter the receiver URL, pick the events and select
+artifact is about to expire, a measured visit ends, or a certified query it uses
+is certified again (off unless you pick **Certified query certified again**). Enter the receiver URL, pick the events and select
 **Add webhook**; **Send test** tries the URL first. When the personal artifact
 agent is on, the form is for URLs only, because that agent already follows your
 own artifacts; webhooks that point to your agent from before stay listed and can

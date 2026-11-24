@@ -1446,6 +1446,7 @@ _WEBHOOK_EVENTS = {
     "comment": "a comment is added or changed",
     "expiry": "its expiry reminder is due",
     "engagement": "a measured visit ends",
+    "certification": "a certified query it uses is certified again",
 }
 #: What a webhook sends when the call names no events (the tool's default).
 _WEBHOOK_DEFAULT_EVENTS = ["read", "version", "comment"]

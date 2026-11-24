@@ -1455,7 +1455,7 @@ def _run_webhook_deliver(payload: dict) -> None:
         raise RuntimeError(f"webhook-deliver: POST to webhook {webhook_id} failed")
 
 
-def _run_artifact_webhook_deliver(payload: dict) -> None:
+def _run_artifact_webhook_deliver(payload: dict) -> Deferred | None:
     """Artifacts wave 2 Task 5 — deliver one artifact change notification.
 
     Sibling of ``_run_webhook_deliver`` above, reusing the SAME hardened HTTP
@@ -1489,6 +1489,11 @@ def _run_artifact_webhook_deliver(payload: dict) -> None:
     if webhook is None or not webhook.get("active", True):
         logger.info("artifact-webhook-deliver: webhook %s no longer exists/active — skipping", webhook_id)
         return
+    if "certification" in ((payload.get("body") or {}).get("kinds") or []):
+        from app.worker.kinds_certified_query_notices import delivery_held
+
+        if held := delivery_held():
+            return held
     # An expiry reminder's delivery carries what it was queued for; if the
     # artifact's expiry settings changed since, it is dropped, never sent.
     expiry = payload.get("expiry")
@@ -2767,6 +2772,12 @@ def _run_certified_queries_check(payload: dict) -> dict:
     return run_certified_queries_check(payload)
 
 
+def _run_certified_query_recertified(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_notices import run_certified_query_recertified
+
+    return run_certified_query_recertified(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -3607,6 +3618,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="certified-query-recertified",
+            handler=_run_certified_query_recertified,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
         )
     )
     register_kind(

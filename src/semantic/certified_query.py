@@ -456,6 +456,21 @@ def definition_snapshot(
     return snapshot
 
 
+def part_hashes(definition: dict[str, Any]) -> dict[str, str]:
+    parts = {
+        "sql": definition.get("sql"),
+        "parameters": definition.get("parameters") or [],
+        "inputs": definition.get("inputs") or [],
+        "metric": definition.get("metric_id"),
+    }
+    return {
+        name: hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        ).hexdigest()
+        for name, value in parts.items()
+    }
+
+
 def hash_snapshot(snapshot: dict[str, Any]) -> str:
     canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

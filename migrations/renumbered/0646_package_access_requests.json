@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0646_artifact_data_approvals",
+    "0647_cq_recertified_notices",
+    "0648_ops_llm_account_id",
+    "0649_ops_llm_user_daily_filter"
+  ],
+  "stamp": "0650_package_access_requests"
+}

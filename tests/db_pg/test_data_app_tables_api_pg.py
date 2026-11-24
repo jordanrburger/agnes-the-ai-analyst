@@ -856,7 +856,6 @@ class TestLifecycleTablesOnPostgres:
         assert not (source_dir / "extract.duckdb").exists()
 
     def test_delete_keeps_the_tables_by_default(self, env, fake_runner, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: True)
         client = env["client"]
         columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
         declare = client.put(
@@ -871,23 +870,6 @@ class TestLifecycleTablesOnPostgres:
         from src.repositories import table_registry_repo
 
         assert table_registry_repo().get(view) is not None
-
-    def test_delete_removes_the_tables_by_default_while_trash_is_off(self, env, fake_runner, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_data_app_trash_enabled", lambda: False)
-        client = env["client"]
-        columns = {"columns": [{"name": "q1", "type": "VARCHAR"}]}
-        declare = client.put(
-            f"/api/data-apps/{env['slug']}/tables/answers", json=columns, headers=_auth(env["owner_token"])
-        )
-        assert declare.status_code == 201, declare.text
-        view = declare.json()["view"]
-
-        resp = client.delete(f"/api/data-apps/{env['slug']}", headers=_auth(env["owner_token"]))
-        assert resp.status_code == 204, resp.text
-
-        from src.repositories import table_registry_repo
-
-        assert table_registry_repo().get(view) is None
 
     def test_delete_with_delete_tables_removes_them_so_the_slug_can_be_reused(self, env, fake_runner):
         client = env["client"]

@@ -291,6 +291,7 @@ __all__ = [
     "chat_channel_contributions_repo",
     "collaborative_sessions_repo",
     "web_journeys_repo",
+    "chat_cap_refusals_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
@@ -370,6 +371,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "artifact_access_ends_repo",
+    "artifact_data_approvals_repo",
     "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
@@ -1073,6 +1075,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "web_journeys": {
         PG: ("src.repositories.web_journeys_pg", "WebJourneysPgRepository"),
     },
+    "chat_cap_refusals": {
+        PG: ("src.repositories.chat_cap_refusals_pg", "ChatCapRefusalsPgRepository"),
+    },
     # Admin-triggered restarts of Agnes's own processes (spec 2026-09-29) —
     # POSTGRES-ONLY. The admin routes (app/api/admin_processes.py) let the
     # typed RequiresPostgresBackend become a 501; the per-process restart
@@ -1407,6 +1412,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_ends": {
         PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
+    },
+    "artifact_data_approvals": {
+        PG: ("src.repositories.artifact_data_approvals_pg", "ArtifactDataApprovalsPgRepository"),
     },
     "artifact_guests": {
         PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
@@ -2502,6 +2510,10 @@ def web_journeys_repo() -> Any:
     return _build("web_journeys")
 
 
+def chat_cap_refusals_repo() -> Any:
+    return _build("chat_cap_refusals")
+
+
 # Admin-triggered process restarts (spec 2026-09-29) — POSTGRES-ONLY.
 def process_restart_requests_repo() -> Any:
     return _build("process_restart_requests")
@@ -2802,6 +2814,10 @@ def artifact_decisions_repo() -> Any:
 
 def artifact_access_ends_repo() -> Any:
     return _build("artifact_access_ends")
+
+
+def artifact_data_approvals_repo() -> Any:
+    return _build("artifact_data_approvals")
 
 
 def artifact_guests_repo() -> Any:

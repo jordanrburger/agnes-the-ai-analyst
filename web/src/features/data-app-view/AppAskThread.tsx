@@ -43,10 +43,12 @@ export function AppAskThread({
   session,
   chatId,
   brand,
+  fullChatLink = true,
 }: {
   session: ChatSession
   chatId: string | null
   brand: string
+  fullChatLink?: boolean
 }) {
   const { state } = session
   const follow = useStickToBottom(state, state.items.length)
@@ -96,7 +98,7 @@ export function AppAskThread({
           <AppLink href={`/chat?session=${encodeURIComponent(chatId)}`}>full chat</AppLink>.
         </p>
       )}
-      {chatId && (
+      {chatId && fullChatLink && (
         <p className="tw:border-t tw:py-2 tw:text-sm">
           <AppLink href={`/chat?session=${encodeURIComponent(chatId)}`}>
             Open in the full chat

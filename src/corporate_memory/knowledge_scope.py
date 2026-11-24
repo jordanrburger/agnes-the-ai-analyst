@@ -34,8 +34,8 @@ class AuthorScope:
     team_hint: bool = False
     choices: tuple[tuple[str, str], ...] = ()
 
-    def receives(self, scope: str) -> bool:
-        return scope in (ALL, self.scope)
+    def matching_scopes(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((ALL, self.scope, *(f"group:{group_id}" for group_id, _ in self.choices))))
 
 
 def team_hint_scope_on() -> bool:
@@ -56,12 +56,18 @@ def team_scope(groups: Mapping[str, str]) -> AuthorScope:
         return AuthorScope(scope=f"group:{groups[names[0]]}", group=names[0], team_hint=True)
     if names:
         return AuthorScope(
-            held_reason=f"It was hinted as one team's knowledge and the author is in several groups "
-            f"({', '.join(names)}), so a person chooses who receives it.",
+            held_reason=several_groups_reason(names),
             team_hint=True,
             choices=tuple((groups[name], name) for name in names),
         )
     return AuthorScope()
+
+
+def several_groups_reason(names: Collection[str]) -> str:
+    return (
+        f"It was hinted as one team's knowledge and the author is in several groups ({', '.join(sorted(names))}), "
+        "so a person chooses who receives it."
+    )
 
 
 def team_scope_reason(group: str) -> str:

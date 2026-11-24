@@ -35,6 +35,44 @@ export function isIsolatedOrigin(url: string): boolean {
   }
 }
 
+export const FRAME_ASK_TYPE = 'agnes:ask'
+export const MAX_FRAME_ASK_CHARS = 4000
+export const FRAME_ASK_MIN_GAP_MS = 5000
+export const FRAME_READY_TYPE = 'agnes:ready'
+export const FRAME_THEME_TYPE = 'agnes:theme'
+
+export type FrameScheme = 'light' | 'dark'
+
+export function currentScheme(root: HTMLElement, prefersDark: boolean): FrameScheme {
+  const set = root.dataset.theme
+  if (set === 'dark' || set === 'light') return set
+  return prefersDark ? 'dark' : 'light'
+}
+
+export function isReadyFromFrame(data: unknown): boolean {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    (data as { type?: unknown }).type === FRAME_READY_TYPE
+  )
+}
+
+export function frameOrigin(url: string, pageOrigin: string): string {
+  return isIsolatedOrigin(url) ? new URL(url).origin : pageOrigin
+}
+
+export function frameAskAllowed(now: number, last: number, busy: boolean): boolean {
+  return !busy && now - last >= FRAME_ASK_MIN_GAP_MS
+}
+
+export function askFromFrame(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null) return null
+  const message = data as { type?: unknown; question?: unknown }
+  if (message.type !== FRAME_ASK_TYPE || typeof message.question !== 'string') return null
+  const question = message.question.trim().slice(0, MAX_FRAME_ASK_CHARS)
+  return question === '' ? null : question
+}
+
 export type FrameTarget = { mode: 'isolated' | 'preview'; src: string } | { mode: 'owner_only' }
 
 export function frameTarget(

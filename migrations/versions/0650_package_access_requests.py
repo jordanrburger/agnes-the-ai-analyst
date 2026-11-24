@@ -1,7 +1,7 @@
 """package_access_requests
 
-Revision ID: 0646_package_access_requests
-Revises: 0645_session_facets_brain_use
+Revision ID: 0650_package_access_requests
+Revises: 0649_ops_llm_user_daily_filter
 Create Date: 2026-11-24
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0646_package_access_requests"
-down_revision: str | Sequence[str] | None = "0645_session_facets_brain_use"
+revision: str = "0650_package_access_requests"
+down_revision: str | Sequence[str] | None = "0649_ops_llm_user_daily_filter"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

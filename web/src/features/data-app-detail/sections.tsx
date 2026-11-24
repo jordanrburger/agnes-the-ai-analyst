@@ -12,6 +12,7 @@ import {
   Trash2,
   BarChart3,
   Bell,
+  Bot,
   Code,
   Coins,
   Database,
@@ -82,7 +83,6 @@ import {
   FILES_QUERY_KEY,
 } from './keys'
 import {
-  queryCostEnabledOf,
   type DataAppDetail,
   type DataAppFile,
   type DataAppPatchResult,
@@ -224,6 +224,7 @@ interface SectionsContext {
   canBindServiceAccount: boolean
   form: FormSections
   canChat: boolean
+  agentAccess: boolean
   openShare?: () => void
   codeOpen?: boolean | null
   onCodeOpenChange?: (open: boolean) => void
@@ -332,16 +333,7 @@ function IdentitySection({
           : identityNoteOwner(app.owner_email)}
     </p>
   )
-  const agentAccess = canEdit && app.my_role !== 'collaborator' && !app.is_draft && (
-    <AgentAccessBlock api={api} slug={app.slug} />
-  )
-  if (!canEdit || (app.service_account && !isAdmin))
-    return (
-      <>
-        {note}
-        {agentAccess}
-      </>
-    )
+  if (!canEdit || (app.service_account && !isAdmin)) return <>{note}</>
   return (
     <>
       {note}
@@ -360,7 +352,6 @@ function IdentitySection({
           </p>
         }
       />
-      {agentAccess}
     </>
   )
 }
@@ -1424,6 +1415,22 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       ),
     })
   }
+  if (
+    app.kind === 'hosted' &&
+    ctx.agentAccess &&
+    ctx.canManage &&
+    app.my_role !== 'collaborator' &&
+    !app.is_draft
+  ) {
+    sections.push({
+      id: 'agents',
+      icon: <Bot aria-hidden size={16} />,
+      title: 'Agents',
+      meta: 'Which agents can read this app',
+      collapsible: 'closed',
+      body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
+    })
+  }
   if (app.kind === 'hosted') {
     const codeAtFirst =
       !app.deployed_sha ||
@@ -1514,16 +1521,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         collapsible: 'closed',
         body: <UsageSection api={ctx.api} app={app} form={ctx.form} />,
       })
-      if (queryCostEnabledOf(app)) {
-        sections.push({
-          id: 'query-cost',
-          icon: <Coins aria-hidden size={16} />,
-          title: 'Query cost',
-          meta: 'Queries the app ran, data scanned and who was using it',
-          collapsible: 'closed',
-          body: <QueryCostSection api={ctx.api} app={app} />,
-        })
-      }
+      sections.push({
+        id: 'query-cost',
+        icon: <Coins aria-hidden size={16} />,
+        title: 'Query cost',
+        meta: 'Queries the app ran, data scanned and who was using it',
+        collapsible: 'closed',
+        body: <QueryCostSection api={ctx.api} app={app} />,
+      })
     }
     if (app.alerts_available) {
       sections.push({

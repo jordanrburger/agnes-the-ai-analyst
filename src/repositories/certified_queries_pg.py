@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
+
+RECERTIFIED_JOB_KIND = "certified-query-recertified"
 
 _QUERY_COLUMNS = (
     "id, slug, title, question, sql, parameters, inputs, metric_id, definition, definition_hash, canon_version, "
@@ -34,6 +36,10 @@ class DefinitionChanged(Exception):
 class CertifiedQueriesPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
 
     def create(
         self,
@@ -200,12 +206,15 @@ class CertifiedQueriesPgRepository:
         certified_by: str,
         admin_override: bool,
     ) -> dict[str, Any]:
+        from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
+        from src.semantic.certified_query import part_hashes
+
         certification_id = uuid4().hex
         with self._engine.begin() as conn:
             current = (
                 conn.execute(
                     sa.text(
-                        "SELECT definition_hash, owner_user_id FROM certified_queries "
+                        "SELECT definition_hash, owner_user_id, definition FROM certified_queries "
                         "WHERE id = :id AND deleted_at IS NULL FOR UPDATE"
                     ),
                     {"id": query_id},
@@ -219,16 +228,21 @@ class CertifiedQueriesPgRepository:
                 or current["owner_user_id"] != owner_user_id
             ):
                 raise DefinitionChanged(query_id)
+            recertified = conn.execute(
+                sa.text("SELECT EXISTS (SELECT 1 FROM certified_query_certifications WHERE certified_query_id = :id)"),
+                {"id": query_id},
+            ).scalar_one()
             conn.execute(
                 sa.text(
                     """
                     INSERT INTO certified_query_certifications
                       (id, certified_query_id, definition_hash, reference_owner_user_id, reference_params,
-                       expected_result, tolerance, certified_by, certified_at, admin_override)
+                       expected_result, tolerance, certified_by, certified_at, admin_override,
+                       part_hashes)
                     VALUES
                       (:id, :query_id, :definition_hash, :owner, CAST(:reference_params AS JSONB),
                        CAST(:expected_result AS JSONB), CAST(:tolerance AS JSONB), :certified_by,
-                       CURRENT_TIMESTAMP, :admin_override)
+                       clock_timestamp(), :admin_override, CAST(:part_hashes AS JSONB))
                     """
                 ),
                 {
@@ -241,9 +255,136 @@ class CertifiedQueriesPgRepository:
                     "tolerance": json.dumps(tolerance),
                     "certified_by": certified_by,
                     "admin_override": admin_override,
+                    "part_hashes": json.dumps(part_hashes(current["definition"])),
                 },
             )
+            if recertified:
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO certified_query_recertification_notices (certification_id, artifact_id)
+                        SELECT DISTINCT CAST(:certification_id AS TEXT), u.artifact_id
+                        FROM artifact_certified_query_usage u
+                        JOIN artifacts a ON a.id = u.artifact_id
+                        WHERE u.certified_query_id = :query_id AND a.status <> 'trashed' AND a.import_state IS NULL
+                        """
+                    ),
+                    {"certification_id": certification_id, "query_id": query_id},
+                )
+                insert_job_row(
+                    conn,
+                    kind=RECERTIFIED_JOB_KIND,
+                    payload={"certification_id": certification_id},
+                    priority=0,
+                    run_after=None,
+                    max_attempts=5,
+                    idempotency_key=f"{RECERTIFIED_JOB_KIND}:{certification_id}",
+                    created_at=datetime.now(UTC),
+                )
+        if recertified:
+            notify_job_waiters(self._engine)
         return self.get_certification(certification_id)  # type: ignore[return-value]
+
+    def unsent_recertifications(self, query_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT c.id, c.certified_query_id, c.definition_hash, c.reference_owner_user_id,
+                               c.certified_by, c.certified_at, c.part_hashes, q.slug,
+                               p.definition_hash AS previous_definition_hash,
+                               p.reference_owner_user_id AS previous_owner_user_id,
+                               p.part_hashes AS previous_part_hashes
+                        FROM certified_query_certifications c
+                        JOIN certified_queries q ON q.id = c.certified_query_id
+                        LEFT JOIN LATERAL (
+                          SELECT e.definition_hash, e.reference_owner_user_id, e.part_hashes
+                          FROM certified_query_certifications e
+                          WHERE e.certified_query_id = c.certified_query_id
+                            AND (e.certified_at, e.id) < (c.certified_at, c.id)
+                          ORDER BY e.certified_at DESC, e.id DESC LIMIT 1
+                        ) p ON TRUE
+                        WHERE c.certified_query_id = :query_id AND EXISTS (
+                          SELECT 1 FROM certified_query_recertification_notices n
+                          WHERE n.certification_id = c.id AND n.notified_at IS NULL
+                        )
+                        ORDER BY c.certified_at, c.id
+                        """
+                    ),
+                    {"query_id": query_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def settle_unreachable_notices(self, certification_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """
+                    UPDATE certified_query_recertification_notices n SET notified_at = CURRENT_TIMESTAMP
+                    WHERE n.certification_id = :id AND n.notified_at IS NULL AND NOT EXISTS (
+                      SELECT 1 FROM artifacts a
+                      WHERE a.id = n.artifact_id AND a.status <> 'trashed' AND a.import_state IS NULL
+                    )
+                    """
+                ),
+                {"id": certification_id},
+            )
+
+    def unsent_notice_owners(self, certification_id: str, after: str, limit: int) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT DISTINCT a.owner_user_id
+                        FROM certified_query_recertification_notices n
+                        JOIN artifacts a ON a.id = n.artifact_id
+                        WHERE n.certification_id = :id AND n.notified_at IS NULL AND a.owner_user_id > :after
+                          AND a.status <> 'trashed' AND a.import_state IS NULL
+                        ORDER BY a.owner_user_id LIMIT :limit
+                        """
+                    ),
+                    {"id": certification_id, "after": after, "limit": limit},
+                ).scalars()
+            )
+
+    def take_owner_notices(self, conn: Connection, certification_id: str, owner_user_id: str) -> list[dict[str, Any]]:
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"{RECERTIFIED_JOB_KIND}:{certification_id}:{owner_user_id}"},
+        )
+        rows = (
+            conn.execute(
+                sa.text(
+                    """
+                    SELECT a.id, a.title, a.share_id
+                    FROM certified_query_recertification_notices n
+                    JOIN artifacts a ON a.id = n.artifact_id
+                    WHERE n.certification_id = :id AND n.notified_at IS NULL AND a.owner_user_id = :owner
+                      AND a.status <> 'trashed' AND a.import_state IS NULL
+                    ORDER BY a.title, a.id
+                    FOR UPDATE OF n SKIP LOCKED
+                    """
+                ),
+                {"id": certification_id, "owner": owner_user_id},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in rows]
+
+    def mark_notified(self, conn: Connection, certification_id: str, artifact_ids: list[str]) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE certified_query_recertification_notices SET notified_at = CURRENT_TIMESTAMP "
+                "WHERE certification_id = :id AND artifact_id = ANY(:artifact_ids)"
+            ),
+            {"id": certification_id, "artifact_ids": artifact_ids},
+        )
 
     def get_certification(self, certification_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

@@ -1482,7 +1482,7 @@ export const ChatPage = ({
       ]
     : pageMenu
   const menu =
-    contentLoading || titlePending || !chatId
+    contentLoading || titlePending
       ? menuItems.map((item) => ({ ...item, disabled: true, disabledReason: MENU_WAITS }))
       : menuItems
 
@@ -1796,6 +1796,19 @@ export const ChatPage = ({
               memoryOff={memory.headerOff}
               menu={menu}
               titleOpensAgent={embeddedAgent !== null}
+              agentHref={
+                !agent.isDefault && !embeddedAgent && agentId
+                  ? `/agents?open=${encodeURIComponent(agentId)}`
+                  : null
+              }
+              askedIn={
+                discuss.askedInApp
+                  ? {
+                      title: dataAppTitle(discuss.askedInApp.title),
+                      href: subjectHref(discuss.askedInApp.url),
+                    }
+                  : null
+              }
               onOpenAgent={
                 openerAgent
                   ? panelInParent
