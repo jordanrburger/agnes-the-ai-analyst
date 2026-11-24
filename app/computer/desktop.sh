@@ -45,7 +45,9 @@ python3 /opt/agnes-computer/computer-agent.py &
 pids+=($!)
 (
     timeout 20 python3 /opt/agnes-computer/wallpaper.py "$WALLPAPER" || true
-    timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
+    for socket in /tmp/.X11-unix/X*; do
+        DISPLAY=":${socket##*X}" timeout 5 feh --no-fehbg --bg-fill "$WALLPAPER" || true
+    done
     while true; do
         tint2 -c /opt/agnes-computer/tint2rc >/dev/null 2>&1 || true
         sleep 2

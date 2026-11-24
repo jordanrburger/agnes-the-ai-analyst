@@ -46,23 +46,41 @@ def covering(char):
         )
     except (OSError, subprocess.SubprocessError):
         return []
-    return sorted(line for line in result.stdout.splitlines() if line)
+    return sorted(
+        (line for line in result.stdout.splitlines() if line),
+        key=lambda file: (not file.startswith(FONT_DIR), "unifont" in file, "Bold" not in file, file),
+    )
 
 
 def runs(text, name, size):
     base = font(name, size) or ImageFont.load_default()
-    faces = {}
+    made = {}
+    files = {}
     out = []
+    previous = None
     for char in text:
         if ord(char) < LATIN_END or char.isspace():
-            face = base
+            file = None
         else:
-            if char not in faces:
-                faces[char] = next((made for made in (font(file, size) for file in covering(char)) if made), None)
-            face = faces[char]
-        if face is None or (char.isspace() and (not out or out[-1][1][-1].isspace())):
+            if char not in files:
+                files[char] = covering(char)
+            candidates = files[char]
+            if previous in candidates:
+                candidates = [previous]
+            file = None
+            for candidate in candidates:
+                if candidate not in made:
+                    made[candidate] = font(candidate, size)
+                if made[candidate] is not None:
+                    file = candidate
+                    break
+            if file is None:
+                continue
+            previous = file
+        face = base if file is None else made[file]
+        if char.isspace() and (not out or out[-1][1][-1].isspace()):
             continue
-        if out and out[-1][0] is face:
+        if out and (out[-1][0] is face or (char.isspace() and file is None)):
             out[-1][1] += char
         else:
             out.append([face, char])
