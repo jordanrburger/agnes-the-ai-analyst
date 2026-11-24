@@ -29,7 +29,7 @@ struct CommentDraftKey: Hashable, Sendable {
 final class CommentDraftStore {
   nonisolated static let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
-  nonisolated private let root: URL
+  private let root: URL
   private var closings: [String: Int] = [:]
   private var accounts: [String: Set<String>] = [:]
   private var sends: [String: Task<Void, Never>] = [:]
@@ -72,7 +72,7 @@ final class CommentDraftStore {
     }
   }
 
-  nonisolated func prune(now: Date = Date()) {
+  func prune(now: Date = Date()) {
     let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
     guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return }
     for case let file as URL in files {
