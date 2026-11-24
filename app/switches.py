@@ -598,6 +598,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="approval_level_limit",
+        purpose="config",
+        config_keys=("features", "approval_level_limit"),
+        env_var="",
+        kind="select",
+        options=("ask", "except_critical", "everything"),
+        default="except_critical",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The highest approval level a person may choose for their agents on this instance: ask (every "
+            "action asks, except tools an agent's owner pre-approved), except_critical (what a person asks for in a live chat runs without a card) or "
+            "everything (also scheduled, triggered and delegated runs). A level a person chose above the limit "
+            "counts as the limit and comes back when the limit is raised. Read only while approval_levels is on."
+        ),
+    ),
+    Switch(
         name="agent_surface_parity",
         purpose="rollout",
         issue=6978,
@@ -656,6 +674,26 @@ SWITCHES: tuple[Switch, ...] = (
             "expose under the same name, and a call that shares with everyone or publicly still ask. Needs the Postgres "
             "app-state backend: an instance on the legacy DuckDB backend does not store the admin's mark, so "
             "every tool keeps asking there. Off: every connected-service tool asks as before."
+        ),
+    ),
+    Switch(
+        name="chat_schedule_browser_timezone",
+        purpose="rollout",
+        issue=8035,
+        introduced="2026-11-23",
+        config_keys=("features", "chat_schedule_browser_timezone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A schedule an agent sets or proposes from the web chat for a person with no time zone of their own "
+            "uses the time zone of the browser they are chatting from, for that change only; it is never saved "
+            "to their profile. A schedule set in a time zone other than the person's own keeps that zone, so the "
+            "card and the schedule say, for example, Mondays at 09:00 Europe/Prague. Off: such a schedule uses "
+            "the instance default time zone and is stored in UTC, as before."
         ),
     ),
     Switch(
@@ -1733,6 +1771,30 @@ SWITCHES: tuple[Switch, ...] = (
             "normal one they read up to the rated part; a restrict or erase one only a super admin reads. An erase "
             "one is erased after it ends and a hold. Needs `session_analysis` on and the Postgres backend. Off: "
             "everything reads as before; stored ratings stay and an erase already due still runs."
+        ),
+    ),
+    Switch(
+        name="brain_use_metric",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-11-23",
+        config_keys=("session_analysis", "brain_use", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain definitions used and accepted. On: session analysis records which Brain definitions each "
+            "conversation received (metrics and glossary entries the agent looked up, organisation memory items it "
+            "found, was cited or was given and that the conversation mentions), and the same facet call answers, "
+            "for each, whether it applied, whether the answer used it and whether the conversation showed a problem "
+            "with it. Admin › Session analysis shows the share of conversations with an applying definition where "
+            "one was used without a problem, the task succeeded and the user did not react negatively. Adds input "
+            "tokens to the facet call only for conversations with a definition; no extra call. Needs "
+            "`session_analysis` on and the Postgres backend. Off: the facet call is unchanged and no conversation "
+            "is judged; stored judgments stay."
         ),
     ),
     Switch(
@@ -3031,7 +3093,9 @@ SWITCHES: tuple[Switch, ...] = (
             "that person's own sign-in; a failed, throttled, capped or incomplete input fails the run with an "
             "`input_*` code. A query with inputs is in the daily sweep even when no artifact uses it. "
             "Running a query fetches each input as the person or agent who runs it, with their own sign-in. "
-            "Off: creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
+            "An Artifact in viewer mode may use such a query as an entry; each reader's run uses their own sign-in. "
+            "Off: publishing such an Artifact entry answers `422 feature_disabled` and existing ones show no rows; "
+            "creating or editing a query with inputs, and certifying one, answers `422 feature_disabled`, "
             "running one answers `404 feature_disabled`, "
             "and its daily check records `error` with reason `feature_disabled`. "
             "Needs `metric_governance` on."
@@ -3242,8 +3306,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready or an approval "
-            "or question is waiting. Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
+            "Push notifications to the Agnes iPhone app: a push notification when an answer is ready, an approval "
+            "or question is waiting or something arrives in the person's Inbox (a phone can ask for only what needs "
+            "its owner). Needs the Apple team ID, the key IDs and the APNs signing keys, and an "
             "iPhone build signed with the configured bundle ID. Postgres-only. Off by default."
         ),
     ),
@@ -5114,6 +5179,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_data_approvals",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-24",
+        config_keys=("features", "artifact_data_approvals"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Live data of an artifact that runs under a service account is decided per person: someone with direct "
+            "access whom the account may not serve does not get the numbers, and everyone else keeps them. Through "
+            "an agent, a channel, monitoring or an app, everyone who can see the answer must be covered. The account, "
+            "the owner, groups, Everyone and the public link still decide for the whole artifact, and preview "
+            "pictures and the anonymous snapshot stay withheld while any such person has access. Off: one such "
+            "person stops the live data for everyone. Live, read per call. Postgres only."
+        ),
+    ),
+    Switch(
         name="artifact_settings_redesign",
         purpose="rollout",
         issue=5318,
@@ -5900,28 +5986,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="cant_answer_reports",
-        purpose="rollout",
-        issue=5589,
-        introduced="2026-10-25",
-        config_keys=("features", "cant_answer_reports"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Can't-Answer Reports: an agent that cannot answer because data or a definition is missing files "
-            "a report with the MCP tool `report_cant_answer` (also `agnes report cant-answer` and "
-            "`POST /api/cant-answer-reports`). Missing data becomes a Data Request, one per missing thing, "
-            "which every admin sees in their Inbox under Needs you and on the Data requests tab of the "
-            "Improvement page; a missing definition goes to the semantic-layer report queue. Off: the tool "
-            "and the admin MCP tools are hidden, the routes answer 404 and the tab is not shown; stored "
-            "requests are kept. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
         name="data_request_source_hints",
         purpose="rollout",
         issue=7774,
@@ -5940,8 +6004,7 @@ SWITCHES: tuple[Switch, ...] = (
             "private conversation); each Data Request lists the hints of its reports, and its Inbox notice names "
             "where to look. An admin can mark an open request in progress "
             "(`POST /api/admin/data-requests/{id}/start`, `agnes admin data-request start`, MCP "
-            "`data_request_start`), which the people who reported it see on their own reports. Needs "
-            "`cant_answer_reports`. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
+            "`data_request_start`), which the people who reported it see on their own reports. Off: a `source_hint` is ignored, stored hints are not shown, `/start` "
             "answers 409, the MCP tool is hidden and a request in progress reads as open. Postgres only. Read on every request."
         ),
     ),
@@ -6896,6 +6959,26 @@ SWITCHES: tuple[Switch, ...] = (
             "into Add an allowed site, and the person adds it with one click. Agents still cannot change the "
             "list. Needs `computer_browser`. Off: the agent sees only the browser's error, and the computer's "
             "page ignores the filled-in site. Read when a conversation starts and on every page load."
+        ),
+    ),
+    Switch(
+        name="package_quality_report",
+        purpose="rollout",
+        issue=8087,
+        introduced="2026-11-24",
+        config_keys=("features", "package_quality_report"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Data package pages and the Library show the quality report an operator's own tool sent for the "
+            "package: a score badge with a summary on hover, the full report in a popover on click, and a "
+            "score beside each table. A package without a report shows Not scored yet. Reports can be sent "
+            "while the switch is off, so they are in place before it is turned on. Off: no report is shown "
+            "or returned to readers. Read on every request."
         ),
     ),
 )

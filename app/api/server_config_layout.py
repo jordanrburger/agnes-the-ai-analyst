@@ -2253,6 +2253,13 @@ FIELDS: dict[str, _Field] = {
         "help": "Most conversations a report's admin panel lists, newest first. 1 to 200.",
         "hidden": "tuning",
     },
+    "session_analysis.brain_use.enabled": {
+        "label": "Measure Brain definitions used and accepted",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Records which Brain definitions each analysed conversation got and whether the answer used them, in the same analysis call. Shown on Session analysis. Off by default.",
+    },
     "session_analysis.sensitivity.enabled": {
         "label": "Rate sessions for sensitive content",
         "area": "knowledge",
@@ -3559,6 +3566,15 @@ FIELDS: dict[str, _Field] = {
         "help": "The daily Topic check also lists named agents whose conversations keep failing across Topics, and whether each could get an Instruction Proposal. A finding changes nothing by itself. Needs Topic findings on. Off by default.",
         "control": "toggle",
     },
+    "features.package_quality_report": {
+        "label": "Quality reports on data packages",
+        "area": "data",
+        "group": "Stack & packages",
+        "tier": "advanced",
+        "help": "Package pages show the score your own quality tool sent, with the full report on click. "
+        "Packages without a report say Not scored yet. Off, reports are kept but not shown.",
+        "control": "toggle",
+    },
     "features.stack_auto_membership": {
         "label": "Add granted items automatically",
         "area": "data",
@@ -4426,16 +4442,6 @@ FIELDS: dict[str, _Field] = {
         "table then says so and points to its successor, instead of saying the table is not in the reader's stack.",
         "control": "toggle",
     },
-    "features.cant_answer_reports": {
-        "label": "Can't-Answer Reports and Data Requests",
-        "area": "knowledge",
-        "group": "Corporate memory",
-        "tier": "advanced",
-        "help": "Lets agents report a question they could not answer because data or a definition is missing. "
-        "Missing data becomes a Data Request that admins see in their Inbox and on the Data requests tab of "
-        "the Improvement page.",
-        "control": "toggle",
-    },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
@@ -4443,7 +4449,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Keeps what the person said about where missing data lives (the system, the table, a report that "
         "already uses it) on the Data Request with their own words, so the admin knows where to look, and lets "
-        "an admin mark a request in progress for the people who reported it. Needs Can't-Answer Reports.",
+        "an admin mark a request in progress for the people who reported it.",
         "control": "toggle",
     },
     "features.quiet_telemetry": {
@@ -5461,6 +5467,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.chat_schedule_browser_timezone": {
+        "label": "Schedules set from chat use the browser's time zone",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A schedule an agent sets from the web chat for a person who has not chosen a time zone uses the "
+        "time zone of their browser instead of the instance default, without saving it to their profile. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.settings_follow_approval_level": {
         "label": "Agent settings changes follow the approval level",
         "area": "ai",
@@ -5480,6 +5496,22 @@ FIELDS: dict[str, _Field] = {
         "critical, or everything. Deleting an agent, sharing with everyone and plans always ask; spending over a "
         "wallet budget is refused by the wallet. Off by default.",
         "control": "toggle",
+    },
+    "features.approval_level_limit": {
+        "label": "Agents may act without asking, at most",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "The highest level a person may choose in their settings. A level someone chose above it counts as "
+        "this limit until you raise it again. Deleting an agent, sharing with everyone and plans always ask. Tools "
+        "an agent's owner pre-approved for it keep skipping the card at every limit. Used only while approval levels "
+        "are on.",
+        "control": "radio",
+        "option_labels": {
+            "ask": ["Always ask", "Every action waits, except tools an agent's owner pre-approved"],
+            "except_critical": ["Everything except critical", "Live chat requests run without a card"],
+            "everything": ["Everything", "Also scheduled, triggered and delegated runs"],
+        },
     },
     "features.agent_surface_parity": {
         "label": "Manage agents from the CLI and Claude too",
@@ -6683,6 +6715,15 @@ FIELDS: dict[str, _Field] = {
         "channels instead of adding a webhook to every artifact. Readers never get them.",
         "control": "toggle",
     },
+    "features.artifact_data_approvals": {
+        "label": "Live data decided per person",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Someone the live-data service account may not serve does not get an artifact's numbers, and "
+        "everyone else keeps them. Off: one such person stops the numbers for everyone.",
+        "control": "toggle",
+    },
     "features.artifact_settings_redesign": {
         "label": "Focused artifact settings",
         "area": "integrations",
@@ -7192,6 +7233,20 @@ FIELDS: dict[str, _Field] = {
         "group": "Push notifications",
         "tier": "advanced",
         "help": "The most times one person's iPhone app can register for push notifications in an hour.",
+    },
+    "push.inbox_max_age_minutes": {
+        "label": "Oldest Inbox item to push (minutes)",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "An Inbox notification older than this when Agnes gets to it is not pushed to iPhones. It stays in the Inbox.",
+    },
+    "push.inbox_burst_limit": {
+        "label": "Inbox pushes per iPhone per minute",
+        "area": "integrations",
+        "group": "Push notifications",
+        "tier": "advanced",
+        "help": "The most Inbox notifications pushed one by one to one iPhone in a minute. The rest arrive as one summary.",
     },
     "google_chat.enabled": {
         "label": "Google Chat notifications",
@@ -8828,7 +8883,13 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("chat.llm.gateway.",), {"key": "chat.llm.provider", "values": ["gateway"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
     (
-        ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
+        (
+            "push.apns.",
+            "push.max_devices_per_user",
+            "push.registrations_per_hour",
+            "push.inbox_max_age_minutes",
+            "push.inbox_burst_limit",
+        ),
         {"key": "push.apns.enabled", "values": [True]},
     ),
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),

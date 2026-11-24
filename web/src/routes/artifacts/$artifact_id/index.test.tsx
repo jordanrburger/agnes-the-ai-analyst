@@ -132,6 +132,46 @@ async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
   await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
 }
 
+describe('what changed after the document opened with the page', () => {
+  afterEach(() => {
+    cleanup()
+    delete window.__agnesArtifactFrame
+  })
+
+  it('counts from the visit before this one, and from the server otherwise', async () => {
+    document.cookie = 'agnes_ident=me'
+    const now = { version: 2, at: new Date().toISOString() }
+    const viewer = { level: 'read', is_admin: false, may_start_chat: true, last_read: now }
+    window.__agnesArtifactFrame = {
+      artifact: ID,
+      identity: 'me',
+      version: 2,
+      lang: null,
+      src: 'https://artifacts.example.com/p/a1/v/2/embed?c=k',
+      ticket: 't',
+      hash: '',
+      contents: false,
+      last_read: { version: 1, at: new Date(Date.now() - 86_400_000).toISOString() },
+      started: true,
+      at: Date.now(),
+      state: 'gone',
+      iframe: null,
+      loaded: false,
+      snapshot: { bridge: null, ready: false, fallback: false, hint: null },
+      place: () => undefined,
+      stop: () => undefined,
+      dispose: () => undefined,
+    }
+    mount('read', { viewer })
+    expect(await screen.findByRole('button', { name: 'Highlight changes' })).toBeInTheDocument()
+    cleanup()
+    window.localStorage.clear()
+    mount('read', { viewer })
+    await readingFrame()
+    expect(screen.queryByRole('button', { name: 'Highlight changes' })).toBeNull()
+  })
+})
+
 describe('artifact viewer', () => {
   it('gives the owner Share and every link and lifecycle action in ⋯', async () => {
     const user = userEvent.setup()

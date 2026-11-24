@@ -1429,9 +1429,12 @@ minutes.
   before each start, so revoking the grant or deactivating the account stops
   new runs. A job whose schedule is not `manual` cannot be granted. Readiness
   runs the same check (the grant exists, every `app.run_job` step names the
-  granted app and job, the app still declares it, it has no schedule of its
-  own, the service account is the granted one and active), so activation
-  refuses what the first run would fail on. A person's workflow cannot declare
+  granted app and job, the app is deployed and running (`app_not_runnable`),
+  the app still declares the job, it has no schedule of its own, the service
+  account is the granted one and active), so activation refuses what the first
+  run would fail on. A test run simulates the step, so a stopped app does not
+  refuse it (a version test tolerates `app_not_runnable` too). Saving warns
+  (`job_not_found`) when no deployed app declares the named job. A person's workflow cannot declare
   `app.run_job` (`app_job_instance_only`).
 - **Refused.** Handing a Service Workflow to anyone, or any workflow to
   Agnes or to a non-person, through the workflow handover, the admin

@@ -143,6 +143,7 @@ class TestRegisterAllKinds:
         "wallet-reconcile",
         "push-deliver",
         "push-maintenance",
+        "push-inbox-drain",
         "knowledge-repository-relabel-sweep",
         "knowledge-repository-share-writeback",
         "admin-queue-notifications",

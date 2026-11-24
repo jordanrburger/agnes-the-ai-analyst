@@ -1,4 +1,5 @@
 import AgnesCore
+import UserNotifications
 import XCTest
 
 @testable import AgnesPhone
@@ -15,6 +16,22 @@ final class FakeTray: NotificationTray {
     cards.removeAll { identifiers.contains($0.identifier) }
   }
   func setBadge(_ count: Int) { badge = count }
+
+  var pending: [DeliveredCard] = []
+  private(set) var schedules: [(identifier: String, content: UNNotificationContent, delay: TimeInterval?)] = []
+  var whileScheduling: (() async -> Void)?
+
+  func scheduled() async -> [DeliveredCard] { pending }
+  func schedule(_ identifier: String, content: UNNotificationContent, after delay: TimeInterval?) async -> Bool {
+    await whileScheduling?()
+    if failsTimed, delay != nil { return false }
+    schedules.append((identifier, content, delay))
+    let card = DeliveredCard(identifier: identifier, userInfo: content.userInfo)
+    if delay == nil { cards.append(card) } else { pending.append(card) }
+    return true
+  }
+  var failsTimed = false
+  func cancel(_ identifiers: [String]) { pending.removeAll { identifiers.contains($0.identifier) } }
 }
 
 @MainActor
@@ -130,14 +147,14 @@ final class NeedsYouActionTests: XCTestCase {
           kind: "chat_approval", url: "/chat?session=s-1", targetType: "chat_card",
           targetID: "s-1:approval:appr-3-abc"),
         api: api),
-      .conversation("s-1"))
+      .conversation("s-1", requestID: "appr-3-abc"))
     XCTAssertEqual(
       NeedsYouAction.of(
         item(
           kind: "chat_question", url: "/chat?session=s_2", targetType: "chat_card",
           targetID: "s_2:chat_question:ques-1-def"),
         api: api),
-      .conversation("s_2"))
+      .conversation("s_2", requestID: "ques-1-def"))
   }
 
   func testAMalformedChatCardOpensItsWebLink() {

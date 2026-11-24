@@ -39,6 +39,8 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
@@ -97,6 +99,7 @@ from app.auth.critical_actions import MAKE_PUBLIC, SHARE_WITH_EVERYONE, require_
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_INT4, MAX_OFFSET, decode_cursor, encode_cursor, raise_invalid_cursor
+from app.observability.metrics import record_artifact_search
 from app import instance_config
 from src.artifacts import covers, page_tree, previews, semantic_search
 from src.artifacts.access_ends import UNSET
@@ -862,6 +865,7 @@ def list_artifacts(
     if outcome is not None:
         body["search_mode"] = outcome.mode
         body["partial"] = outcome.partial
+        record_artifact_search(outcome.mode, outcome.partial)
         if outcome.mode == semantic_search.SEMANTIC:
             body["reranked"] = outcome.reranked
             body["search_stats"] = outcome.stats
@@ -1582,6 +1586,22 @@ def _ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
+def viewer_last_read(svc: Any, user: Any, pub: dict) -> dict | None:
+    person = pub_access.real_person(user)
+    if person is None or not pub.get("readership_enabled"):
+        return None
+    try:
+        mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == person), None)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if not mine or not mine.get("last_read_at") or mine.get("version_number") is None:
+        return None
+    return {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+
+
 def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: str, svc: Any) -> dict:
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
@@ -1601,17 +1621,7 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
     ask_url = None
     if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
-    last_read = None
-    if person is not None and pub.get("readership_enabled"):
-        try:
-            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == person), None)
-            if mine and mine.get("last_read_at") and mine.get("version_number") is not None:
-                last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
-        except RequiresPostgresBackend:
-            last_read = None
-        except Exception:
-            log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
-            last_read = None
+    last_read = viewer_last_read(svc, user, pub)
     head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == seen.get("head_version")), None)
     my_tags = None
     if person is not None and pub.get("status") != "trashed":
@@ -2725,9 +2735,35 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     as the code, it lets ``GET /api/artifacts/{id}/data-status`` tell whether
     the frame opened with that code still has live data.
     """
-    import json as _json
-
     from fastapi.responses import JSONResponse
+
+    minted = authorize_and_mint_embed_codes(
+        request, user, artifact_id, lambda _pub, _level: body.versions, purpose=body.purpose, page_id=body.page_id
+    )
+    out: dict[str, Any] = {"codes": minted.codes, "expires_in": minted.expires_in}
+    if minted.frames:
+        out["frames"] = minted.frames
+    return JSONResponse(out, headers={"cache-control": "no-store"})
+
+
+@dataclass(frozen=True)
+class MintedEmbedCodes:
+    artifact: dict
+    codes: dict[str, str]
+    frames: dict[str, str]
+    expires_in: int
+
+
+def authorize_and_mint_embed_codes(
+    request: Request,
+    user: Any,
+    artifact_id: str,
+    versions: Callable[[dict, str], Iterable[int]],
+    *,
+    purpose: Literal["embed", "ask", "view"],
+    page_id: str | None = None,
+) -> MintedEmbedCodes:
+    import json as _json
 
     from app import instance_config
     from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
@@ -2737,7 +2773,7 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     from src.artifacts.secrets import embed_code_key, mint_frame_ticket, new_handoff_code
     from src.repositories import artifacts_repo
 
-    user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
+    user, pub, level = _embed_read_ctx(request, user, artifact_id, purpose)
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -2754,21 +2790,21 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     if binding is None:
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
-    numbers = list(dict.fromkeys(int(n) for n in body.versions))
-    if body.page_id is not None and body.purpose == "ask":
+    numbers = list(dict.fromkeys(int(n) for n in versions(pub, level)))
+    if page_id is not None and purpose == "ask":
         raise HTTPException(status_code=422, detail={"error": "page_embed_plain_only"})
-    if body.purpose == "ask":
+    if purpose == "ask":
         if len(numbers) != 1:
             raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
         if not _ask_embed_allowed(pub, user):
             raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
-    if body.purpose == "view":
+    if purpose == "view":
         from app.switches import switch_value
 
         if not switch_value("artifact_viewer"):
             raise HTTPException(status_code=409, detail={"error": "artifact_viewer_disabled"})
-    if body.page_id is not None:
-        _require_live_page_versions(pub, body.page_id, numbers)
+    if page_id is not None:
+        _require_live_page_versions(pub, page_id, numbers)
     else:
         for number in numbers:
             version = repo.get_version(pub["id"], number)
@@ -2788,20 +2824,17 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
             "host": host,
             "read_only": True,
             "binding": binding,
-            "purpose": body.purpose,
+            "purpose": purpose,
         }
-        if body.page_id is not None:
-            payload["page_id"] = body.page_id
+        if page_id is not None:
+            payload["page_id"] = page_id
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
-        if body.purpose == "view":
+        if purpose == "view":
             frames[str(number)] = mint_frame_ticket(
-                frame_ticket_claims(pub, user_id=uid, number=number, page_id=body.page_id, binding=binding)
+                frame_ticket_claims(pub, user_id=uid, number=number, page_id=page_id, binding=binding)
             )
-    out: dict[str, Any] = {"codes": codes, "expires_in": EMBED_CODE_TTL_SECONDS}
-    if frames:
-        out["frames"] = frames
-    return JSONResponse(out, headers={"cache-control": "no-store"})
+    return MintedEmbedCodes(artifact=pub, codes=codes, frames=frames, expires_in=EMBED_CODE_TTL_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -3011,7 +3044,9 @@ def get_data(
 
     A ``shared`` artifact answers only while its backing account's audience
     covers the artifact's current audience — the same rule the reader host's
-    data token enforces (``409 audience_exceeded`` otherwise)."""
+    data token enforces (``409 audience_exceeded`` otherwise; with
+    ``artifact_data_approvals`` on, ``reason`` says ``reader`` or
+    ``artifact``)."""
     from app.artifacts.access import at_least
     from src.artifacts.audience import require_audience
     from src.artifacts.code_review import as_seen_at
@@ -3020,7 +3055,7 @@ def get_data(
     user, pub, level = ctx
     pub = as_seen_at(pub, level)
     try:
-        require_audience(pub)
+        require_audience(pub, reader=user)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     live = live_data_service()
@@ -3028,10 +3063,13 @@ def get_data(
 
     parsed = live.manifest(pub) if pub.get("data_mode") == "viewer" and fetches_enabled() else None
     has_fetches = bool(getattr(parsed, "fetches", None))
-    reader = user if has_fetches and pub.get("data_mode") == "viewer" and _plain_person(user) else None
-    if reader is not None and not _may_see_own_viewer_data(live, pub, reader, request):
-        reader = None
-    manifest = live.manifest_for(pub, viewer=reader) if reader is not None else live.manifest_for(pub)
+    manifest = live.manifest_for(pub)
+    runs_as_reader = has_fetches or any(entry.get("own_sign_in") for entry in manifest["queries"])
+    reader = user if runs_as_reader and pub.get("data_mode") == "viewer" and _plain_person(user) else None
+    if reader is not None and _may_see_own_viewer_data(live, pub, reader, request):
+        manifest = live.manifest_for(pub, viewer=reader)
+    for entry in manifest["queries"]:
+        entry.pop("own_sign_in", None)
     if has_fetches:
         from src.artifacts.fetch_live import manifest_fetches
 
@@ -3101,7 +3139,7 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
     user, pub, _level = ctx
     live = live_data_service()
     try:
-        require_audience(pub)
+        require_audience(pub, reader=user)
         pending = shared_refresh_pending(live, pub)
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3202,7 +3240,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
         return
     if not access.at_least(reader_auth.reader_level(user, pub), "read"):
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    audience.require_audience(pub, status_code=403)
+    audience.require_audience(pub, reader=user, status_code=403)
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
@@ -3302,6 +3340,7 @@ def create_filtered_run(
             requested_by=human_id(user),
             http_request=request,
             raw_params=body.params,
+            reader=user,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -3350,7 +3389,12 @@ def get_filtered_run(
         _require_reader_data_parity(user, pub)
         _hold_filtered_viewer_data(pub)
         payload = filtered_runs().result(
-            pub, name, run_key, viewer=user if isinstance(user, dict) else None, http_request=request
+            pub,
+            name,
+            run_key,
+            viewer=user if isinstance(user, dict) else None,
+            http_request=request,
+            reader=user,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

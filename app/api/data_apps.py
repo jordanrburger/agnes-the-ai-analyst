@@ -199,6 +199,8 @@ _DEPLOY_RECOVER_AFTER_S = 60
 # `updated_at` and therefore defers the confirming look by a whole start grace —
 # the spacing that keeps Docker's restart backoff from reading as a dead app.
 _RECONCILE_PENDING = "reconcile-pending"
+CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
+_GONE_ERROR_DETAILS = frozenset({"container absent while state=running", "container absent", "absent"})
 
 # Fallback values for keys instance.yaml's `data_apps:` block may omit —
 # mirrors the documented defaults in config/instance.yaml.example so an
@@ -5022,6 +5024,14 @@ async def purge_trashed_data_apps(
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
 
 
+def _sleep_if_still_gone(repo: Any, app_id: str) -> bool:
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _GONE_ERROR_DETAILS:
+        return False
+    repo.set_state(app_id, "sleeping", CONTAINER_GONE_DETAIL)
+    return True
+
+
 @router.post("/reap-idle")
 async def reap_idle_data_apps(
     user: dict = Depends(require_admin),
@@ -5164,6 +5174,7 @@ async def reap_idle_data_apps(
     # `exited` after a reboot, is reconciled to `error` here, and needs an
     # explicit redeploy — the ingress proxy wakes only `sleeping` rows.
     reconciled: list[str] = []
+    gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
         updated_at = row.get("updated_at")
         if updated_at is None:
@@ -5278,6 +5289,11 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
+            if container == "absent":
+                await run_in_threadpool(repo.set_state, row["id"], "sleeping", CONTAINER_GONE_DETAIL)
+                logger.info("reap-idle: %s state=running but its container is gone; put to sleep", row["slug"])
+                gone.append(row["slug"])
+                continue
             await run_in_threadpool(
                 app_alerts.mark_error,
                 repo,
@@ -5290,11 +5306,33 @@ async def reap_idle_data_apps(
         finally:
             release_op_lease(row["slug"], holder)
 
+    for row in await run_in_threadpool(repo.list, state="error", limit=100000):
+        if row.get("state_detail") not in _GONE_ERROR_DETAILS:
+            continue
+        if row.get("trashed_at") is not None or row.get("last_deploy_at") is None:
+            continue
+        try:
+            status = await run_in_threadpool(_runner().status, row["slug"])
+        except (RunnerUnavailable, RunnerError) as exc:
+            logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
+            continue
+        if status.get("container") != "absent":
+            continue
+        acquired, holder = await run_in_threadpool(try_acquire_op_lease, row["slug"])
+        if not acquired:
+            continue
+        try:
+            if await run_in_threadpool(_sleep_if_still_gone, repo, row["id"]):
+                logger.info("reap-idle: %s was in error because its container was gone; put to sleep", row["slug"])
+                gone.append(row["slug"])
+        finally:
+            await run_in_threadpool(release_op_lease, row["slug"], holder)
+
     _audit(
         conn,
         user["id"],
         "data_app.reap_idle",
         "data_app:*",
-        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled},
+        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone},
     )
-    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled}
+    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone}

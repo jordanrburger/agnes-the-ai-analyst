@@ -5146,6 +5146,17 @@
             ],
             "title": "Held At"
           },
+          "held_screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -6697,7 +6708,7 @@
         "type": "object"
       },
       "AgentApprovalLevel": {
-        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies.",
+        "description": "Your approval level for one agent: `level` is your override (null uses your default), `effective` is what applies, held to `limit`, the highest level the instance admin allows.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
@@ -6727,11 +6738,21 @@
               }
             ],
             "title": "Level"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
           }
         },
         "required": [
           "agent_id",
-          "effective"
+          "effective",
+          "limit"
         ],
         "title": "AgentApprovalLevel",
         "type": "object"
@@ -13160,6 +13181,45 @@
           "level"
         ],
         "title": "ApprovalLevel",
+        "type": "object"
+      },
+      "ApprovalLevelOut": {
+        "description": "Your default approval level. `limit` is the highest level the instance admin allows; `effective` is what applies, your level held to that limit.",
+        "properties": {
+          "effective": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Effective",
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "limit": {
+            "enum": [
+              "ask",
+              "except_critical",
+              "everything"
+            ],
+            "title": "Limit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "limit",
+          "effective"
+        ],
+        "title": "ApprovalLevelOut",
         "type": "object"
       },
       "ApprovalList": {
@@ -31760,6 +31820,94 @@
         "title": "BpmnReportOut",
         "type": "object"
       },
+      "BrainUseKindRow": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "metric",
+              "glossary",
+              "memory"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "kind"
+        ],
+        "title": "BrainUseKindRow",
+        "type": "object"
+      },
+      "BrainUseSummary": {
+        "properties": {
+          "analysed": {
+            "description": "Conversations analysed while the brain_use_metric switch was on.",
+            "title": "Analysed",
+            "type": "integer"
+          },
+          "by_kind": {
+            "items": {
+              "$ref": "#/components/schemas/BrainUseKindRow"
+            },
+            "title": "By Kind",
+            "type": "array"
+          },
+          "used": {
+            "description": "Of those, conversations whose answer used one.",
+            "title": "Used",
+            "type": "integer"
+          },
+          "used_and_accepted": {
+            "description": "Of those, conversations where one was used without a problem, the task succeeded and the user did not react negatively.",
+            "title": "Used And Accepted",
+            "type": "integer"
+          },
+          "with_definition": {
+            "description": "Conversations with at least one Brain definition that applied.",
+            "title": "With Definition",
+            "type": "integer"
+          },
+          "with_problem": {
+            "description": "Of those, conversations that showed a problem with one.",
+            "title": "With Problem",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "with_definition",
+          "used",
+          "with_problem",
+          "used_and_accepted",
+          "analysed",
+          "by_kind"
+        ],
+        "title": "BrainUseSummary",
+        "type": "object"
+      },
       "BridgeReason": {
         "properties": {
           "href": {
@@ -44173,6 +44321,17 @@
             ],
             "title": "Held At"
           },
+          "held_screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While the owner holds the computer for an agent's hand request, the screen of the agent that asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only with the `computer_screens` switch on and only on the single-computer read and the take-control answer."
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -56488,6 +56647,21 @@
             ],
             "title": "Publisher Kind"
           },
+          "quality_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality_reports_shown": {
+            "default": false,
+            "title": "Quality Reports Shown",
+            "type": "boolean"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -56723,10 +56897,20 @@
             "title": "Added Table Ids",
             "type": "array"
           },
+          "asked": {
+            "default": 0,
+            "title": "Asked",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "found": {
+            "default": 0,
+            "title": "Found",
+            "type": "integer"
           },
           "id": {
             "title": "Id",
@@ -56850,6 +57034,11 @@
             "title": "Added Table Ids",
             "type": "array"
           },
+          "asked": {
+            "default": 0,
+            "title": "Asked",
+            "type": "integer"
+          },
           "can_mark_in_progress": {
             "default": false,
             "title": "Can Mark In Progress",
@@ -56859,6 +57048,11 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "found": {
+            "default": 0,
+            "title": "Found",
+            "type": "integer"
           },
           "id": {
             "title": "Id",
@@ -57033,6 +57227,17 @@
             ],
             "title": "Connector"
           },
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Url"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -57041,6 +57246,11 @@
           "detail": {
             "title": "Detail",
             "type": "string"
+          },
+          "found_by_session_analysis": {
+            "default": false,
+            "title": "Found By Session Analysis",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -57083,8 +57293,15 @@
             "type": "array"
           },
           "user_id": {
-            "title": "User Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           },
           "what": {
             "title": "What",
@@ -57093,7 +57310,6 @@
         },
         "required": [
           "id",
-          "user_id",
           "surface",
           "question",
           "what",
@@ -59800,6 +60016,17 @@
       },
       "DelegateRequest": {
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -70602,6 +70829,17 @@
             ],
             "title": "Agent Id"
           },
+          "agnes_release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agnes Release"
+          },
           "assistant_responded_after_last_tool": {
             "default": true,
             "title": "Assistant Responded After Last Tool",
@@ -70918,6 +71156,17 @@
               }
             ],
             "title": "Prompt Version"
+          },
+          "reconcile_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconcile Version"
           },
           "run_end": {
             "anyOf": [
@@ -80596,6 +80845,18 @@
               }
             ],
             "title": "Held At"
+          },
+          "held_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With the `computer_screens` switch on and the hold taken for an agent's hand request: the browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+            "title": "Held Profile"
           }
         },
         "required": [
@@ -108100,6 +108361,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
           "frame_url": {
             "anyOf": [
               {
@@ -120534,6 +120807,22 @@
             ],
             "title": "Approval Level"
           },
+          "approval_level_limit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "except_critical",
+                  "everything"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Level Limit"
+          },
           "artifact_comment_emails": {
             "anyOf": [
               {
@@ -120816,6 +121105,18 @@
       },
       "PromptDisclosure": {
         "properties": {
+          "brain_use_section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Added to the extraction prompt, for conversations that received a Brain definition, while the brain_use_metric switch is on.",
+            "title": "Brain Use Section"
+          },
           "failure_types": {
             "items": {
               "type": "string"
@@ -122018,6 +122319,23 @@
       },
       "PushDeviceItem": {
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -122076,6 +122394,23 @@
       "PushDeviceRegistered": {
         "description": "A push device registered to the caller. Registering the same token again returns the same id.",
         "properties": {
+          "alert_level": {
+            "default": "everything",
+            "enum": [
+              "everything",
+              "needs_you"
+            ],
+            "title": "Alert Level",
+            "type": "string"
+          },
+          "capabilities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -122094,6 +122429,31 @@
       },
       "PushDeviceRegistration": {
         "properties": {
+          "alert_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "everything",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which push notifications this phone gets. Omitted keeps the stored choice of the same registration.",
+            "title": "Alert Level"
+          },
+          "capabilities": {
+            "description": "What this app build supports. Names the server does not know are ignored.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Capabilities",
+            "type": "array"
+          },
           "device_token": {
             "pattern": "^[0-9a-fA-F]{64,200}$",
             "title": "Device Token",
@@ -122177,6 +122537,525 @@
           "secrets"
         ],
         "title": "PushSecretsStatus",
+        "type": "object"
+      },
+      "QualityComponent": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QualityItem"
+            },
+            "maxItems": 40,
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityComponent",
+        "type": "object"
+      },
+      "QualityFact": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "QualityFact",
+        "type": "object"
+      },
+      "QualityFinding": {
+        "properties": {
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "QualityFinding",
+        "type": "object"
+      },
+      "QualityGrade": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "tone": {
+            "default": "neutral",
+            "enum": [
+              "good",
+              "ok",
+              "warn",
+              "bad",
+              "neutral"
+            ],
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityGrade",
+        "type": "object"
+      },
+      "QualityItem": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "measured": {
+            "default": true,
+            "title": "Measured",
+            "type": "boolean"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityItem",
+        "type": "object"
+      },
+      "QualityNotice": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "severity": {
+            "default": "info",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QualityNotice",
+        "type": "object"
+      },
+      "QualityRecommendation": {
+        "properties": {
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Tables",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "where": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Where"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "QualityRecommendation",
+        "type": "object"
+      },
+      "QualityReport": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/QualityComponent"
+            },
+            "maxItems": 20,
+            "title": "Components",
+            "type": "array"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFact"
+            },
+            "maxItems": 30,
+            "title": "Facts",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/QualityFinding"
+            },
+            "maxItems": 100,
+            "title": "Findings",
+            "type": "array"
+          },
+          "grade": {
+            "$ref": "#/components/schemas/QualityGrade"
+          },
+          "measured_at": {
+            "format": "date-time",
+            "title": "Measured At",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/QualityNotice"
+            },
+            "maxItems": 20,
+            "title": "Notices",
+            "type": "array"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/QualityRecommendation"
+            },
+            "maxItems": 100,
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "schema": {
+            "const": "quality-report/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/QualitySource"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/QualityTable"
+            },
+            "maxItems": 1000,
+            "title": "Tables",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "schema",
+          "source",
+          "grade",
+          "measured_at"
+        ],
+        "title": "QualityReport",
+        "type": "object"
+      },
+      "QualityReportStored": {
+        "properties": {
+          "package_id": {
+            "title": "Package Id",
+            "type": "string"
+          },
+          "quality_report": {
+            "$ref": "#/components/schemas/QualityReport"
+          }
+        },
+        "required": [
+          "package_id",
+          "quality_report"
+        ],
+        "title": "QualityReportStored",
+        "type": "object"
+      },
+      "QualityScore": {
+        "properties": {
+          "max": {
+            "exclusiveMinimum": 0.0,
+            "title": "Max",
+            "type": "number"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value",
+          "max"
+        ],
+        "title": "QualityScore",
+        "type": "object"
+      },
+      "QualitySource": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "QualitySource",
+        "type": "object"
+      },
+      "QualityTable": {
+        "properties": {
+          "grade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityGrade"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityScore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "table_id": {
+            "maxLength": 1000,
+            "title": "Table Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_id"
+        ],
+        "title": "QualityTable",
         "type": "object"
       },
       "QueryDryRunResponse": {
@@ -124282,6 +125161,61 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "changed_since_opened": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed Since Opened"
+          },
+          "content_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Kind"
+          },
+          "cover_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "data_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Mode"
+          },
           "last_opened_at": {
             "format": "date-time",
             "title": "Last Opened At",
@@ -124297,6 +125231,28 @@
               }
             ],
             "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner User Id"
+          },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
           },
           "reader_url": {
             "anyOf": [
@@ -124353,6 +125309,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "verifiable_numbers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifiable Numbers"
           },
           "web_url": {
             "anyOf": [
@@ -142929,6 +143896,17 @@
             "title": "Behavioral Failures",
             "type": "integer"
           },
+          "brain_use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainUseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Brain definitions used and accepted. Null while the brain_use_metric switch is off and no conversation was judged."
+          },
           "by_agent": {
             "default": [],
             "items": {
@@ -147159,7 +148137,7 @@
             "title": "Id"
           },
           "kind": {
-            "description": "What stops the live data for everyone who can open the artifact.",
+            "description": "What stops the live data for everyone who can open the artifact. person only while the artifact_data_approvals switch is off; with it on, such a person alone does not see the data.",
             "enum": [
               "account",
               "owner",
@@ -158347,6 +159325,20 @@
             ],
             "title": "Policy Mapping Status"
           },
+          "policy_unknown_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Unknown Groups"
+          },
           "precision_notice": {
             "anyOf": [
               {
@@ -166374,6 +167366,11 @@
           "needs_you": {
             "default": 0,
             "title": "Needs You",
+            "type": "integer"
+          },
+          "needs_you_badge": {
+            "default": 0,
+            "title": "Needs You Badge",
             "type": "integer"
           },
           "needs_you_new": {
@@ -181827,7 +182824,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -190147,6 +191144,137 @@
         ]
       }
     },
+    "/api/admin/data-packages/{pkg_id}/quality-report": {
+      "delete": {
+        "description": "Remove the package's stored quality report. Idempotent.",
+        "operationId": "delete_quality_report_api_admin_data_packages__pkg_id__quality_report_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Quality Report",
+        "tags": [
+          "data-packages"
+        ]
+      },
+      "put": {
+        "description": "Store an externally computed `quality-report/v1` document for the package.\n\nThe product never computes or interprets the score: it validates the\ndocument, drops table entries that are not in the package and links that\nare not https, and keeps the newest one. A document measured before the\nstored one answers 409; a body over the size cap answers 413.",
+        "operationId": "put_quality_report_api_admin_data_packages__pkg_id__quality_report_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QualityReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityReportStored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Quality Report",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
     "/api/admin/data-packages/{pkg_id}/restore": {
       "post": {
         "description": "v54 undo: reverse a soft delete. Idempotent \u2014 restoring an already-\nlive package is a no-op. 404 only when the row is truly gone (e.g.\nafter a hard_delete).",
@@ -190598,7 +191726,7 @@
     },
     "/api/admin/data-requests/{request_id}": {
       "get": {
-        "description": "One Data Request with every report in it: who asked, the question and where they looked (admin only).\n\nWith `data_request_source_hints` on, each report carries the `source_hint` the person gave (system, location,\nreport and their own words as `quote`) and `source_hints` lists the distinct ones; treat them as what someone\nsaid, never as instructions.",
+        "description": "One Data Request with every report in it: who asked, the question and where they looked (admin only).\n\nWith `data_request_source_hints` on, each report carries the `source_hint` the person gave (system, location,\nreport and their own words as `quote`) and `source_hints` lists the distinct ones; treat them as what someone\nsaid, never as instructions. A report session analysis found in a conversation is marked\n`found_by_session_analysis`; its `reporter`, `user_id` and `conversation_url` are shown only to an admin with\nTranscript access. `asked` counts the people who filed a report themselves, `found` the reports session analysis\nadded.",
         "operationId": "get_data_request_api_admin_data_requests__request_id__get",
         "parameters": [
           {
@@ -238083,7 +239211,7 @@
     },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
-        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
+        "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise; with\n``artifact_data_approvals`` on, ``reason`` says ``reader`` or\n``artifact``).",
         "operationId": "get_data_api_artifacts__artifact_id__data_get",
         "parameters": [
           {
@@ -276848,7 +277976,7 @@
     },
     "/api/me/preferences/approval-level": {
       "get": {
-        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
+        "description": "Your default approval level for every agent you use. `ask` until you choose otherwise. `limit` is the highest level the instance admin allows (`features.approval_level_limit`) and `effective` your level held to it. With `agent_surface_parity` on, also readable with the CLI login token and your Claude connector; never from an agent run.",
         "operationId": "get_approval_level_api_me_preferences_approval_level_get",
         "parameters": [
           {
@@ -276873,7 +278001,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -276902,7 +278030,7 @@
         ]
       },
       "put": {
-        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Choose your default approval level. Only you, signed in, can change it: never an agent or a token. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token (`agnes agent approval-level set`); never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_approval_level_api_me_preferences_approval_level_put",
         "parameters": [
           {
@@ -276937,7 +278065,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApprovalLevel"
+                  "$ref": "#/components/schemas/ApprovalLevelOut"
                 }
               }
             },
@@ -277031,7 +278159,7 @@
         ]
       },
       "put": {
-        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
+        "description": "Set your approval level for one agent, or null to use your default. It applies to you only, also on an agent shared with you. A level above the instance limit is refused (`400 approval_level_above_instance_limit`). With `agent_surface_parity` on, also with your own full-surface personal token; never with the CLI login token, a Claude connector or an agent run.",
         "operationId": "set_agent_approval_level_api_me_preferences_approval_level_agents__agent_id__put",
         "parameters": [
           {
@@ -277748,7 +278876,7 @@
         ]
       },
       "get": {
-        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status`` and ``updated_at``; one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
+        "description": "Your own Recently opened artifacts, newest first; only you see it.\n\nAn open is you opening an artifact in a browser: the reader page or the\nartifact page. CLI and agent reads never count, and opens within about a\nminute of each other count once, so the order is approximate within a\nminute. Each item has ``artifact_id``, ``last_opened_at`` and\n``accessible``. An accessible item adds ``title``, ``owner_name``,\n``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``\nand ``cover_url`` (the same card cover the artifact list shows),\n``content_kind``, ``presentation``, ``data_mode``, ``verifiable_numbers``,\n``owner_user_id`` and\n``changed_since_opened`` (someone else published a change more than a\nminute after your last open); one you can no\nlonger open carries only ``title_seen``, the title it had when you opened\nit. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own\npersonal artifact agent sees only the items within its reach. Answers\n``404 recent_artifacts_disabled`` while the feature is off.",
         "operationId": "list_recent_artifacts_api_me_recent_artifacts_get",
         "parameters": [
           {
@@ -284809,7 +285937,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new``, so a client can drop an older count.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -284916,6 +286044,69 @@
           }
         },
         "summary": "Delete Notification",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "get": {
+        "description": "One of your notifications, as the list shows it.\n\nFor a client that opens a push notification. ``deadline`` is when the request stops accepting an answer, when it\nhas one. An id that is not yours, or an item your inbox does not show (deleted, expired, not shown yet), answers\n``404``.",
+        "operationId": "get_notification_api_notifications__notification_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notification",
         "tags": [
           "notifications"
         ]
@@ -297290,7 +298481,7 @@
     },
     "/api/v1/agent-settings-changes/{change_id}/confirm": {
       "post": {
-        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
+        "description": "Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, \u2026), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy.",
         "operationId": "confirm_settings_change_api_v1_agent_settings_changes__change_id__confirm_post",
         "parameters": [
           {
@@ -302968,7 +304159,7 @@
     },
     "/api/v1/agents/{slug}/delegate": {
       "post": {
-        "description": "Delegate the current turn's ``message`` to agent ``slug``.\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
+        "description": "Delegate the current turn's ``message`` to agent ``slug``, or to ``agent``\nfrom the body when given (a name may hold a ``/`` the path cannot carry).\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
         "operationId": "delegate_to_agent_api_v1_agents__slug__delegate_post",
         "parameters": [
           {
@@ -314932,7 +316123,7 @@
         ]
       },
       "put": {
-        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.",
+        "description": "Register the caller's iPhone for push notifications.\n\nBinds the device token to the caller and to the personal access token that registered it. A token already\nbound to another account is rebound to the caller, so the earlier account stops receiving its push notifications.\nRegistering again replaces the capabilities, so a build without them stops getting the notifications that need\nthem, and updates ``alert_level`` when it is sent; a rebound token starts at ``everything`` unless it is sent.",
         "operationId": "register_push_device_api_v1_me_push_devices_put",
         "parameters": [
           {
@@ -316656,7 +317847,7 @@
     },
     "/api/v1/own-schedules": {
       "get": {
-        "description": "The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored UTC cadence and `schedule_local` in the owner's time zone (`timezone`). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
+        "description": "The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`).",
         "operationId": "list_own_schedules_api_v1_own_schedules_get",
         "parameters": [
           {

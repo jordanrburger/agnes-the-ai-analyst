@@ -254,6 +254,7 @@ export const BootstrapSchema = z.object({
   switches: z
     .object({
       plugins_destination: z.boolean(),
+      artifact_viewer: z.boolean().optional(),
       knowledge: z.boolean().optional(),
       company_decisions: z.boolean().optional(),
       metric_governance: z.boolean().optional(),

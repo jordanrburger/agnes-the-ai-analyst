@@ -303,6 +303,12 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "Session analysis filed an issue report for a recurring tool failure or capability gap.",
     ),
+    "session_analysis.data_request.filed": AuditEvent(
+        "session_analysis.data_request.filed",
+        "system",
+        "Session analysis found a conversation the assistant could not answer because the data is not in Agnes, "
+        "and added it to a Data Request.",
+    ),
     "session_analysis.failure_issue.evidence_appended": AuditEvent(
         "session_analysis.failure_issue.evidence_appended",
         "system",
@@ -2886,6 +2892,14 @@ CATALOG: dict[str, AuditEvent] = {
     "data_package.builder_turn": AuditEvent(
         "data_package.builder_turn", "mutation", "An admin exchanged one turn with the data-package builder assistant."
     ),
+    "data_package.quality_report.set": AuditEvent(
+        "data_package.quality_report.set",
+        "mutation",
+        "An externally computed quality report was stored for a data package, replacing the previous one.",
+    ),
+    "data_package.quality_report.delete": AuditEvent(
+        "data_package.quality_report.delete", "mutation", "A data package's stored quality report was removed."
+    ),
     "prompt.delete": AuditEvent(
         "prompt.delete", "mutation", "An admin-authored system prompt override was reset to its default."
     ),
@@ -4681,7 +4695,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.embed_code.create": AuditEvent(
         "artifact.embed_code.create",
         "auth",
-        "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
+        "One-time embed codes were minted to frame an artifact: a version preview, the companion page, the viewer, "
+        "or the viewer's page as it opened (via page_open). A code is not a read; spending it is.",
     ),
     "artifact.working_copy.create": AuditEvent(
         "artifact.working_copy.create",

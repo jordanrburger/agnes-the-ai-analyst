@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.chat import routing
-from app.chat.manager import ComputerStartFailed, agnes_server_url
+from app.chat.manager import ComputerStartFailed, SessionComputersDisabled, agnes_server_url
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
 from src.agent_action_policy import CONFINED_PROFILES
@@ -26,6 +26,7 @@ COMPUTER = {"id": "c1", "incus_name": "agnes-c-1", "status": "running", "owner_u
 def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: COMPUTER)
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
 
     class Users:
         def get_by_email(self, email):
@@ -387,6 +388,82 @@ def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_star
         await _stop(mgr, s, task, computer)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_a_live_computer_session_refuses_messages_once_computers_are_off(wired, monkeypatch, in_flight):
+    mgr, docker, computer, _ = wired
+
+    async def run():
+        s, task = await _start(mgr)
+        mgr._live[s.id].turn_in_flight = in_flight
+        monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+        with pytest.raises(SessionComputersDisabled) as exc:
+            await mgr.send_user_message(s.id, "after the switch")
+        assert exc.value.code == "computers_disabled"
+        mgr._computer_provider.pause.assert_not_awaited()
+        mgr._computer_provider.kill.assert_not_called()
+        mgr._computer_provider.destroy.assert_not_awaited()
+        mgr._computer_provider.spawn.assert_awaited_once()
+        mgr._provider.spawn.assert_not_awaited()
+        assert not any(t.endswith("after the switch") for t in _stdin_user_texts(computer))
+        await _stop(mgr, s, task, computer, docker)
+
+    asyncio.run(run())
+
+
+def test_a_row_only_computer_session_refuses_messages_once_computers_are_off(wired, monkeypatch):
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    mgr._computer_provider.resume = AsyncMock()
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        with pytest.raises(SessionComputersDisabled):
+            await mgr.send_user_message(s.id, "after the switch")
+        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
+        return s.id
+
+    chat_id = asyncio.run(run())
+    mgr._computer_provider.resume.assert_not_awaited()
+    mgr._computer_provider.destroy.assert_not_awaited()
+    mgr._provider.spawn.assert_not_awaited()
+    assert mgr._repo.get_session(chat_id).sandbox_id == "computer:c1:sess"
+
+
+def test_a_forwarded_message_to_a_computer_conversation_is_refused_before_it_is_persisted(wired, monkeypatch):
+    from app.chat.manager import produce_inbound_user_message
+
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        before = len(mgr._repo.list_messages(s.id))
+        with pytest.raises(SessionComputersDisabled):
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded")
+        assert len(mgr._repo.list_messages(s.id)) == before
+
+    asyncio.run(run())
+
+
+def test_a_foreign_reconnect_to_a_computer_conversation_is_refused_without_a_takeover(wired, monkeypatch):
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    takeover = AsyncMock()
+    monkeypatch.setattr(mgr, "_takeover_foreign_session", takeover)
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: "other-gateway")
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        with pytest.raises(SessionComputersDisabled):
+            await mgr._ensure_live_locked(s.id)
+
+    asyncio.run(run())
+    takeover.assert_not_awaited()
 
 
 def test_a_session_no_gateway_holds_is_paused_so_the_computer_is_not_busy(wired):

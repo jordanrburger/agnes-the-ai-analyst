@@ -65,6 +65,17 @@ enum PhoneText {
   static let pushExplainerLater = "Not now"
   static let pushUnavailable = "Notifications are not set up on this server."
   static let notificationUnavailable = "That conversation is no longer available."
+  static let pushReview = "Review"
+  static let pushRemind = "Remind me in 5 min"
+  static let deviceCheckReason = "Confirm it is you to open what needs you."
+  static let deviceCheckTitle = "Not opened"
+  static let deviceCheckRefused = "\(brand) could not confirm it is you, so it did not open what the notification is about."
+  static let itemUnavailable = "That item is no longer available. Here is what needs you now."
+  static let cardUnavailable = "That request is no longer available in this conversation."
+  static let itemHandled = "That was already handled. Here is what needs you now."
+  static let notifications = "Notifications"
+  static let alertEverything = "Everything"
+  static let alertNeedsYou = "Only what needs me"
   static let needsYouTitle = Vocabulary.desktopAgentStatusNeedsYou
   static let needsYouEmptyTitle = "Nothing needs you right now"
   static let needsYouEmptyBody =
@@ -134,7 +145,6 @@ enum PhoneText {
   static let addServerTitle = "Add a server"
   static let addServerLede =
     "Type the address of another \(brand) server. You stay signed in to the servers you already use."
-  static let signedIn = "Signed in"
 
   static func signOutOf(_ host: String) -> String { "Sign out of \(host)" }
 
@@ -148,10 +158,15 @@ enum PhoneText {
     "Your sign-in to \(host) is no longer valid. Add it again from your profile menu."
   }
 
-  static func serverStatus(email: String, newCount: Int?) -> String {
-    guard let newCount, newCount > 0 else { return "\(signedIn) · \(email)" }
-    return "\(signedIn) · \(email) · \(newCount) new"
+  static func serverTitle(_ host: String, newCount: Int?) -> String {
+    guard let newCount, newCount > 0 else { return host }
+    return "\(host) (\(newCount))"
   }
+
+  static func newOnServer(_ count: Int, host: String) -> String { "\(count) new on \(host)" }
+
+  static let newItem = "New"
+  static let switchesServer = "Switches to this server."
 
   static func appUnavailable(_ state: String?) -> String {
     state.map { "This app cannot be opened right now: it is \($0.lowercased())." }

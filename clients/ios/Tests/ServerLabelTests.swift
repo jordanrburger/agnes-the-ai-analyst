@@ -44,9 +44,16 @@ final class ServerLabelTests: XCTestCase {
   func testWithTwoAccountsTheSubtitleIsTheBindingsHostEvenWhenThePayloadNamesAnother() {
     let store = twoAccounts()
     let delivered = BadgeDelivery.labeled(alert(keyA, instanceName: "b.example.com"), store: store)
-    XCTAssertEqual(delivered.subtitle, "a.example.com")
+    XCTAssertEqual(delivered.subtitle, "Original · a.example.com")
     XCTAssertEqual(delivered.title, "Agent answered")
-    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "b.example.com")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "Original · b.example.com")
+  }
+
+  func testAnAlertWithoutAPhraseShowsOnlyTheServer() {
+    let store = twoAccounts()
+    let content = alert(keyA).mutableCopy() as! UNMutableNotificationContent
+    content.subtitle = " "
+    XCTAssertEqual(BadgeDelivery.labeled(content, store: store).subtitle, "a.example.com")
   }
 
   func testTheLabelKeepsTheComputedBadge() {
@@ -60,8 +67,8 @@ final class ServerLabelTests: XCTestCase {
     let store = makeStore()
     XCTAssertTrue(store.activate(keyA, account: "https://a.example.com:8443", seed: nil, reactivate: true))
     XCTAssertTrue(store.activate(keyB, account: "https://a.example.com:9443", seed: nil, reactivate: true))
-    XCTAssertEqual(BadgeDelivery.labeled(alert(keyA), store: store).subtitle, "a.example.com:8443")
-    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "a.example.com:9443")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyA), store: store).subtitle, "Original · a.example.com:8443")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyB), store: store).subtitle, "Original · a.example.com:9443")
   }
 
   func testWithOneAccountTheSubtitleIsUnchanged() {
@@ -77,6 +84,6 @@ final class ServerLabelTests: XCTestCase {
     let unknown = BadgeKey(registrationID: "dev-x", generation: 1)
     XCTAssertEqual(BadgeDelivery.labeled(alert(unknown, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
     XCTAssertEqual(BadgeDelivery.labeled(alert(keyB, instanceName: "Keboola Dev"), store: store).subtitle, "Original")
-    XCTAssertEqual(BadgeDelivery.labeled(alert(keyC), store: store).subtitle, "c.example.com")
+    XCTAssertEqual(BadgeDelivery.labeled(alert(keyC), store: store).subtitle, "Original · c.example.com")
   }
 }

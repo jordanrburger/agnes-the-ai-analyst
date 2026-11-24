@@ -437,10 +437,11 @@ class DurableTurns:
             from app.chat.config import concurrency_cap_for
 
             sender = sender_email or live.user_email
-            active = await asyncio.to_thread(self._m.cap_counted_session_ids, sender)
+            active, awaiting = await asyncio.to_thread(self._m.cap_session_ids, sender)
             cap_options = {
                 "concurrency_limit": concurrency_cap_for(self._m._config, sender),
                 "other_active_chat_ids": tuple(sorted(active - {live.chat_id})),
+                "awaiting_answer_chat_ids": tuple(sorted(awaiting - {live.chat_id})),
             }
         reservation = await asyncio.to_thread(
             self._repo().reserve_turn,

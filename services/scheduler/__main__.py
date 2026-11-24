@@ -748,12 +748,13 @@ def _directory_sweep_schedule() -> "str | None":
 
 def _computers_idle_sweep_schedule() -> "str | None":
     try:
+        from app.switches import switch_value
         from src.repositories import use_pg
 
-        if not use_pg():
+        if not use_pg() or not switch_value("computers"):
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no computers-idle-sweep row")
+        logger.exception("scheduler: could not read the computers switch; no computers-idle-sweep row")
         return None
     return "every 5m"
 
@@ -926,6 +927,18 @@ def _push_maintenance_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no push-maintenance row")
         return None
     return "every 5m"
+
+
+def _push_inbox_drain_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no push-inbox-drain row")
+        return None
+    return "every 1m"
 
 
 def _knowledge_repository_relabel_sweep_schedule() -> "str | None":
@@ -1188,6 +1201,19 @@ def _session_failure_issues_schedule() -> "str | None":
     return "daily 06:30"
 
 
+def _session_data_requests_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read the session-analysis Data Requests config")
+        return None
+    return "daily 06:45"
+
+
 def _issue_triage_sweep_schedule() -> "str | None":
     try:
         from app.switches import switch_value
@@ -1438,6 +1464,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-failure-issues",
         "idempotency_key": "session-failure-issues",
     },
+    "session-data-requests": {
+        "kind": "session-data-requests",
+        "idempotency_key": "session-data-requests",
+    },
     "issue-triage-sweep": {
         "kind": "issue-triage-sweep",
         "idempotency_key": "issue-triage-sweep",
@@ -1532,6 +1562,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "push-maintenance": {
         "kind": "push-maintenance",
         "idempotency_key": "push-maintenance",
+    },
+    "push-inbox-drain": {
+        "kind": "push-inbox-drain",
+        "idempotency_key": "push-inbox-drain",
     },
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
@@ -2166,6 +2200,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    data_requests_sched = _session_data_requests_schedule()
+    if data_requests_sched is not None:
+        jobs.append(
+            (
+                "session-data-requests",
+                data_requests_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-data-requests"],
+            )
+        )
+
     triage_sweep_sched = _issue_triage_sweep_schedule()
     if triage_sweep_sched is not None:
         jobs.append(
@@ -2448,6 +2495,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["push-maintenance"],
+            )
+        )
+
+    push_inbox_drain_sched = _push_inbox_drain_schedule()
+    if push_inbox_drain_sched is not None:
+        jobs.append(
+            (
+                "push-inbox-drain",
+                push_inbox_drain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["push-inbox-drain"],
             )
         )
 

@@ -438,6 +438,29 @@ def can_access(
     return _group_grant_reaches(user_id, group_ids, resource_type, resource_id, conn, access_level=access_level)
 
 
+def _memoized_has_grant(
+    group_ids: set[str],
+    resource_type: str,
+    resource_id: str,
+    *,
+    include_everyone: bool,
+    access_level: Optional[str] = None,
+) -> bool:
+    from src.repositories import resource_grants_repo
+    from src.request_memo import memoized_read
+
+    return memoized_read(
+        ("has_grant", frozenset(group_ids), resource_type, resource_id, include_everyone, access_level),
+        lambda: resource_grants_repo().has_grant(
+            list(group_ids),
+            resource_type,
+            resource_id,
+            include_everyone=include_everyone,
+            access_level=access_level,
+        ),
+    )
+
+
 def _group_grant_reaches(
     user_id: str,
     group_ids: set[str],
@@ -447,7 +470,7 @@ def _group_grant_reaches(
     *,
     access_level: Optional[str] = None,
 ) -> bool:
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -460,12 +483,8 @@ def _group_grant_reaches(
             include_everyone=include_everyone,
             access_level=access_level,
         )
-    return resource_grants_repo().has_grant(
-        list(group_ids),
-        resource_type,
-        resource_id,
-        include_everyone=include_everyone,
-        access_level=access_level,
+    return _memoized_has_grant(
+        group_ids, resource_type, resource_id, include_everyone=include_everyone, access_level=access_level
     )
 
 
@@ -624,7 +643,7 @@ def has_explicit_grant(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
-    from src.repositories import use_pg, resource_grants_repo
+    from src.repositories import use_pg
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
     if conn is not None and not use_pg():
@@ -636,12 +655,7 @@ def has_explicit_grant(
             resource_id,
             include_everyone=include_everyone,
         )
-    return resource_grants_repo().has_grant(
-        list(group_ids),
-        resource_type,
-        resource_id,
-        include_everyone=include_everyone,
-    )
+    return _memoized_has_grant(group_ids, resource_type, resource_id, include_everyone=include_everyone)
 
 
 def can_access_session(
@@ -935,6 +949,12 @@ def wallet_can_manage_notices(user) -> bool:
     return any(has_resource_access(user, ResourceType.WALLET, rid) for rid in WALLET_NOTICE_MANAGE_IDS)
 
 
+def _any_wallet_exists(repo) -> bool:
+    from src.request_memo import memoized_read
+
+    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists)
+
+
 def wallet_page_visible(user: dict | None) -> bool:
     from app.switches import switch_value
     from src.repositories import RequiresPostgresBackend, wallet_repo
@@ -949,7 +969,7 @@ def wallet_page_visible(user: dict | None) -> bool:
         return False
     if switch_value("wallet"):
         return True
-    return repo.any_wallet_exists()
+    return _any_wallet_exists(repo)
 
 
 def wallet_settings_visible(user: dict | None) -> bool:
@@ -964,7 +984,7 @@ def wallet_settings_visible(user: dict | None) -> bool:
         repo = wallet_repo()
     except RequiresPostgresBackend:
         return False
-    if not (switch_value("wallet") or repo.any_wallet_exists()):
+    if not (switch_value("wallet") or _any_wallet_exists(repo)):
         return False
     return repo.get_allowance(user["id"]) is not None or repo.has_addressed_notice(user["id"])
 
