@@ -18326,7 +18326,7 @@ def register_foundation_tools(
     # test_every_tool_title_says_what_calling_it_does.
     @tool(read_only=True, title="Get Artifact Data")
     async def artifact_data(artifact_id: str) -> dict:
-        """Read an artifact's live data: which queries feed its charts and numbers in the head version (the pinned one while pinned), each query's SQL (Editors), and the current snapshots; no queries while live data is off.
+        """Read an artifact's live data: which queries feed its charts and numbers in the version you are served, each query's SQL (Editors), and the current snapshots; no queries while live data is off.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
