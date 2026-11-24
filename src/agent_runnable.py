@@ -81,12 +81,12 @@ def resolve_runnable_agent(
     if not owned_only:
         return match_agent(value, pool) if value else (None, agent_candidates(pool))
     owned = [a for a in pool if str(a.get("owner_user_id")) == str(person_id)]
-    owned_matches = _ranked_matches(value, owned) if value else []
-    if len(owned_matches) == 1:
-        return owned_matches[0], []
-    if owned_matches:
-        return None, agent_candidates(owned_matches)
-    shared_matches = _ranked_matches(value, [a for a in pool if a not in owned]) if value else []
-    if len(shared_matches) == 1:
-        return shared_matches[0], []
+    best = _ranked_matches(value, pool) if value else []
+    own_best = [a for a in best if a in owned]
+    if len(own_best) == 1:
+        return own_best[0], []
+    if own_best:
+        return None, agent_candidates(own_best)
+    if len(best) == 1:
+        return best[0], []
     return None, agent_candidates(owned)
