@@ -35,25 +35,40 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   }
 
   nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
-    guard let payload = PushPayload(userInfo: notification.request.content.userInfo) else { return [] }
-    let shows = await MainActor.run { model.presentAlert(payload) }
-    return shows ? [.banner, .list, .sound] : []
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let payload = PushPayload(userInfo: notification.request.content.userInfo)
+    onMain {
+      let shows = payload.map { self.model.presentAlert($0) } ?? false
+      completionHandler(shows ? [.banner, .list, .sound] : [])
+    }
   }
 
   nonisolated func userNotificationCenter(
-    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-  ) async {
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
     let content = response.notification.request.content
-    guard let action = PushAction(identifier: response.actionIdentifier),
-      let payload = PushPayload(userInfo: content.userInfo)
-    else { return }
-    if action == .remind {
-      await model.remind(payload, content: content, deliveredAt: response.notification.date)
-    } else {
-      Task { await model.handleTap(payload, action: action) }
+    let deliveredAt = response.notification.date
+    let action = PushAction(identifier: response.actionIdentifier)
+    let payload = PushPayload(userInfo: content.userInfo)
+    onMain {
+      guard let action, let payload else { return completionHandler() }
+      if action == .remind {
+        Task { @MainActor in
+          await self.model.remind(payload, content: content, deliveredAt: deliveredAt)
+          completionHandler()
+        }
+      } else {
+        Task { @MainActor in await self.model.handleTap(payload, action: action) }
+        completionHandler()
+      }
     }
+  }
+
+  private nonisolated func onMain(_ work: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async { MainActor.assumeIsolated(work) }
   }
 }
 
